@@ -8,7 +8,9 @@ that printed since their last capture, and sends each open page what changed: th
 any other part of the state that did. GET /api/stream is that feed (Server-Sent Events); /api/state stays, and answers
 from the loop's state while it is fresh.
 
-Nobody watching (no stream open, no poll lately), the loop does nothing.
+Nobody watching (no stream open, no poll lately), the loop does nothing. Only hidden pages watching (a tab in the
+background: its stream and polls say `bg=1`), it keeps a slow lane: a hook's write still shows within a couple of seconds,
+but a printing pane recomputes every QUIET_BG seconds at most and the projects every PROJECTS_BG.
 """
 import asyncio, json, os, sys, threading, time
 
@@ -21,13 +23,18 @@ PROBE = 0.25  # seconds between looks for a change, while a page watches
 QUIET = 0.4  # a pane that keeps printing (a spinner, a build) recomputes at most this often; one that was quiet, at once
 WOKE = 2  # seconds without output after which a pane's next output counts as news
 REFRESH = 2.0  # the longest a watched state goes without a recompute: transcripts, timers, ports
-PROJECTS = 3.0  # projects (stores, setup, dream checks) cost more: recomputed beside the loop this often, as the poll did, and after a write
+PROJECTS = 10.0  # projects (stores, setup, dream checks) cost more (git in every store): recomputed beside the loop this often, and at once after a write
 WATCHED = 20.0  # a poll counts as a page watching for this long
 PROCESSES = 2.0  # the process table, read with ps, is reused this long within the loop (and dropped after a write)
 KEEP = 15.0  # a pane's capture is reused for at most this long, even with no output: a resize reflows it without any
 PING = 10.0  # a stream hears from the server at least this often, so a page can tell a quiet feed from a dead one
 BACKLOG = 64  # messages a slow page may fall behind before its stream is closed; it reconnects and starts over
 STREAMS = 32  # open streams at most
+# The slow lane, while only hidden pages watch: what a spinner redraws is nobody's to see, a hook's write still counts at once.
+PROBE_BG, QUIET_BG, REFRESH_BG, PROJECTS_BG = 2.0, 10.0, 20.0, 60.0
+# A recompute costs more with many agents (each one's files are read): what only redraws (a spinner, a hook's tick) waits
+# DUTY times as long as the last recompute took, so the loop stays near 1/(DUTY+1) of a core however busy the sessions are.
+DUTY = 6
 
 _wake, _loop = None, None  # an asyncio.Event set by kick(), and the server's event loop
 _lock = threading.Lock()
@@ -37,6 +44,7 @@ _writes = 0  # writes so far: a state computed before the last one is not handed
 _seq, _rows, _top = 0, {}, {}  # what the pages were last sent: a number, and each session row and top-level part as JSON
 _streams = []  # one queue per open stream
 _polled = 0.0  # when /api/state was last asked for (monotonic)
+_polled_fg = 0.0  # when a page in view last asked for it
 
 # ── screens: reuse a capture while the pane has printed nothing since it was taken ──
 _plain_pane = hub.pane_of
@@ -126,6 +134,13 @@ def _sessions():
         _here.on = False
 
 
+def _timed_sessions():
+    """_sessions, and the CPU seconds this thread spent on it: not wall time, as a slow git is no reason to wait."""
+    began = time.thread_time()
+    state, gen = _sessions()
+    return state, gen, min(time.thread_time() - began, 2.0)
+
+
 def _event(kind: str, data) -> bytes:
     return f"event: {kind}\ndata: {json.dumps(data, separators=(',', ':'))}\n\n".encode()
 
@@ -176,12 +191,21 @@ def watched() -> bool:
     return bool(_streams) or time.monotonic() - _polled < WATCHED
 
 
-def fresh(limit: float = REFRESH + 2 * PROBE):
+def in_view() -> bool:
+    """A page in view watches: a stream that isn't a hidden tab's, or a poll from one lately."""
+    return any(not stream.get("bg") for stream in _streams) or time.monotonic() - _polled_fg < WATCHED
+
+
+def fresh(limit: float = None, bg: bool = False):
     """The loop's state if it is newer than `limit` seconds and no write came since; else None. Counts as a page watching.
     While pages watch, the loop's state is never older than REFRESH plus a look, and a change shows in it within a
     second, so a poll gets it as it is rather than a recompute."""
-    global _polled
+    global _polled, _polled_fg
     _polled = time.monotonic()
+    if not bg:
+        _polled_fg = _polled
+    if limit is None:
+        limit = REFRESH_BG + 2 * PROBE_BG if bg and not in_view() else REFRESH + 2 * PROBE
     if _wake is not None and _loop is not None:
         _loop.call_soon_threadsafe(_wake.set)  # a page that polls is watching: the loop wakes if it was resting
     with _lock:
@@ -204,7 +228,7 @@ def kick(write: bool = False):
 async def _run():
     global _base, _base_gen
     loop = asyncio.get_event_loop()
-    marks, at, projects_at, whole, seen_writes = None, 0.0, 0.0, None, 0
+    marks, at, projects_at, whole, seen_writes, cost = None, 0.0, 0.0, None, 0, 0.0
 
     def landed(done, gen):
         global _base, _base_gen
@@ -215,8 +239,11 @@ async def _run():
         _wake.set()  # sent with the next sessions
 
     while True:
+        near = in_view()
+        probe, quiet, refresh, projects = (PROBE, QUIET, REFRESH, PROJECTS) if near else (PROBE_BG, QUIET_BG, REFRESH_BG, PROJECTS_BG)
+        quiet = max(quiet, DUTY * cost)
         try:
-            await asyncio.wait_for(_wake.wait(), PROBE)
+            await asyncio.wait_for(_wake.wait(), probe)
         except asyncio.TimeoutError:
             pass
         woken = _wake.is_set()
@@ -230,19 +257,19 @@ async def _run():
                 gen = _writes
                 _base, _base_gen = await loop.run_in_executor(None, _whole), gen
                 projects_at = time.monotonic()
-            elif (_base_gen != _writes or time.monotonic() - projects_at > PROJECTS) and (whole is None or whole.done()):
+            elif (_base_gen != _writes or time.monotonic() - projects_at > projects) and (whole is None or whole.done()):
                 projects_at, gen = time.monotonic(), _writes
                 whole = loop.run_in_executor(None, _whole)
                 whole.add_done_callback(lambda done, gen=gen: landed(done, gen))
             now = await loop.run_in_executor(None, _probe)
             since = time.monotonic() - at
-            files = marks is None or now[1][:2] != marks[1][:2]  # a hook or the hub wrote: a state may have changed
+            files = marks is None or (now[1][:2] != marks[1][:2] and since > DUTY * cost)  # a hook or the hub wrote: a state may have changed
             # Claude's status files are every Claude's on this Mac, the hub's or not, so they count as a busy pane does.
-            screens = marks is not None and (now[0] != marks[0] or now[3] or now[1][2] != marks[1][2]) and (since > QUIET or now[2])
-            if not (woken or write or files or screens or since > REFRESH):
+            screens = marks is not None and (now[0] != marks[0] or now[3] or now[1][2] != marks[1][2]) and (since > quiet or (now[2] and near))
+            if not ((woken and (near or any(not s["synced"] for s in _streams))) or write or files or screens or since > refresh):
                 continue
             marks = now
-            state, gen = await loop.run_in_executor(None, _sessions)
+            state, gen, cost = await loop.run_in_executor(None, _timed_sessions)
             at = time.monotonic()
             _publish(state, gen)
         except Exception as error:  # the loop keeps going; the poll still answers on its own
@@ -260,7 +287,7 @@ def start():
     return asyncio.ensure_future(_run())
 
 
-async def stream(reader, writer, security: str):
+async def stream(reader, writer, security: str, bg: bool = False):
     """GET /api/stream: the whole state once, then what changes, as Server-Sent Events, until the page goes."""
     if len(_streams) >= STREAMS:
         writer.write(f"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n{security}\r\n".encode())
@@ -268,9 +295,9 @@ async def stream(reader, writer, security: str):
         return
     writer.write(f"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\nX-Accel-Buffering: no\r\n{security}\r\n".encode())
     writer.write(b"retry: 2000\n\n")  # how long the browser waits before it reconnects on its own
-    me = {"queue": asyncio.Queue(), "synced": False, "behind": False}
+    me = {"queue": asyncio.Queue(), "synced": False, "behind": False, "bg": bg}
     with _lock:
-        ready = _latest is not None and _latest_gen == _writes and time.monotonic() - _latest_at < REFRESH
+        ready = _latest is not None and _latest_gen == _writes and time.monotonic() - _latest_at < (REFRESH_BG if bg and not in_view() else REFRESH)
     if ready and _seq:
         me["synced"] = True
         me["queue"].put_nowait(_event("full", {"seq": _seq, "state": _latest}))

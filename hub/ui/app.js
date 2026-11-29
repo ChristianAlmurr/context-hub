@@ -1593,7 +1593,7 @@ const setDown = (down) => {
 };
 const tick = async () => {
   let state;
-  try { state = await api("/api/state"); } catch { setDown(true); return; }
+  try { state = await api(document.hidden ? "/api/state?bg=1" : "/api/state"); } catch { setDown(true); return; }  // bg: a hidden tab's, answered from the hub's slow lane
   await takeState(state);
 };
 // One way in for a fresh state, whether a poll fetched it or the server pushed it. A poll that set out before a push
@@ -8963,7 +8963,7 @@ placeAlerts();
 // rests. A phone suspends a page and its connections in the background: back in view, a stream not heard from lately
 // is opened again, and a poll fills the gap at once.
 const PUSH_QUIET = 15000;
-const push = { source: null, base: null, seq: 0, heard: 0, opened: 0, wait: 1000, timer: 0 };
+const push = { source: null, base: null, seq: 0, heard: 0, opened: 0, wait: 1000, timer: 0, bg: false };
 const pushLive = () => !!(push.source && push.base && Date.now() - push.heard < PUSH_QUIET);
 const pushCopy = (value) => typeof structuredClone === "function" ? structuredClone(value) : JSON.parse(JSON.stringify(value));
 const pushPatch = (d) => {
@@ -8980,7 +8980,8 @@ const pushOpen = () => {
   if (push.source) push.source.close();
   push.source = null; push.base = null;
   if (!window.EventSource) return;
-  const source = push.source = new EventSource("/api/stream");
+  push.bg = document.hidden;  // a hidden tab's stream: the hub keeps it in its slow lane (a hook's change still comes at once)
+  const source = push.source = new EventSource(push.bg ? "/api/stream?bg=1" : "/api/stream");
   push.opened = Date.now();
   const heard = () => { push.heard = Date.now(); push.wait = 1000; };
   const take = () => { takeState(pushCopy(push.base)).catch(() => {}); };
@@ -9006,8 +9007,14 @@ const clockTick = () => {
   if (!push.timer && (!push.source || Date.now() - Math.max(push.heard, push.opened) > 2 * PUSH_QUIET)) pushOpen();
   tick();
 };
-const pushBack = () => { if (!pushLive()) { pushOpen(); tick(); } };
-document.addEventListener("visibilitychange", () => { if (!document.hidden) pushBack(); });
+const pushBack = () => { if (!pushLive() || push.bg) { pushOpen(); tick(); } };
+// A tab hidden for half a minute moves its stream to the hub's slow lane; back in view, it is on the fast one at once.
+let pushAway = 0;
+document.addEventListener("visibilitychange", () => {
+  clearTimeout(pushAway);
+  if (!document.hidden) pushBack();
+  else pushAway = setTimeout(() => { if (document.hidden && push.source && !push.bg) pushOpen(); }, 30000);
+});
 window.addEventListener("pageshow", (e) => { if (e.persisted) pushBack(); });
 window.addEventListener("online", pushBack);
 tick();

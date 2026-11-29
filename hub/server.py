@@ -143,9 +143,9 @@ def same_origin(headers) -> bool:
     return hmac.compare_digest(headers.get("origin", "").encode(), ORIGIN.encode())
 
 
-def cached_state():
+def cached_state(bg: bool = False):
     global _state_cache
-    pushed = hub_push.fresh()  # the state loop's, while a page watches and it is fresh
+    pushed = hub_push.fresh(bg=bg)  # the state loop's, while a page watches and it is fresh (a hidden page's: in the slow lane)
     if pushed is not None:
         return pushed
     now = time.monotonic()
@@ -191,7 +191,7 @@ def route(method, parts, query, body):
         return browser.route(method, parts[2:], query)
     if method == "GET":
         if parts == ["api", "state"]:
-            return {**cached_state(), "reads": hub.reads_of(), "triggers": hub_terminal.hits()}  # read marks are one small file, so a mark made a moment ago shows at once
+            return {**cached_state(one("bg") == "1"), "reads": hub.reads_of(), "triggers": hub_terminal.hits()}  # read marks are one small file, so a mark made a moment ago shows at once
         if parts == ["api", "folders"]:
             return hub.folders()
         if parts == ["api", "catcher"]:
@@ -544,7 +544,7 @@ async def handle(reader, writer):
                 return await terminal(reader, writer, headers, parts[2], query)
             return await respond(writer, "404 Not Found", {"error": "Not found"})
         if method == "GET" and parts == ["api", "stream"]:
-            return await hub_push.stream(reader, writer, SECURITY)
+            return await hub_push.stream(reader, writer, SECURITY, query.get("bg") == ["1"])
         if parts[:1] != ["api"]:
             if method != "GET":
                 return await respond(writer, "405 Method Not Allowed", {"error": "No."})

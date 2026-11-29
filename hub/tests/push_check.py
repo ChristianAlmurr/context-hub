@@ -55,9 +55,9 @@ def waited(test, seconds=30):
 class Stream:
     """GET /api/stream read in the background: each event, with the time it came."""
 
-    def __init__(self, headers=OWNER):
+    def __init__(self, headers=OWNER, path="/api/stream"):
         self.s = socket.create_connection(("127.0.0.1", HUB_PORT), timeout=60)
-        self.s.sendall(("GET /api/stream HTTP/1.1\r\n" + "".join(f"{k}: {v}\r\n" for k, v in headers.items()) + "\r\n").encode())
+        self.s.sendall((f"GET {path} HTTP/1.1\r\n" + "".join(f"{k}: {v}\r\n" for k, v in headers.items()) + "\r\n").encode())
         self.file = self.s.makefile("rb")
         self.status = self.file.readline().decode().strip()
         self.head = {}
@@ -260,6 +260,29 @@ try:
     same = lambda a, b: [(s["id"], s["state"], s["title"]) for s in a["sessions"]] == [(s["id"], s["state"], s["title"]) for s in b["sessions"]]
     check("the rows the stream gave add up to what /api/state says", bool(built) and same(built, polled), [built and len(built["sessions"]), len(polled["sessions"])])
     check("projects come through the stream too", bool(built) and NAME in [p["name"] for p in built["projects"]])
+
+    # ── a hidden tab's stream: the slow lane, where a write still comes at once and a printing pane does not ──
+    feed.close()
+    hidden = Stream(path="/api/stream?bg=1")
+    waited(lambda: any(k == "full" for k, _, _ in hidden.events), 10)
+    target = f"hub-{sid}"
+    subprocess.run(TMUX + ["send-keys", "-t", target, "while true; do date +%s%N; sleep 0.2; done", "Enter"], capture_output=True)
+    time.sleep(push.WATCHED + 1)  # the page polls above were in view; they no longer count
+    def row_changes(stream, since):
+        return len([1 for k, d, t in stream.events if k == "diff" and t >= since and any(r["id"] == sid for r in d["rows"])])
+    start = time.time(); time.sleep(12)
+    slow = row_changes(hidden, start)
+    count, asked = len(hidden.events), time.time()
+    api("POST", f"/api/sessions/{sid}/rename", {"title": "Renamed while hidden"})
+    renamed = waited(lambda: next((t for k, d, t in hidden.events[count:] if k == "diff" and any(r["id"] == sid and r["title"].endswith("Renamed while hidden") for r in d["rows"])), None), 5)
+    check("a hidden tab's stream still gets a write within a second", bool(renamed) and renamed - asked < 1.0, renamed and round(renamed - asked, 2))
+    shown = Stream()
+    waited(lambda: any(k == "full" for k, _, _ in shown.events), 10)
+    start = time.time(); time.sleep(6)
+    fast = row_changes(shown, start)
+    check("while only hidden tabs watch, a printing pane recomputes at most every 10 seconds", slow <= 2 and (fast > slow * 2 or fast == 0), [slow, fast])
+    subprocess.run(TMUX + ["send-keys", "-t", target, "C-c", ""], capture_output=True)
+    shown.close(); hidden.close()
     # A ping comes after 10 seconds with nothing else to send. Anything that changes meanwhile (a session's screen, a
     # project made by another hub on this Mac) is sent instead and starts the 10 seconds again, so the check waits for a
     # ping however long that takes, and then asks what holds always: the stream never went quiet for longer than that,
