@@ -964,13 +964,14 @@ def fact_sign(name: str, body: dict):
     return {"hash": sha(new)}
 
 
-def close_need(name: str, body: dict):
+def close_need(name: str, body: dict, by: str = "", why: str = ""):
     """The person closes one thing a dream said needs them: dealt with, or not wanted. The kit's `done` finds it by words
-    only it holds, writes its list and commits; the hub shows what it said."""
+    only it holds, writes its list and commits; the hub shows what it said. `by` and `why` are the Dream Catcher's, when
+    it put the need right (or found it right) and the hub closes it as the person's delegate."""
     store, words = store_of(name), text_in(body, "words", "which one")
     the_person("close something that needs you")
     said = kit.done(store, words)
-    record_action(name, "done", said)
+    record_action(name, "done", said, by, why)
     return {"said": said}
 
 
@@ -1131,14 +1132,15 @@ def withdraw_item(name: str, body: dict):
     return {"said": said}
 
 
-def dismiss_dream(name: str, body: dict):
-    """The person closes the open proposal without applying it: its items go to the next dream, and none counts as a no."""
+def dismiss_dream(name: str, body: dict, by: str = "", why: str = ""):
+    """The person closes the open proposal without applying it: its items go to the next dream, and none counts as a no.
+    `by` and `why` are the Dream Catcher's, when it decided every item no and the hub closes the proposal for the person."""
     store = store_of(name)
     file = text_in(body, "file", "which proposal")
     open_only(store, file, "dismissed")
     the_person("dismiss a proposal")
     said = kit.dismiss(store, file)
-    record_action(name, "dismiss", said)
+    record_action(name, "dismiss", said, by, why)
     return {"said": said}
 
 

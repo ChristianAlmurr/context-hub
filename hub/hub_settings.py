@@ -139,7 +139,7 @@ SCHEMA = [
     # ── end of features ──
 
     _s("dream_catcher_auto", "catcher", "Act on its verdicts", "switch", False, kept="catcher",
-       help="Off, it only recommends. On, its approvals and rejections are carried out when a run ends."),
+       help="Off, it only recommends. On, it finishes the queue in your name: fixes, memory, proposals, ORG.md and Steering, the inbox."),
 ]
 BY_NAME = {item["name"]: item for item in SCHEMA}
 

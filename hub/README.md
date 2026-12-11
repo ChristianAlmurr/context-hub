@@ -468,45 +468,67 @@ not the whole home folder. The kit doesn't archive or dream on it, because it ra
 
 ## The Dream Catcher
 
-**Dream Catcher**, pinned under Home in the sidebar with its own mark, is a Claude session on call that goes through
-everything dreams left waiting on you, decides what it can, and leaves you the rest. Its count is what its last run
+**Dream Catcher**, pinned under Home in the sidebar with its own mark, is a Claude session on call that works through
+everything dreams left waiting on you and finishes it: afterwards only what truly needs you waits (a credential to type,
+a login, a payment, a secret value). Its count is what its last run
 left for you; while it runs its orb works. Its page (`#/catcher`) has **Catch dreams now**, the switch for whether it acts,
 the last run's report, and what waits on you, project by project, each with the catcher's one-line reason, what it
 checked, and the same choices Dreams gives (Approve or Approve fix, Reject, Done for a need only you can put right).
 
 **What it looks at.** Every store in scope (`"dream_catcher_stores"` in the config, every store when unset): the open
-proposal's unticked items, needs that are open or stopped, and the files in `inbox/`. A store a dream holds or runs on,
+proposal's unticked items, needs that are open, stopped or fixed (a fixed one is checked and closed), the files in
+`inbox/`, and what earlier proposals left approved and not done (for you, or for a session). A store a dream holds or runs on,
 or whose fixer runs, is left out of the run with why (`dream_owner.py`, the hub's own tmux sessions), and so is an open
 proposal that is being applied. `hub_catcher.gather` writes the list as `manifest.json` in a run folder
 (`dream-catcher/runs/<id>/` in the hub's state folder) before the session starts. The manifest also carries what became
 of earlier verdicts, so a run can see where you went against one.
 
-**What is always yours.** Decided by the hub before the session sees an item (`held_back` in `catcher_verdicts.py`):
-ORG.md and Steering, unchecked facts (your tick is the check), deleting a memory line, a decision or preference of a
-person, anything about credentials or money, a need only you can put right, an inbox proposal about ORG.md or
-Steering. Such an item allows only "leave".
+**What is always yours.** Decided by the hub before the session sees an item (`held_back` in `catcher_verdicts.py`), and
+kept to what only a person can do (the owner's rule of 2026-12-11): an item that holds what looks like a secret value,
+and a need only you can put right that takes a credential, a login or a payment. Such an item allows only "leave".
+Everything else is the catcher's: memory lines, decisions and preferences, deletions, unchecked facts, ORG.md and
+Steering, needs, the inbox. Which verdicts an item takes depends on its kind (`BY_KIND`): a proposal item approve or
+reject; a need approve (the fixer), reject or done (put right, or right already); an inbox file approve (what it holds
+is in memory now) or reject, and either way it leaves the inbox; an item left approved by an earlier proposal approve
+(carried out) or reject (the approval taken back).
 
 **The session.** A hub session (home folder, the kit's guard and the stores' deny rules, permissions skipped) with
 `dream_catcher.md` appended to the hub session's rules. It reads each store's ORG.md, INDEX.md and the `project/` files
-its items touch, `roots.txt` and the repositories' README and CLAUDE.md, checks each item, and writes `verdicts.jsonl`
-(one `{"key", "verdict", "reason", "evidence"}` per item) and `report.md`. Then it runs
-`catcher_verdicts.py check <run folder>`, which reads the verdicts with the same function the hub uses and writes
-`finished.json` only when every item has exactly one allowed verdict. It never approves anything itself: the kit's guard
-stops the person's commands in it as in every session (`tests/catcher_check.py` checks this).
+its items touch, `roots.txt` and the repositories' README and CLAUDE.md, and checks each item. When it may act (the
+manifest's `acting`), it also does the work: it puts needs right in the project's repository on a branch of its own
+(`dream-catcher/<name>`, never pushed, never on the default branch) and writes the memory that is missing through the
+kit's `amk` verbs, as any agent does. It writes `verdicts.jsonl` (one `{"key", "verdict", "reason", "evidence"}` per
+item), `changes.jsonl` for changes to ORG.md and STEERING.md (one `{"store", "file", "action": add|edit|delete, "line",
+"old", "after", "reason", "evidence"}` per entry) and `report.md`, which says exactly what changed per project. Then it
+runs `catcher_verdicts.py check <run folder>`, which reads both files with the same functions the hub uses and writes
+`finished.json` only when every item has exactly one allowed verdict and every change is well formed. It never runs a
+person command itself: the kit's guard stops them in it as in every session (`tests/catcher_check.py` checks this); the
+hub is the person's delegate.
 
 **Carrying the verdicts out.** When a run has finished, the hub (`hub_catcher.settle`, started from the poll) goes
 through the items one by one, through its own functions: approve on a proposal item is `tick`, reject leaves it
 unticked (a no when the proposal is applied), approve or reject on a need is `decide_need` (the kit's `approve` or
-`reject`), and an inbox item it approves is left for the next dream. Before each it checks again that no dream holds
+`reject`) and done is `close_need` (its `done`), an inbox file is taken out through the kit's memwrite (a CHANGELOG
+row and a commit, `hub_kit.delegate`; one no commit held yet is committed first, so the removal can be undone), and an
+earlier approval is withdrawn on reject. Then, in order (`hub_catcher.finish`): the changes of `changes.jsonl` are made
+through the same memwrite, logged as `human` with the session `dream-catcher` and committed, with the lock on ORG.md
+lifted for that one write and set again however it ends; the approved ORG.md and Steering items go through the kit's
+own pass (`dream_apply.py --yours`, given a terminal and its yes by `hub_kit.yours_pass`, the lock set again after);
+proposals are applied or, with every item decided no and nothing ticked, dismissed; a session is started for what
+earlier proposals left for one; and the fixer is started for a store with needs approved. Last, the hub adds what it
+carried out, store by store, to `report.md` under "What the hub carried out". Before each it checks again that no dream holds
 the store, that the proposal is still open and not being applied, and that the item is still in it; otherwise the item
 waits for you, with why. Each result is written to `results.jsonl` as it is done, so a crash halfway leaves every line
 true, and the next pass does what is left and nothing twice. A proposal is applied (`apply_dream`, the same session Apply
 starts) only when every unticked item in it was decided no and something is ticked: an item waiting on you holds it
-back, because applying would count it as a no. Each act goes into `person-actions.jsonl` with `"by": "dream-catcher"`
+back, because applying would count it as a no. Each step is written to `results.jsonl` once it is done (`yours:`,
+`apply:`, `session:`, `fix:` and `c:` keys beside the items'), so a second pass starts nothing twice. Each act goes into `person-actions.jsonl` with `"by": "dream-catcher"`
 and its reason, and Dreams' **Done in your name** marks it as the Dream Catcher's.
 
-**Act or recommend.** `"dream_catcher_auto": true` in the config lets it act; unset, it only recommends, and
-**Accept all recommended** carries the recommendations out as yours. The switch on its page overrides the config once
+**Act or recommend.** `"dream_catcher_auto": true` in the config lets it act; unset, it only recommends (and the session
+changes nothing itself), and **Accept all recommended** carries the recommendations and changes out as yours. An inbox
+approval you accept leaves the file for the next dream, since no session wrote what it holds; a proposal is never
+dismissed by Accept all. The switch on its page overrides the config once
 used (`dream-catcher/settings.json`). When a run is carried out, its own store's `notify.sh` says how many things wait,
 and the page sends a browser notification when notifications are on.
 
@@ -678,7 +700,8 @@ in `dreams/` that the record doesn't know. A project has one open proposal at mo
   shows the two commands, each with Copy: `chflags nouchg <store>/ORG.md`, then `python3 scripts/dream_apply.py --yours`
   in the project's folder, which shows each change, asks for a typed yes, and locks the file again. **Open a terminal
   for it** starts that second command in a terminal in the hub; while the lock is on it says so and stays open for
-  you to lift it. The hub never lifts the lock for this.
+  you to lift it. The hub never lifts the lock for this button. The one exception is the Dream Catcher when you let it
+  act: then the hub runs the same pass for what it approved, lifting the lock for that pass only (see "The Dream Catcher").
 - **Dismiss** closes the open proposal without applying it (`dream_proposal.py dismiss <name>`). It asks first and says
   what it means: nothing is applied, every item goes to the next dream, none counts as declined. What the kit prints
   is shown.

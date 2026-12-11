@@ -6114,9 +6114,9 @@ function pageNew() {
 // ── The Dream Catcher: one session over every project's dreams, and what it left for you ──
 // It decides; the hub carries out its verdicts (or, with the switch off, only shows them) and lists what waits on you,
 // project by project, each with the catcher's one-line reason and the same choices the Dreams page gives.
-const CATCH_VERDICT = { approve: "Approve", reject: "Reject", leave: "Leave for you" };
-const CATCH_DID = { approve: "Approved", reject: "Rejected" };
-const CATCH_KIND = { proposal: "Dream proposal", need: "Dream question", inbox: "Inbox proposal" };
+const CATCH_VERDICT = { approve: "Approve", reject: "Reject", done: "Mark done", leave: "Leave for you" };
+const CATCH_DID = { approve: "Approved", reject: "Rejected", done: "Done" };
+const CATCH_KIND = { proposal: "Dream proposal", need: "Dream question", inbox: "Inbox proposal", left: "Approved earlier, not done yet" };
 // The page (feat/polish-pages): what it is and whether it acts, then what waits on you, project by project, then its last
 // runs. What waits is every project's dream questions and proposals, in Home's own rows: the ones its last run judged
 // carry its verdict and the choices, and the ones it hasn't seen yet say so and open Dreams. So the page is never empty
@@ -6141,7 +6141,7 @@ function pageCatcher() {
     say(result.ids.length ? "The Dream Catcher is running" : "Nothing waited, so no session was started");
   });
   const setAuto = guard(async (on) => {
-    if (on && !(await confirmStep({ title: "Let the Dream Catcher act for you?", body: "Its approvals and rejections are carried out as soon as a run ends: it ticks proposal items, approves fixes and rejects needs in your name, and applies a proposal once nothing in it waits on you. Everything it does is logged as the Dream Catcher's. What it isn't sure of, and what is always yours, waits here.", yes: "Let it act", no: "Only recommend" }))) return;
+    if (on && !(await confirmStep({ title: "Let the Dream Catcher act for you?", body: "It works the queue to the end in your name: it puts needs right on branches of their own, writes memory, ticks and applies proposals, changes ORG.md and Steering, empties the inbox and starts the fixer. Everything it does is logged as the Dream Catcher's, in each project's changelog. Only what needs you (a credential, a login, a payment) waits here.", yes: "Let it act", no: "Only recommend" }))) return;
     await api("/api/catcher/auto", { auto: on });
     await tick();
     await load();
@@ -6172,7 +6172,7 @@ function pageCatcher() {
   const actions = (item, i) => {
     if (!item.open || !item.waits || data.run.phase !== "settled") return null;
     const btn = (verdict, word) => h("button", { class: `retry ${verdict === "reject" ? "risky" : ""}`, type: "button", "data-key": `${verdict}:${i}`, textContent: word, onclick: decide(item, verdict) });
-    if (item.kind === "inbox") return h("div", { class: "need-acts" }, h("a", { class: "retry", href: `#/p/${P(item.store)}/memory/${item.file}`, textContent: "Read it" }), btn("approve", "Leave it to the next dream"));
+    if (item.kind === "inbox") return h("div", { class: "need-acts" }, h("a", { class: "retry", href: `#/p/${P(item.store)}/memory/${item.file}`, textContent: "Read it" }), btn("done", "Leave it to the next dream"), btn("reject", "Reject"));
     const acts = item.kind === "need" && item.who === "you" ? [btn("done", "Done"), btn("reject", "Reject")]
       : [btn("approve", item.kind === "need" ? "Approve fix" : "Approve"), btn("reject", "Reject")];
     if (item.result === "recommended" && item.verdict === "reject") acts.reverse();  // what it recommends comes first
@@ -6214,7 +6214,7 @@ function pageCatcher() {
     const n = (v) => run.items.filter((i) => i.verdict === v && i.result !== "left").length;
     const waiting = run.items.filter((i) => i.waits && i.open).length;
     if (!run.items.length) return `Last run ${when}: nothing waited on you.`;
-    return `Last run ${when}: ${n("approve")} approved, ${n("reject")} rejected, ${waiting} ${waiting === 1 ? "waits" : "wait"} on you${run.acted ? "" : ". It only recommended"}.`;
+    return `Last run ${when}: ${n("approve")} approved, ${n("reject")} rejected, ${n("done")} done, ${waiting} ${waiting === 1 ? "waits" : "wait"} on you${run.acted ? "" : ". It only recommended"}.`;
   };
   const runWords = (r) => r.phase === "running" ? "Running now" : r.phase === "finished" ? "Carrying out its verdicts" : r.phase === "stopped" ? "Stopped before it finished"
     : `${r.approved} approved · ${r.rejected} rejected · ${r.left} left for you`;
@@ -6339,7 +6339,7 @@ const SETTING_LEADS = {
   sessions: "What a new session starts with. A project keeps the choice its last session started with, and that wins.",
   terminal: "How a session's terminal looks and copies, and the lines it tells you about.",
   sidebar: "How the sidebar lists sessions and projects, and how many panes a split holds.",
-  catcher: "The Dream Catcher reads what dreams left for you and recommends what to do with each.",
+  catcher: "The Dream Catcher works through what dreams left for you and finishes it, or recommends what to do with each.",
   features: "Turn any of the newer parts of the hub on or off. Off, the hub works as it did before it.",
   keyboard: "Every key the hub knows, the same as the ? sheet. The key that leaves a terminal is yours to choose.",
   sync: "Your agents' memory on each of your devices. What they learn on one reaches the others.",
@@ -7166,7 +7166,7 @@ function pageSettings() {
     }
     if (item.kind === "switch") {
       const flip = async () => {
-        if (name === "dream_catcher_auto" && !now && !(await confirmStep({ title: "Let the Dream Catcher act for you?", body: "Its approvals and rejections are carried out as soon as a run ends. Everything it does is logged as the Dream Catcher's. What it isn't sure of, and what is always yours, waits for you.", yes: "Let it act", no: "Only recommend" }))) return;
+        if (name === "dream_catcher_auto" && !now && !(await confirmStep({ title: "Let the Dream Catcher act for you?", body: "It works the queue to the end in your name: fixes on branches of their own, memory, proposals, ORG.md and Steering, the inbox and the fixer. Everything it does is logged as the Dream Catcher's. Only what needs you (a credential, a login, a payment) waits for you.", yes: "Let it act", no: "Only recommend" }))) return;
         await save({ [name]: !now });
         if (name === "dream_catcher_auto") tick();
       };

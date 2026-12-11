@@ -1,15 +1,23 @@
-"""The Dream Catcher: a Claude session that goes through everything dreams left waiting on the person, decides what it
-can, and leaves the rest for them, with a reason each.
+"""The Dream Catcher: a Claude session that works through everything dreams left waiting on the person and finishes it:
+it decides every item, does the work it can itself (a fix in a project, on a branch; a memory line, through the kit), and
+the hub carries out the rest, so that afterwards only what truly needs the person waits: a credential to type, a payment,
+a real secret value.
 
-The session only reads and writes verdicts. Everything a verdict does is done here, by the hub, afterwards, as the
-person's configured delegate and through the functions the hub's own buttons call: a tick is hub_data.tick, a need is
-hub_data.decide_need (the kit's `approve` or `reject`), applying a proposal is hub_data.apply_dream. The kit's guard still
-stops every person command in the session itself, as it does in every other session.
+What the session does itself: it reads, checks, puts needs right in the project repositories (on a branch of their own,
+never pushed), and writes memory lines through the kit's `amk` verbs like any agent. What a verdict does is done here, by
+the hub, afterwards, as the person's configured delegate and through the functions the hub's own buttons call: a tick is
+hub_data.tick, a need is hub_data.decide_need (the kit's `approve` or `reject`) or hub_data.close_need (its `done`), an
+inbox file is taken out through the kit's memwrite (hub_kit.delegate), a change to ORG.md or Steering is made the same
+way with the lock lifted for that one write, the ticked ORG.md and Steering items of a proposal go through the kit's own
+pass (hub_kit.yours_pass), a proposal is applied (hub_data.apply_dream) or, with nothing ticked, dismissed, and the fixer
+is started for what was approved. The kit's guard still stops every person command in the session itself, as it does in
+every other session: the person's delegate is the hub, never the session.
 
 A run is a folder in the hub's state (dream-catcher/runs/<id>/):
   manifest.json   the hub's list of what waits, store by store, written before the session starts
   verdicts.jsonl  the session's: one verdict per item (catcher_verdicts.py says the shape and checks it)
-  report.md       the session's: what it did, for the person
+  changes.jsonl   the session's, optional: changes to ORG.md and STEERING.md it wants made (the same file says the shape)
+  report.md       the session's: what it did, for the person. The hub adds what it carried out, store by store, at the end
   finished.json   written by the check once both are right: the run is over and its verdicts can be carried out
   results.jsonl   the hub's: what became of each item, one line per item as it is done, so a crash halfway leaves
                   every line it wrote true, and the next pass carries on from there
@@ -33,6 +41,8 @@ CHOICE = ROOT / "settings.json"  # the switch on the page, once the person has u
 RUN_ID = re.compile(r"^\d{8}-\d{6}(-\d+)?$")
 ACTED = ("done", "gone")  # results that close an item; the others leave it waiting on the person
 WAITING = ("left", "recommended", "skipped", "failed")
+TOP_FILES = re.compile(r"^(ORG\.md|STEERING\.md|Steering\b)", re.I)  # a proposal item for the person's own files
+NEED_STATES = ("open", "stopped", "fixed")  # a fixed need is checked and closed; approved and fixing ones are the fixer's
 lock = threading.RLock()  # one pass at a time over any run: carrying out, accepting, deciding
 _settling = set()
 
@@ -129,13 +139,20 @@ def need_items(store: Path) -> list:
     found = hub.needs_of(store)
     return [{"key": f"n:{store.name}:{hub.sha(e['text'])}", "kind": "need", "store": store.name, "text": e["text"], "who": e["who"], "repo": e["repo"],
              "change": e["change"], "why": e["why"], "state": e["state"], "from": e["from"], "details": []}
-            for e in found["open"] if e["state"] in ("open", "stopped")]
+            for e in found["open"] if e["state"] in NEED_STATES]
 
 
 def inbox_items(store: Path) -> list:
     return [{"key": f"i:{store.name}:{path.name}", "kind": "inbox", "store": store.name, "file": f"inbox/{path.name}",
              "text": path.read_text(errors="ignore")[:4000], "details": []}
             for path in sorted((store / "inbox").glob("*.md")) if path.is_file()]
+
+
+def left_items(store: Path, record: dict) -> list:
+    """What earlier proposals left approved and not done yet: waiting for the person (ORG.md and Steering) or for a session."""
+    return [{"key": f"l:{store.name}:{e['from']}:{e['id']}", "kind": "left", "store": store.name, "from": e["from"], "id": e["id"], "text": e["item"],
+             "waiting": e["waiting"], "details": list(e.get("detail") or [])}
+            for e in record["left"] if e.get("waiting") in ("you", "a session")]
 
 
 def gather() -> dict:
@@ -159,7 +176,7 @@ def gather() -> dict:
                 skipped.append({"store": store.name, "why": f"Its proposal {held['name']} is being applied, so its items are left alone."})
             else:
                 found += proposal_items(store, held)
-        found += need_items(store) + inbox_items(store)
+        found += need_items(store) + inbox_items(store) + left_items(store, record)
         for item in found:
             item["held"] = verdicts.held_back(item)
         items += found
@@ -257,7 +274,7 @@ def start(body: dict):
         run = stamp if not (RUNS / stamp).exists() else f"{stamp}-{secrets.randbelow(1000)}"
         folder = RUNS / run
         folder.mkdir(parents=True)
-        manifest = {**found, "run": run, "history": history(), "made": int(time.time())}
+        manifest = {**found, "run": run, "history": history(), "made": int(time.time()), "acting": auto()}
         (folder / "manifest.json").write_text(json.dumps(manifest, indent=1))
         if not found["items"]:
             (folder / "run.json").write_text(json.dumps({"id": run, "started": time.time(), "sid": None, "model": model}))
@@ -271,8 +288,9 @@ def start(body: dict):
         sid = secrets.token_hex(4)
         title = hub.claude_name(project, f"Dream Catcher {time.strftime('%d %b %H:%M')}")
         check = f"/usr/bin/python3 {shlex.quote(str(APP / 'catcher_verdicts.py'))} check {shlex.quote(str(folder))}"
-        task = (f"Catch the dreams in {folder}. Start by reading {folder / 'manifest.json'}: {len(found['items'])} items in "
-                f"{len(found['stores'])} projects. When verdicts.jsonl and report.md are written, run: {check}")
+        task = (f"Catch the dreams in {folder} and finish the queue. Start by reading {folder / 'manifest.json'}: {len(found['items'])} items in "
+                f"{len(found['stores'])} projects. " + ("You may act: put needs right, write memory, decide everything. " if manifest["acting"] else
+                "Only recommend this time: change nothing yourself. ") + f"When verdicts.jsonl (and changes.jsonl, if any) and report.md are written, run: {check}")
         cmd = [hub.CLAUDE, task, "--settings", str(hub.HUB_SETTINGS), "--name", title, "--remote-control", title, *hub.catcher_flags()]
         cmd += ["--model", model] if model else []
         result = hub.tmux("new-session", "-d", "-s", f"hub-{sid}", "-x", "120", "-y", "36", "-c", where, *hub.session_env(sid), f"{shlex.join(cmd)}; exec /bin/zsh -l")
@@ -331,13 +349,28 @@ def carry_out(item: dict, verdict: str, by: str, why: str):
     if item["kind"] == "need":
         if verdict in ("approve", "reject"):
             said = hub.decide_need(item["store"], {"words": item["text"]}, verdict, by, why)["said"]
-            return "done", said
-        if verdict == "done" and not by:
-            return "done", hub.close_need(item["store"], {"words": item["text"]})["said"]
+            return "done", said + (" The fixer is started for it after this pass." if verdict == "approve" else "")
+        if verdict == "done":
+            return "done", hub.close_need(item["store"], {"words": item["text"]}, by, why)["said"]
     if item["kind"] == "inbox":
-        if verdict == "approve":
+        if verdict == "done" or (verdict == "approve" and not by):
+            # The person's: leave it where it is, for the next dream to weigh. An approval the person accepts is that too:
+            # only a catcher that acts writes what an inbox file holds into memory before the file goes.
             return "done", "Left for the next dream to weigh."
-        return "left", "For you to read."
+        if verdict in ("approve", "reject"):
+            what = "accepted: what it proposes is in memory" if verdict == "approve" else "declined"
+            did = kit.delegate(store, {"do": "inbox", "file": Path(item["file"]).name, "agent": hub.CATCHER, "session": hub.CATCHER,
+                                       "why": f"inbox/{Path(item['file']).name} {what}. {why or 'Decided by the person.'}"[:300]})
+            hub.record_action(item["store"], "inbox", f"{item['file']} {what}", by, why)
+            return "done", f"Taken out of the inbox ({what})." if did["result"] == "done" else "It had left the inbox already."
+    if item["kind"] == "left":
+        if verdict == "approve":
+            return "done", ("Carried out after this pass, through the kit's own pass over ORG.md and Steering." if item.get("waiting") == "you"
+                            else "Carried out after this pass, by a session that applies what waits.")
+        if verdict == "reject":
+            said = kit.withdraw(store, item["text"])
+            hub.record_action(item["store"], "withdraw", said, by, why)
+            return "done", said or "The approval was taken back."
     raise Refused("That can't be done to this item.")
 
 
@@ -348,10 +381,63 @@ def try_carry(item: dict, verdict: str, by: str, why: str):
         return "failed", str(refused)
 
 
+def carry_changes(folder: Path, manifest: dict, by: str, acting: bool = True):
+    """Make the changes to ORG.md and Steering the session asked for (changes.jsonl), each once, through the kit's
+    memwrite, logged as the person's tier on the Dream Catcher's word and committed. A store a dream holds is left alone.
+    With the switch off they are only recommended, and Accept all makes them."""
+    changes, problems = verdicts.parse_changes(manifest, verdicts.read(folder, "changes.jsonl"))
+    if problems:
+        return
+    done = results(folder)
+    for change in changes:
+        if done.get(change["key"], {}).get("result") not in (None, "recommended"):
+            continue
+        store = hub.STORES / change["store"]
+        extra = {"reason": change["reason"], "evidence": change["evidence"], "change": {k: change[k] for k in ("file", "action", "line", "old", "after")}}
+        if not acting:
+            if change["key"] not in done:
+                note(folder, change["key"], change["action"], "recommended", "Recommended. It waits for you to accept it.", by, **extra)
+            continue
+        held = busy(store, hub.tmux_sessions()) if (store / "ORG.md").exists() else "The project isn't there any more."
+        if held:
+            note(folder, change["key"], change["action"], "skipped", f"Not done now: {held}", by, **extra)
+            continue
+        try:
+            did = kit.delegate(store, {"do": change["action"], "file": change["file"], "line": change["line"], "old": change["old"], "after": change["after"],
+                                       "agent": "human", "session": hub.CATCHER, "why": f"Dream Catcher: {change['reason']}"[:300]})
+        except Refused as refused:
+            note(folder, change["key"], change["action"], "failed", str(refused), by, **extra)
+            continue
+        said = f"{change['file']}: {change['action']} " + ("made" if did["result"] == "done" else "was there already") + (f" ({did['commit']})" if did.get("commit") else "")
+        if did["result"] == "done":
+            hub.record_action(change["store"], "principles", f"{change['file']} {change['action']}: {change['line'] or change['old']}"[:300], by, change["reason"])
+        note(folder, change["key"], change["action"], "done", said, by, **extra)
+
+
+def yours_ready(folder: Path, manifest: dict, by: str):
+    """For each store where an ORG.md or Steering item was approved (in the open proposal, or left by an earlier one),
+    the kit's own pass over them, once: the lock lifted, the changes written as the pass shows them, the lock set again."""
+    rows = results(folder)
+    mine = lambda i: (i["kind"] == "proposal" and (i.get("section_kind") == "yours" or TOP_FILES.match(i.get("file") or ""))) or (i["kind"] == "left" and i.get("waiting") == "you")
+    for name in sorted({i["store"] for i in manifest["items"] if mine(i) and rows.get(i["key"], {}).get("verdict") == "approve" and rows[i["key"]].get("result") == "done"}):
+        key = f"yours:{name}"
+        store = hub.STORES / name
+        if key in rows or not (store / "ORG.md").exists() or busy(store, hub.tmux_sessions()) or not hub.repos_of(store):
+            continue
+        try:
+            said = kit.yours_pass(store, hub.dream_repo(name, hub.repos_of(store)))
+        except Refused as refused:
+            note(folder, key, "yours", "failed", str(refused), by)
+            continue
+        hub.record_action(name, "yours", "Applied the approved ORG.md and Steering changes", by, "the Dream Catcher approved them")
+        note(folder, key, "yours", "done", said or "The approved ORG.md and Steering changes were applied.", by)
+
+
 def apply_ready(folder: Path, manifest: dict, by: str):
     """Apply each open proposal whose every unticked item has been decided no, with at least one tick: the same as the
     person pressing Apply. Anything still waiting on the person in it holds it back, because applying would count
-    that item as a no."""
+    that item as a no. A proposal whose every item was decided no, with nothing ticked, is dismissed: there is nothing
+    to apply, and an open proposal keeps the next dream from starting."""
     rows = results(folder)
     for proposal in {(i["store"], i["proposal"]) for i in manifest["items"] if i["kind"] == "proposal"}:
         key = f"apply:{proposal[0]}:{proposal[1]}"
@@ -366,7 +452,17 @@ def apply_ready(folder: Path, manifest: dict, by: str):
             continue
         parsed = [it for s in hub.parse_proposal(path.read_text(errors="ignore"))["sections"] for it in s["items"]]
         decided_no = {i["id"] for i in mine if rows.get(i["key"], {}).get("verdict") == "reject" and rows[i["key"]].get("result") == "done"}
-        if not any(it["checked"] for it in parsed) or any(not it["checked"] and it["id"] not in decided_no for it in parsed):
+        if any(not it["checked"] and it["id"] not in decided_no for it in parsed):
+            continue
+        if not any(it["checked"] for it in parsed):
+            if not by:
+                continue  # the person dismisses a proposal from Dreams; Accept all only carries out what the catcher said
+            try:
+                said = hub.dismiss_dream(proposal[0], {"file": proposal[1]}, by, "every item in it was decided no")["said"]
+            except Refused as refused:
+                note(folder, key, "dismiss", "failed", str(refused), by)
+                continue
+            note(folder, key, "dismiss", "done", f"Nothing in it was worth applying, so it was dismissed. {said}"[:400], by)
             continue
         try:
             started = hub.apply_dream(proposal[0], {"file": proposal[1]})
@@ -375,6 +471,92 @@ def apply_ready(folder: Path, manifest: dict, by: str):
             continue
         hub.record_action(proposal[0], "apply", f"Started /dream apply for {proposal[1]}", by, "every item was decided")
         note(folder, key, "apply", "done", "Every item was decided, so a session is applying it.", by, sid=(started.get("ids") or [""])[0])
+
+
+def sessions_ready(folder: Path, manifest: dict, by: str):
+    """A session for what earlier proposals left waiting for one (a skill, a scratchpad, an accepted inbox item), once
+    per store, when nothing else applies there: /dream apply does those too."""
+    rows = results(folder)
+    for name in sorted({i["store"] for i in manifest["items"] if i["kind"] == "left" and i.get("waiting") == "a session"
+                        and rows.get(i["key"], {}).get("verdict") == "approve" and rows[i["key"]].get("result") == "done"}):
+        key = f"session:{name}"
+        store = hub.STORES / name
+        if key in rows or any(k.startswith(f"apply:{name}:") and r.get("result") == "done" for k, r in rows.items()):
+            continue
+        if busy(store, hub.tmux_sessions()):
+            continue
+        try:
+            started = hub.waiting_session(name, {})
+        except Refused as refused:
+            note(folder, key, "session", "failed", str(refused), by)
+            continue
+        hub.record_action(name, "session", "Started a session for what waits for one", by, "the Dream Catcher approved it")
+        note(folder, key, "session", "done", "A session is doing what earlier proposals left for one.", by, sid=(started.get("ids") or [""])[0])
+
+
+def fixes_ready(folder: Path, manifest: dict, by: str):
+    """The fixer, started once per store that has a need approved and no fixer running, so a need the catcher handed
+    over is worked on now and not at the fixer's next hour."""
+    rows = results(folder)
+    for name in sorted({i["store"] for i in manifest["items"] if i["kind"] == "need"}):
+        key = f"fix:{name}"
+        store = hub.STORES / name
+        if key in rows or not (store / "ORG.md").exists() or busy(store, hub.tmux_sessions()):
+            continue
+        if not any(e["state"] == "approved" for e in hub.needs_of(store)["open"]):
+            continue
+        try:
+            hub.start_fix(name)
+        except Refused as refused:
+            note(folder, key, "fix", "failed", str(refused), by)
+            continue
+        hub.record_action(name, "fix", "Started the fixer for what is approved", by, "the Dream Catcher handed it needs to fix")
+        note(folder, key, "fix", "done", "The fixer is working on what was approved, each on a branch of its own.", by)
+
+
+def finish(folder: Path, manifest: dict, by: str):
+    """Everything that follows the verdicts, in order: the person's files, then the proposals, then what waits for a
+    session, then the fixer. Each step is written down once it is done, so running it again does nothing twice."""
+    carry_changes(folder, manifest, by, True)
+    yours_ready(folder, manifest, by)
+    apply_ready(folder, manifest, by)
+    sessions_ready(folder, manifest, by)
+    fixes_ready(folder, manifest, by)
+
+
+HUB_REPORT = "## What the hub carried out"
+
+
+def account(folder: Path, manifest: dict) -> str:
+    """What the hub did with the run, store by store, one line per item and step: what the person reads to know exactly
+    what changed, and where to undo it (each memory change is a row in the store's CHANGELOG.md and a commit)."""
+    rows, items = results(folder), {i["key"]: i for i in manifest["items"]}
+    stores = {}
+    for key, row in rows.items():
+        item = items.get(key)
+        store = item["store"] if item else key.split(":")[1] if ":" in key else ""
+        what = (item.get("quote") or item.get("text") or item.get("file") or "") if item else (row.get("change") or {}).get("line") or (row.get("change") or {}).get("old") or key.split(":")[0]
+        what = " ".join(str(what).split())[:140]
+        stores.setdefault(store, []).append(f"- {row.get('verdict')}: {row.get('result')}. {what}" + (f" — {row['said']}" if row.get("said") else ""))
+    if not stores:
+        return ""
+    lines = [HUB_REPORT, ""]
+    for store in sorted(stores):
+        lines += [f"**{store}**", *stores[store], ""]
+    lines.append("Every memory change is a row in that store's CHANGELOG.md and a commit there; `git -C ~/agent-memory/<store> revert <commit>` undoes one.")
+    return "\n".join(lines)
+
+
+def write_account(folder: Path, manifest: dict):
+    report = folder / "report.md"
+    text = report.read_text(errors="ignore") if report.is_file() else ""
+    mine = account(folder, manifest)
+    if not mine:
+        return
+    text = (text.split("\n" + HUB_REPORT)[0].rstrip() + "\n\n" + mine + "\n") if text else mine + "\n"
+    spare = folder / "report.md.tmp"
+    spare.write_text(text[: verdicts.REPORT_MAX * 2])
+    os.replace(spare, report)
 
 
 def notify(waiting: int):
@@ -422,7 +604,10 @@ def settle(run: str):
                 result, said = try_carry(item, v["verdict"], hub.CATCHER, v["reason"])
                 note(folder, item["key"], v["verdict"], result, said, **extra)
         if acting and not problems:
-            apply_ready(folder, manifest, hub.CATCHER)
+            finish(folder, manifest, hub.CATCHER)
+        elif not problems:
+            carry_changes(folder, manifest, hub.CATCHER, False)
+        write_account(folder, manifest)
         waiting = waiting_in(folder)
         spare = folder / "settled.json.tmp"
         spare.write_text(json.dumps({"at": int(time.time()), "auto": acting, "waiting": waiting, "problems": problems}))
@@ -488,13 +673,17 @@ def accept(body: dict):
             result, said = try_carry(item, row["verdict"], "", "")
             note(folder, key, row["verdict"], result, said, by="", reason=row.get("reason", ""), evidence=row.get("evidence", ""), accepted=True)
             did += result == "done"
-        apply_ready(folder, manifest, "")
+        changes = [key for key, row in results(folder).items() if row.get("result") == "recommended" and "change" in row]
+        finish(folder, manifest, "")
+        did += sum(1 for key in changes if results(folder).get(key, {}).get("result") == "done")
+        write_account(folder, manifest)
         refresh(folder)
     return {"said": f"{did} recommended {'verdict was' if did == 1 else 'verdicts were'} carried out."}
 
 
 def decide(body: dict):
-    """The person decides one item from the catcher's page: approve, reject, or done (a need only they could put right)."""
+    """The person decides one item from the catcher's page: approve, reject, or done (a need dealt with; an inbox file
+    left for the next dream)."""
     run, key, verdict = str(body.get("run") or ""), str(body.get("key") or ""), body.get("verdict")
     if verdict not in ("approve", "reject", "done"):
         raise Malformed("Say approve, reject or done.")
@@ -502,13 +691,17 @@ def decide(body: dict):
     with lock:
         folder = folder_of(run)
         item = item_of(folder, key)
-        if item["kind"] != "need" and verdict == "done":
-            raise Refused("Only something that needs you can be marked done.")
+        if item["kind"] not in ("need", "inbox") and verdict == "done":
+            raise Refused("Only something that needs you, or an inbox file, can be marked done.")
         if item["kind"] == "need" and item.get("who") == "you" and verdict == "approve":
             raise Refused("Only you can put this right, so there is no fix to approve. Mark it done once it is dealt with.")
         result, said = carry_out(item, verdict, "", "")
         before = results(folder).get(key, {})
         note(folder, key, verdict, result, said, by="", reason=before.get("reason", ""), evidence=before.get("evidence", ""))
+        if item["kind"] == "left" and verdict == "approve" and result == "done":  # what it says it does after the pass, done now
+            manifest = read_json(folder / "manifest.json", {"items": []})
+            yours_ready(folder, manifest, "")
+            sessions_ready(folder, manifest, "")
         refresh(folder)
     return {"said": said, "result": result}
 
@@ -546,7 +739,7 @@ def recent(limit: int = 6) -> list:
     for run in runs()[:limit]:
         folder = RUNS / run
         meta, settled, rows = read_json(folder / "run.json", {}) or {}, read_json(folder / "settled.json", {}) or {}, results(folder)
-        count = lambda verdict: sum(1 for k, r in rows.items() if not k.startswith("apply:") and r.get("verdict") == verdict and r.get("result") != "left")
+        count = lambda verdict: sum(1 for k, r in rows.items() if k.split(":")[0] in ("p", "n", "i", "l") and r.get("verdict") == verdict and r.get("result") != "left")
         out.append({"id": run, "started": meta.get("started"), "phase": phase(folder), "approved": count("approve"), "rejected": count("reject"),
                     "left": settled.get("waiting", 0), "acted": settled.get("auto")})
     return out
@@ -576,7 +769,7 @@ def page() -> dict:
     for item in manifest["items"]:
         row = rows.get(item["key"], {})
         waits = row.get("result", "left") in WAITING
-        items.append({**{k: item.get(k) for k in ("key", "kind", "store", "proposal", "section", "section_kind", "n", "file", "action", "text", "quote", "who", "repo", "change", "why", "state", "held")},
+        items.append({**{k: item.get(k) for k in ("key", "kind", "store", "proposal", "section", "section_kind", "n", "file", "action", "text", "quote", "who", "repo", "change", "why", "state", "held", "waiting", "from")},
                       "verdict": row.get("verdict"), "result": row.get("result"), "said": row.get("said", ""), "reason": row.get("reason", ""), "evidence": row.get("evidence", ""),
                       "by": row.get("by"), "open": item["key"] in still if now == "settled" else True, "waits": waits})
     settled = read_json(folder / "settled.json", {}) or {}
@@ -588,7 +781,10 @@ def page() -> dict:
             os.replace(spare, folder / "settled.json")
     meta = read_json(folder / "run.json", {}) or {}
     applying = [{"store": k.split(":")[1], "proposal": k.split(":", 2)[2], **{x: r.get(x) for x in ("result", "said", "sid")}} for k, r in rows.items() if k.startswith("apply:")]
+    # What it did beyond the items: the changes to ORG.md and Steering, and the passes, sessions and fixer it started.
+    steps = [{"key": k, "store": k.split(":")[1], "step": k.split(":")[0], **{x: r.get(x) for x in ("verdict", "result", "said", "sid", "reason", "change")}}
+             for k, r in rows.items() if k.split(":")[0] in ("c", "yours", "session", "fix")]
     out["run"] = {"id": latest[0], "phase": now, "started": meta.get("started"), "model": meta.get("model", ""), "sid": meta.get("sid"), "report": report,
                   "stores": manifest.get("stores", []), "skipped": manifest.get("skipped", []), "items": items, "applying": applying,
-                  "settled": settled.get("at"), "acted": settled.get("auto"), "problems": settled.get("problems", [])}
+                  "settled": settled.get("at"), "acted": settled.get("auto"), "problems": settled.get("problems", []), "steps": steps}
     return out

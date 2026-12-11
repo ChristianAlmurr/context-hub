@@ -7,7 +7,7 @@ Two things the kit has no read-only command for are read from its files here: th
 the scheduler's schedule.json, or an older launchd plist of its own) and the state file of the daily check, whose refusal rule mirrors the kit's and is compared with it in the tests.
 When the kit gets one read-only status command, the readers in this file are what it replaces.
 """
-import fcntl, hashlib, json, math, plistlib, re, shlex, subprocess, time
+import fcntl, hashlib, json, math, os, plistlib, re, shlex, subprocess, time
 from pathlib import Path
 from xml.parsers.expat import ExpatError
 
@@ -437,7 +437,8 @@ def apply_record(store: Path, name: str):
 def yours_commands(store: Path, repo: str) -> dict:
     """The person's pass over the ticked ORG.md and Steering items, as two commands to run in a terminal: lift the lock
     on ORG.md, which is how the store knows a person is there, then the kit's own pass, which shows each change, asks
-    for a typed yes and locks the file again. The hub shows these and never runs the first."""
+    for a typed yes and locks the file again. The hub shows these and never runs the first for the person; only a Dream
+    Catcher the person lets act has the hub run the pass for it (yours_pass)."""
     return {"lift": f"chflags nouchg {pasteable(store / 'ORG.md')}", "run": f"cd {pasteable(Path(repo))} && {YOURS_PASS}"}
 
 
@@ -445,6 +446,131 @@ SESSION_PASS = "/dream apply"  # in a session: applies an open proposal, and doe
 
 
 YOURS_PASS = "python3 scripts/dream_apply.py --yours"  # run in a folder of the project, in a real terminal
+
+
+# ── what the Dream Catcher has the hub do as the person's delegate (hub_catcher.py) ──
+# The kit's lock on ORG.md and STEERING.md (the kernel's uchg flag) is how a store knows a person is there. The person
+# lets the Dream Catcher act for them (its switch), so the hub lifts the lock for one change, makes it through the kit's
+# own memwrite functions (checked, logged in CHANGELOG.md and committed, like every write) and sets the lock again,
+# however it ends. The same functions take a file out of inbox/, with a log row and a commit of its own.
+DELEGATE = """import json, os, stat, sys
+sys.path.insert(0, sys.argv[1])
+import memcheck, memwrite
+job = json.loads(sys.stdin.read())
+MEM = memwrite.MEM
+who = (job["agent"], job["session"], job["why"])
+
+def unlock(path):
+    if path.exists():
+        os.chflags(path, os.stat(path).st_flags & ~stat.UF_IMMUTABLE)
+
+try:
+    why = memwrite.actor(*who)
+    if job["do"] == "inbox":
+        path = (MEM / "inbox" / job["file"]).resolve()
+        if path.parent != (MEM / "inbox").resolve() or path.suffix != ".md":
+            raise memwrite.Refused(memwrite.DENIED, "DENIED: that is not a file of inbox/.")
+        with memcheck.locked(MEM):
+            if not path.exists():
+                print(json.dumps({"result": "already", "commit": ""}))
+                sys.exit(0)
+            inside = memcheck.git(MEM, "rev-parse", "--is-inside-work-tree").returncode == 0
+            if inside and memcheck.git(MEM, "ls-files", "--error-unmatch", "--", str(path)).returncode != 0:
+                # a file no commit holds yet: committed first, as the kit's seal would, so the removal can be undone
+                failed = memcheck.commit(MEM, "memory: snapshot of scratchpads and inbox", [str(path)])
+                if failed:
+                    raise memwrite.Refused(memwrite.FAILED, f"FAILED: git could not commit the inbox file before taking it out ({failed}). Nothing was changed.")
+            written = memwrite.record(path, None, memwrite.h(path), who[0], who[1], why)
+    else:
+        path = MEM / job["file"]
+        if job["file"] not in ("ORG.md", memcheck.STEERING) or not path.exists():
+            raise memwrite.Refused(memwrite.DENIED, f"DENIED: {job['file']} is not a file of this store that the Dream Catcher may change.")
+        name = job["file"]
+        try:
+            unlock(path)
+            with memcheck.locked(MEM):
+                old, eol = memwrite.read(path)
+                if job["do"] == "add":
+                    entry = memwrite.one_entry(job["line"], "the new line")
+                    memwrite.content(entry, who[0])
+                    memwrite.too_long(entry, name)
+                    if memwrite.find(old, entry):
+                        print(json.dumps({"result": "already", "commit": ""}))
+                        sys.exit(0)
+                    if job.get("after"):
+                        start, end = memwrite.locate(old, job["after"], name)
+                        lines = old.split("\\n")
+                        body = "\\n".join(lines[:end] + entry.split("\\n") + lines[end:])
+                    else:
+                        body = memwrite.appended(old, entry)
+                    detail = f" · added: {memwrite.quoted(entry)}"
+                elif job["do"] == "edit":
+                    body, there, new = memwrite.edited(old, job["old"], job["line"], who[0], name)
+                    detail = f" · was: {memwrite.quoted(there)} · now: {memwrite.quoted(new)}"
+                else:
+                    body, under, there = memwrite.removed(old, job["old"], name)
+                    detail = f" · removed: {memwrite.quoted(there)} · after: {memwrite.quoted(under)}"
+                written = memwrite.record(path, body, memwrite.h(path), who[0], who[1], why, detail, eol)
+        finally:
+            memcheck.lock_org(MEM)
+    print(json.dumps({"result": "done", "commit": written.commit}))
+except memwrite.Refused as stop:
+    print(json.dumps({"result": "refused", "said": str(stop)}))
+    sys.exit(1)
+"""
+
+
+def delegate(store: Path, job: dict) -> dict:
+    """One change the hub makes in a store for the Dream Catcher: {"do": "inbox", "file"} takes a file out of inbox/;
+    {"do": "add" | "edit" | "delete", "file": "ORG.md" | "STEERING.md", "line", "old", "after"} changes the person's file.
+    Each with "agent", "session" and "why" for the log. Returns {"result": "done" | "already", "commit"}, or raises
+    Refused with what the kit said."""
+    result = run_kit(store, ["python3", "-c", DELEGATE, str(KIT / "scripts")], feed=json.dumps(job))
+    try:
+        found = json.loads(result.stdout.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        raise Refused(said(result))
+    if found.get("result") == "refused":
+        raise Refused(found.get("said") or said(result))
+    return found
+
+
+def lock_people_files(store: Path):
+    """Set the kit's lock on ORG.md, and on STEERING.md when there is one, whatever state they were left in."""
+    for path in (store / "ORG.md", store / "STEERING.md"):
+        if path.exists():
+            subprocess.run(["chflags", "uchg", str(path)], capture_output=True)
+
+
+def yours_pass(store: Path, repo: str) -> str:
+    """The kit's own pass over the ticked ORG.md and Steering items (dream_apply.py --yours), run by the hub as the
+    person's delegate: the lock lifted, the pass given a terminal of its own and its "yes", and the lock set again
+    however it ends. The pass itself shows nothing to anyone here; what it said is returned for the run's record."""
+    for path in (store / "ORG.md", store / "STEERING.md"):
+        if path.exists():
+            subprocess.run(["chflags", "nouchg", str(path)], capture_output=True)
+    leader, follower = os.openpty()
+    try:
+        process = subprocess.Popen(["python3", str(KIT / "scripts" / "dream_apply.py"), "--yours"], cwd=repo, env=kit_env(store), stdin=follower,
+                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        os.close(follower)
+        follower = None
+        os.write(leader, b"yes\n")
+        try:
+            out, _ = process.communicate(timeout=TIMEOUT)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.communicate()
+            raise Silent("The kit's pass over ORG.md and Steering didn't finish within a minute. Nothing more was done.")
+    finally:
+        if follower is not None:
+            os.close(follower)
+        os.close(leader)
+        lock_people_files(store)
+    words = " ".join(out.split())
+    if process.returncode != 0:
+        raise Refused(words[-400:] or f"The kit's pass over ORG.md and Steering stopped ({process.returncode}).")
+    return words[-400:]
 
 
 # ── the change log ──
