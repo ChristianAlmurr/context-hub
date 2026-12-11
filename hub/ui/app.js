@@ -2551,7 +2551,12 @@ function composer({ name, full, splitWith }) {
       oninput: () => { size(el); startError = ""; keepDraft(); paint(); } });
     return el;
   };
-  const size = (el) => { el.style.height = "auto"; el.style.height = `${Math.min(el.scrollHeight, 260)}px`; };
+  // A task grows the box up to 260px, or a third of what the keyboard leaves on a phone, then scrolls inside it.
+  const size = (el) => {
+    const most = phone.matches ? Math.max(88, Math.min(260, Math.round((window.visualViewport ? visualViewport.height : innerHeight) / 3))) : 260;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight + 1, most)}px`;
+  };
   const boxes = [area()];
   const prompts = h("div", { class: "prompts" });
   const toolbar = h("div", { class: "bar" });
@@ -2559,7 +2564,7 @@ function composer({ name, full, splitWith }) {
   const note = h("div", { class: "note", "aria-live": "polite" });
   const preview = h("code", { class: "command" });
   const startBtn = h("button", { class: "btn primary start", onclick: () => start() }, h("span", { textContent: "Start" }), h("kbd", { textContent: "⌘↩" }));
-  const el = h("div", { class: `composer ${full ? "full" : ""}`, onkeydown: (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); start(); } } }, h("div", { class: "field-box" }, prompts, full ? null : toolbar), note, full ? choose : null, full ? h("div", { class: "launch" }, preview, startBtn) : null);
+  const el = h("div", { class: `composer ${full ? "full" : ""}`, onkeydown: (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); start(); } } }, h("div", { class: "field-box" }, prompts, full ? null : toolbar), note, full ? choose : null, full ? h("div", { class: "launch" }, preview, startBtn) : null);
 
   const tasks = () => boxes.map((b) => b.value.trim()).filter(Boolean);
   const busy = () => p.hub ? 0 : S.sessions.filter((s) => s.alive && s.kind === "claude" && s.repo === repo && !s.isolate && s.state === "working").length;
@@ -4388,8 +4393,32 @@ function pageSession(startLayout) {
   const drawTurn = (id, item) => item.kind === "you" ? youTurn(id, item.text, item.media)
     : item.kind === "claude" ? h("div", { class: "turn claude" }, markdown(item.text, { sid: id }), mediaBlock(id, item.media))
     : item.kind === "image" ? h("button", { class: "turn shot", title: "Open this image", onclick: () => openPreview({ sid: id, blob: item.blob, name: "Pasted image" }) }, h("img", { src: thumbUrl(id, item), alt: "Pasted image", loading: "lazy" }))
+    : item.kind === "ask" ? askTurn(item)
     : item.media && item.media.length ? h("div", { class: "turn made" }, stepsOf(item), mediaBlock(id, item.media))
-    : stepsOf(item);
+    : item.steps ? stepsOf(item) : null;
+  // A question Claude asked (AskUserQuestion), where it asked it. Answered, it folds to what was chosen and opens to the
+  // whole question. Open, it lists what is asked; while its choice is on screen the chat's own panel answers it right
+  // under it, and the open turn steps aside for the panel (app.css), so there is one place to answer.
+  const askTurn = (item) => {
+    const qs = item.questions || [], answers = item.answers || [];
+    const picked = (q, i) => { const said = answers[i] || ""; return q.options.filter((o) => said === o.label || (q.multi && said.split(", ").includes(o.label))); };
+    const options = (q, i) => h("ul", { class: "asked-opts" }, q.options.map((o) => {
+      const on = picked(q, i).includes(o);
+      return h("li", { class: on ? "on" : "" }, on ? uiIcon("check") : h("i", { "aria-hidden": "true" }), h("span", { class: "asked-label", dir: "auto", textContent: o.label }),
+        o.description ? h("span", { class: "asked-desc", dir: "auto", textContent: o.description }) : null);
+    }));
+    if (!item.answers && !item.declined) {
+      return h("div", { class: "turn asked open", role: "group", "aria-label": "Claude asks" }, qs.map((q, i) => h("div", { class: "asked-q" },
+        h("p", { class: "asked-text", dir: "auto", textContent: q.question }), options(q, i))));
+    }
+    const rows = item.declined ? [h("span", { class: "asked-row" }, h("span", { class: "asked-a", textContent: "Not answered" }))]
+      : qs.map((q, i) => h("span", { class: "asked-row" }, q.header ? h("span", { class: "asked-h", dir: "auto", textContent: q.header }) : null, h("span", { class: "asked-a", dir: "auto", textContent: answers[i] || "Not answered" })));
+    return h("details", { class: `turn asked ${item.declined ? "declined" : "answered"}` },
+      h("summary", { "aria-label": item.declined ? "A question, not answered" : `Answered: ${qs.map((q, i) => `${q.header || q.question}, ${answers[i] || "not answered"}`).join("; ")}` },
+        uiIcon(item.declined ? "close" : "check"), h("span", { class: "asked-rows" }, rows), uiIcon("chev")),
+      h("div", { class: "asked-body" }, qs.map((q, i) => h("div", { class: "asked-q" }, h("p", { class: "asked-text", dir: "auto", textContent: q.question }), options(q, i),
+        answers[i] && !picked(q, i).length ? h("p", { class: "asked-own", dir: "auto", textContent: answers[i] }) : null))));
+  };
   const stepsOf = (item) => h("details", { class: "turn steps" }, h("summary", {}, traceBar(item.steps.map((step) => step.k)), h("span", { textContent: `${item.count} ${item.count === 1 ? "step" : "steps"}${item.errors ? `, ${item.errors} failed` : ""}` }), uiIcon("chev")),
         h("ol", {}, item.steps.map((step) => h("li", { class: step.k === "!" ? "failed" : "" }, h("i", { class: `k-${step.k === "!" ? "err" : step.k}` }), step.what)), item.count > item.steps.length ? h("li", { class: "more", textContent: `and ${item.count - item.steps.length} more` }) : null));
   // On a phone, scrolling Claude's own full-screen view is a round trip per step and leaves it scrolled up. So scrolling a
@@ -4494,8 +4523,10 @@ function pageSession(startLayout) {
   const openChat = (entry, hidden = false) => {
     const id = entry.id;
     const body = h("div", { class: "record-body" });
-    const log = h("div", { class: "record reader chat-log", role: "log", "aria-label": "Conversation", tabindex: "-1" }, body);
+    // What Claude asks right now (a choice on screen, options its reply ends on, a menu) is the conversation's last turn:
+    // it sits in the log under what led to it, not in the dock, and scrolls with the rest.
     const ask = h("div", { class: "chat-ask", hidden: true });
+    const log = h("div", { class: "record reader chat-log", role: "log", "aria-label": "Conversation", tabindex: "-1" }, body, ask);
     const draftKey = `chatDraft:${id}`;
     const input = h("textarea", { rows: 1, placeholder: "Message Claude", "aria-label": "Message Claude", enterkeyhint: "enter", autocapitalize: "sentences", spellcheck: true });
     input.value = saved.get(draftKey, "") || "";
@@ -4540,8 +4571,11 @@ function pageSession(startLayout) {
     const attach = h("button", { type: "button", class: "chat-tool", title: "Share a photo or file", "aria-label": "Attach a photo or file" }, uiIcon("clip"), files);
     attach.onclick = (e) => { if (e.target !== files) files.click(); };
     // A copied photo or screenshot pastes straight in; pasted text stays plain text in the box.
+    // Safari hands a pasted photo over as an item, not always in .files.
     input.addEventListener("paste", (e) => {
-      const pasted = [...(e.clipboardData ? e.clipboardData.files : [])];
+      const data = e.clipboardData;
+      let pasted = [...(data ? data.files : [])];
+      if (!pasted.length && data && data.items) pasted = [...data.items].filter((item) => item.kind === "file").map((item) => item.getAsFile()).filter(Boolean);
       if (!pasted.length) return;
       e.preventDefault();
       addFiles(pasted);
@@ -4549,7 +4583,7 @@ function pageSession(startLayout) {
     // While Claude asks, its question is the one place to type: the message box and its send step aside (.asking), and
     // the keys button joins the question's own row.
     const row = h("div", { class: "chat-row" }, keysBtn, attach, input, send);
-    const dock = h("div", { class: "chat-dock" }, ask, note, keyRow, tray, row);
+    const dock = h("div", { class: "chat-dock" }, note, keyRow, tray, row);
     dock.addEventListener("dragover", (e) => { if ([...e.dataTransfer.types].includes("Files")) { e.preventDefault(); dock.classList.add("dropping"); } });
     dock.addEventListener("dragleave", (e) => { if (!dock.contains(e.relatedTarget)) dock.classList.remove("dropping"); });
     dock.addEventListener("drop", (e) => { e.preventDefault(); dock.classList.remove("dropping"); addFiles(e.dataTransfer.files); });
@@ -4557,14 +4591,30 @@ function pageSession(startLayout) {
     log.addEventListener("dragover", (e) => { if ([...e.dataTransfer.types].includes("Files")) { e.preventDefault(); dock.classList.add("dropping"); } });
     log.addEventListener("dragleave", (e) => { if (!log.contains(e.relatedTarget)) dock.classList.remove("dropping"); });
     log.addEventListener("drop", (e) => { if (!e.dataTransfer.files.length) return; e.preventDefault(); dock.classList.remove("dropping"); addFiles(e.dataTransfer.files); });
-    log.addEventListener("scroll", () => { log.dataset.stuck = log.scrollTop + log.clientHeight >= log.scrollHeight - 64 ? "1" : "0"; }, { passive: true });
+    // Pinned to the end is let go only by moving up. A scroll event comes a frame late, after what the page added in the
+    // meantime (a question opening under the last turn), so a scroll to the end can arrive looking short of it.
+    let lastTop = 0;
+    log.addEventListener("scroll", () => {
+      if (log.scrollTop + log.clientHeight >= log.scrollHeight - 64) log.dataset.stuck = "1";
+      else if (log.scrollTop < lastTop - 2) log.dataset.stuck = "0";
+      lastTop = log.scrollTop;
+    }, { passive: true });
     const viewBox = h("div", { class: "chat-view", id: `chat-${id}`, role: "tabpanel", "aria-label": "Chat" }, log, dock);
     entry.body.append(viewBox);
     let data = null, sending = false, shownAsk = "", pending = null, autoKeys = false;
     const panel = questionPanel(id, { tools: () => [keysBtn], onSent: () => { shownAsk = ""; tick(); setTimeout(loadPeek, 150); setTimeout(loadPeek, 800); setTimeout(loadRecord, 900); } });
     entry.chat = entry.chatKept = { log, input, view: viewBox };
     const showing = () => entry.chat === entry.chatKept && log.isConnected;
-    const fit = () => { input.style.height = "auto"; input.style.height = `${Math.min(input.scrollHeight, 160)}px`; };
+    // The box grows with what you write, up to a third of the chat on a phone (less once the keyboard takes half the
+    // screen) and 240px at a desk, then scrolls inside itself.
+    const fit = () => {
+      const most = phone.matches ? Math.max(66, Math.min(160, Math.round(viewBox.clientHeight / 3))) : 240;
+      input.style.height = "auto";
+      const want = input.scrollHeight + 1;  // the 1px keeps a last line's descenders from asking for a scrollbar
+      input.style.height = `${Math.min(want, most)}px`;
+      input.style.overflowY = want > most ? "auto" : "hidden";
+      if (log.dataset.stuck !== "0") log.scrollTop = log.scrollHeight;  // the box grew into the log: the newest turn stays above it
+    };
     const keepDraft = () => saved.set(draftKey, input.value.trim() ? input.value : null);
     const blocked = () => data && data.dialog ? "Choose above first" : data && data.menu ? "Answer the menu first" : data && !data.live ? "Not taking messages" : "";
     const ready = () => attached.filter((a) => a.state === "ok");
@@ -4574,25 +4624,35 @@ function pageSession(startLayout) {
     input.addEventListener("input", () => { fit(); keepDraft(); paintSend(); say_(""); });
     // On a phone Return makes a new line, as in any messaging app; ⌘↩ sends. At a desk Return sends and ⇧↩ is a new line.
     input.addEventListener("keydown", (e) => {
-      if (e.key !== "Enter" || e.isComposing) return;
+      // A Return that ends a word being composed (Japanese, Chinese, Korean, or a dictation's suggestion) only commits
+      // it. Safari says so with keyCode 229 rather than isComposing.
+      if (e.key !== "Enter" || e.isComposing || e.keyCode === 229) return;
       if (e.metaKey || e.ctrlKey || (!phone.matches && !e.shiftKey && !e.altKey)) { e.preventDefault(); sendNow(); }
     });
+    // Tapping send keeps the keyboard up, as in any messaging app: the button never takes focus from the box.
+    send.addEventListener("pointerdown", (e) => { if (document.activeElement === input) e.preventDefault(); });
+    send.addEventListener("mousedown", (e) => { if (document.activeElement === input) e.preventDefault(); });
     // The page follows the keyboard: the newest message stays in view above it.
     input.addEventListener("focus", () => setTimeout(() => { log.scrollTop = log.scrollHeight; }, 300));
+    // The words leave the box the moment you send, so what you type next is never wiped when the send comes back. If it
+    // fails they come back into an empty box, with the reason; a box you have typed in again keeps what you typed.
     const sendNow = async () => {
       if (attached.some((a) => a.state === "up")) { say_("Wait for the upload to finish."); return; }
       const files_ = ready();
-      const typed = input.value.trim();
+      const words = input.value, typed = words.trim();
       const text = [typed, files_.map((a) => a.path.replace(/ /g, "\\ ")).join(" ")].filter(Boolean).join("\n\n");
       if (!text || sending || blocked()) return;
-      sending = true; paintSend(); send.setAttribute("aria-busy", "true");
+      sending = true; send.setAttribute("aria-busy", "true");
+      input.value = ""; fit(); paintSend();
       pending = h("div", { class: "turn you pending", role: "group", "aria-label": "Sending", "data-text": text }, typed ? h("div", { class: "said", dir: "auto", textContent: typed }) : null,
         files_.some((a) => a.url) ? h("div", { class: "pending-shots" }, files_.filter((a) => a.url).map((a) => h("img", { src: a.url, alt: "" }))) : null);
       body.append(pending);
+      if (data && !data.dialog && data.options && data.options.length) { data = { ...data, options: [] }; drawAsk(); }  // your words answer the options above them
+      log.dataset.stuck = "1";
       log.scrollTop = log.scrollHeight;
       try {
         await api(`/api/sessions/${id}/answer`, { text });
-        input.value = ""; fit(); keepDraft();
+        keepDraft();
         files_.forEach((a) => attached.splice(attached.indexOf(a), 1));
         setTimeout(() => files_.forEach((a) => a.url && URL.revokeObjectURL(a.url)), 15000);  // the sent bubble shows them until the conversation has the message
         drawTray();
@@ -4600,10 +4660,21 @@ function pageSession(startLayout) {
       } catch (error) {
         if (pending) pending.remove();
         pending = null;
+        if (!input.value.trim()) { input.value = words; fit(); }
         say_(error.known ? error.message : NO_ANSWER);
       } finally { sending = false; send.removeAttribute("aria-busy"); paintSend(); }
     };
     send.onclick = sendNow;
+    // While you read the newest turns, the log stays at its end whatever changes its size: the keyboard coming up, the
+    // box growing, a picture loading, a question opening under the last turn. Scrolled up, it stays where you are.
+    if ("ResizeObserver" in window) {
+      const pin = new ResizeObserver(() => { if (log.dataset.stuck !== "0" && !viewBox.inert) log.scrollTop = log.scrollHeight; });
+      [log, body, ask].forEach((el) => pin.observe(el));
+    }
+    if (window.visualViewport) {
+      const follow = () => { if (!log.isConnected) { visualViewport.removeEventListener("resize", follow); return; } if (log.dataset.stuck !== "0" && !viewBox.inert) requestAnimationFrame(() => { log.scrollTop = log.scrollHeight; }); };
+      visualViewport.addEventListener("resize", follow);
+    }
     const choose = async (o) => {
       if (sending) return;
       sending = true;
@@ -5183,7 +5254,7 @@ function pageSession(startLayout) {
   let imagesSeen = null;
   const peek = (item) => {
     const entry = entries.get(item.sid);
-    if (!entry) return;
+    if (!entry || entry.chat) return;  // a chat shows a new picture in the conversation, where it came
     const old = entry.pane.querySelector(".peek");
     if (old) old.remove();
     const card = h("button", { class: "peek", title: "Open this image", onclick: () => { card.remove(); openPreview({ sid: item.sid, path: item.path, blob: item.blob, name: item.name, at: item.at }); } },
