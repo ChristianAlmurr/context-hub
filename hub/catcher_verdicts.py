@@ -22,6 +22,7 @@ REASON_MAX, EVIDENCE_MAX, REPORT_MAX = 240, 400, 40_000
 # person's own decisions and preferences. Words, not a classifier: when in doubt it is the person's.
 SENSITIVE = re.compile(r"(credential|password|passphrase|secret|\btoken|api[ _-]?key|private key|ssh|keychain|\bmoney|payment|\bbank|invoice|billing|salary|\bprice|budget|financ|[$€£])", re.I)
 PREFERENCE = re.compile(r"(\bDecision:|\bprefer|\(by [^)]+\))", re.I)
+SECRET_VALUE = re.compile(r"(sk-[A-Za-z0-9]{16,}|eyJ[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{12,}|-----BEGIN [A-Z ]*PRIVATE KEY)")
 TOP_FILES = re.compile(r"^(ORG\.md|STEERING\.md|Steering\b)", re.I)
 
 
@@ -32,17 +33,20 @@ def held_back(item: dict) -> str:
     if item["kind"] == "proposal":
         if item.get("section_kind") == "yours" or TOP_FILES.match(item.get("file", "")):
             return "ORG.md and Steering are yours to change"
-        if item.get("section_kind") == "unchecked":
-            return "nothing could check this fact: your tick is the check"
-        if item.get("action", "").startswith("delete"):
-            return "it deletes a memory line"
-        if item.get("file", "").endswith("decisions.md") or PREFERENCE.search(words):
-            return "it records a decision or preference of a person"
+        # Owner's rule (2026-12-11): the catcher decides memory lines, decisions, preferences, deletions and unchecked
+        # facts itself; only ORG.md/Steering, needs the owner alone can meet, and real credentials or money stay held.
+        if SECRET_VALUE.search(words):
+            return "it holds what looks like a secret value"
+        if SENSITIVE.search(words) and item.get("file", "").endswith("needs.json"):
+            return "it touches credentials or money"
+        return ""
     if item["kind"] == "need" and item.get("who") == "you":
         return "only you can put it right"
     if item["kind"] == "inbox" and re.search(r"ORG\.md|STEERING|Steering|principle", words):
         return "it proposes a change to ORG.md or Steering"
-    if SENSITIVE.search(words):
+    if SECRET_VALUE.search(words):
+        return "it holds what looks like a secret value"
+    if SENSITIVE.search(words) and item["kind"] != "inbox":
         return "it touches credentials or money"
     return ""
 
