@@ -766,17 +766,16 @@ def menu_dialog(pane: str):
 
 
 def options_in(text: str) -> list:
-    """Numbered options at the end of a reply that asks a question: 1., 2., … in order."""
-    rows = [line for line in (text or "").splitlines() if line.strip()]
+    """Numbered options a reply ends on, with its question: 1., 2., … in order, the question just before them or as the
+    one line after. A numbered list with more said after it (steps to follow, then a closing line) is only a list."""
+    rows = [re.sub(r"[*_`]+", "", line).strip() for line in (text or "").splitlines() if line.strip()][-14:]
+    after = rows.pop() if rows and not REPLY_OPTION.match(rows[-1]) else ""
     found = []
-    for line in reversed(rows[-12:]):
-        match = REPLY_OPTION.match(line)
-        if not match:
-            if found:
-                break
-            continue
-        found.insert(0, {"n": int(match[1]), "label": re.sub(r"[*_`]+", "", match[2]).strip()[:160]})
-    return found if len(found) >= 2 and [o["n"] for o in found] == list(range(1, len(found) + 1)) else []
+    while rows and REPLY_OPTION.match(rows[-1]):
+        match = REPLY_OPTION.match(rows.pop())
+        found.insert(0, {"n": int(match[1]), "label": match[2].strip()[:160]})
+    asked = after.endswith("?") if after else bool(rows) and "?" in rows[-1]
+    return found if asked and len(found) >= 2 and [o["n"] for o in found] == list(range(1, len(found) + 1)) else []
 
 
 def screen_of(target: str) -> str:

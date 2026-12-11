@@ -591,10 +591,16 @@ On a phone the chat is how a running Claude session opens. The conversation is t
 every 3 seconds, and scrolls natively. Under it:
 
 - the strip says what Claude is doing, with **Stop** (Esc) while it works
-- a choice Claude shows is answered here, in the same panel at a desk and on a phone (see **Choices** below)
+- a choice Claude shows is answered in the conversation, under the turn that asked it (see **Choices** below)
 - a menu with no cursor row the hub can read is shown as its text, and the keys open for it
-- a text box that grows as you type: Return makes a new line, the send button sends it as one paste and Enter
-  (`/answer`), and while Claude works the message waits in its queue. A draft is kept per session in this browser
+- a text box that grows as you type, up to a third of the chat (240px at a desk), then scrolls inside: Return makes a
+  new line, the send button sends it as one paste and Enter (`/answer`), and while Claude works the message waits in
+  its queue. Tapping send keeps the keyboard up. A Return that only ends a word being composed (Safari's keyCode 229)
+  sends nothing. The words leave the box the moment you send, so what you type next is kept; a send that fails puts
+  them back with the reason. A draft is kept per session in this browser
+- the conversation stays at its end while you read the newest turns, whatever changes its size (the keyboard, the
+  box growing, a picture loading, a question opening); scrolled up, it stays where you are. With the keyboard up the
+  alert bar steps aside and the dock sits on the keyboard
 - the paperclip uploads photos and files and puts their paths in the message; HEIC goes up as JPEG
 - the keyboard button opens a row of keys for Claude's menus (Esc, ↑, ↓, Enter, Space, Tab, ⇧Tab, ^C), sent through
   `POST /api/sessions/<id>/key`, which takes only those keys
@@ -901,6 +907,17 @@ taken for typing (`typed_now` reads the screen with its colours).
   folder) is a row per choice.
 - At a desk digits choose (or tick), ↑/↓ move, ←/→ change question, ↵ sends; on a phone every target is 44 px or more.
 
+In the chat the panel is the conversation's last turn, under what Claude said before it asked, and scrolls with the rest
+(`.chat-ask` inside `.chat-log`); while it shows, the message box steps aside. The record has the question too: an
+AskUserQuestion is a turn of its own (`kind: "ask"`, its `questions` with header, options and `multi`) where it was
+asked, splitting the steps around it, and carries `answers` (one per question, from Claude Code's `toolUseResult`, else
+read from the result's words) or `declined` once its result comes back. Open, that turn steps aside for the panel, so
+there is one place to answer; answered, it folds to one quiet row per question, its header and what was chosen, and
+opens to the whole question with the choice ticked. A permission or plan prompt has no turn of its own: it is answered
+in the panel and shows afterwards as its step. Numbered options at the end of a reply (`options_in`) are offered as
+buttons in the same place, but only when the reply ends on them with its question (just before them, or as the one line
+after): a list of steps with more said after it is only a list.
+
 `POST /api/sessions/<id>/answer` presses the keys a person would and reads the screen after each: `{"choice": n}`
 (its digit, or ↑/↓ and Enter where a digit would be typed into a text row or can't reach it), `{"choice": n, "text":
 "…"}` (the cursor to that row, Tab first for a permission's Yes or No, `C-e C-u` to clear what was there, the words as
@@ -921,7 +938,7 @@ at the top left. An image fits the screen; `+` `-` (or the buttons, a pinch, ⌘
 size, a drag pans, a double-click zooms where you clicked, and past 200% the pixels stay square so you can check
 alignment. ←/→ (or a swipe on a phone) and the filmstrip move through all of the session's images, whether you opened
 one from the terminal, the Shared panel, a pasted image in a record, or the picture that pops up when a new one
-arrives. Video, audio, PDFs and text (with line numbers) open in the same frame. `esc` closes it.
+arrives (over a terminal; a chat shows it in the conversation instead). Video, audio, PDFs and text (with line numbers) open in the same frame. `esc` closes it.
 
 **Hover cards.** Resting the pointer on a path in a terminal shows what it is: an image's picture, size and pixels; a
 text file's lines, size and first lines; when it changed and where it lives. Resting on a link shows its card: title,
@@ -1252,7 +1269,7 @@ rotation, junk keyrings, bundles with links or executables).
 and checks every kind of choice above. `tests/detect_check.py` is offline: from the same screens it checks how a state
 is decided, that a finished reply quoting "trust this folder", "Enter to confirm" or "esc to interrupt" reads as done,
 and how a finish is held. `tests/restart_check.py` (why, asks, `asks_as_needs`, `alive_at`, a restart and Resume all,
-with real sessions) and `tests/detect_browser_check.py <folder>` (the same in the page, desk and phone) need the app. `tests/questions_check.py` answers them for real from the page, at a desk and
+with real sessions) and `tests/detect_browser_check.py <folder>` (the same in the page, desk and phone) need the app. `tests/chat_check.py` is offline: questions in the record and options at the end of a reply. `tests/chat_browser_check.py <folder>` drives the chat at a desk and on a phone over made-up sessions (a tmux pane showing a captured screen), with no Claude. `tests/questions_check.py` answers them for real from the page, at a desk and
 on a phone, in headless Chrome. `tests/newproject_check.py [folder]` covers New project: names and ids, a folder already there, a
 failed create taken back, Cancel and Esc, folders that don't load, and the phone, through the API and in headless Chrome (no Claude session). `tests/guards_check.py`, `tests/media_check.py` and `tests/catcher_check.py` are offline: no server, no Claude session (`/usr/bin/python3 tests/guards_check.py`, with the
 six variables of a second instance set). `media_check.py` feeds made-up transcript lines for every way a picture, video,
