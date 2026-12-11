@@ -2024,6 +2024,31 @@ def _subagents_of(transcript) -> list:
         return []
 
 
+def _asked(given, at: str):
+    """A question Claude asked with AskUserQuestion, as the chat shows it where it was asked: each question with its
+    header and options. Its answers join it once they come back (_answered); until then it is open."""
+    questions = given.get("questions") if isinstance(given, dict) else None
+    out = []
+    for q in questions if isinstance(questions, list) else []:
+        if not isinstance(q, dict) or not str(q.get("question", "")).strip():
+            continue
+        options = [o for o in q.get("options") or [] if isinstance(o, dict) and str(o.get("label", "")).strip()]
+        out.append({"header": str(q.get("header", ""))[:40], "question": str(q["question"]).strip()[:1000], "multi": q.get("multiSelect") is True,
+                    "options": [{"label": str(o["label"]).strip()[:200], "description": str(o.get("description", "")).strip()[:400]} for o in options[:8]]})
+    return {"kind": "ask", "at": at, "questions": out[:6]} if out else None
+
+
+def _answered(item: dict, block: dict, result) -> None:
+    """The answers to a question, from Claude Code's own record of them (toolUseResult.answers, by question), else
+    from the words of the tool's result. A question waved off (Esc, or "Chat about this") is declined."""
+    answers = result.get("answers") if isinstance(result, dict) else None
+    if not isinstance(answers, dict):
+        answers = dict(re.findall(r'"((?:[^"\\]|\\.)*)"="((?:[^"\\]|\\.)*)"', _text_of(block.get("content"))))
+    item["answers"] = [str(answers.get(q["question"], ""))[:1000] or None for q in item["questions"]]
+    if block.get("is_error") or not any(item["answers"]):
+        item["declined"] = True
+
+
 def session_record(sid: str) -> dict:
     """The conversation as something to read: what you asked, what Claude said, and what it did in between.
     What a turn shows besides its words is under `media` (see _media_finder), at the point it was shared."""
@@ -2040,6 +2065,7 @@ def session_record(sid: str) -> dict:
     if stamp and kept_items and kept_items[0] == stamp:
         items, transcript = kept_items[1], None  # read once per change: a chat on screen asks every few seconds
     by_tool, by_agent, read_names = {}, {}, {}  # which run of steps a tool call is in, and what a Read was of
+    asks = {}  # a question Claude asked (AskUserQuestion), by its tool call, until its answer comes back
     if transcript is not None:
         for number, raw in enumerate(transcript.read_text(errors="ignore").splitlines()):
             try:
@@ -2083,6 +2109,14 @@ def session_record(sid: str) -> dict:
                         you = {"kind": "you", "text": "", "at": at}
                         items.append(you)
                     you.setdefault("media", []).append({"kind": "image", "blob": f"{number}.{index}", "name": "Pasted image", **(_base64_image(block.get("source")) or {})})
+                elif kind == "tool_use" and block.get("name") == "AskUserQuestion":
+                    tools = None  # a question is a turn of its own, where it was asked: the steps before and after stay apart
+                    item = _asked(block.get("input"), at)
+                    if item:
+                        items.append(item)
+                        asks[block.get("id")] = item
+                elif kind == "tool_result" and block.get("tool_use_id") in asks:
+                    _answered(asks.pop(block["tool_use_id"]), block, entry.get("toolUseResult"))
                 elif kind == "tool_use":
                     tool, given = str(block.get("name", "")), block.get("input") or {}
                     if tools is None:
