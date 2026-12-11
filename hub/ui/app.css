@@ -1628,7 +1628,7 @@ button.qa-opt:active { background: var(--press); }
    opens to the whole question. Open: the question as asked; while its panel answers it below, the turn steps aside. */
 .turn.asked { font-size: calc(13 * var(--tp)); line-height: calc(19 * var(--tp)); color: var(--soft); }
 .turn.asked.answered, .turn.asked.declined { margin: -6px -8px; }
-.turn.asked summary { display: flex; align-items: flex-start; gap: 8px; min-height: 36px; padding: 8px; cursor: pointer; list-style: none; }
+.turn.asked summary { display: flex; align-items: flex-start; gap: 8px; min-height: 44px; padding: 8px; cursor: pointer; list-style: none; }
 .turn.asked summary::-webkit-details-marker { display: none; }
 .turn.asked summary > svg { flex: none; width: 14px; height: calc(19 * var(--tp)); color: var(--go); }
 .turn.asked.declined summary > svg:first-child { color: var(--faint); }
