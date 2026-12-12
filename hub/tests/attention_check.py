@@ -251,7 +251,7 @@ try:
     listed = desk.js("[...document.querySelectorAll('#side .side-row[data-sid]')].map((r) => r.dataset.sid)")
     check("needs first, then done and unread (newest first), then working, then idle", listed[:3] == [NEEDS, DONE2, WORKING] and set(listed[3:]) == {DONE, IDLE}, listed)
     check("attentionOrder() is the same order", desk.js("attentionOrder().map((s) => s.id)") == listed)
-    check("each row names its project", desk.js(f"document.querySelector('{row(WORKING)} .head .proj').textContent") == NAME)
+    check("each row names its project", desk.js(f"document.querySelector('{row(WORKING)} .sub .proj').textContent") == NAME)
     check("the toggle says it is on", desk.js("document.querySelector('[data-key=\"side-order\"]').getAttribute('aria-pressed')") == "true")
     fake(desk, WORKING, {"state": "needs", "asking": "Which colour?"})
     desk.js("window.glides = 0; const was = Element.prototype.animate; Element.prototype.animate = function (...a) { window.glides++; return was.apply(this, a); }")

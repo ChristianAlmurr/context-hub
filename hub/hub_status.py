@@ -421,16 +421,31 @@ ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|
 OPTION_ROW = re.compile(r"^( *)(\d{1,2})[.)] +(\S.*?)\s*$")
 RULE = re.compile(r"^\s*[─━▔]{6,}\s*$")  # a solid rule: the top of a dialog, or what sets "Chat about this" apart
 DASHES = re.compile(r"^\s*╌{6,}\s*$")  # a dashed rule inside a dialog, round a command or a plan
-TAB_ROW = re.compile(r"^\s*(?:←\s+)?[☐☒] \S")
+# The line that opens a question. Up to Claude Code 2.1.330 its steps carry boxes ("← ☒ Layout  ☐ Parts  ✔ Submit →").
+# 2.1.346 writes "Ask" and the steps after it, a ✔ on each one answered ("Ask  Layout ✔   Parts   Submit"), or "Ask · Colour" for one.
+TAB_ROW = re.compile(r"^\s*(?:←\s+)?[☐☒] \S|^ {1,3}Ask(?: · |  +)\S")
+ASK_ROW = re.compile(r"^ {1,3}Ask( · |  +)(\S.*?)\s*$")
 TAB_ITEM = re.compile(r"([☐☒✔]) (.+?)(?=\s{2,}|\s*→|\s*$)")
 CHECKBOX = re.compile(r"^\[([ ✔✓xX×])\]\s*(.*)$")
-TYPE_SOMETHING = re.compile(r"^Type something\.?$")
+TYPE_SOMETHING = re.compile(r"^Type something(?: else)?\.?$")
 PLAN_FEEDBACK = "shift+tab to approve with this feedback"
 
 
 def _plain(pane: str):
     raw = (pane or "").splitlines()[-80:]
     return raw, [ANSI.sub("", line).replace("\xa0", " ").rstrip() for line in raw]
+
+
+def _steps_in(line: str) -> list:
+    """The questions a tab row names, in order, with which are answered and which one is the Submit at the end."""
+    ask = ASK_ROW.match(line)
+    if not ask:
+        return [{"label": label.strip(), "done": mark == "☒"} | ({"submit": True} if mark == "✔" else {}) for mark, label in TAB_ITEM.findall(line)]
+    names = [ask[2]] if ask[1] == " · " else re.split(r" {2,}", ask[2])
+    steps = [{"label": re.sub(r" ✔$", "", name).strip(), "done": name.endswith("✔")} for name in names]
+    if len(steps) > 1 and steps[-1]["label"] == "Submit":
+        steps[-1]["submit"] = True
+    return steps
 
 
 def _indent(line: str) -> int:
@@ -595,11 +610,11 @@ def dialog_in(pane: str):
     tab_at = next((j for j in range(start - 1, max(-1, start - 30), -1) if TAB_ROW.match(lines[j]) or RULE.match(lines[j])), None)
     steps, step = [], None
     if tab_at is not None and TAB_ROW.match(lines[tab_at]):
-        steps = [{"label": label.strip(), "done": mark == "☒"} | ({"submit": True} if mark == "✔" else {}) for mark, label in TAB_ITEM.findall(lines[tab_at])]
+        steps = _steps_in(lines[tab_at])
         step = _current_tab(raw[tab_at], steps)
     asks = bool(steps) or any(o["label"] == "Chat about this" for o in options)
     if asks and tab_at is not None:
-        region = [line.strip() for line in lines[tab_at + 1:start]]
+        region = [re.sub(r"^│ ?", "", line.strip()) for line in lines[tab_at + 1:start]]  # 2.1.346 draws a bar beside a question of several lines
     else:
         first, region = _paragraph_above(lines, start)
         top = first
@@ -619,6 +634,19 @@ def dialog_in(pane: str):
                 dialog["warning"] = line.lstrip("⚠ ").strip()
         dialog["review"] = review
         if steps and step is None:
+            step = next((i for i, s in enumerate(steps) if s.get("submit")), None)
+    elif steps and options[0]["label"] == "Submit answers":  # 2.1.346: "Layout:  Sidebar", a line per question
+        dialog["kind"], dialog["question"] = "review", "Review your answers"
+        for line in region:
+            step_named = next((s for s in steps if not s.get("submit") and line.startswith(s["label"] + ":")), None)
+            if step_named:
+                review.append({"question": step_named["label"], "answer": line[len(step_named["label"]) + 1:].strip()})
+            elif line.startswith("⚠") or not review:
+                dialog["warning"] = line.lstrip("⚠ ").strip()
+            else:  # an answer the terminal wrapped
+                review[-1]["answer"] = (review[-1]["answer"] + " " + line).strip()
+        dialog["review"] = review
+        if step is None:
             step = next((i for i, s in enumerate(steps) if s.get("submit")), None)
     else:
         asked_at = next((i for i in range(len(region) - 1, -1, -1) if re.match(r"Do you want ", region[i])), None)
@@ -732,20 +760,25 @@ def menu_dialog(pane: str):
         return None
     flat = list(lines)
     flat[cursor] = lines[cursor].replace("❯", " ", 1)
-    col = _indent(flat[cursor])
+    # Rows with boxes (which MCP servers to enable) end on a row that carries out the ticks, set a little further in.
+    boxed = lambda i: 0 <= i < len(flat) and CHECKBOX.match(flat[i].strip())
+    act = cursor if not boxed(cursor) and boxed(cursor - 1) else None
+    col = _indent(flat[cursor if act is None else cursor - 1])
 
     def row(i):
         return 0 <= i < len(flat) and flat[i].strip() and not RULE.match(flat[i]) and _indent(flat[i]) == col
 
-    start, end = cursor, cursor
+    start = end = cursor if act is None else cursor - 1
     while row(start - 1):
         start -= 1
     while row(end + 1):
         end += 1
+    if boxed(end) and end + 1 < len(flat) and flat[end + 1].strip() and not RULE.match(flat[end + 1]) and _indent(flat[end + 1]) > col:
+        end += 1
     if end == start:
         return None
     after = [line for line in lines[end + 1:] if line.strip()][:3]
-    if not after or not any(hint in line for line in after for hint in MENU_HINTS) or RULE.match(after[0]):
+    if not after or not any(hint.lower() in line.lower() for line in after for hint in MENU_HINTS) or RULE.match(after[0]):
         return None
     top = next((j for j in range(start - 1, -1, -1) if RULE.match(lines[j])), -1)
     paragraphs, block = [], []
@@ -759,7 +792,10 @@ def menu_dialog(pane: str):
     asked = next((p for p in reversed(paragraphs) if "?" in p), paragraphs[0] if paragraphs else "")
     detail = "\n\n".join(p for p in paragraphs if p != asked)
     out = {"kind": "menu", "question": asked[:240], "options": [], "multi": False, "text_option": None, "cursor": cursor - start,
-           "rows": [{"row": i - start, "label": flat[i].strip()[:120]} for i in range(start, end + 1)]}
+           "rows": []}
+    for i in range(start, end + 1):
+        box = CHECKBOX.match(flat[i].strip())
+        out["rows"].append({"row": i - start, "label": (box[2] if box else flat[i].strip())[:120]} | ({"checked": box[1] != " "} if box else {}))
     if detail:
         out["detail"] = detail[:2000]
     return out
@@ -816,7 +852,7 @@ def menu_in(pane: str) -> str:
     phone can read it and answer with the arrow keys. Nothing when the screen ends on Claude's own input box."""
     lines = [line.rstrip() for line in pane.splitlines() if line.strip()]
     tail = lines[-6:]
-    if not any(hint in line for line in tail for hint in MENU_HINTS):
+    if not any(hint.lower() in line.lower() for line in tail for hint in MENU_HINTS):
         return ""
     keep = lines[-18:]
     width = min((len(line) - len(line.lstrip()) for line in keep), default=0)
@@ -840,7 +876,7 @@ SPINNER_LINE = re.compile(r"^\s*\S\s+\S.*…\s*\(.*\besc to interrupt\b", re.I) 
 # Under the footer, while agents run in the background, Claude Code 2.1.330 lists them: "⏺ main", then a row per agent
 # ("◯ general-purpose  Run the tests   15s · ↓ 41.1k tokens"). It grows with the agents, so it is no part of the footer.
 AGENT_PANEL = re.compile(r"^\s*⏺ main\s*$")
-HINT_LINE = re.compile(r"^\s*(?:Enter to (?:confirm|select|save|continue)|Esc to (?:cancel|reject|exit)|Space to select|Tab to amend|\S+ to navigate)\b")
+HINT_LINE = re.compile(r"^\s*(?:Enter to (?:confirm|select|save|continue)|Esc to (?:cancel|reject|exit)|Space to select|Tab to amend|\S+ to navigate)\b", re.I)
 VIEWERS = ("Select model",)  # a picker you opened yourself shows a choice, but asks nothing of you
 DIALOG_WORDS = {"permission": "permission prompt", "plan": "plan to approve", "question": "question", "review": "answers to review",
                 "choice": "choice", "menu": "menu", "first-run": "first-run prompt"}
@@ -991,7 +1027,9 @@ def decide(info, event: dict, starting: bool, screen: str, last: str, asks_as_ne
         state, why = "needs", f"screen: {DIALOG_WORDS.get(seen['dialog'], seen['dialog'])}"
         out["asking"] = seen["question"][:200]
     elif state == "needs":
-        out["asking"] = str(event.get("message", ""))[:200] or seen["question"][:200]
+        # A question says more than the hook's "Allow AskUserQuestion?" does
+        asked_on_screen = seen["question"] if seen["dialog"] == "question" else ""
+        out["asking"] = (asked_on_screen or str(event.get("message", "")) or seen["question"])[:200]
     elif state == "finished":
         out["decisive"] = event.get("hook") == "Stop" and event.get("state") == "finished" and not seen["working"]
         asked = hub.question_in(last)

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Offline checks of how a choice on Claude Code's screen is read: no server, no Claude session.
 
-The screens in tests/screens/ were captured from real panes of Claude Code 2.1.330 (capture-pane, and capture-pane -e for
+The screens in tests/screens/ were captured from real panes of Claude Code 2.1.330, and 2.1.346 for ask-*.ansi (capture-pane, and capture-pane -e for
 the .ansi ones, whose colours say which of several questions is open), with paths made generic. They cover
 AskUserQuestion (one question and several, single and multiple choice, its own answer typed or not, the cursor on Next,
 the review), permission prompts (a command, an edit, Tab to add words), a plan to approve, a picker, the trust menu,
@@ -99,12 +99,38 @@ check("words typed for the plan are its value", d and opt(d, 3)["value"] == "Say
 d = read("plan.ansi")
 check("a plan read with its colours is the same", d and d["kind"] == "plan" and d["text_option"] == 3, d)
 
+# ── AskUserQuestion as Claude Code 2.1.346 draws it: "Ask" and the steps, a ✔ on those answered ──
+d = read("ask-single.ansi")
+check("2.1.346: the steps are read from the Ask line, with the one on screen", d and d["kind"] == "question" and [s["label"] for s in d["steps"]] == ["Layout", "Parts", "Submit"] and d["steps"][2].get("submit") and d["step"] == 0 and not any(s["done"] for s in d["steps"]), d)
+check("2.1.346: the question is the line under it, and a description stays apart from its label", d and d["question"] == "Which layout should the page use?" and labels(d)[:2] == ["Sidebar", "Top bar"] and opt(d, 2)["description"] == "Tabs along the top", d)
+check("2.1.346: Type something else takes words", d and opt(d, 3).get("text") == "type" and opt(d, 3)["value"] == "" and d["text_option"] == 3, d)
+d = read("ask-typed.ansi")
+check("2.1.346: what was typed there is its value", d and opt(d, 3)["value"] == "Own words" and d["cursor"] == 2, d)
+d = read("ask-multi.ansi")
+check("2.1.346: a multiple choice has its boxes, its Next, and the step before it answered", d and d["multi"] and [o["checked"] for o in d["options"]] == [False] * 4 and d["next"] == {"row": 4, "label": "Next"} and d["step"] == 1 and d["steps"][0]["done"], d)
+check("2.1.346: a multiple choice's descriptions are read", d and [o.get("description") for o in d["options"][:3]] == ["A search box", "Narrow the results", "Download the data"], d)
+d = read("ask-multi-typed.ansi")
+check("2.1.346: ticks and typed words of a multiple choice", d and [o["checked"] for o in d["options"]] == [True, False, False, True] and opt(d, 4)["value"] == "More", d)
+d = read("ask-multi-next.ansi")
+check("2.1.346: the cursor on Next is still the same choice", d and d["cursor"] == 4 and len(d["options"]) == 4, d)
+d = read("ask-review.ansi")
+check("2.1.346: the review lists each answer", d and d["kind"] == "review" and d["review"] == [{"question": "Layout", "answer": "Sidebar"}, {"question": "Parts", "answer": "Search, More"}] and d["step"] == 2 and labels(d) == ["Submit answers", "Cancel"], d)
+d = read("ask-one.ansi")
+check("2.1.346: one question alone has one step, and a wrapped description is joined", d and d["kind"] == "question" and [s["label"] for s in d["steps"]] == ["Colour"] and d["step"] == 0 and opt(d, 2)["description"].endswith("the other controls on it"), d)
+
+d = read("ask-narrow.ansi")
+check("2.1.346: a question that wraps is joined without the bar drawn beside it", d and d["question"] == "Which colour do you want for the button?" and labels(d)[:2] == ["Red", "Blue"], d)
+
 # ── pickers and menus ──
 d = read("model-picker.txt")
 check("a picker's two columns are a label and a description, and its ✔ a tick", d and opt(d, 5)["label"] == "Haiku 5.5" and opt(d, 5)["checked"] and opt(d, 1)["description"] == "Opus 5.5 · Best for everyday, complex tasks", d and d["options"])
 check("a picker's unnumbered row is offered as a row", d and d["rows"] == [{"row": 5, "label": "More models"}] and d["question"] == "Select model", d)
 d = read("trust.txt")
 check("a menu without numbers is read as rows, with its question", d and d["kind"] == "menu" and [r["label"] for r in d["rows"]] == ["No, exit", "Yes, I trust this folder"] and d["cursor"] == 0 and d["question"].startswith("Quick safety check"), d)
+d = read("mcp-servers.txt")
+check("a menu with boxes: each row says whether it is ticked, and the row that carries them out is one of them", d and d["kind"] == "menu" and d["rows"] == [{"row": 0, "label": "alpha", "checked": True}, {"row": 1, "label": "beta", "checked": True}, {"row": 2, "label": "Enable selected"}], d)
+below = (SCREENS / "mcp-servers.txt").read_text(encoding="utf-8").replace("❯ [", "  [", 1).replace("       Enable", "  ❯    Enable")
+check("with the cursor on that row it is the same menu", (hub_status.menu_dialog(below) or {}).get("cursor") == 2 and len(hub_status.menu_dialog(below)["rows"]) == 3, hub_status.menu_dialog(below))
 check("Claude's own input box is no choice", read("start.txt") is None)
 check("a numbered list higher up, with Claude's input below it, isn't a choice", hub_status.dialog_in("❯ Review comments:\n  1. a.md:2\n  2. b.md:1\n\n⏺ done\n───\n❯ \n───") is None and hub_status.menu_dialog("❯ Review comments:\n  1. a.md:2\n\n───\n❯ \n───") is None)
 
