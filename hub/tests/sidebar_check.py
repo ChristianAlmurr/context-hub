@@ -623,7 +623,7 @@ try:
     phone.poll()
     phone.js("setSide(true)")
     time.sleep(0.4)
-    phone.js(f"(() => {{ const c = document.querySelector('#side [data-crew=\"{B}\"]'); if (c && !c.querySelector('.crew-row')) c.querySelector('.crew-fold').click(); }})()")
+    phone.js(f"(() => {{ const c = document.querySelector('#side [data-crew=\"{B}\"]'); if (c && !document.querySelector('#side .crew-row')) c.click(); }})()")
     time.sleep(0.3)
     check("the phone's sidebar nests subagents too", phone.js(f"document.querySelectorAll('#side [data-crew=\"{B}\"] .crew-row').length") == 3)
     phone.shot("sidebar-phone-drawer")

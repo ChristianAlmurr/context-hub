@@ -1401,6 +1401,16 @@ def rename_session(sid: str, body: dict):
     return {"ok": True, "title": title, "live": live}
 
 
+def pin_session(sid: str, body: dict):
+    """Keep a session at the top of every list, or stop. It is kept with the session, so every device agrees and a deleted one leaves nothing behind."""
+    session_meta(sid)
+    on = (body or {}).get("on")
+    if not isinstance(on, bool):
+        raise Refused("Say whether to pin it.")
+    _update_meta(sid, pinned=time.time() if on else None)
+    return {"ok": True, "pinned": on}
+
+
 def rename_live(meta: dict) -> bool:
     """Tell a running Claude session its new name with /rename, which Claude runs at once, even mid-turn. Not when something is
     typed in its input: the command would land on the end of it."""
@@ -2051,10 +2061,13 @@ def _answered(item: dict, block: dict, result) -> None:
         item["declined"] = True
 
 
-def session_record(sid: str) -> dict:
+def session_record(sid: str, count: str = "", have: str = "") -> dict:
     """The conversation as something to read: what you asked, what Claude said, and what it did in between.
-    What a turn shows besides its words is under `media` (see _media_finder), at the point it was shared."""
+    What a turn shows besides its words is under `media` (see _media_finder), at the point it was shared.
+    A chat on screen asks every few seconds, often from a phone: it asks for its newest `count` turns and says which
+    answer it has (`have`, the `sign` of the last one), and an unchanged conversation answers {"same": true}."""
     meta = session_meta(sid)
+    count = min(max(int(count), 20), 1500) if str(count).isdecimal() else 1500
     transcript = transcript_of(sid)
     items, tools, hiding = [], None, False
     media = _media_finder(meta)
@@ -2063,6 +2076,9 @@ def session_record(sid: str) -> dict:
         stamp = (str(transcript), transcript.stat().st_mtime_ns, transcript.stat().st_size, tuple(p.stat().st_mtime_ns for p in subagent_files)) if transcript is not None else None
     except OSError:
         stamp = None
+    sign = hashlib.sha1(repr((stamp, count, meta.get("closed"), meta.get("title"))).encode()).hexdigest()[:16] if stamp else ""
+    if sign and have == sign:
+        return {"same": True, "sign": sign}
     kept_items = _record_cache.get(sid)
     if stamp and kept_items and kept_items[0] == stamp:
         items, transcript = kept_items[1], None  # read once per change: a chat on screen asks every few seconds
@@ -2197,7 +2213,7 @@ def session_record(sid: str) -> dict:
     return {"title": meta["title"], "note": closed.get("note", ""), "closedAt": closed.get("at"), "closeResult": close_result(closed) if closed else None, "created": meta.get("created"),
             "folder": (meta.get("folder") or meta.get("repo") or "").replace(str(HOME), "~", 1), "kept": (RECORDS / sid / "transcript.jsonl").exists(),
             "running": still_running(meta.get("folder") or meta.get("repo") or "") if f"hub-{sid}" not in tmux_sessions() and meta.get("project") != HUB_PROJECT else [],  # every server runs somewhere under home
-            "items": items[-1500:], "earlier": max(0, len(items) - 1500)}
+            "items": items[-count:], "earlier": max(0, len(items) - count), "sign": sign}
 
 
 def _seconds(stamp: str) -> float:
@@ -2547,7 +2563,7 @@ def sessions_state() -> list:
         except ValueError:
             continue
         name = f"hub-{meta['id']}"
-        row = {k: meta.get(k) for k in ("id", "project", "repo", "title", "kind", "created", "isolate", "mode", "model", "effort", "agent", "task", "code")}
+        row = {k: meta.get(k) for k in ("id", "project", "repo", "title", "kind", "created", "isolate", "mode", "model", "effort", "agent", "task", "code", "pinned")}
         row.update(state="ended", phone=None, connected=False, alive=name in panes, why="", asks=False)
         if meta.get("isolate") and meta.get("folder"):  # its own worktree, on the branch make_worktree named after the folder
             row["branch"] = f"hub/{Path(meta['folder']).name}"

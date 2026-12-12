@@ -221,7 +221,7 @@ HOOKS = """(() => {
   };
   window.chosen = (sid, want) => {
     const pane = document.querySelector(`.pane[data-sid="${sid}"]`);
-    const b = pane && [...pane.querySelectorAll('.view-seg button, .view-seg [role=tab]')].find((x) => x.textContent.trim() === (want === 'chat' ? 'Chat' : 'Terminal'));
+    const b = pane && [...(pane.querySelector('.view-seg') || document.querySelector('#top .view-seg')).querySelectorAll('button, [role=tab]')].find((x) => x.textContent.trim() === (want === 'chat' ? 'Chat' : 'Terminal'));
     return !!b && (b.getAttribute('aria-selected') === 'true' || b.getAttribute('aria-pressed') === 'true');
   };
   // Armed before a press: the time to the control showing the choice (resp) and to the view shown and usable (ready).
@@ -344,7 +344,7 @@ try:
     def opened(route, view_key, view, wait_for):
         c.js(f"localStorage.setItem({json.dumps(view_key)}, {json.dumps(json.dumps(view))}); location.hash = {json.dumps(route)}; window.oldPage = true")
         c.call("Page.reload")
-        ok = waited(lambda: c.js("!window.oldPage && !!document.querySelector('.pane .pane-top')"), 30)
+        ok = waited(lambda: c.js("!window.oldPage && !!document.querySelector('.pane-top')"), 30)
         ok = ok and waited(lambda: c.js(f"window.viewReady({json.dumps(S)}, {json.dumps(wait_for)})"), 30)
         time.sleep(1.5)
         return ok
@@ -355,7 +355,7 @@ try:
         c.js(f"window.arm({json.dumps(S)}, {json.dumps(want)})")
         word = "Chat" if want == "chat" else "Terminal"
         at = c.js(f"""(() => {{ const pane = document.querySelector('.pane[data-sid="{S}"]');
-          const b = [...pane.querySelectorAll('.view-seg button, .view-seg [role=tab]')].find((x) => x.textContent.trim() === '{word}');
+          const b = [...(pane.querySelector('.view-seg') || document.querySelector('#top .view-seg')).querySelectorAll('button, [role=tab]')].find((x) => x.textContent.trim() === '{word}');
           if (!b) return null; const r = b.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }})()""")
         if not at:
             return None

@@ -223,7 +223,7 @@ try:
     c.call("Page.enable"); c.call("Runtime.enable"); c.call("Network.enable")
     c.call("Network.setExtraHTTPHeaders", headers={"Tailscale-User-Login": CFG["login"]})
     now = time.time()
-    STATES = {A: {"state": "working", "activity": {"tool": "Edit", "target": "src/middleware/authentication/refresh-token.ts", "since": now - 95}, "turn": now - 300},
+    STATES = {A: {"state": "working", "activity": {"tool": "Edit", "target": "src/middleware/authentication/refresh-token.ts", "since": now - 95}, "turn": {"since": now - 300}},
               B: {"state": "needs", "asking": "Which port should the preview server use for the device frame on the phone?"}}
     ROUTES = [("home", "#/"), ("project", f"#/p/{NAME}"), ("memory", f"#/p/{NAME}/memory"), ("dreams", f"#/p/{NAME}/dreams"),
               ("session", f"#/s/{A}"), ("new", f"#/p/{NAME}/new"), ("settings", "#/settings"), ("appearance", "#/settings/appearance"), ("catcher", "#/catcher")]
@@ -299,8 +299,12 @@ try:
         c.go(f"#/s/{A}", 3.0)
         check(f"{label}: the terminal's own input is 16px, so a tap into the terminal never zooms",
               c.js("(() => { const t = document.querySelector('.xterm-helper-textarea'); return !!t && parseFloat(getComputedStyle(t).fontSize) >= 16; })()"))
-        check(f"{label}: the session's project is a 44px way back, still named for a screen reader",
-              c.js(f"(() => {{ const a = document.querySelector('#top .crumbs > a[href=\"#/p/{NAME}\"]'); if (!a) return false; const r = a.getBoundingClientRect(); return r.width >= 44 && r.height >= 44 && a.textContent.includes({json.dumps(NAME)}); }})()"))
+        # One bar on a session: its name opens the open sessions, and its ⋯ leads back to the project
+        check(f"{label}: the session's name is a 44px way to the other open sessions",
+              c.js("(() => { const a = document.querySelector('#top .top-switch'); if (!a) return false; const r = a.getBoundingClientRect(); return r.width >= 44 && r.height >= 44; })()"))
+        c.js("document.querySelector('#top .pane-more').click()"); time.sleep(0.4)
+        check(f"{label}: the session's ⋯ leads back to its project", c.js(f"[...document.querySelectorAll('.popup.menu button')].some((b) => b.textContent === 'Go to {NAME}')"))
+        c.js("document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))"); time.sleep(0.3)
         keys = c.js("(() => { const row = document.querySelector('.keys'); return row ? [row.scrollWidth <= row.clientWidth + 1, Math.min(...[...row.querySelectorAll('button')].map((b) => b.getBoundingClientRect().height))] : null; })()")
         check(f"{label}: the terminal's key row fits the screen with 44px keys", keys and keys[0] and keys[1] >= 44, keys)
         terminal_px[label] = px_of(".xterm-rows")
@@ -321,7 +325,7 @@ try:
             check(f"{label}: a focused field with no keyboard keeps the top bar", "none" not in focused, focused)
             check(f"{label}: with the keyboard up the top bar and alert bar step aside, and come back after", typing == ["none", "none"] and "none" not in after, [typing, after])
         c.go("#/", 1.5)
-        c.js("document.querySelector('[data-key=\"pb:goto\"]').click()"); time.sleep(0.8)
+        c.js("document.querySelector('#top .find-btn').click()"); time.sleep(0.8)
         check(f"{label}: Go to opens with its search at 16px", c.js("(() => { const i = document.querySelector('dialog.palette[open] input'); return !!i && parseFloat(getComputedStyle(i).fontSize) >= 16; })()"))
         if insets["left"]:
             under = c.js(f"({UNDER_NOTCH})({insets['left']}, {insets['right']})")

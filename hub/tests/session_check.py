@@ -198,7 +198,7 @@ def chrome_height(c):
     """How far the first pane's content starts below the top of the main area, less what only tells or asks: the update
     banner and a card for another session that needs you."""
     return c.js("""(() => { const content = document.querySelector('#content').getBoundingClientRect().top;
-      const pane = document.querySelector('.pane:not(.away)'), head = pane.querySelector('.pane-top');
+      const pane = document.querySelector('.pane:not(.away)'), head = pane.querySelector('.pane-top') || document.querySelector('#top');  // a phone has the pane's head in the top bar
       const told = [...document.querySelectorAll('#content > .banner, #content > #alerts')].reduce((n, e) => n + e.offsetHeight, 0);
       return Math.round(head.getBoundingClientRect().bottom - content - told); })()""")
 
@@ -210,7 +210,7 @@ def bars(c):
       const alerts = [...document.querySelectorAll('#content > *')].filter((e) => e.offsetHeight && !['top', 'tabs', 'view'].includes(e.id) && e.getBoundingClientRect().top < document.querySelector('.pane:not(.away)').getBoundingClientRect().top);
       alerts.filter((e) => !e.matches('.banner, #alerts')).forEach((e) => out.push(e.id || e.className));
       const pane = document.querySelector('.pane:not(.away)');
-      [...pane.children].filter((e) => e.offsetHeight && e.getBoundingClientRect().bottom <= pane.querySelector('.pane-top').getBoundingClientRect().bottom + 1).forEach((e) => out.push(e.className.split(' ')[0]));
+      [...pane.children].filter((e) => e.offsetHeight && pane.querySelector('.pane-top') && e.getBoundingClientRect().bottom <= pane.querySelector('.pane-top').getBoundingClientRect().bottom + 1).forEach((e) => out.push(e.className.split(' ')[0]));
       const strip = pane.querySelector(':scope > .pane-strip:not([hidden])'); if (strip) out.push('pane-strip');
       return out; })()""")
 
@@ -306,8 +306,9 @@ try:
     c.press("Escape")
     check("no Split in the header at a desk", not c.js("[...document.querySelectorAll('#top .btn')].some(b => b.textContent.includes('Split'))"))
     c.press("`", "Backquote", CTRL); c.press("s")
-    check("s opens the split menu at the pane", c.js("!!document.querySelector('.popup.menu')") and "New session beside this one" in (c.js("document.querySelector('.popup.menu').innerText") or ""))
-    c.press("Escape")
+    time.sleep(0.3)
+    check("s asks which sessions to open beside this one, or a new one", c.js("!!document.querySelector('dialog[open] .pick-row')") and "New session" in (c.js("document.querySelector('dialog[open]').innerText") or ""))
+    c.press("Escape"); time.sleep(0.3)
     c.shot("01-desk-working")
     STATES[A]["turn"] = {"since": NOW - 3 * 3600}
     c.fake(STATES); time.sleep(1.2)
@@ -380,10 +381,11 @@ try:
     c.js("localStorage.setItem('phoneView', '\"terminal\"')")
     opened(f"#/s/{A}")
     height = chrome_height(c)
-    check("on a phone two bars above the session, about 88px", height <= 92, [height, bars(c)])
+    check("on a phone one bar above the session", height <= 60 and "pane-top" not in bars(c), [height, bars(c)])
     label = c.js("document.querySelector('#top .menu-btn').getAttribute('aria-label')")
     check("the menu button carries the counts, and a mark for what needs you", label.startswith("Menu, 1 needs you") and c.js("!!document.querySelector('#top .menu-btn .menu-hot.c-needs')"), label)
-    check("the pane head says the state, and leaves the name to the top bar", c.js("!!document.querySelector('.pane-top > .pane-strip:not([hidden])') && getComputedStyle(document.querySelector('.pane-top > .name')).display === 'none'"))
+    said = c.js("[document.querySelector('#top .top-title').textContent, document.querySelector('#top .top-switch').innerText]")
+    check("that bar has the session's name and its state", said[0] == "Pane A" and "Read" in said[1] and "1m" in said[1], said)
     c.shot("04-phone-working")
     c.js("localStorage.setItem('phoneView', '\"chat\"')")
     opened(f"#/s/{C}")

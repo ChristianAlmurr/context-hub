@@ -221,7 +221,7 @@ try:
     c.open("#/", panes=0)
     c.js(ASK); c.js("sideKey = ''; render()"); time.sleep(0.4)
     keys = c.js("[...document.querySelectorAll('#side .side-list [data-key]')].slice(0, 4).map(e => e.dataset.key)")
-    check("the sidebar opens with its places: Go to, Home, the Dream Catcher", keys[:3] == ["goto", "home", "catcher"], keys)
+    check("the sidebar opens with its places: Go to, Home, Sessions, the Dream Catcher", keys[:4] == ["goto", "home", "sessions", "catcher"], keys)
     check("Go to names its key", c.js("document.querySelector('#side [data-key=goto]').innerText").replace("\n", " ") == "Go to ⌘K", c.js("document.querySelector('#side [data-key=goto]').innerText"))
     acts = c.js("[...document.querySelectorAll('#side .side-title.with-act')].find(t => t.firstChild.textContent === 'Projects').querySelectorAll('[data-key]').length")
     check("the Projects header carries sort, new folder and new project", acts == 3 and c.js("!!document.querySelector('#side .side-title [data-key=side-order]') && !!document.querySelector('#side .side-title [data-key=new-project]')"), acts)
@@ -238,7 +238,7 @@ try:
     check("Home's count is its Needs you tab's count", home_n == tab_n and home_n, [home_n, tab_n])
     c.shot("01-desk-home")
     c.js("document.querySelector('#side [data-key=side-order]').click()"); time.sleep(0.8)
-    check("sorted by what needs you, the toggle heads the Sessions section", c.js("document.querySelector('#side [data-key=side-order]').closest('.side-title').firstChild.textContent") == "Sessions"
+    check("sorted by what needs you, the toggle heads the Open section", c.js("document.querySelector('#side [data-key=side-order]').closest('.side-title').firstChild.textContent") == "Open"
           and c.js("document.querySelector('#side [data-key=side-order]').getAttribute('aria-pressed')") == "true")
     check("and Settings is still at the foot", c.js(f"!!document.querySelector('{row}')"))
     c.js("document.querySelector('#side [data-key=side-order]').click()"); time.sleep(0.5)
@@ -296,7 +296,7 @@ try:
     c.call("Emulation.setDeviceMetricsOverride", width=390, height=844, deviceScaleFactor=2, mobile=True)
     c.open("#/", panes=0); time.sleep(0.6)
     bar = c.js("[...document.querySelectorAll('#phone-bar .pb-item')].map(e => e.dataset.key)")
-    check("off a session the phone has a bottom bar: Home, Projects, Go to, Settings", bar == ["pb:home", "pb:projects", "pb:goto", "pb:settings"], bar)
+    check("off a session the phone has a bottom bar: Home, Sessions, New, Projects, Settings", bar == ["pb:home", "pb:sessions", "pb:start", "pb:projects", "pb:settings"], bar)
     same = "(() => { const b = document.querySelector('[data-key=\"pb:home\"] .pb-badge'), t = document.querySelector('[data-key=\"tab:needs\"] b'); return !!b && !!t && b.textContent === t.textContent && b.textContent !== '0'; })()"
     check("its Home carries Home's count, and is the page you're on", bool(waited(lambda: c.js(same), 10))
           and c.js("document.querySelector('[data-key=\"pb:home\"]').getAttribute('aria-current')") == "page")
@@ -324,7 +324,9 @@ try:
     c.open(f"#/s/{A}")
     label = c.js("document.querySelector('#top .menu-btn').getAttribute('aria-label')")
     check("on a session the bar steps aside for the chat, and the menu button carries the counts", c.js("document.querySelector('#phone-bar').hidden") and (label == "Menu" or label.startswith("Menu, ")), label)
-    check("and its search button is in the top bar", c.js("getComputedStyle(document.querySelector('#top .find-btn')).display") != "none")
+    c.js("document.querySelector('#top .top-switch').click()"); time.sleep(0.5)
+    check("and Go to is under its name, with the open sessions", c.js("[...document.querySelectorAll('dialog[open] button')].some((b) => b.textContent.trim() === 'Go to')"))
+    c.js("document.querySelector('dialog[open]').close()"); time.sleep(0.3)
     c.call("Emulation.setDeviceMetricsOverride", width=1440, height=900, deviceScaleFactor=1, mobile=False)
     check("no script errors", not c.errors, c.errors[:5])
 except Exception as error:

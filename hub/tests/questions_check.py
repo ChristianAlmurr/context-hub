@@ -216,7 +216,8 @@ try:
     if first:
         check("a single choice is a radio group, each label clean with its description apart", first["role"] == "radiogroup" and [o["label"] for o in first["options"][:3]] == ["Red", "Blue", "Green"]
               and first["options"][0]["desc"] == "Warm and loud, good for alerts" and all(o["role"] == "radio" for o in first["options"][:3]), first["options"])
-        check("its own answer is a text field, and Chat about this is still offered", first["options"][3]["words"] and first["apart"] == ["Chat about this"], first)
+        # Claude Code 2.1.330 also drew "Chat about this" under a rule; 2.1.346 doesn't, and the panel offers what is there
+        check("its own answer is a text field, and nothing but Claude's own rows is offered", first["options"][3]["words"] and first["apart"] in ([], ["Chat about this"]), first)
     check("on a desk the panel takes the keyboard when it appears", waited(lambda: c.js("document.activeElement && !!document.activeElement.closest('.qa')"), 5))
     c.shot("desk-1-single")
     c.key("2")

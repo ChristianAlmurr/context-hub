@@ -253,7 +253,7 @@ def route(method, parts, query, body):
             if parts[3] == "agents":
                 return hub.session_agents(parts[2])
             if parts[3] == "record":
-                return hub.session_record(parts[2])
+                return hub.session_record(parts[2], one("n"), one("have"))
             if parts[3] == "closing":
                 return hub.close_check(parts[2])
             if parts[3] == "deleting":
@@ -299,7 +299,7 @@ def route(method, parts, query, body):
                 return action(parts[2])
             if parts[3] == "clear":
                 return hub_status.clear(parts[2])
-            action = {"mode": hub.set_mode, "model": hub.set_model, "rename": hub.rename_session, "close": hub.close_session,
+            action = {"mode": hub.set_mode, "model": hub.set_model, "rename": hub.rename_session, "pin": hub.pin_session, "close": hub.close_session,
                       "port-stop": hub_status.stop_port, "answer": hub_status.answer, "key": hub_status.press, "review": hub_diff.review}.get(parts[3])
             if action:
                 return action(parts[2], body)

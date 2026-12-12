@@ -360,8 +360,9 @@ try:
     # ── A phone ──
     c.call("Emulation.setDeviceMetricsOverride", width=390, height=844, deviceScaleFactor=2, mobile=True)
     c.open(f"#/s/{A}")
-    check("the phone's top bar has a search button", c.js("getComputedStyle(document.querySelector('#top .find-btn')).display") != "none")
-    c.js("document.querySelector('#top .find-btn').click()"); time.sleep(0.4)
+    c.js("document.querySelector('#top .top-switch').click()"); time.sleep(0.4)
+    check("a session's name on a phone leads to Go to", c.js("(() => { const b = [...document.querySelectorAll('dialog[open] button')].find((b) => b.textContent.trim() === 'Go to'); if (b) b.click(); return !!b; })()"))
+    time.sleep(0.4)
     box = c.box("dialog.palette")
     check("it opens Go to across the whole screen", box and box["w"] >= 389 and box["h"] >= 800, box)
     c.shot("05-phone-goto")

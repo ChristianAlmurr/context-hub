@@ -140,8 +140,23 @@ header) zooms one pane to fill the split; the others stay connected and keep the
 (`#/s/<layout>~<id>`), and `z` or Esc shows the whole split again. On a phone one pane of a split shows at a time, with a row of its
 sessions above it to switch between them. The right panel starts shut there, whatever the desk chose; opening it on the phone lasts for that page.
 
+**Sessions** (`#/sessions`, `g a`, in the sidebar and a phone's bottom bar) lists every open session of every project: by
+status (pinned, needs you, done, working, idle) or by project, narrowed by the project chips or a search. A row that asks
+has Answer, which opens the peek. Select ticks several to pin, or to open together as one split. Closed sessions are
+folded below, with Resume. Keys: `x` selects, `v` changes the grouping, `n` starts one. A **pin** is the session's own
+(`POST /api/sessions/<id>/pin`, `{"on": true}`, kept in its file as `pinned`), so every device has it: pinned sessions
+lead the sidebar, and each session has one row there.
+
+**Choosing sessions to open** is one sheet everywhere (`sessionPicker`): Split, Split right… and Split down… of a pane,
+"Open beside" in a session's menu, and a session's name on a phone. It lists every project's sessions, what needs you
+first. A click opens one; its + ticks several, up to the four panes a split holds; New session starts one in that place.
+
+**Several agents, several projects.** On New session each agent has its task and its project: **Add another agent** adds
+one here, **Add one in another project** asks where. Start sends one request per project and opens what started as a
+split. A project that refuses keeps its tasks in the draft, still under its own name.
+
 **Where things are.** The sidebar starts with its places: Go to (⌘K), Home (its count is Home's Needs you tab's),
-and the Dream Catcher. The Projects header holds the list's own
+Sessions and the Dream Catcher. The Projects header holds the list's own
 controls: sort by what needs you, new folder and new project. Settings is the row at the foot. Every page's top bar names
 where you are (a session says its project and itself), with at most one primary action and a ⋯ for the rest; a project's
 ⋯ is the same menu as its sidebar row, with Project settings in it.
@@ -382,9 +397,12 @@ opening what it was about, and **Clear all** shows once two are up. On a phone a
 browser lets a page play sound only after a click or a key on it: the first one unlocks the hub's audio, and if a sound
 was due before that, the hub says so once.
 
-**On a phone,** a session's page has a row under the top bar that counts what is open, `2 need you · 3 done · 5 working`;
-each opens that tab on Home. Every other page has a bottom bar instead: Home (with Home's count), Projects (the drawer),
-Go to and Settings.
+**On a phone,** a session's page has one bar: the menu (a dot says something needs you), the session's name with what it
+is doing, Chat | Terminal and ⋯. The name opens the other open sessions, and from there Go to; ⋯ is a sheet from the
+bottom with the mode, the model, files and links, pin, rename, the project, and opening another beside. `drawPhoneTop` moves the
+pane's head into the top bar, and back into the pane when the screen becomes a desk's. Every other page has a bottom bar:
+Home (with Home's count), Sessions, New, Projects (the drawer) and Settings, and Go to at its top. Menus are sheets from
+the bottom, and notices come in under the top bar, clear of the buttons under your thumb.
 
 ## Folders of projects
 
@@ -583,14 +601,17 @@ How each looks, at a desk and on a phone:
 
 In the words themselves links are links, `[label](url)` is the label, and a file path in `code` opens in the viewer.
 A new turn joins the page without redrawing the turns before it (`drawTurns`), so a video that is playing keeps
-playing, and the record is parsed once per change of the transcript (`_record_cache`).
+playing, and the record is parsed once per change of the transcript (`_record_cache`). A page asks for the newest 120
+turns (`/record?n=120`), and **Show earlier turns** for four times as many, keeping your place; it sends the `sign` of what
+it has (`&have=`) and gets `{"same": true}` while nothing changed. Scrolled up, an arrow goes back to the newest turn and
+is marked when something came in. Where Claude Code shortened a conversation, its summary is one folded line.
 
 ## On a phone
 
 On a phone the chat is how a running Claude session opens. The conversation is the session's record, polled
 every 3 seconds, and scrolls natively. Under it:
 
-- the strip says what Claude is doing, with **Stop** (Esc) while it works
+- while Claude works and the box is empty, the send button is **Stop** (Esc); what it is doing is in the top bar
 - a choice Claude shows is answered in the conversation, under the turn that asked it (see **Choices** below)
 - a menu with no cursor row the hub can read is shown as its text, and the keys open for it
 - a text box that grows as you type, up to a third of the chat (240px at a desk), then scrolls inside: Return makes a
@@ -870,7 +891,8 @@ starts agents in the background, so a turn can end (Stop, with `background_tasks
 stays working, orb `background`, until SubagentStop takes the last one away. The screen is read only from Claude's own
 lines: the input box (its top rule carries the session's `--name` since sessions are named), the footer under it (and
 under that, while agents run, their list: "⏺ main" and a row each, which is no part of the footer), and the spinner line
-above it; `tests/screens/` holds captures from 2.1.330.
+above it; `tests/screens/` holds captures from 2.1.330, and of questions from 2.1.346 (`ask-*.ansi`), which writes their
+steps after "Ask" ("Ask  Layout ✔   Parts   Submit"), without boxes, and its key hints in lower case. Both are read.
 
 **The pane strip.** At each Claude pane's foot: orb · tool · target · the turn's time · `esc` Stop (sends Esc). It
 says Needs you with the question, Asks you with the question a finished turn ends on, Error with its sentence and Clear, Idle otherwise, and keeps its height so the
