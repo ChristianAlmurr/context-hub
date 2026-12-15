@@ -8,6 +8,7 @@ from pathlib import Path
 from collections import Counter
 
 import hub_agents as agents
+import hub_codemap as codemap
 import hub_settings as settings
 import hub_status as status
 import hub_kit as kit
@@ -283,7 +284,7 @@ def folders() -> dict:
             used.update(repos_of(store))
     found = [p for p in PROJECTS.iterdir() if not p.name.startswith(".")] if PROJECTS.is_dir() else []
     free = sorted(p.name for p in found if (p / ".git").exists() and str(p) not in used)
-    return {"root": pasteable(PROJECTS), "folders": free, "taken": sorted(p.name for p in found if p.name not in free)}
+    return {"root": pasteable(PROJECTS), "folders": free, "taken": sorted(p.name for p in found if p.name not in free), "stores": pasteable(STORES), "schedules": kit.SCHEDULES, "graphify": codemap.tool()}
 
 
 def slug_of(text: str) -> str:
@@ -296,6 +297,11 @@ def slug_of(text: str) -> str:
 
 
 _creating = threading.Lock()  # one New project at a time: two presses of the same name must not both make it
+_step = {"name": "", "step": ""}  # how far the create that runs now has got, for the page: folder, memory, commit
+
+
+def create_progress() -> dict:
+    return dict(_step)
 
 
 def create_project(body: dict):
@@ -312,7 +318,11 @@ def create_project(body: dict):
     if not NAME.match(name):
         raise Refused("Use at least one letter or number.")
     with _creating:
-        return _create(name, display, [str(f) for f in body.get("folders", [])], body.get("use_existing") is True)
+        try:
+            _step.update(name=name, step="folder")
+            return _create(name, display, [str(f) for f in body.get("folders", [])], body.get("use_existing") is True)
+        finally:
+            _step.update(name="", step="")
 
 
 def _create(name: str, display: str, chosen: list, use_existing: bool):
@@ -354,10 +364,12 @@ def _create(name: str, display: str, chosen: list, use_existing: bool):
         repos = [path]
     had_link = {str(r): (Path(r) / "memory").is_symlink() or (Path(r) / "memory").exists() for r in repos}
     try:
+        _step["step"] = "memory"
         result = kit.install(name, repos)
         if result.returncode != 0:
             raise Refused(result.stderr.strip()[:300] or "The install failed.")
         if fresh:  # a brand-new repo has nobody else's work on it, so the kit goes straight onto main
+            _step["step"] = "commit"
             commit_paths(str(repos[0]))
     except Exception:
         _take_back(name, repos, had_link, made_folder, made_git)
@@ -365,7 +377,7 @@ def _create(name: str, display: str, chosen: list, use_existing: bool):
     if display != name:
         PROFILES.mkdir(parents=True, exist_ok=True)
         (PROFILES / f"{name}.json").write_text(json.dumps({"display": display, "icon": None}))
-    return {"name": name, "display": display}
+    return {"name": name, "display": display, "fresh": str(repos[0]) if fresh else None}
 
 
 def _take_back(name: str, repos: list, had_link: dict, made_folder: bool, made_git: bool):
@@ -385,12 +397,15 @@ def _take_back(name: str, repos: list, had_link: dict, made_folder: bool, made_g
         shutil.rmtree(Path(repos[0]) / ".git", ignore_errors=True)
 
 
-KIT_PATHS = ("CLAUDE.md", "scripts", ".claude/settings.json", ".claude/commands", ".claude/agents")
+KIT_PATHS = ("CLAUDE.md", "scripts", ".claude/settings.json", ".claude/commands", ".claude/agents", ".claude/dream-apply.md")
 
 
 def commit_paths(repo: str):
-    run("git", "-C", repo, "add", "--", *KIT_PATHS)
-    result = run("git", "-C", repo, "commit", "-q", "-m", "Add the agent memory kit", "--", *KIT_PATHS)
+    """Commit the kit's files and nothing else. Once they are in, a later commit holds a change to them (Steering, a newer kit)."""
+    paths = [path for path in KIT_PATHS if (Path(repo) / path).exists()]  # an older kit has no dream-apply.md
+    had = run("git", "-C", repo, "ls-files", "scripts/memwrite.py").stdout.strip()
+    run("git", "-C", repo, "add", "--", *paths)
+    result = run("git", "-C", repo, "commit", "-q", "-m", "Update the agent memory kit" if had else "Add the agent memory kit", "--", *paths)
     if result.returncode != 0:
         raise Refused(result.stderr.strip()[:200] or "Nothing to commit.")
 
@@ -406,6 +421,25 @@ def commit_kit(name: str, body: dict):
         raise Refused("This repo uses jj, so commit the kit there with jj.")
     commit_paths(repo)
     return {"ok": True}
+
+
+def set_map(name: str, body: dict):
+    """The code map's switch (hub_codemap.py). Downloading Graphify is the person's to agree to."""
+    store_of(name)
+    if body.get("install"):
+        the_person("install Graphify")
+    return codemap.set_on(name, body)
+
+
+def retry_map(name: str, body: dict):
+    store_of(name)
+    return codemap.retry(name)
+
+
+def has_code(repos: list) -> bool:
+    """Whether a project has files of its own yet, beside the kit's: its first session then starts by reading them."""
+    ours = lambda path: any(path == p or path.startswith(p + "/") for p in KIT_PATHS)
+    return any(not ours(path) for repo in repos for path in run("git", "-C", repo, "ls-files").stdout.splitlines())
 
 
 # ── memory ──
@@ -2885,7 +2919,7 @@ def home_of(name: str) -> dict:
     # Only the numbers: the Dreams page asks the kit who is dreaming and what its check finds, and a homepage that is
     # redrawn every few seconds for every project must not.
     return {"repos": repos, "activity": activity[:14], "metrics": dream_metrics(store), "dreams": len(kit.record_of(store)["proposals"]),
-            "files": len(memory_files(name)), "store": str(store), "agents": project_agents(name),
+            "files": len(memory_files(name)), "code": has_code(repos_of(store)), "store": str(store), "agents": project_agents(name),
             "pulse": [{"day": d, "n": n} for d, n in pulse_of(repos_of(store), store).items()]}
 
 
@@ -3319,7 +3353,7 @@ def project_state(store: Path, live) -> dict:
     known = kit.record_of(store)
     latest = proposal_summary(store, known["proposals"][-1]) if known["proposals"] else None
     needs, asks = asks_of(store)
-    return {"name": name, **profile_of(name), "repos": repos, "schedule": kit.schedule_of(name), "check": kit.dream_check_of(name), "dreaming": dream_running(name, live),
+    return {"name": name, **profile_of(name), "repos": repos, "map": codemap.summary(name), "schedule": kit.schedule_of(name), "check": kit.dream_check_of(name), "dreaming": dream_running(name, live),
                      "batch": len(list((store / "dreams" / "_batch").glob("[!_]*.md"))) if (store / "dreams" / "_batch").exists() else 0,
                      "latest": latest, "setup": setup_of(name, store, repos), "lessons": sum(entries(p) for p in (store / "project").glob("*.md")),
                      "waits": {who: sum(1 for entry in known["left"] if entry["waiting"] == who) for who in ("you", "a session")}, "needs": needs, "asks": asks}

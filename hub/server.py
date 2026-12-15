@@ -14,6 +14,7 @@ import hub_artifacts as artifacts
 import hub_base as base
 import hub_browser as browser
 import hub_catcher as catcher
+import hub_codemap
 import hub_data as hub
 import hub_diff
 import hub_overview
@@ -194,6 +195,8 @@ def route(method, parts, query, body):
             return {**cached_state(one("bg") == "1"), "reads": hub.reads_of(), "triggers": hub_terminal.hits()}  # read marks are one small file, so a mark made a moment ago shows at once
         if parts == ["api", "folders"]:
             return hub.folders()
+        if parts == ["api", "projects", "progress"]:  # how far the create that runs now has got
+            return hub.create_progress()
         if parts == ["api", "catcher"]:
             return catcher.page()
         if parts == ["api", "home"]:
@@ -305,7 +308,7 @@ def route(method, parts, query, body):
                 return action(parts[2], body)
         if len(parts) >= 4 and parts[:2] == ["api", "p"]:
             name, what = parts[2], "/".join(parts[3:])
-            action = {"file": hub.write_memory, "dream/tick": hub.tick, "dream/fact": hub.fact_sign, "dream/done": hub.close_need, "dream/approve": hub.approve_need, "dream/reject": hub.reject_need, "dream/apply": hub.apply_dream, "dream/dismiss": hub.dismiss_dream, "dream/forget": hub.forget_item, "dream/release": hub.release_dream, "dream/yours": hub.yours_session, "dream/session": hub.waiting_session, "dream/withdraw": hub.withdraw_item, "schedule": hub.set_schedule, "profile": hub.set_profile, "start": hub.set_start, "commit-kit": hub.commit_kit}.get(what)
+            action = {"file": hub.write_memory, "dream/tick": hub.tick, "dream/fact": hub.fact_sign, "dream/done": hub.close_need, "dream/approve": hub.approve_need, "dream/reject": hub.reject_need, "dream/apply": hub.apply_dream, "dream/dismiss": hub.dismiss_dream, "dream/forget": hub.forget_item, "dream/release": hub.release_dream, "dream/yours": hub.yours_session, "dream/session": hub.waiting_session, "dream/withdraw": hub.withdraw_item, "schedule": hub.set_schedule, "profile": hub.set_profile, "start": hub.set_start, "commit-kit": hub.commit_kit, "map": hub.set_map, "map/retry": hub.retry_map}.get(what)
             if action:
                 return action(name, body)
             action = {"worktrees/remove": hub_worktrees.route_remove, "worktrees/branch": hub_worktrees.route_branch, "worktrees/clean": hub_worktrees.route_clean}.get(what)
@@ -663,6 +666,7 @@ async def main():
     base.claim()  # one server per tmux socket and per state folder
     hub.prepare()
     hub_update.check()  # in the background; a request never waits for it
+    hub_codemap.watch()  # scans a project's code again once it changed, where its person turned the map on
     catcher.watch()  # carries out a Dream Catcher run once it finishes, whether or not a page is open
     hub_terminal.start()  # scratch shells, tmux's copy and scroll keys, and alerts from output
     hub_push.start()  # keeps the state fresh while a page watches, and pushes its changes
