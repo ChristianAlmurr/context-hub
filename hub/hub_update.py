@@ -4,13 +4,14 @@ At most once a day, at start and when the person asks, a background thread asks 
 branch with `git ls-remote` and, only when that differs from HEAD, fetches that one branch to count the new commits and
 read their subjects. Nothing about the person or their projects is sent: git asks the remote for refs and objects, and
 that is all. The answer is kept in the hub's state folder (update.json) and read by the page; a request never waits for
-git. Nothing is installed by itself: the person presses Update, or runs update.sh, which refuse an unsafe clone.
+git. The other half is whether the hub itself is behind its own clone: a `git pull` brings new files, but the server goes
+on with the code it started with, so status() says `restart` until it is. Nothing is installed by itself: the person presses Update, or runs update.sh, which refuse an unsafe clone.
 
 Off, and quiet, when the config says "updates": false, when the hub doesn't run from a git clone, when the clone has no
 origin, or when the remote can't be reached. A clone with local changes, on another branch, detached, or with commits
 of its own that the remote lacks is told to update by hand.
 """
-import json, os, re, subprocess, threading, time
+import json, os, re, shlex, subprocess, threading, time
 from pathlib import Path
 
 from hub_base import APP, ENV, SETTINGS, STATE, Refused
@@ -21,8 +22,11 @@ LOG = STATE / "update.log"
 EVERY = 24 * 3600          # seconds between two checks the hub starts by itself
 TIMEOUT = 20               # seconds for one git call that talks to the remote
 SHOWN = 20                 # commit subjects kept for the notice
+RUNNING = STATE / "running.json"  # the commit this server started from, for update.sh
 _lock = threading.Lock()
 _busy = False
+_boot = None  # that commit's version(), kept by started()
+_run_now = None  # the last press of Update in this server's life: {"state": running, done or failed, "said": its last words}
 
 
 def enabled() -> bool:
@@ -52,6 +56,24 @@ def version():
         return None
     line = out("log", "-1", "--format=%h%x09%cs")
     return dict(zip(("commit", "date"), line.split("\t"))) if "\t" in line else None
+
+
+def started():
+    """Called once, as the server starts: from here on a clone that moves leaves this server behind."""
+    global _boot
+    _boot = {**(version() or {}), "head": out("rev-parse", "HEAD")}
+    spare = RUNNING.with_suffix(".tmp")
+    spare.write_text(json.dumps({"commit": _boot["head"], "clone": str(ROOT)}))
+    os.replace(spare, RUNNING)
+
+
+def behind_itself(head: str) -> bool:
+    """The clone moved since this server started, and the hub's own code with it (a change to the docs needs no restart)."""
+    return bool(_boot and _boot["head"] and head and head != _boot["head"] and out("diff", "--name-only", _boot["head"], head, "--", "hub/*.py", "hub/ui"))
+
+
+def first_line(text: str) -> str:
+    return next((line.strip() for line in (text or "").splitlines() if line.strip()), "")[:300]
 
 
 def default_branch() -> str:
@@ -84,16 +106,19 @@ def look() -> dict:
     listed = git("ls-remote", "origin", f"refs/heads/{branch}", timeout=TIMEOUT)
     remote = listed.stdout.split()[0] if listed.returncode == 0 and listed.stdout.split() else ""
     if not remote:
-        return {"state": "offline", "at": now, "branch": branch}
-    base = {"at": now, "branch": branch, "link": commits_page(url, branch), "head": head}
+        return {"state": "offline", "at": now, "branch": branch, "why": f"git said: {first_line(listed.stderr) or 'nothing'}"}
+    base = {"at": now, "remote": remote, "branch": branch, "link": commits_page(url, branch), "head": head}
     if remote == head:
         return {**base, "state": "current"}
-    if git("fetch", "--quiet", "--no-tags", "origin", branch, timeout=TIMEOUT * 3).returncode != 0:
-        return {**base, "state": "offline"}
+    fetched = git("fetch", "--quiet", "--no-tags", "origin", branch, timeout=TIMEOUT * 3)
+    if fetched.returncode != 0:
+        return {**base, "state": "offline", "why": f"git said: {first_line(fetched.stderr) or 'nothing'}"}
     if git("merge-base", "--is-ancestor", remote, "HEAD").returncode == 0:
         return {**base, "state": "current"}  # this copy is ahead of the remote: nothing to take
     if git("merge-base", "--is-ancestor", "HEAD", remote).returncode != 0:
-        return {**base, "state": "by hand", "why": "This copy has commits of its own that the repository doesn't have, so it can't simply move forward. Update it by hand with git."}
+        mine = out("log", "-3", "--format=%h %s", f"{remote}..HEAD").splitlines()
+        return {**base, "state": "by hand", "why": f"This copy has commits of its own that the repository doesn't have ({'; '.join(mine)}), so it can't simply move forward.",
+                "fix": f"git -C {shlex.quote(str(ROOT))} pull --rebase origin {branch} && sh {shlex.quote(str(ROOT / 'update.sh'))}"}
     count = int(out("rev-list", "--count", f"HEAD..{remote}") or 0)
     rows = out("log", f"-{SHOWN}", "--format=%h%x09%cs%x09%s", f"HEAD..{remote}").splitlines()
     record = {**base, "state": "available", "behind": count, "newest": out("log", "-1", "--format=%cs", remote),
@@ -103,8 +128,9 @@ def look() -> dict:
         record["why"] = f"This copy isn't on a branch (a detached HEAD). Check out {branch}, then update."
     elif current != branch:
         record["why"] = f"This copy is on {current}, not {branch}. Switch to {branch} to update, or update by hand."
-    elif out("status", "--porcelain", "--untracked-files=no"):
-        record["why"] = "This copy has changes of its own that aren't committed. Commit or stash them, or update by hand."
+    elif git("diff", "--quiet", "HEAD").returncode != 0:
+        files = out("diff", "--name-only", "HEAD").splitlines()
+        record["why"] = f"This copy has changes of its own that aren't committed, in {', '.join(files[:3])}{f' and {len(files) - 3} more' if len(files) > 3 else ''}. Commit or stash them, or update by hand."
     return record
 
 
@@ -144,12 +170,16 @@ def last() -> dict:
 def status() -> dict:
     """What the page shows: the last check, whether one runs now, and the version this hub runs. Starts a daily check if due."""
     record = last() if enabled() else {"state": "off"}
-    if record.get("head") and (ROOT / ".git").exists() and record["head"] != out("rev-parse", "HEAD"):
+    head = out("rev-parse", "HEAD") if (ROOT / ".git").exists() else ""
+    if record.get("head") and head and record["head"] != head:
         check(force=True)  # the clone moved (update.sh ran): what was found before no longer holds
         record = {"state": "current", "at": record.get("at")}
     else:
         check()
-    return {**record, "checking": _busy, "version": version()}
+    old = behind_itself(head)
+    if old and (record.get("state") != "available" or record.get("why")):  # an update that can be taken restarts the hub too
+        record = {"state": "restart", "at": record.get("at"), "branch": record.get("branch"), "remote": head, "now": version()}
+    return {**record, "checking": _busy, "run": _run_now, "version": {key: _boot[key] for key in ("commit", "date")} if old else version()}
 
 
 def check_now() -> dict:
@@ -160,14 +190,36 @@ def check_now() -> dict:
 
 
 def apply() -> dict:
-    """Run update.sh from the clone, detached, so it survives the hub's own restart. It takes nothing from the request."""
-    record = last()
-    if record.get("state") != "available" or record.get("why"):
+    """Run update.sh from the clone, detached, so it survives the hub's own restart. It takes nothing from the request.
+    When the files are here already and only this server is old, it runs the steps after the fetch alone."""
+    global _run_now
+    record = status()
+    only_restart = record["state"] == "restart"
+    if not only_restart and (record.get("state") != "available" or record.get("why")):
         raise Refused(record.get("why") or "There is no update to apply.")
     script = ROOT / "update.sh"
     if not script.is_file():
         raise Refused("This copy has no update.sh. Update it by hand with git.")
-    with open(LOG, "w") as log:
-        subprocess.Popen(["/bin/sh", str(script), "--from-hub"], cwd=str(ROOT), env={k: v for k, v in ENV.items() if not k.startswith("GIT_")},
-                         stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+    with _lock:
+        if _run_now and _run_now["state"] == "running":
+            raise Refused("An update is running already.")
+        _run_now = {"state": "running", "said": ""}
+    try:
+        with open(LOG, "w") as log:
+            proc = subprocess.Popen(["/bin/sh", str(script), "--restart" if only_restart else "--from-hub"], cwd=str(ROOT), env={k: v for k, v in ENV.items() if not k.startswith("GIT_")},
+                                    stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+    except OSError as error:
+        _run_now = {"state": "failed", "said": f"update.sh didn't start: {error}"}
+        raise Refused(_run_now["said"])
+    threading.Thread(target=_watch, args=(proc,), daemon=True).start()
     return {"started": True, "log": str(LOG).replace(str(Path.home()), "~", 1)}
+
+
+def _watch(proc):
+    """How it ended, for the page. An update that restarts this hub ends this thread with it: the new server has no run to tell of."""
+    global _run_now
+    code = proc.wait()
+    lines = [line.strip() for line in LOG.read_text(errors="replace").splitlines() if line.strip()]
+    stopped = [line for line in lines if line.startswith("update.sh: ")]
+    said = (stopped or lines or ["It said nothing."])[-1]
+    _run_now = {"state": "failed" if code else "done", "said": said.replace("update.sh: ", "", 1)[:600]}

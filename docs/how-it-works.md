@@ -123,5 +123,7 @@ give up a dream) goes through one function, `the_person` in `hub_data.py`, and i
 Once a day `hub_update.py` asks the clone's own `origin` whether its default branch has moved (`git ls-remote`, then a
 fetch of that branch only when it has), in a background thread, and keeps the answer in the hub's state folder
 (`update.json`). The page shows a notice; `update.sh` (or the notice's Update button, which runs it) applies it.
+`update.sh` also finishes an update that only half happened, such as a `git pull` by hand: it keeps which commit's kit
+it last copied (`.git/context-hub-kit`) and reads which commit the hub started from (`running.json`).
 
 ![The Memory page: ORG.md, Steering, pinned lines and each project file with its history](screenshots/memory.png)
