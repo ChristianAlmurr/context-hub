@@ -338,6 +338,14 @@ try:
     check("with two folders, one that can't be used leaves both as they were", status == 409 and (whole(first), whole(second)) == was and not (HOME / "agent-memory" / BLOCKED).exists(), (status, said, sorted(set(whole(first)) - set(was[0]))[:5]))
     shutil.rmtree(first); shutil.rmtree(second)
 
+    # A /dream command of the person's own is never written over: refused before anything is touched.
+    first = blocked_folder()
+    (first / "scripts").unlink(); (first / ".claude" / "commands").mkdir(parents=True); (first / ".claude" / "commands" / "dream.md").write_text("My own dream command.\n")
+    was = whole(first)
+    status, said = api("POST", "/api/projects", {"name": BLOCKED, "folders": [BLOCKED]})
+    check("a folder with a /dream of its own is refused in words, and nothing in it changes", status == 409 and "/dream command of its own" in said["error"] and whole(first) == was and not (HOME / "agent-memory" / BLOCKED).exists(), said)
+    shutil.rmtree(first)
+
     # A folder that is no git repository, under a name a project's id would not give: picked from the list, used as it is.
     (hub.PROJECTS / PLAIN).mkdir(); (hub.PROJECTS / PLAIN / "note.txt").write_text("mine\n")
     c.fresh("#/new"); c.js("document.querySelector('.pick-one input[value=have]').click()")
@@ -406,7 +414,7 @@ try:
     map_on = c.js("(() => { const b = document.querySelector('.map-check input'); if (document.querySelector('#map-note').textContent.includes('is installed')) b.click(); return b.checked; })()")
     c.js("document.querySelector('form .actions button.primary').click()")
     said = waited(lambda: c.js("document.querySelector('#name-problem').textContent"), 30)
-    check("a create that fails says so on the page, and stays there", said and c.js("location.hash") == "#/new", said)
+    check("a create that fails says so on the page, and stays there", said and "Everything is back as it was" in said and c.js("location.hash") == "#/new", said)
     check("no project, store, link or map is left", not (HOME / "agent-memory" / BLOCKED).exists() and not (own / "memory").is_symlink() and not (hub.STATE / "codemaps" / BLOCKED).exists() and BLOCKED not in [p["name"] for p in api("GET", "/api/state")[1]["projects"]], map_on)
     check("every file of your folder is as it was", whole(own) == was, [k for k in {**was, **whole(own)} if was.get(k) != whole(own).get(k)])
     check("what you typed and picked is kept, the list is a plan again and Create is back", c.js("[document.querySelectorAll('.more-setup textarea')[1].value, document.querySelectorAll('.folder input:checked').length, document.querySelectorAll('.plan li.done, .plan li.doing').length, document.querySelector('form .actions button.primary').textContent, !!document.querySelector('.fields').inert]") == ["- Keep this text.", 1, 0, "Create", False])

@@ -361,6 +361,9 @@ def _create(name: str, display: str, chosen: list, use_existing: bool):
             run("git", "-C", path, "commit", "-q", "--allow-empty", "-m", "Start")
             fresh = True
         repos = [path]
+    for path in repos:
+        if kit.replaces(path):
+            raise Refused(f"{pasteable(path)} has a /dream command of its own (.claude/commands/dream.md), and the kit would write over it. Rename that file, then create the project. Nothing was changed.")
     for path in made_git:
         run("git", "init", "-q", "-b", "main", path)
         run("git", "-C", path, "commit", "-q", "--allow-empty", "-m", "Start")  # nothing of yours is added: the kit stays for you to commit
@@ -369,13 +372,15 @@ def _create(name: str, display: str, chosen: list, use_existing: bool):
         _step["step"] = "memory"
         result = kit.install(name, repos)
         if result.returncode != 0:
-            raise Refused(result.stderr.strip()[:300] or "The install failed.")
+            raise Refused(result.stderr.strip()[-300:] or "The install failed.")
         if fresh:  # a brand-new repo has nobody else's work on it, so the kit goes straight onto main
             _step["step"] = "commit"
             commit_paths(str(repos[0]))
-    except Exception:
-        _take_back(name, repos, before, made_folder, made_git)
-        raise
+    except Exception as error:
+        whole = _take_back(name, repos, before, made_folder, made_git)
+        if not isinstance(error, Refused):
+            raise
+        raise Refused(f"The project wasn't made. {'Everything is back as it was.' if whole else 'Not every file could be put back: look at git status in the folder.'} The kit said: {error}")
     if display != name:
         PROFILES.mkdir(parents=True, exist_ok=True)
         (PROFILES / f"{name}.json").write_text(json.dumps({"display": display, "icon": None}))
@@ -397,8 +402,9 @@ def _as_it_is(repo) -> dict:
 def _take_back(name: str, repos: list, before: list, made_folder: bool, made_git: list):
     """Undo a create that failed part way: the store it made, the memory links it put in folders, what the kit wrote in
     them (a file of yours it added to gets its own text back), the folder or the .git it made. Only what this create
-    made: the store didn't exist before it (it was checked), and _as_it_is says what the folders held."""
-    store = STORES / name
+    made: the store didn't exist before it (it was checked), and _as_it_is says what the folders held. True when every file could be put back."""
+    store, whole = STORES / name, True
+    kit.unschedule(name, repos[0])  # while its memory link still says which store it is
     for had in before:
         for link in had["unlinked"]:
             if link.is_symlink() and os.path.realpath(link) == os.path.realpath(store):
@@ -412,6 +418,7 @@ def _take_back(name: str, repos: list, before: list, made_folder: bool, made_git
                     path.write_bytes(was[0])
                     path.chmod(was[1] & 0o7777)
             except OSError as error:  # the rest is still put back
+                whole = False
                 print(f"error: {path} could not be put back: {error}", flush=True)
         for folder in sorted(had["folders"], key=lambda p: -len(p.parts)):
             try:
@@ -425,6 +432,7 @@ def _take_back(name: str, repos: list, before: list, made_folder: bool, made_git
         shutil.rmtree(repos[0], ignore_errors=True)
     for path in made_git:
         shutil.rmtree(Path(path) / ".git", ignore_errors=True)
+    return whole
 
 
 KIT_PATHS = ("CLAUDE.md", "scripts", ".claude/settings.json", ".claude/commands", ".claude/agents", ".claude/dream-apply.md")

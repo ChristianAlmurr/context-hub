@@ -70,8 +70,20 @@ def remembered(key: str, rests_on, work):
 # ── a new project, and its dream job ──
 def install(name: str, repos: list):
     """Make the store and put the kit into its folders. A hub that doesn't read launchd's folder leaves the dream job out."""
-    extra = {} if SCHEDULES else {"AGENT_KIT_NO_SCHEDULE": "1"}
+    extra = {"PYTHONDONTWRITEBYTECODE": "1", **({} if SCHEDULES else {"AGENT_KIT_NO_SCHEDULE": "1"})}
     return subprocess.run(["sh", str(KIT / "install-store.sh"), name, *map(str, repos)], env={**ENV, **extra}, capture_output=True, text=True, timeout=120)
+
+
+def unschedule(name: str, repo):
+    """Take a store off the dream schedule again, for a create that failed after the install put it there."""
+    if SCHEDULES and on_scheduler(name):
+        subprocess.run(["sh", str(KIT / "schedule-dream.sh"), str(repo), "--remove"], env=ENV, capture_output=True, text=True, timeout=60)
+
+
+def replaces(repo) -> bool:
+    """Whether the install would write over a /dream command that isn't the kit's: merge_settings.py keeps only what follows its Steering heading."""
+    mine = Path(repo) / ".claude/commands/dream.md"
+    return mine.is_file() and "\n## Steering" not in mine.read_text(errors="replace")
 
 
 def writes(repo, trees: list, common) -> list:

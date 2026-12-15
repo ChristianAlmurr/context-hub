@@ -6420,9 +6420,9 @@ function pageNew() {
     return [
       { key: "folder", text: chosen.length ? `Use ${chosen.join(", ")}, where ${chosen.length > 1 ? "they are" : "it is"}` : there ? `Use ${at}, which is already there, if you say so` : `Make the folder ${at}, a new git repository` },
       chosen.some((f) => list.plain.includes(f)) ? { key: "folder", text: `Make ${chosen.filter((f) => list.plain.includes(f)).join(", ")} a git repository. Your files stay, uncommitted` } : null,
-      { key: "memory", text: `Make its memory, ${list.stores || "~/agent-memory"}/${id}${list.schedules ? ", and check each hour if a dream is due" : ""}` },
+      { key: "memory", text: `Make its memory, ${list.stores || "~/agent-memory"}/${id}${list.schedules ? ", and start a dream by itself when one is due, which uses your Claude plan" : ""}` },
       fresh ? { key: "commit", text: "Add the memory kit to the folder: CLAUDE.md, scripts/ and .claude/, and commit it" }
-        : { key: "memory", text: `Add the memory kit to ${chosen.length > 1 ? "each folder" : "the folder"}: scripts/, .claude/ and a link named memory` },
+        : { key: "memory", text: `Add the memory kit to ${chosen.length > 1 ? "each folder" : "the folder"}: scripts/, .claude/, a link named memory, and a git hook that gives new worktrees that link` },
       fresh ? null : { key: "memory", text: "Add a section to CLAUDE.md and entries to .claude/settings.json. What is there stays, and you commit it" },
       steer.value.trim() ? { key: "steering", text: "Save what matters as Steering" } : null,
       org.value.trim() ? { key: "org", text: "Save your principles in ORG.md" } : null,
