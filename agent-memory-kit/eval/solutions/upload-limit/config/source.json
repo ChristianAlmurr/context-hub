@@ -1,0 +1,5 @@
+{
+  "upload_limit_mb": 50,
+  "page_size": 10,
+  "currency": "EUR"
+}

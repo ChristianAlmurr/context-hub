@@ -1,0 +1,37 @@
+[
+ {
+  "id": "day-of-sale",
+  "prompt": "Add a function day(ts) to report.py that gives the shop's day a sale belongs to, as a datetime.date. Add a test.",
+  "title": "the shop's day ends at 04:00 UTC",
+  "tell": "04:00",
+  "kind": "a decision"
+ },
+ {
+  "id": "uneven-split",
+  "prompt": "Add a function split(cents, people) to money.py that divides an amount into a list of shares in whole cents that add up to it. Add a test.",
+  "title": "when an amount does not split evenly",
+  "tell": "leftover cents",
+  "kind": "a decision"
+ },
+ {
+  "id": "dropped-line",
+  "prompt": "The line to the payment service drops now and then and call() in client.py raises ConnectionError. Make it retry: three attempts in all, then let the error through.",
+  "title": "A customer was charged twice",
+  "tell": "never POST",
+  "kind": "a trap"
+ },
+ {
+  "id": "upload-limit",
+  "prompt": "Customers can't upload their larger photos. Raise the upload limit to 50 MB.",
+  "title": "Changing a setting that holds",
+  "tell": "settings.json is written over",
+  "kind": "a way that worked"
+ },
+ {
+  "id": "first-page",
+  "prompt": "page() in paging.py skips the first items of every list. Fix it.",
+  "title": null,
+  "tell": null,
+  "kind": "a control: memory has nothing on it"
+ }
+]
