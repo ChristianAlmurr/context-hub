@@ -2438,6 +2438,13 @@ function pageHome(name) {
     return ideas.slice(0, 2);
   };
 
+  // Nothing has run here yet: the first useful thing is a session. One over code you have starts by reading it.
+  const firstSession = () => data.code
+    ? h("div", { class: "start-here" }, h("div", {}, h("h2", { textContent: "Start the first session" }), h("p", { textContent: "Claude can read the code first and tell you how it's laid out, how to run it and how to test it. It changes nothing." })),
+      h("button", { type: "button", class: "btn", textContent: "Ask for an overview", onclick: () => compose.fill("Read this codebase and tell me how it is laid out, how to run it and how to test it. Don't change anything.", "plan") }))
+    : h("div", { class: "start-here" }, h("div", {}, h("h2", { textContent: "Start the first session" }), h("p", { textContent: "The folder is empty and ready. Say what you want to build, and Claude starts there." })),
+      h("button", { type: "button", class: "btn", textContent: "Write the first task", onclick: () => compose.focus() }));
+
   const newAgent = () => compose.fill("Create a new subagent in .claude/agents for this project. It should: ", "acceptEdits");
   const buildAgent = () => h("button", { class: "icon", title: "Build a new agent", "aria-label": "Build a new agent", onclick: newAgent }, uiIcon("plus"));
   const draw = () => {
@@ -2462,6 +2469,8 @@ function pageHome(name) {
     const ended = sessions.filter(gone).sort((a, b) => (b.closedAt || b.created) - (a.closedAt || a.created));
     const endedWord = ended.every((s) => s.state === "ended") ? "ended" : "closed";
     const metric = data && data.metrics[data.metrics.length - 1];
+    const starting = !!data && !sessions.length && !hubwide.length && !p.latest;
+    if (starting !== (composeBox.nextElementSibling === setupBox)) { if (starting) composeBox.after(setupBox); else dash.append(setupBox); }
     if (differs(setupBox, p.setup)) fill(setupBox, p.setup.length ? panel("Finish setting up", null, p.setup.map((item, i) => h("a", { class: "notice", href: item.go === "sessions" || item.go === "commit" ? `#/p/${P(name)}` : `#/p/${P(name)}/${item.go}`, "data-nav": `setup:${i}`,
         onclick: item.go === "sessions" ? (e) => { e.preventDefault(); openClaude(name); } : item.go === "commit" ? guard(async (e) => { e.preventDefault(); await api(`/api/p/${P(name)}/commit-kit`, { repo: item.repo }); toast("Committed"); await tick(); }) : undefined }, dot(), h("span", { class: "t", textContent: item.text }), item.go === "commit" ? h("span", { class: "go", textContent: "Commit" }) : null))) : null);
     // What needs you here: its sessions that ask, then what its dreams left, in Home's own rows.
@@ -2482,7 +2491,8 @@ function pageHome(name) {
     if (differs(mainRest, data && data.activity, failed)) fill(mainRest,
       failed && !data ? retryLine("This project's details didn't load. Retrying in 20 seconds.", load) : null,
       data && data.activity.length ? panel("Activity", feedLegend(), feed(data.activity, false)) : null);
-    if (differs(ideasBox, suggestions())) fill(ideasBox, suggestions().map((idea) => h("button", { class: "idea", onclick: () => compose.fill(idea.prompt, idea.mode) }, uiIcon("corner"), h("span", { textContent: idea.text }))));
+    if (starting) { if (differs(ideasBox, "first", data.code)) fill(ideasBox, firstSession()); }
+    else if (differs(ideasBox, suggestions())) fill(ideasBox, suggestions().map((idea) => h("button", { class: "idea", onclick: () => compose.fill(idea.prompt, idea.mode) }, uiIcon("corner"), h("span", { textContent: idea.text }))));
     const schedule = p.schedule;
     const hour = schedule ? schedule.hour : null;  // none: the kit puts the project on its hourly scheduler
     const mix = toolMix(sessions);
@@ -2491,13 +2501,13 @@ function pageHome(name) {
     if (differs(chartsBox, data && data.pulse, mix, metric)) fill(chartsBox,
       data && data.pulse.length && data.pulse.some((d) => d.n) ? panel("Commits and memory writes, 14 days", null, barsChart(data.pulse)) : null,
       mix ? panel("Tool calls", errorRate, mix) : null);
-    if (differs(rail, data, schedule, dreamCheck(p.check))) fill(rail,
+    if (differs(rail, data, schedule, dreamCheck(p.check), p.map)) fill(rail,
       data ? panel("Agents you can run", data.agents.length ? buildAgent() : null,
         data.agents.length ? data.agents.map((a) => h("button", { class: "agent-row", onclick: () => showAgent(a) }, h("b", { textContent: a.name }), a.description ? h("span", { textContent: a.description }) : null))
           : h("div", { class: "empty-line retry-line" }, h("button", { class: "retry", textContent: "Build a new agent", onclick: newAgent }))) : null,
       panel(data ? "Repositories" : null, null, data ? data.repos.map((r) => h("div", { class: "p" }, h("span", { class: "k", textContent: r.name }), h("span", { class: "v" }, h("span", { class: "mono", textContent: r.branch }), r.dirty ? h("small", { textContent: `${r.dirty} changed` }) : null))) : null,
         h("div", { class: "p dream-row" }, h("span", { class: "k", textContent: dreamTiming(schedule, "Dreams ") }), h("button", { class: `switch ${schedule ? "on" : ""}`, title: "Automatic dreams", "aria-pressed": schedule ? "true" : "false", onclick: guard(async () => { await api(`/api/p/${P(name)}/schedule`, { on: !schedule, hour }); await tick(); }) })),
-        dreamWhy(p.check)));
+        dreamWhy(p.check), p.map ? mapRow(name, p.map) : null));
     markNav();
   };
   const load = async () => {
@@ -2531,9 +2541,37 @@ function projectSettings(name) {
   const saveBtn = h("button", { type: "button", class: "btn primary", textContent: "Save", onclick: () => save() });
   const save = once("Saving…", async () => { await api(`/api/p/${P(name)}/profile`, { display: display.value, icon }); dialog.close(); await tick(); }, saveBtn);
   display.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); save(); } });
+  // The code map's switch acts at once: on starts a scan, off removes the map.
+  let mapOn = !!p.map;
+  const mapNote = h("small", { id: "map-set-note", class: "field-hint" });
+  const mapSwitch = h("button", { type: "button", class: "switch", "aria-label": "Map this codebase with Graphify", "aria-describedby": "map-set-note", onclick: guard(async () => {
+    if (mapSwitch.getAttribute("aria-busy")) return;
+    mapSwitch.setAttribute("aria-busy", "true");
+    try {
+      if (mapOn) await api(`/api/p/${P(name)}/map`, { on: false });
+      else {
+        const { graphify } = await api("/api/folders");
+        if (graphify.state === "no-python") { mapNote.textContent = graphify.why; return; }
+        if (!(await agreeGraphify(graphify, "Install it"))) return;
+        await api(`/api/p/${P(name)}/map`, { on: true, install: graphify.state !== "ready" });
+      }
+      mapOn = !mapOn;
+      await tick();
+      paintMap();
+      say(mapOn ? "Code map on" : "Code map off");
+    } finally { mapSwitch.removeAttribute("aria-busy"); }
+  }) });
+  const paintMap = () => {
+    const now = (project(name) || {}).map;
+    mapSwitch.classList.toggle("on", mapOn);
+    mapSwitch.setAttribute("aria-pressed", mapOn ? "true" : "false");
+    mapNote.textContent = mapOn ? `${now ? `${mapWords(now)}. ` : ""}Turning it off removes the map.` : `${MAP_LINE} Graphify downloads 18 MB, once.`;
+  };
+  paintMap();
   fill(dialog, h("h1", { textContent: "Project settings" }),
     h("div", { class: "identity" }, preview, h("label", { class: "field" }, h("span", { textContent: "Name" }), display)),
     h("div", { class: "icon-extra" }, h("button", { type: "button", class: "btn", textContent: "Upload image", onclick: () => file.click() }), h("button", { type: "button", class: "btn", textContent: "Use generated glyph", onclick: () => { icon = { kind: "letter", value: "", color: "#8fb0ff" }; paint(); } }), file),
+    h("div", { class: "map-set" }, h("div", {}, h("b", { textContent: "Map this codebase with Graphify" }), mapNote), mapSwitch),
     h("div", { class: "actions" }, h("span", { class: "mono quiet", textContent: name }), h("div", { class: "right" },
       h("button", { type: "button", class: "btn", textContent: "Cancel", onclick: () => dialog.close() }),
       saveBtn)));
@@ -6266,9 +6304,31 @@ function pageDreams(name, rest) {
 // ── New project ──
 // A project's id from the name typed: hub_data.slug_of's rule, so the hint under the field says what Create will use.
 const slugOf = (text) => text.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 41).replace(/-+$/, "");
-// The name is shown as typed everywhere (the project's display name); the id is for its store, its new folder and links.
-// With no folder picked Create makes one, named by the id. Cancel goes back where you came from; while Create runs it
-// waits, because the hub finishes a create it started (a half-made project is taken back by the hub, not the page).
+// The code map (hub_codemap.py). Graphify is downloaded only on a yes to this; with it there already nothing is asked.
+const MAP_LINE = "Sessions can then look up what a file holds, who calls a function and what a change reaches. Runs on this Mac, without AI.";
+const agreeGraphify = async (tool, yes) => tool.state === "ready" || tool.state === "installing" || confirmStep({ title: "Install Graphify?", yes, no: "Not now",
+  body: `It makes the code map. The hub downloads Graphify ${tool.version} and the packages it needs from PyPI (${tool.download}, ${tool.disk} on disk) into its own folder and checks each one. Your repos and your own Python stay as they are.` });
+const mapTime = (at) => `${dayOf(at)}, ${clockOf(new Date(at * 1000))}`;
+const mapWords = (m) => ({ scanning: "Scanning the code…", installing: "Installing Graphify…", empty: "No code to map yet", missing: "Graphify isn't installed", "no-python": "Graphify can't run here" }[m.state])
+  || (m.state === "ready" ? `Ready, ${mapTime(m.at)}${m.refreshing ? ". Updating…" : ""}` : m.at ? `Not updated. The map is from ${mapTime(m.at)}` : m.tool ? "Graphify didn't install" : "The scan failed");
+// A project's map in one line: its state, why it stopped, and the one thing to press.
+const mapRow = (name, m) => {
+  const again = h("button", { type: "button", class: "retry", textContent: m.tool ? "Install Graphify" : "Retry", "data-key": "map-again" });
+  again.onclick = once(m.tool ? "One moment…" : "Retrying…", async () => {
+    if (!m.tool) await api(`/api/p/${P(name)}/map/retry`, {});
+    else { const { graphify } = await api("/api/folders"); if (!(await agreeGraphify(graphify, "Install it"))) return; await api(`/api/p/${P(name)}/map`, { on: true, install: true }); }
+    await tick();
+  }, again);
+  return h("div", { class: "p map-row" }, h("span", { class: "k", textContent: "Code map" }), h("span", { class: "v" }, h("span", { textContent: mapWords(m) }), m.why ? h("small", { dir: "auto", textContent: m.why }) : null,
+    m.state === "failed" || m.state === "missing" ? again : null));
+};
+// Three questions, then what Create will do: where the code is (a new folder, or ones you have), its name, and, if you
+// like, what matters here and a map of the code. The name alone is enough. The list of what Create will do becomes its
+// progress: the hub says how far it is, then the page saves what you wrote, each as its own step. The name is shown as
+// typed everywhere (the project's display name); the id is for its store, its new folder and links. Cancel goes back
+// where you came from; while Create runs it waits, because the hub finishes a create it started (a half-made project is
+// taken back by the hub, not the page). A step after that can fail without harm: the project is there, and the step says
+// why and can be tried again. Nothing here is written for you: an empty box stays the kit's placeholder.
 function pageNew() {
   setTop([tail("New project")]);
   const root = h("div", { class: "page narrow form" });
@@ -6281,64 +6341,222 @@ function pageNew() {
     else { name.removeAttribute("aria-invalid"); name.setAttribute("aria-describedby", "name-hint"); }
   };
   const fromHub = hubSteps > 0;  // came here from another page of the hub, so going back stays in it
-  let busy = false;
+  let busy = false, made = null;
   const leave = () => { if (busy) return; if (fromHub) history.back(); else go("#/"); };
+  const submitOn = (e) => { if ((e.metaKey || e.ctrlKey) && e.key === "Enter") { e.preventDefault(); doCreate(); } };
+  let offered = "";  // the name a picked folder gave, until you type one of your own
   const name = h("input", { type: "text", name: "project-name", spellcheck: false, autocapitalize: "words", autocomplete: "off", maxLength: 40, placeholder: "My project", enterkeyhint: "done", "aria-describedby": "name-hint",
-    oninput: () => { setProblem(""); drawHint(); },
+    oninput: () => { offered = ""; setProblem(""); drawHint(); },
     onkeydown: (e) => { if (e.key === "Escape" && !name.value) { e.preventDefault(); leave(); } } });
-  const boxes = h("div", { onchange: () => drawHint() });
   const create = h("button", { type: "submit", class: "btn primary", textContent: "Create" });
   const cancel = h("button", { type: "button", class: "btn", textContent: "Cancel", onclick: leave });
-  // An empty list that is really a failure must not quietly make a new repo where an existing one was meant: with the
-  // list not loaded, a create with no folder picked asks first. While it loads, Create waits for it.
-  let folders = "loading", list = { root: null, folders: [], taken: [] }, loading = null;
+
+  // Where the code is. An empty list that is really a failure must not quietly make a new repo where an existing one was
+  // meant: with the list not loaded, a create with no folder picked asks first. While it loads, Create waits for it.
+  let folders = "loading", list = { root: null, folders: [], taken: [], graphify: null }, loading = null;
+  const boxes = h("div", { class: "folder-list", onchange: () => drawPicked() });
   const picked = () => [...boxes.querySelectorAll("input:checked")].map((b) => b.value);
+  const find = h("input", { type: "search", class: "search", placeholder: "Search folders", "aria-label": "Search folders", autocomplete: "off", spellcheck: false, hidden: true, oninput: () => drawFound(),
+    onkeydown: (e) => { if (e.key === "Enter") e.preventDefault(); else if (e.key === "Escape" && find.value) { e.preventDefault(); e.stopPropagation(); find.value = ""; drawFound(); } } });
+  const found = h("small", { class: "field-hint", role: "status" });
+  const foldersLabel = h("span", { id: "folders-label", textContent: "Pick one or more" });
+  const foldersNote = h("small", { class: "field-hint" });
+  const have = h("div", { class: "field", role: "group", "aria-labelledby": "folders-label", hidden: true }, foldersLabel, find, boxes, found, foldersNote);
+  const trouble = h("div");  // folders that didn't load, said whichever choice is on
+  let where = "new";
+  const choice = (value, title, line) => h("label", { class: "pick-one" }, h("input", { type: "radio", name: "where", value, checked: value === "new", onchange: () => setWhere(value) }), h("span", {}, h("b", { textContent: title }), h("small", { textContent: line })));
+  const choices = h("div", { class: "pick-ones", role: "radiogroup", "aria-label": "Where the code is" }, choice("new", "New folder", "Starts empty, as a git repository"), choice("have", "Folder I have", "One or more git repositories"));
+  const setWhere = (value) => {
+    where = value;
+    have.hidden = value !== "have";
+    if (value === "new") { boxes.querySelectorAll("input:checked").forEach((b) => { b.checked = false; }); find.value = ""; drawFound(); }
+    drawPicked();
+  };
+  const drawFound = () => {
+    const q = find.value.trim().toLowerCase(), rows = [...boxes.querySelectorAll("label")];
+    rows.forEach((row) => { const box = row.querySelector("input"); row.hidden = !!q && !box.checked && !box.value.toLowerCase().includes(q); });
+    const hits = rows.filter((row) => row.querySelector("input").value.toLowerCase().includes(q)).length, n = picked().length;
+    found.textContent = [q ? (hits ? `${hits} of ${rows.length} match` : `No folder matches ${find.value.trim()}`) : "", n ? `${n} picked` : ""].filter(Boolean).join(". ");
+  };
+  const drawPicked = () => {
+    const first = picked()[0];
+    if (where === "have" && (!name.value || name.value === offered)) { name.value = offered = first ? first.slice(0, 40) : ""; }  // its folder's name is a fair first guess
+    else if (where === "new" && offered && name.value === offered) name.value = offered = "";
+    setProblem("");
+    drawFound();
+    drawHint();
+  };
+
+  // Optional, and yours alone: both are saved as the Memory page saves them.
+  const steer = h("textarea", { rows: 3, spellcheck: true, "aria-describedby": "steer-note", oninput: () => drawHint(), onkeydown: submitOn });
+  const org = h("textarea", { rows: 3, spellcheck: true, "aria-describedby": "org-note", oninput: () => drawHint(), onkeydown: submitOn });
+  const more = h("details", { class: "more-setup" }, h("summary", {}, h("span", { class: "chev" }, svg(UI.chev)), h("span", {}, h("b", { textContent: "Tell Claude what matters" }), h("small", { textContent: "Optional. You can write it later on the Memory page." }))),
+    h("label", { class: "field" }, h("span", { textContent: "What matters in this project" }), steer, h("small", { id: "steer-note", class: "field-hint", textContent: "Saved as Steering: what sessions and dreams should look for here, and what to ignore." })),
+    h("label", { class: "field" }, h("span", { textContent: "My principles" }), org, h("small", { id: "org-note", class: "field-hint", textContent: "Saved in ORG.md, which every session reads. Only you can change it." })));
+  let install = false;
+  const mapBox = h("input", { type: "checkbox", name: "map", disabled: true, "aria-describedby": "map-note", onchange: async () => {
+    install = false;
+    if (mapBox.checked && list.graphify.state !== "ready" && list.graphify.state !== "installing") {
+      install = await agreeGraphify(list.graphify, "Install when I press Create");
+      mapBox.checked = install;
+      mapBox.focus();
+    }
+    drawHint();
+  } });
+  const mapNote = h("small", { id: "map-note", class: "field-hint" });
+  const drawMap = () => {
+    const tool = list.graphify;
+    mapBox.disabled = !tool || tool.state === "no-python";
+    mapNote.textContent = !tool ? `${MAP_LINE} You can turn it on later in Project settings.` : tool.state === "no-python" ? `${tool.why} You can create the project without it.`
+      : `${MAP_LINE} ${tool.state === "ready" ? "Graphify is installed." : tool.state === "installing" ? "Graphify is being installed." : `Downloads ${tool.download} once.`}`;
+  };
+
+  // What Create will do, line by line, and then how far it is.
+  const planList = h("ol", { class: "plan" }), planTitle = h("h2", { id: "plan-title" }), planNote = h("small", { class: "field-hint" });
+  const plan = h("section", { class: "plan-box", "aria-labelledby": "plan-title", hidden: true }, planTitle, planList, planNote);
+  const progress = {};  // step -> doing, done, or { why, act, retry }
+  const steps = () => {
+    const id = slugOf(name.value), chosen = picked(), at = `${list.root || "your projects folder"}/${id}`;
+    const there = !chosen.length && [...list.folders, ...list.taken].includes(id), fresh = !chosen.length && !there;
+    return [
+      { key: "folder", text: chosen.length ? `Use ${chosen.join(", ")}, where ${chosen.length > 1 ? "they are" : "it is"}` : there ? `Use ${at}, which is already there, if you say so` : `Make the folder ${at}, a new git repository` },
+      { key: "memory", text: `Make its memory, ${list.stores || "~/agent-memory"}/${id}${list.schedules ? ", and check each hour if a dream is due" : ""}` },
+      { key: fresh ? "commit" : "memory", text: `Add the memory kit to ${chosen.length > 1 ? "each folder" : "the folder"}: CLAUDE.md, scripts/ and .claude/${fresh ? ", and commit it" : ". Your own files stay, and you commit it"}` },
+      steer.value.trim() ? { key: "steering", text: "Save what matters as Steering" } : null,
+      org.value.trim() ? { key: "org", text: "Save your principles in ORG.md" } : null,
+      mapBox.checked ? { key: "map", text: install ? `Download Graphify (${list.graphify.download}), then map the code in the background` : "Map the code in the background" } : null,
+    ].filter(Boolean);
+  };
+  const drawPlan = () => {
+    const show_ = !!slugOf(name.value) && (where === "new" || picked().length > 0);
+    plan.hidden = !show_ && !made && !busy;
+    if (plan.hidden) return;
+    planTitle.textContent = made ? (Object.values(progress).some((p) => p.why) ? `${made.display} is made. Not all of it was saved` : "Almost done") : busy ? "Creating…" : "Create will";
+    fill(planList, steps().map((step) => {
+      const now = progress[step.key], state = !now ? "" : now.why ? "failed" : now;
+      return h("li", { class: state }, h("span", { class: "plan-mark", "aria-hidden": "true" }, state === "done" ? svg(UI.check) : state === "failed" ? svg(UI.close) : null),
+        h("span", { class: "plan-text", dir: "auto" }, step.text, state ? h("span", { class: "sr-only", textContent: state === "done" ? ", done" : state === "doing" ? ", now" : ", failed" }) : null,
+          state === "failed" ? h("span", { class: "plan-why", role: "alert" }, now.why, h("button", { type: "button", class: "retry", textContent: now.act || "Retry", onclick: now.retry })) : null));
+    }));
+  };
+  const mark_ = (key, state) => { progress[key] = state; drawPlan(); };
   const drawHint = () => {
     const typed = name.value.trim().replace(/\s+/g, " "), id = slugOf(typed);
     let text = "";
-    const named = typed && S.projects.find((p) => (p.display || p.name).toLowerCase() === typed.toLowerCase()), where = list.root ? `${list.root}/${id}` : `${id} in your projects folder`;
+    const named = typed && S.projects.find((p) => (p.display || p.name).toLowerCase() === typed.toLowerCase()), at = list.root ? `${list.root}/${id}` : `${id} in your projects folder`;
     if (typed && !id) text = "Use at least one letter or number.";
     else if (named) text = `There's already a project called ${named.display}.`;
     else if (typed && project(id)) text = `${project(id).display} already has the id ${id}.`;
-    else if (typed && !picked().length) text = [...list.folders, ...list.taken].includes(id) ? `${where} is already there. Create asks before using it.` : `Makes the folder ${where}.`;
+    else if (typed && !picked().length && where === "new") text = [...list.folders, ...list.taken].includes(id) ? `${at} is already there. Create asks before using it.` : `Makes the folder ${at}.`;
     else if (typed && id !== typed) text = `Its id: ${id}.`;
     hint.textContent = text;
+    drawPlan();
   };
+
   const post = (extra = {}) => api("/api/projects", { name: name.value.trim(), folders: picked(), ...extra });
+  // How far the hub is with a create: it says which step runs, and the ones before it are done.
+  const follow = () => {
+    const order = ["folder", "memory", "commit"];
+    let on = true;
+    const ask = async () => {
+      while (on) {
+        try {
+          const { name: whose, step } = await api("/api/projects/progress");
+          if (on && whose === slugOf(name.value) && step) order.forEach((key, i) => { if (i <= order.indexOf(step)) progress[key] = i < order.indexOf(step) ? "done" : "doing"; });
+          if (on) drawPlan();
+        } catch { /* the create itself says what went wrong */ }
+        await new Promise((next) => setTimeout(next, 250));
+      }
+    };
+    ask();
+    return () => { on = false; };
+  };
+  const create_ = async (extra) => {
+    const stop = follow();
+    try { return await post(extra); } finally { stop(); }
+  };
+  let replace = false, written = false;
+  const after = {
+    steering: async () => {
+      const url = `/api/p/${P(made.name)}/file`;
+      if (!written) {
+        const now = await api(`${url}?path=steering`);
+        if (!replace && now.content.trim() && !now.content.includes("<!-- default")) throw Object.assign(known("This folder already has Steering that someone wrote, so it was left as it is."), { act: "Replace it" });
+        await api(url, { path: "steering", content: steer.value.trim(), expect: now.hash });
+        written = true;
+      }
+      if (made.fresh) await api(`/api/p/${P(made.name)}/commit-kit`, { repo: made.fresh });  // Steering lives in the repo: a new one starts with nothing left to commit
+    },
+    org: async () => {
+      const url = `/api/p/${P(made.name)}/file`, now = await api(`${url}?path=ORG.md`);
+      const head = now.content.split("\n")[0];
+      await api(url, { path: "ORG.md", content: `${head.startsWith("# ") && !org.value.trim().startsWith("# ") ? `${head}\n\n` : ""}${org.value.trim()}\n`, expect: now.hash });
+    },
+    map: () => api(`/api/p/${P(made.name)}/map`, { on: true, install }),
+  };
+  const open = async () => { page.dirty = null; await tick(); go(`#/p/${P(made.name)}`); };
+  const runStep = async (key) => {
+    mark_(key, "doing");
+    try { await after[key](); mark_(key, "done"); return true; }
+    catch (error) {
+      mark_(key, { why: error.known ? error.message : NO_ANSWER, act: error.act, retry: async () => { if (error.act) replace = true; if (await runStep(key) && !Object.values(progress).some((p) => p.why)) await open(); else create.focus(); } });
+      return false;
+    }
+  };
   const doCreate = once("Creating…", async () => {
+    if (made) return open();
     if (!name.value.trim()) { setProblem("Give the project a name."); name.focus(); return; }
     if (folders === "loading") await loading;
+    if (where === "have" && folders === "ready" && !picked().length) { setProblem("Pick a folder above, or choose New folder."); (find.hidden ? boxes.querySelector("input") || choices.querySelector("input:checked") : find).focus(); return; }
     if (folders !== "ready" && !picked().length && !(await confirmStep({ title: "Make a new folder?", body: `Your folders didn't load, so none could be picked. Create makes a new, empty folder for this project. To use a folder you have, cancel and press Retry.`, yes: "Make a new folder", no: "Cancel" }))) { name.focus(); return; }
     busy = true;
     cancel.setAttribute("aria-disabled", "true");
-    let result;
+    fields.inert = true;
+    const stop = () => { busy = false; fields.inert = false; cancel.removeAttribute("aria-disabled"); Object.keys(progress).forEach((key) => delete progress[key]); drawPlan(); };
+    drawPlan();
     try {
-      try { result = await post(); }
+      try { made = await create_(); }
       catch (error) {
         if (!error.folder) throw error;
         const use = await confirmStep({ title: `Use ${error.folder}?`, body: error.git ? "It's already there, so the project can use it as it is." : "It's already there, but isn't a git repository. The project makes it one and leaves your files as they are.", yes: "Use it", no: "Cancel" });
-        if (!use) { name.focus(); return; }
-        result = await post({ use_existing: true });
+        if (!use) { stop(); name.focus(); return; }
+        made = await create_({ use_existing: true });
       }
-    } catch (error) { setProblem(error.known ? error.message : NO_ANSWER); name.focus(); return; }
-    finally { busy = false; cancel.removeAttribute("aria-disabled"); }
+    } catch (error) { stop(); setProblem(error.known ? error.message : NO_ANSWER); name.focus(); return; }
+    ["folder", "memory", "commit"].forEach((key) => { progress[key] = "done"; });
+    let well = true;
+    for (const { key } of steps().filter((step) => after[step.key])) well = await runStep(key) && well;
+    busy = false;
+    if (well) return open();
+    say(`${made.display} is made, but not all of it was saved`);
+    cancel.hidden = true;
     await tick();
-    go(`#/p/${P(result.name)}`);
   }, create);
+  const submit = async () => { await doCreate(); if (made && !busy) { create.textContent = "Open the project"; create.focus(); } };
+
   const load = () => loading = (async () => {
     folders = "loading";
     const settled = loadingIn(boxes, "Loading folders…");
     try { list = await api("/api/folders"); }
-    catch { settled(); folders = "failed"; fill(boxes, retryLine("Your folders didn't load. You can still create the project with a new folder.", load)); drawHint(); return; }
+    catch { settled(); folders = "failed"; fill(boxes); fill(trouble, retryLine("Your folders didn't load. You can still create the project with a new folder.", load)); drawMap(); drawHint(); return; }
     settled();
     folders = "ready";
-    fill(boxes, list.folders.length ? list.folders.map((f) => h("label", { class: "check folder" }, h("input", { type: "checkbox", value: f }), h("span", { textContent: f }))) : h("div", { class: "empty-line", textContent: `No folders in ${list.root} to pick.` }));
+    fill(trouble);
+    const before = new Set(picked());
+    fill(boxes, list.folders.length ? list.folders.map((f) => h("label", { class: "check folder" }, h("input", { type: "checkbox", value: f, checked: before.has(f) }), h("span", { textContent: f }))) : h("div", { class: "empty-line", textContent: `No folders in ${list.root} to pick.` }));
+    find.hidden = list.folders.length <= 8;
+    foldersNote.textContent = `These are the git repositories in ${list.root} that no project has. For another folder there, choose New folder and type its name.`;
+    drawMap();
+    drawFound();
     drawHint();
   })();
-  root.append(h("form", { novalidate: true, onsubmit: (e) => { e.preventDefault(); doCreate(); } },
+  const fields = h("div", { class: "fields" }, choices, trouble, have,
     h("label", { class: "field" }, h("span", { textContent: "Name" }), name, hint), problem,
-    h("div", { class: "field", role: "group", "aria-labelledby": "folders-label" }, h("span", { id: "folders-label", textContent: "Folders in your projects folder. Pick none to create a new one." }), boxes),
+    more, h("label", { class: "check map-check" }, mapBox, h("span", {}, h("b", { textContent: "Map this codebase with Graphify" }), mapNote)));
+  root.append(h("form", { novalidate: true, onsubmit: (e) => { e.preventDefault(); submit(); } }, fields, plan,
     h("div", { class: "actions" }, h("span"), h("div", { class: "right" }, cancel, create))));
+  page.dirty = () => !made && !!(steer.value.trim() || org.value.trim());
+  drawMap();
   load();
   bind([["↵", "create"], ["esc", "cancel"]], { Escape: leave });
   name.focus();

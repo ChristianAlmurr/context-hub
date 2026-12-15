@@ -3439,3 +3439,70 @@ dialog.pick-sheet[open] { display: flex; flex-direction: column; }
 @media (max-width: 760px) and (prefers-reduced-motion: no-preference) { dialog.pick-sheet[open] { animation: sheet-in .2s var(--out); } }
 @media (forced-colors: active) { .pick-row.on, .sess-row.ticked { outline: 1px solid Highlight; outline-offset: -1px; } }
 @media (max-width: 760px) and (prefers-reduced-motion: no-preference) { .popup.menu { animation: sheet-in .18s var(--out); } }
+
+/* ── New project (feat/project-setup): where the code is, its name, what you may add, and what Create will do. The list of
+   what it will do is its progress too, so nothing moves when you press it. ── */
+.pick-ones { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.pick-one { display: flex; align-items: flex-start; gap: 10px; padding: 12px; min-height: 44px; box-shadow: inset 0 0 0 1px var(--line2); cursor: pointer; transition: background-color .1s; }
+.pick-one > span, .map-check > span, .more-setup summary > span:last-child { display: block; min-width: 0; }
+.pick-one b, .map-check b, .more-setup summary b, .map-set b { display: block; font-weight: 500; }
+.pick-one small, .more-setup summary small { display: block; color: var(--soft); font-size: calc(13 * var(--tp)); line-height: calc(18 * var(--tp)); }
+.pick-one:has(input:checked) { background: var(--accent-wash); box-shadow: inset 0 0 0 1px var(--accent-ink); }
+.pick-one:has(input:focus-visible) { outline: 2px solid var(--accent-ink); outline-offset: 2px; }
+.pick-one input { appearance: none; -webkit-appearance: none; flex: none; width: 14px; height: 14px; margin: 3px 0 0; border-radius: 50%; box-shadow: inset 0 0 0 1px var(--edge); outline: none; cursor: pointer; }
+.pick-one input:checked { background: var(--accent-ink); box-shadow: inset 0 0 0 1px var(--accent-ink), inset 0 0 0 4px var(--accent-wash); }
+@media (hover: hover) { .pick-one:hover:not(:has(input:checked)) { background: var(--field); } }
+.form .field-hint { display: block; color: var(--soft); font-size: calc(13 * var(--tp)); line-height: calc(18 * var(--tp)); margin-top: 4px; }
+.form .field-hint:empty { display: none; }
+.form [hidden] { display: none !important; }
+.form .search { width: 100%; max-width: none; margin: 0 0 4px; }
+.folder-list { max-height: 252px; overflow-y: auto; overscroll-behavior: contain; box-shadow: inset 0 0 0 1px var(--line); padding: 4px 12px; }
+.more-setup { margin-top: 20px; }
+.more-setup summary { display: flex; align-items: flex-start; gap: 8px; cursor: pointer; list-style: none; }
+.more-setup summary::-webkit-details-marker { display: none; }
+.more-setup summary .chev { display: inline-flex; align-items: center; justify-content: center; width: 14px; height: calc(20 * var(--tp)); color: var(--soft); flex: none; }
+.more-setup summary .chev svg { width: 10px; height: 10px; transition: transform .15s var(--out); }
+.more-setup[open] summary .chev svg { transform: rotate(90deg); }
+.form .field textarea { display: block; resize: vertical; min-height: 76px; }
+.form .field textarea:focus { box-shadow: inset 0 0 0 1px var(--ink); }
+.map-check { align-items: flex-start; margin-top: 20px; cursor: pointer; }
+.map-check input { margin-top: 3px; }
+.map-check:has(input:disabled) { cursor: default; }
+.map-check:has(input:disabled) b { color: var(--soft); }
+.plan-box { margin-top: 24px; padding: 12px 16px; background: var(--field); }
+.plan-box h2 { color: var(--soft); font-size: calc(13 * var(--tp)); margin-bottom: 4px; }
+.plan { list-style: none; margin: 0; padding: 0; }
+.plan li { display: flex; gap: 8px; padding: 4px 0; }
+.plan-mark { flex: none; width: 14px; height: calc(20 * var(--tp)); display: inline-flex; align-items: center; justify-content: center; }
+.plan-mark::before { content: ""; width: 5px; height: 5px; background: var(--mark); }
+.plan-mark svg { width: 14px; height: 14px; }
+.plan li.done .plan-mark, .plan li.failed .plan-mark { color: var(--go); }
+.plan li.failed .plan-mark { color: var(--trouble); }
+.plan li.done .plan-mark::before, .plan li.failed .plan-mark::before { content: none; }
+.plan li.doing .plan-mark::before { width: 8px; height: 8px; background: var(--go); animation: plan-now 1s steps(2, jump-none) infinite; }
+.plan-text { min-width: 0; overflow-wrap: anywhere; }
+.plan-why { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px; color: var(--soft); font-size: calc(13 * var(--tp)); }
+@keyframes plan-now { to { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .plan li.doing .plan-mark::before { animation: none; } }
+:root[data-motion-set=on] .plan li.doing .plan-mark::before { animation: none; }
+/* The project page before anything has run, and the code map's line there and in Project settings. */
+.start-here { display: flex; align-items: center; justify-content: space-between; gap: 8px 16px; flex-wrap: wrap; padding: 4px 0 8px; }
+.start-here > div { flex: 1 1 320px; min-width: 0; }
+.start-here h2 { font-weight: 500; }
+.start-here p { margin: 0; color: var(--soft); max-width: 72ch; }
+.map-row { flex-wrap: wrap; }
+.map-row .v { text-align: end; min-width: 0; }
+.map-row .v small { display: block; overflow-wrap: anywhere; }
+.map-set { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-top: 24px; }
+.map-set .field-hint { display: block; color: var(--soft); font-size: calc(13 * var(--tp)); line-height: calc(18 * var(--tp)); margin-top: 4px; }
+.map-set .switch { margin-top: 3px; }
+@media (max-width: 760px), (pointer: coarse) and (max-height: 500px) {
+  .folder-list { max-height: 308px; }
+  .folder-list .check.folder, .more-setup summary { min-height: 44px; }
+  .more-setup summary, .map-check { padding-block: 4px; }
+  .form .actions .right { flex: 1; }
+  .form .actions .right .btn { flex: 1; justify-content: center; min-height: 44px; }
+  .form .actions > span:empty { display: none; }
+  .start-here .btn { min-height: 44px; }
+}
+@media (max-width: 400px) { .pick-one { padding: 12px 10px; gap: 8px; } }

@@ -8,6 +8,10 @@
 - A create that fails part way takes back what it made (store, folder, memory link), so a second try starts clean.
 - Cancel goes back where you came from (Home after a fresh load); Esc in the empty field cancels; while Create runs,
   Cancel waits. Folders that don't load leave Create on, and a create with no folder then asks first.
+- New folder or one you have is the first choice. A long list has a search; a picked folder gives its name.
+- What Create will do is listed first, and the list is its progress. What you wrote is saved as you wrote it, by your own
+  save; Steering someone else wrote is never replaced without a yes; a step that fails keeps the project and can be retried.
+- The code map is off until ticked, and a download is asked for. With nothing run yet, the project page offers a first session.
 
 Runs against a second instance (the six HUB_* variables, see tests/instance.py). Makes hub-test-throwaway-<pid> and
 hub-test-throwaway-<parent pid>, and removes both.
@@ -24,6 +28,7 @@ CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 PORT = int(os.environ.get("HUB_CDP_PORT", "9361"))
 OTHER = f"hub-test-throwaway-{os.getppid()}"  # a second project: its folder is made by hand first, as a person's would be
 DISPLAY, OTHER_DISPLAY = NAME.replace("hub-test-throwaway", "Hub Test Throwaway").replace("-", " "), OTHER.replace("hub-test-throwaway", "Hub  test_Throwaway").replace("-", " ")
+MINE, LATER = f"{NAME}01", f"{NAME}02"  # a git folder of the person's own, with code in it; and a project one step of which fails. Named so that a sweep finds them
 failures = 0
 
 
@@ -284,6 +289,66 @@ try:
     c.answer("Cancel")
     check("and Cancel there makes nothing", not (HOME / "agent-memory" / "hub-test-never-made").exists() and not (hub.PROJECTS / "hub-test-never-made").exists())
 
+    # ── the choice, what you may add, and what Create will do ──
+    mine = hub.PROJECTS / MINE
+    (mine / ".claude").mkdir(parents=True)
+    (mine / "app.py").write_text("def main():\n    return 1\n")
+    subprocess.run(["git", "init", "-q", "-b", "main", str(mine)]); subprocess.run(["git", "-C", str(mine), "add", "-A"]); subprocess.run(["git", "-C", str(mine), "commit", "-qm", "mine"])
+    theirs = subprocess.run(["git", "-C", str(mine), "rev-parse", "HEAD"], capture_output=True, text=True).stdout
+    plan = lambda: c.js("[...document.querySelectorAll('.plan li')].map(li => [li.className, li.querySelector('.plan-text').firstChild.textContent])") or []
+    pick = lambda value: c.js(f"document.querySelector('.pick-one input[value={value}]').click()") or time.sleep(0.2)
+    c.fresh("#/new")
+    check("the first question is where the code is, with New folder on and no list in the way", c.js("[...document.querySelectorAll('.pick-one')].map(l => [l.querySelector('b').textContent, l.querySelector('input').checked])") == [["New folder", True], ["Folder I have", False]] and c.js("!document.querySelector('.folder-list').offsetParent"))
+    check("every field has a name a screen reader says", c.js("[...document.querySelectorAll('form input, form textarea')].every(i => i.labels && i.labels.length || i.getAttribute('aria-label'))"))
+    check("nothing is promised before there is a name", c.js("!document.querySelector('.plan-box').offsetParent"))
+    c.type_name("Hub Test Never Made")
+    check("then what Create will do is listed: folder, memory, kit", [t.split(" ")[0] for _, t in plan()] == ["Make", "Make", "Add"] and "commit it" in plan()[2][1], plan())
+    check("the code map is off, says what it does and what it downloads", c.js("!document.querySelector('.map-check input').checked") and any(w in (c.js("document.querySelector('#map-note').textContent") or "") for w in ("Downloads 18 MB", "is installed", "needs Python")), c.js("document.querySelector('#map-note').textContent"))
+    pick("have")
+    check("Folder I have shows the list", c.js("!!document.querySelector('.folder-list').offsetParent"))
+    if c.js("document.querySelectorAll('.folder').length") > 8:
+        c.js(f"(() => {{ const s = document.querySelector('.form .search'); s.value = {json.dumps(MINE)}; s.dispatchEvent(new Event('input')); }})()")
+        check("a long list has a search, and it finds the one", c.js("[...document.querySelectorAll('.folder')].filter(r => r.offsetParent).map(r => r.textContent)") == [MINE] and c.js("document.querySelector('.form .search ~ [role=status]').textContent").startswith("1 of"))
+    c.type_name("Hub Test Never Made"); c.press("Enter", "\r")
+    check("Create with none picked asks for one, and makes nothing", "Pick a folder" in c.js("document.querySelector('#name-problem').textContent") and not (hub.PROJECTS / "hub-test-never-made").exists())
+    c.type_name("")
+    c.js(f"[...document.querySelectorAll('.folder input')].find(b => b.value === {json.dumps(MINE)}).click()"); time.sleep(0.2)
+    check("a picked folder gives its name", c.js("document.querySelector('input[name=project-name]').value") == MINE[:40], c.js("document.querySelector('input[name=project-name]').value"))
+    check("and the list says your files stay and you commit the kit", "you commit it" in plan()[2][1] and plan()[0][1].startswith(f"Use {MINE}"), plan())
+    c.js("document.querySelector('.more-setup').open = true")
+    write = lambda label, text: c.js(f"(() => {{ const t = [...document.querySelectorAll('.more-setup label')].find(l => l.textContent.startsWith({json.dumps(label)})).querySelector('textarea'); t.value = {json.dumps(text)}; t.dispatchEvent(new Event('input')); }})()")
+    write("What matters", "Look for slow queries. Ignore styling."); write("My principles", "- Ask before deleting data.")
+    check("what you wrote is in the list too", [t for _, t in plan()][3:] == ["Save what matters as Steering", "Save your principles in ORG.md"], plan())
+    c.shot("05-existing")
+    c.js("window.seen = []; new MutationObserver(() => window.seen.push([...document.querySelectorAll('.plan li')].map(l => l.className).join())).observe(document.querySelector('.plan'), { childList: true })")
+    c.js("document.querySelector('form .actions button.primary').click()")
+    check("it is made, and its page opens", waited(lambda: c.js("location.hash") == f"#/p/{MINE}", 30), c.js("[location.hash, document.querySelector('form') && document.querySelector('form').innerText]"))
+    seen = c.js("window.seen") or []
+    check("the list was its progress, step by step", any(row.startswith("done,doing,doing") for row in seen) and "done,done,done,doing," in seen and seen[-1] == "done,done,done,done,done", seen)
+    store = HOME / "agent-memory" / MINE
+    check("your principles are in ORG.md and your Steering in the repo, word for word", "- Ask before deleting data." in (store / "ORG.md").read_text() and "Look for slow queries. Ignore styling." in api("GET", f"/api/p/{MINE}/file?path=steering")[1]["content"], (store / "ORG.md").read_text()[:200])
+    check("ORG.md is still yours alone: locked again after the save", not os.access(store / "ORG.md", os.W_OK) or os.stat(store / "ORG.md").st_mode & 0o222 == os.stat(HOME / "agent-memory" / NAME / "ORG.md").st_mode & 0o222)
+    check("your repo got no commit of ours, and your file is as it was", subprocess.run(["git", "-C", str(mine), "rev-parse", "HEAD"], capture_output=True, text=True).stdout == theirs and (mine / "app.py").read_text() == "def main():\n    return 1\n")
+    first = waited(lambda: c.js("document.querySelector('.start-here') && document.querySelector('.start-here').innerText"), 8)
+    check("its page offers the first session: an overview, as there is code", first and "Ask for an overview" in first, first)
+    c.js("document.querySelector('.start-here button').click()"); time.sleep(0.4)
+    check("pressed, it only fills the prompt", "Read this codebase" in (c.js("[...document.querySelectorAll('textarea')].map(t => t.value).join()") or "") and not [s for s in api("GET", "/api/state")[1]["sessions"] if s.get("project") == MINE])
+    c.shot("06-first-session")
+
+    # A step after the create that fails: the project stays, the step says why, and Retry finishes.
+    c.fresh("#/new")
+    c.js("""(() => { const real = window.fetch; window.broken = true; window.fetch = (url, o) => window.broken && String(url).endsWith('/file') && o && o.method === 'POST' ? Promise.reject(new TypeError('offline')) : real(url, o); })()""")
+    c.type_name(f"{DISPLAY}02")
+    c.js("document.querySelector('.more-setup').open = true"); write("My principles", "- Keep it small.")
+    c.js("document.querySelector('form .actions button.primary').click()")
+    failed = waited(lambda: c.js("document.querySelector('.plan li.failed') && document.querySelector('.plan-box').innerText"), 30)
+    check("a save that fails keeps the project and says so, with Retry", failed and "is made" in failed and "Retry" in failed and (HOME / "agent-memory" / LATER).is_dir(), failed)
+    check("and the button now opens the project", waited(lambda: c.js("document.querySelector('form .actions button.primary').textContent") == "Open the project", 4))
+    c.shot("07-step-failed")
+    c.js("window.broken = false; document.querySelector('.plan li.failed .retry').click()")
+    check("Retry saves it and opens the project", waited(lambda: c.js("location.hash") == f"#/p/{LATER}", 10) and "- Keep it small." in (HOME / "agent-memory" / LATER / "ORG.md").read_text(), c.js("location.hash"))
+
+
     # A phone: the field is 16px so iOS doesn't zoom, and the buttons fit.
     c.call("Emulation.setDeviceMetricsOverride", width=390, height=844, deviceScaleFactor=2, mobile=True)
     c.call("Emulation.setTouchEmulationEnabled", enabled=True)
@@ -303,7 +368,7 @@ finally:
             chrome.wait()
         shutil.rmtree(profile, ignore_errors=True)
     finally:
-        for name in (NAME, OTHER):
+        for name in (NAME, OTHER, MINE, LATER):
             left = remove_project(name)
             check(f"{name} is gone", not left, left)
         check("launchd's folder holds what it held before", launchd_jobs() == launchd_before)
