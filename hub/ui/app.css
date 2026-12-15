@@ -2836,6 +2836,7 @@ p.q-t { margin: 0; }
 .dash.overview { padding-bottom: 24px; }
 .compose-panel { padding: 12px 16px; }
 .compose-panel .ideas { margin: 0 0 8px; }
+.ideas:has(.start-here) { display: block; }
 .board-quiet { display: flex; align-items: center; flex-wrap: wrap; gap: 0 16px; padding: 0 16px; min-height: 28px; }
 .board-quiet .empty-line { padding: 0; font-size: calc(13 * var(--tp)); }
 .board-quiet .disclose { margin-top: 0; }
@@ -3488,6 +3489,7 @@ dialog.pick-sheet[open] { display: flex; flex-direction: column; }
 /* The project page before anything has run, and the code map's line there and in Project settings. */
 .start-here { display: flex; align-items: center; justify-content: space-between; gap: 8px 16px; flex-wrap: wrap; padding: 4px 0 8px; }
 .start-here > div { flex: 1 1 320px; min-width: 0; }
+.start-here .btn { margin-inline-start: auto; }
 .start-here h2 { font-weight: 500; }
 .start-here p { margin: 0; color: var(--soft); max-width: 72ch; }
 .map-row { flex-wrap: wrap; }
@@ -3495,7 +3497,7 @@ dialog.pick-sheet[open] { display: flex; flex-direction: column; }
 .map-row .v small { display: block; overflow-wrap: anywhere; }
 .map-set { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-top: 24px; }
 .map-set .field-hint { display: block; color: var(--soft); font-size: calc(13 * var(--tp)); line-height: calc(18 * var(--tp)); margin-top: 4px; }
-.map-set .switch { margin-top: 3px; }
+.map-set .switch { margin-top: 3px; flex: none; }
 @media (max-width: 760px), (pointer: coarse) and (max-height: 500px) {
   .folder-list { max-height: 308px; }
   .folder-list .check.folder, .more-setup summary { min-height: 44px; }

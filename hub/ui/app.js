@@ -2441,7 +2441,7 @@ function pageHome(name) {
   // Nothing has run here yet: the first useful thing is a session. One over code you have starts by reading it.
   const firstSession = () => data.code
     ? h("div", { class: "start-here" }, h("div", {}, h("h2", { textContent: "Start the first session" }), h("p", { textContent: "Claude can read the code first and tell you how it's laid out, how to run it and how to test it. It changes nothing." })),
-      h("button", { type: "button", class: "btn", textContent: "Ask for an overview", onclick: () => compose.fill("Read this codebase and tell me how it is laid out, how to run it and how to test it. Don't change anything.", "plan") }))
+      h("button", { type: "button", class: "btn", textContent: "Write that request", onclick: () => compose.fill("Read this codebase and tell me how it is laid out, how to run it and how to test it. Don't change anything.", "plan") }))
     : h("div", { class: "start-here" }, h("div", {}, h("h2", { textContent: "Start the first session" }), h("p", { textContent: "The folder is empty and ready. Say what you want to build, and Claude starts there." })),
       h("button", { type: "button", class: "btn", textContent: "Write the first task", onclick: () => compose.focus() }));
 
@@ -2539,33 +2539,30 @@ function projectSettings(name) {
     paint();
   }) });
   const saveBtn = h("button", { type: "button", class: "btn primary", textContent: "Save", onclick: () => save() });
-  const save = once("Saving…", async () => { await api(`/api/p/${P(name)}/profile`, { display: display.value, icon }); dialog.close(); await tick(); }, saveBtn);
+  const save = once("Saving…", async () => { await api(`/api/p/${P(name)}/profile`, { display: display.value, icon }); if (mapOn !== !!p.map) await api(`/api/p/${P(name)}/map`, { on: mapOn, install: mapOn && installMap }); dialog.close(); await tick(); }, saveBtn);
   display.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); save(); } });
-  // The code map's switch acts at once: on starts a scan, off removes the map.
-  let mapOn = !!p.map;
+  // The code map's switch counts on Save, as the rest here does: on then starts a scan, off removes the map.
+  let mapOn = !!p.map, installMap = false;
   const mapNote = h("small", { id: "map-set-note", class: "field-hint" });
   const mapSwitch = h("button", { type: "button", class: "switch", "aria-label": "Map this codebase with Graphify", "aria-describedby": "map-set-note", onclick: guard(async () => {
     if (mapSwitch.getAttribute("aria-busy")) return;
     mapSwitch.setAttribute("aria-busy", "true");
     try {
-      if (mapOn) await api(`/api/p/${P(name)}/map`, { on: false });
-      else {
+      if (!mapOn && !p.map) {
         const { graphify } = await api("/api/folders");
         if (graphify.state === "no-python") { mapNote.textContent = graphify.why; return; }
-        if (!(await agreeGraphify(graphify, "Install it"))) return;
-        await api(`/api/p/${P(name)}/map`, { on: true, install: graphify.state !== "ready" });
+        if (!(await agreeGraphify(graphify, "Install when I press Save"))) return;
+        installMap = graphify.state !== "ready";
       }
       mapOn = !mapOn;
-      await tick();
       paintMap();
-      say(mapOn ? "Code map on" : "Code map off");
     } finally { mapSwitch.removeAttribute("aria-busy"); }
   }) });
   const paintMap = () => {
     const now = (project(name) || {}).map;
     mapSwitch.classList.toggle("on", mapOn);
     mapSwitch.setAttribute("aria-pressed", mapOn ? "true" : "false");
-    mapNote.textContent = mapOn ? `${now ? mapWords(now).replace(/([^….])$/, "$1.") + " " : ""}Turning it off removes the map.` : `${MAP_LINE} Graphify downloads 18 MB, once.`;
+    mapNote.textContent = mapOn ? (now ? `${mapWords(now).replace(/([^….])$/, "$1.")} Turning it off removes the map.` : `Save ${installMap ? "downloads Graphify, then scans" : "starts a scan"} in the background.`) : now ? "Save removes the map." : `${MAP_LINE}`;
   };
   paintMap();
   fill(dialog, h("h1", { textContent: "Project settings" }),
@@ -6355,21 +6352,21 @@ function pageNew() {
   // meant: with the list not loaded, a create with no folder picked asks first. While it loads, Create waits for it.
   let folders = "loading", list = { root: null, folders: [], taken: [], graphify: null }, loading = null;
   const boxes = h("div", { class: "folder-list", onchange: () => drawPicked() });
-  const picked = () => [...boxes.querySelectorAll("input:checked")].map((b) => b.value);
+  const ticked = () => [...boxes.querySelectorAll("input:checked")].map((b) => b.value);
+  const picked = () => where === "have" ? ticked() : [];  // ticks are kept while New folder is on, and don't count
   const find = h("input", { type: "search", class: "search", placeholder: "Search folders", "aria-label": "Search folders", autocomplete: "off", spellcheck: false, hidden: true, oninput: () => drawFound(),
     onkeydown: (e) => { if (e.key === "Enter") e.preventDefault(); else if (e.key === "Escape" && find.value) { e.preventDefault(); e.stopPropagation(); find.value = ""; drawFound(); } } });
-  const found = h("small", { class: "field-hint", role: "status" });
+  const found = h("small", { class: "field-hint", role: "status" }), noPick = h("p", { class: "field-note", role: "alert" });
   const foldersLabel = h("span", { id: "folders-label", textContent: "Pick one or more" });
   const foldersNote = h("small", { class: "field-hint" });
-  const have = h("div", { class: "field", role: "group", "aria-labelledby": "folders-label", hidden: true }, foldersLabel, find, boxes, found, foldersNote);
+  const have = h("div", { class: "field", role: "group", "aria-labelledby": "folders-label", hidden: true }, foldersLabel, noPick, find, boxes, found, foldersNote);
   const trouble = h("div");  // folders that didn't load, said whichever choice is on
   let where = "new";
   const choice = (value, title, line) => h("label", { class: "pick-one" }, h("input", { type: "radio", name: "where", value, checked: value === "new", onchange: () => setWhere(value) }), h("span", {}, h("b", { textContent: title }), h("small", { textContent: line })));
-  const choices = h("div", { class: "pick-ones", role: "radiogroup", "aria-label": "Where the code is" }, choice("new", "New folder", "Starts empty, as a git repository"), choice("have", "Folder I have", "One or more git repositories"));
+  const choices = h("div", { class: "pick-ones", role: "radiogroup", "aria-label": "Where the code is" }, choice("new", "New folder", "Starts empty, as a git repository"), choice("have", "Existing folders", "One or more git repositories"));
   const setWhere = (value) => {
     where = value;
     have.hidden = value !== "have";
-    if (value === "new") { boxes.querySelectorAll("input:checked").forEach((b) => { b.checked = false; }); find.value = ""; drawFound(); }
     drawPicked();
   };
   const drawFound = () => {
@@ -6383,6 +6380,7 @@ function pageNew() {
     if (where === "have" && (!name.value || name.value === offered)) { name.value = offered = first ? first.slice(0, 40) : ""; }  // its folder's name is a fair first guess
     else if (where === "new" && offered && name.value === offered) name.value = offered = "";
     setProblem("");
+    noPick.textContent = "";
     drawFound();
     drawHint();
   };
@@ -6421,16 +6419,24 @@ function pageNew() {
     return [
       { key: "folder", text: chosen.length ? `Use ${chosen.join(", ")}, where ${chosen.length > 1 ? "they are" : "it is"}` : there ? `Use ${at}, which is already there, if you say so` : `Make the folder ${at}, a new git repository` },
       { key: "memory", text: `Make its memory, ${list.stores || "~/agent-memory"}/${id}${list.schedules ? ", and check each hour if a dream is due" : ""}` },
-      { key: fresh ? "commit" : "memory", text: `Add the memory kit to ${chosen.length > 1 ? "each folder" : "the folder"}: CLAUDE.md, scripts/ and .claude/${fresh ? ", and commit it" : ". Your own files stay, and you commit it"}` },
+      fresh ? { key: "commit", text: "Add the memory kit to the folder: CLAUDE.md, scripts/ and .claude/, and commit it" }
+        : { key: "memory", text: `Add the memory kit to ${chosen.length > 1 ? "each folder" : "the folder"}: scripts/, .claude/ and a link named memory` },
+      fresh ? null : { key: "memory", text: "Add a section to CLAUDE.md and entries to .claude/settings.json. What is there stays, and you commit it" },
       steer.value.trim() ? { key: "steering", text: "Save what matters as Steering" } : null,
       org.value.trim() ? { key: "org", text: "Save your principles in ORG.md" } : null,
-      mapBox.checked ? { key: "map", text: install ? `Download Graphify (${list.graphify.download}), then map the code in the background` : "Map the code in the background" } : null,
+      mapBox.checked ? { key: "map", text: install ? `Download Graphify (${list.graphify.download}), then map the code ${fresh ? "once there is some" : "in the background"}` : fresh ? "Map the code once there is some" : "Map the code in the background" } : null,
     ].filter(Boolean);
   };
+  let drawn = "";
   const drawPlan = () => {
+    const now = JSON.stringify([busy, made, name.value, where, picked(), progress, list.root, install, mapBox.checked, !!steer.value.trim(), !!org.value.trim()]);
+    if (now === drawn) return;
+    drawn = now;
+    const doing = steps().find((step) => progress[step.key] === "doing");
+    if (doing) say(doing.text);
     const show_ = !!slugOf(name.value) && (where === "new" || picked().length > 0);
     plan.hidden = !show_ && !made && !busy;
-    if (plan.hidden) return;
+    if (plan.hidden) { fill(planList); return; }
     planTitle.textContent = made ? (Object.values(progress).some((p) => p.why) ? `${made.display} is made. Not all of it was saved` : "Almost done") : busy ? "Creating…" : "Create will";
     fill(planList, steps().map((step) => {
       const now = progress[step.key], state = !now ? "" : now.why ? "failed" : now;
@@ -6494,7 +6500,13 @@ function pageNew() {
     },
     map: () => api(`/api/p/${P(made.name)}/map`, { on: true, install }),
   };
-  const open = async () => { page.dirty = null; await tick(); go(`#/p/${P(made.name)}`); };
+  const unsaved = () => ["steering", "org"].filter((key) => progress[key] && progress[key].why);
+  const open = async () => {
+    if (unsaved().length && !(await confirmStep({ title: "Open without saving it?", body: `${unsaved().map((key) => key === "org" ? "Your principles" : "What matters in this project").join(" and ")} didn't save. Opening the project loses what you typed here.`, yes: "Open anyway", no: "Stay" }))) return;
+    page.dirty = null;
+    await tick();
+    go(`#/p/${P(made.name)}`);
+  };
   const runStep = async (key) => {
     mark_(key, "doing");
     try { await after[key](); mark_(key, "done"); return true; }
@@ -6507,7 +6519,7 @@ function pageNew() {
     if (made) return open();
     if (!name.value.trim()) { setProblem("Give the project a name."); name.focus(); return; }
     if (folders === "loading") await loading;
-    if (where === "have" && folders === "ready" && !picked().length) { setProblem("Pick a folder above, or choose New folder."); (find.hidden ? boxes.querySelector("input") || choices.querySelector("input:checked") : find).focus(); return; }
+    if (where === "have" && folders === "ready" && !picked().length) { noPick.textContent = "Pick a folder, or choose New folder."; (find.hidden ? boxes.querySelector("input") || choices.querySelector("input:checked") : find).focus(); return; }
     if (folders !== "ready" && !picked().length && !(await confirmStep({ title: "Make a new folder?", body: `Your folders didn't load, so none could be picked. Create makes a new, empty folder for this project. To use a folder you have, cancel and press Retry.`, yes: "Make a new folder", no: "Cancel" }))) { name.focus(); return; }
     busy = true;
     cancel.setAttribute("aria-disabled", "true");
@@ -6528,6 +6540,11 @@ function pageNew() {
     for (const { key } of steps().filter((step) => after[step.key])) well = await runStep(key) && well;
     busy = false;
     if (well) return open();
+    fields.inert = false;  // only what didn't save can still be changed, or copied
+    [...fields.children].forEach((part) => { part.inert = part !== more; });
+    more.open = unsaved().length > 0 || more.open;
+    steer.readOnly = !unsaved().includes("steering");
+    org.readOnly = !unsaved().includes("org");
     say(`${made.display} is made, but not all of it was saved`);
     cancel.hidden = true;
     await tick();
@@ -6542,10 +6559,10 @@ function pageNew() {
     settled();
     folders = "ready";
     fill(trouble);
-    const before = new Set(picked());
+    const before = new Set(ticked());
     fill(boxes, list.folders.length ? list.folders.map((f) => h("label", { class: "check folder" }, h("input", { type: "checkbox", value: f, checked: before.has(f) }), h("span", { textContent: f }))) : h("div", { class: "empty-line", textContent: `No folders in ${list.root} to pick.` }));
     find.hidden = list.folders.length <= 8;
-    foldersNote.textContent = `These are the git repositories in ${list.root} that no project has. For another folder there, choose New folder and type its name.`;
+    foldersNote.textContent = `These are the git repositories in ${list.root} that no project has. To use a folder there that isn't one yet, choose New folder and type its name: Create asks first.`;
     drawMap();
     drawFound();
     drawHint();
@@ -6555,11 +6572,13 @@ function pageNew() {
     more, h("label", { class: "check map-check" }, mapBox, h("span", {}, h("b", { textContent: "Map this codebase with Graphify" }), mapNote)));
   root.append(h("form", { novalidate: true, onsubmit: (e) => { e.preventDefault(); submit(); } }, fields, plan,
     h("div", { class: "actions" }, h("span"), h("div", { class: "right" }, cancel, create))));
-  page.dirty = () => !made && !!(steer.value.trim() || org.value.trim());
+  page.dirty = () => made ? unsaved().length > 0 : !!(steer.value.trim() || org.value.trim());
+  page.leaveWords = { title: "Leave without saving?", body: "What you wrote for this project hasn't been saved.", yes: "Leave", no: "Stay" };
   drawMap();
   load();
   bind([["↵", "create"], ["esc", "cancel"]], { Escape: leave });
   name.focus();
+  page.leave = () => { page.leaveWords = null; };
 }
 
 // ── The Dream Catcher: one session over every project's dreams, and what it left for you ──
