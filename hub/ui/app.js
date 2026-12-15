@@ -87,7 +87,7 @@ const api = async (path, body) => {
   const options = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
   const response = await fetch(path, options).catch(() => { throw known(NO_ANSWER); });
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw Object.assign(known(data.error || NO_ANSWER), { status: response.status, held: !!data.held, reason: data.reason || "", devices: data.devices, folder: data.folder || "", git: !!data.git });
+  if (!response.ok) throw Object.assign(known(data.error || NO_ANSWER), { status: response.status, held: !!data.held, reason: data.reason || "", devices: data.devices, folder: data.folder || "", git: !!data.git, plain: data.plain || "", detail: data.detail || "" });
   return data;
 };
 const upload = async (path, file) => {
@@ -6331,6 +6331,7 @@ function pageNew() {
   const root = h("div", { class: "page narrow form" });
   view.append(root);
   const problem = h("p", { id: "name-problem", class: "field-note" });
+  const stopped = h("div", { class: "stopped", role: "alert" });  // a create that failed and was taken back: not the name's fault, so it isn't said there
   const hint = h("small", { id: "name-hint", class: "field-hint", "aria-live": "polite" });
   const setProblem = (text) => {
     problem.textContent = text;
@@ -6519,6 +6520,7 @@ function pageNew() {
   };
   const doCreate = once("Creating…", async () => {
     if (made) return open();
+    fill(stopped);
     if (!name.value.trim()) { setProblem("Give the project a name."); name.focus(); return; }
     if (folders === "loading") await loading;
     if (where === "have" && folders === "ready" && !picked().length) { noPick.textContent = "Pick a folder, or choose New folder."; (find.hidden ? boxes.querySelector("input") || choices.querySelector("input:checked") : find).focus(); return; }
@@ -6536,7 +6538,12 @@ function pageNew() {
         if (!use) { stop(); name.focus(); return; }
         made = await create_({ use_existing: true });
       }
-    } catch (error) { stop(); setProblem(error.known ? error.message : NO_ANSWER); name.focus(); return; }
+    } catch (error) {
+      stop();
+      if (error.plain) { fill(stopped, h("p", { textContent: error.plain }), h("details", {}, h("summary", { textContent: "What the kit said" }), h("pre", { textContent: error.detail }))); create.focus(); stopped.scrollIntoView({ block: "nearest" }); }
+      else { setProblem(error.known ? error.message : NO_ANSWER); name.focus(); }
+      return;
+    }
     ["folder", "memory", "commit"].forEach((key) => { progress[key] = "done"; });
     let well = true;
     for (const { key } of steps().filter((step) => after[step.key])) well = await runStep(key) && well;
@@ -6573,7 +6580,7 @@ function pageNew() {
   const fields = h("div", { class: "fields" }, choices, trouble, have,
     h("label", { class: "field" }, h("span", { textContent: "Name" }), name, hint), problem,
     more, h("label", { class: "check map-check" }, mapBox, h("span", {}, h("b", { textContent: "Map this codebase with Graphify" }), mapNote)));
-  root.append(h("form", { novalidate: true, onsubmit: (e) => { e.preventDefault(); submit(); } }, fields, plan,
+  root.append(h("form", { novalidate: true, onsubmit: (e) => { e.preventDefault(); submit(); } }, fields, plan, stopped,
     h("div", { class: "actions" }, h("span"), h("div", { class: "right" }, cancel, create))));
   page.dirty = () => made ? unsaved().length > 0 : !!(steer.value.trim() || org.value.trim());
   page.leaveWords = { title: "Leave without saving?", body: "What you wrote for this project hasn't been saved.", yes: "Leave", no: "Stay" };

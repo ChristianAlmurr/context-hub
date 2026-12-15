@@ -86,12 +86,15 @@ def replaces(repo) -> bool:
     return mine.is_file() and "\n## Steering" not in mine.read_text(errors="replace")
 
 
+def committed() -> list:
+    """The kit's files in a repo that are meant to be committed, each by name: what else is in scripts/ or .claude/ is the person's."""
+    return [line for line in (KIT / "kit-files.txt").read_text().splitlines() if line] + ["CLAUDE.md", ".claude/settings.json", ".claude/commands/dream.md"]
+
+
 def writes(repo, trees: list, common) -> list:
     """Every file install() may write in a folder and its git folder, so a create that fails can put each back. What
     install-store.sh, merge_settings.py, exclude-local.sh and link-worktrees.sh write, apart from the memory link."""
-    listed = [line for line in (KIT / "kit-files.txt").read_text().splitlines() if line]
-    inside = [*listed, "CLAUDE.md", ".claude/settings.json", ".claude/commands/dream.md"]
-    return [Path(repo) / f for f in inside] + [Path(tree) / ".claude/settings.local.json" for tree in trees] + [Path(common) / "info/exclude", Path(common) / "hooks/post-checkout"]
+    return [Path(repo) / f for f in committed()] + [Path(tree) / ".claude/settings.local.json" for tree in trees] + [Path(common) / "info/exclude", Path(common) / "hooks/post-checkout"]
 
 
 def untouched_principles() -> str:

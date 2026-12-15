@@ -346,6 +346,15 @@ try:
     check("a folder with a /dream of its own is refused in words, and nothing in it changes", status == 409 and "/dream command of its own" in said["error"] and whole(first) == was and not (HOME / "agent-memory" / BLOCKED).exists(), said)
     shutil.rmtree(first)
 
+    # Committing the kit takes the kit's files and nothing else: what else is in scripts/ is the person's.
+    first = blocked_folder()
+    (first / "scripts").unlink(); (first / "scripts").mkdir(); (first / "scripts" / "own.sh").write_text("echo mine\n")
+    api("POST", "/api/projects", {"name": BLOCKED, "folders": [BLOCKED]})
+    status, said = api("POST", f"/api/p/{BLOCKED}/commit-kit", {"repo": str(first)})
+    held = git(first, "show", "--name-only", "--format=", "HEAD").splitlines()
+    check("Commit the kit commits the kit and leaves your own script alone", status == 200 and "scripts/memwrite.py" in held and "scripts/own.sh" not in held and "?? scripts/own.sh" in git(first, "status", "--short"), (status, said, git(first, "status", "--short")))
+    remove_project(BLOCKED)
+
     # A folder that is no git repository, under a name a project's id would not give: picked from the list, used as it is.
     (hub.PROJECTS / PLAIN).mkdir(); (hub.PROJECTS / PLAIN / "note.txt").write_text("mine\n")
     c.fresh("#/new"); c.js("document.querySelector('.pick-one input[value=have]').click()")
@@ -413,8 +422,9 @@ try:
     c.js("document.querySelector('.more-setup').open = true"); write("My principles", "- Keep this text.")
     map_on = c.js("(() => { const b = document.querySelector('.map-check input'); if (document.querySelector('#map-note').textContent.includes('is installed')) b.click(); return b.checked; })()")
     c.js("document.querySelector('form .actions button.primary').click()")
-    said = waited(lambda: c.js("document.querySelector('#name-problem').textContent"), 30)
-    check("a create that fails says so on the page, and stays there", said and "Everything is back as it was" in said and c.js("location.hash") == "#/new", said)
+    said = waited(lambda: c.js("document.querySelector('.stopped p') && document.querySelector('.stopped p').textContent"), 30)
+    check("a create that fails says why in plain words, with the kit's own behind a fold, and not under Name", "a file named scripts" in (said or "") and "mkdir" not in said and c.js("!document.querySelector('.stopped details').open && document.querySelector('.stopped pre').textContent.includes('scripts') && !document.querySelector('#name-problem').textContent"), said)
+    check("and stays there", said and "Everything is back as it was" in said and c.js("location.hash") == "#/new", said)
     check("no project, store, link or map is left", not (HOME / "agent-memory" / BLOCKED).exists() and not (own / "memory").is_symlink() and not (hub.STATE / "codemaps" / BLOCKED).exists() and BLOCKED not in [p["name"] for p in api("GET", "/api/state")[1]["projects"]], map_on)
     check("every file of your folder is as it was", whole(own) == was, [k for k in {**was, **whole(own)} if was.get(k) != whole(own).get(k)])
     check("what you typed and picked is kept, the list is a plan again and Create is back", c.js("[document.querySelectorAll('.more-setup textarea')[1].value, document.querySelectorAll('.folder input:checked').length, document.querySelectorAll('.plan li.done, .plan li.doing').length, document.querySelector('form .actions button.primary').textContent, !!document.querySelector('.fields').inert]") == ["- Keep this text.", 1, 0, "Create", False])

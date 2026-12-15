@@ -380,11 +380,25 @@ def _create(name: str, display: str, chosen: list, use_existing: bool):
         whole = _take_back(name, repos, before, made_folder, made_git)
         if not isinstance(error, Refused):
             raise
-        raise Refused(f"The project wasn't made. {'Everything is back as it was.' if whole else 'Not every file could be put back: look at git status in the folder.'} The kit said: {error}")
+        plain = f"The project wasn't made. {'Everything is back as it was.' if whole else 'Not every file could be put back: look at git status in the folder.'} {_why(str(error))}"
+        raise Refused(f"{plain} The kit said: {error}", plain=plain, detail=str(error))
     if display != name:
         PROFILES.mkdir(parents=True, exist_ok=True)
         (PROFILES / f"{name}.json").write_text(json.dumps({"display": display, "icon": None}))
     return {"name": name, "display": display, "fresh": str(repos[0]) if fresh else None}
+
+
+def _why(said: str) -> str:
+    """What stopped the kit's install, in words for the person: its own go beside them, behind a fold."""
+    if "/memory already exists" in said:
+        return "The folder has something of its own named memory, where the kit puts its link. Rename it and try again."
+    if "post-checkout" in said:
+        return "The folder has a post-checkout git hook of its own (Git LFS adds one), and the kit needs that place."
+    if "JSONDecodeError" in said:
+        return "A settings file in the folder's .claude isn't valid JSON. Put it right and try again."
+    if "scripts" in said and "File exists" in said:
+        return "The folder has a file named scripts, where the kit needs a folder. Rename it and try again."
+    return "The memory kit couldn't be added to the folder."
 
 
 def _as_it_is(repo) -> dict:
@@ -435,12 +449,9 @@ def _take_back(name: str, repos: list, before: list, made_folder: bool, made_git
     return whole
 
 
-KIT_PATHS = ("CLAUDE.md", "scripts", ".claude/settings.json", ".claude/commands", ".claude/agents", ".claude/dream-apply.md")
-
-
 def commit_paths(repo: str):
     """Commit the kit's files and nothing else. Once they are in, a later commit holds a change to them (Steering, a newer kit)."""
-    paths = [path for path in KIT_PATHS if (Path(repo) / path).exists()]  # an older kit has no dream-apply.md
+    paths = [path for path in kit.committed() if (Path(repo) / path).exists()]  # an older kit has fewer
     had = run("git", "-C", repo, "ls-files", "scripts/memwrite.py").stdout.strip()
     run("git", "-C", repo, "add", "--", *paths)
     result = run("git", "-C", repo, "commit", "-q", "-m", "Update the agent memory kit" if had else "Add the agent memory kit", "--", *paths)
@@ -476,8 +487,8 @@ def retry_map(name: str, body: dict):
 
 def has_code(repos: list) -> bool:
     """Whether a project has files of its own yet, beside the kit's: its first session then starts by reading them."""
-    ours = lambda path: any(path == p or path.startswith(p + "/") for p in KIT_PATHS)
-    return any(not ours(path) for repo in repos for path in run("git", "-C", repo, "ls-files").stdout.splitlines())
+    ours = set(kit.committed())
+    return any(path not in ours and not path.startswith(".claude/") for repo in repos for path in run("git", "-C", repo, "ls-files").stdout.splitlines())
 
 
 # ── memory ──
