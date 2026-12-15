@@ -381,26 +381,42 @@ const updateLater = h("button", { class: "retry", textContent: "Later" });
 const updateBanner = h("div", { class: "banner update", hidden: true }, updateText, updateLink, updateGo, updateLater, h("details", { class: "update-more" }, h("summary", { textContent: "What changed" }), updateList));
 staleBanner.after(updateBanner);
 const laterKey = () => { try { return localStorage.getItem("hub.updateLater") || ""; } catch (e) { return ""; } };
-const paintUpdate = (u) => {
+// Four things to say: an update to take, one only you can (why, and the command), a hub older than its own files (a
+// `git pull` moved the clone, the server runs on), and how an update went. `asked`: you pressed Check, so what Later
+// hid shows again, and a repository that can't be reached says what git said.
+let updatePoll = null;
+const updateFix = h("span", { class: "update-fix", hidden: true });
+updateText.after(updateFix);
+const paintUpdate = (u, asked) => {
   hubVersion = u.version || null;
-  const newest = u.commits && u.commits[0] ? u.commits[0].commit : (u.state || "");
-  const show = u.state === "available" || u.state === "by hand";
-  if (!show || laterKey() === newest) { updateBanner.hidden = true; return; }
+  const run = u.run || null, restart = u.state === "restart";
+  const newest = `${u.state}:${u.remote || (u.commits && u.commits[0] ? u.commits[0].commit : "")}`;
+  if (asked) { try { localStorage.removeItem("hub.updateLater"); } catch (e) {} }
+  const going = run && run.state === "running", failed = run && run.state === "failed", left = run && run.state === "done" && restart;
+  if (!going && updatePoll) { clearInterval(updatePoll); updatePoll = null; }
+  const show = going || failed || restart || u.state === "available" || u.state === "by hand" || (asked && u.state === "offline");
+  if (!show || (!going && !failed && laterKey() === newest)) { updateBanner.hidden = true; return; }
   updateBanner.dataset.newest = newest;
   const n = u.behind || 0;
-  updateText.textContent = u.state === "by hand" ? `Context Hub has an update. ${u.why}`
+  updateText.textContent = going ? "Updating. The hub restarts when it's done, and this page offers to reload."
+    : failed ? `The update stopped: ${run.said}`
+    : left ? run.said
+    : restart ? `A newer version is in the hub's folder${u.now ? ` (${u.now.commit})` : ""}, but the hub still runs ${u.version ? u.version.commit : "the older one"}. Restart it to use the new one. Sessions keep running.`
+    : u.state === "offline" ? `Couldn't reach the repository. ${u.why || ""}`
+    : u.state === "by hand" ? `Context Hub has an update. ${u.why}`
     : `Update available: ${n} ${n === 1 ? "change" : "changes"}, newest ${u.newest || ""}.${u.why ? ` ${u.why}` : ""}`;
+  updateFix.hidden = going || !u.fix;
+  fill(updateFix, u.fix ? [h("code", { textContent: u.fix }), copyButton(u.fix)] : null);
   fill(updateList, (u.commits || []).map((c) => h("li", {}, h("code", { textContent: c.commit }), ` ${c.subject} `, h("span", { class: "faint", textContent: c.date }))));
   updateList.parentNode.hidden = !(u.commits || []).length;
-  updateLink.hidden = !u.link; if (u.link) updateLink.href = u.link;
-  updateGo.hidden = u.state !== "available" || !!u.why;
+  updateLink.hidden = !u.link || going; if (u.link) updateLink.href = u.link;
+  updateGo.textContent = failed ? "Try again" : restart ? "Restart the hub" : "Update";
+  updateGo.hidden = going || left || !(restart || (u.state === "available" && !u.why));
+  updateLater.hidden = going;
   updateBanner.hidden = false;
+  if (going && !updatePoll) updatePoll = setInterval(pollUpdate, 1500);
 };
-updateGo.onclick = once("Updating…", async () => {
-  const started = await api("/api/update/apply", {});
-  updateGo.hidden = true;
-  updateText.textContent = `Updating. The hub restarts when it's done, and this page offers to reload. What it did is in ${started.log}.`;
-});
+updateGo.onclick = once("One moment…", async () => { await api("/api/update/apply", {}); await pollUpdate(); }, updateGo);
 updateLater.onclick = () => { try { localStorage.setItem("hub.updateLater", updateBanner.dataset.newest || ""); } catch (e) {} updateBanner.hidden = true; };
 const pollUpdate = async () => { try { paintUpdate(await api("/api/update")); } catch (e) { /* a check that can't be read says nothing */ } };
 pollUpdate();
@@ -413,8 +429,8 @@ const checkUpdates = async (button) => {
       await new Promise((done) => setTimeout(done, 1000));
       const u = await api("/api/update");
       if (u.checking) continue;
-      paintUpdate(u);
-      button.textContent = { current: "Up to date", available: `${u.behind} new ${u.behind === 1 ? "change" : "changes"}`, offline: "Couldn't reach the repository", "by hand": "Update by hand", "no origin": "No repository to check", "not a clone": "Not a git clone" }[u.state] || "Checked";
+      paintUpdate(u, true);
+      button.textContent = { current: "Up to date", restart: "Restart to finish", available: `${u.behind} new ${u.behind === 1 ? "change" : "changes"}`, offline: "Couldn't reach the repository", "by hand": "Update by hand", "no origin": "No repository to check", "not a clone": "Not a git clone" }[u.state] || "Checked";
       return;
     }
     button.textContent = "Still checking";
@@ -1535,7 +1551,7 @@ const titleNow = () => {
     : r.name === "artifacts" ? `Artifacts · ${(session(r.sid) || {}).title || "Session"}`
     : r.name === "browser" ? "Browser" : r.name === "preview" ? "Device preview"
     : r.name === "project" && p && p.hub && hubHome() ? `New hub-wide session · ${hubHome().display}`
-    : r.name === "project" && p ? (r.tab === "home" ? p.display : `${{ memory: "Memory", dreams: "Dreams", new: "New session", artifacts: "Artifacts" }[r.tab]} · ${p.display}`)
+    : r.name === "project" && p ? (r.tab === "home" ? p.display : `${{ memory: "Memory", dreams: "Dreams", new: "New session", artifacts: "Artifacts", map: "Code map" }[r.tab]} · ${p.display}`)
     : "";
   const { needs: waiting, done, working } = attentionCounts();
   // A tab is narrow and cut from the end, so the counts lead: what waits on you first, then what finished unread, then what's at work.
@@ -1619,6 +1635,7 @@ const render = () => {
       return show(key, () => pageMemory(r.project, r.rest));
     }
     if (r.tab === "dreams") return show(`dreams:${r.project}:${r.rest}`, () => pageDreams(r.project, r.rest));
+    if (r.tab === "map") return show(`map:${r.project}`, () => pageMap(r.project, r.rest));
     if (r.tab === "artifacts" && feature("artifacts")) return show(`artifacts:p:${r.project}`, () => pageArtifacts({ project: r.project }, r.rest));
     return show(`home:${r.project}`, () => pageHome(r.project));
   }
@@ -2227,7 +2244,7 @@ const feed = (rows, showProject) => {
   return h("div", { class: "feed" }, out);
 };
 const feedLegend = () => h("span", { class: "legend" }, h("span", {}, h("i", { class: "pip commit" }), "Commit"), h("span", {}, h("i", { class: "pip memory" }), "Memory write"));
-// A project's three places, as tabs in the top bar. Each says its one fact: how many sessions are open, how many
+// A project's places, as tabs in the top bar. Each says its one fact: how many sessions are open, how many
 // lessons memory holds, and how many things in Dreams wait for you.
 const projectTabs = (p, at) => {
   const open = sessionsOf(p.name).filter((s) => s.alive).length;
@@ -2239,6 +2256,7 @@ const projectTabs = (p, at) => {
     tab("home", "Overview", `#/p/${P(p.name)}`, open, asking),
     tab("memory", "Memory", `#/p/${P(p.name)}/memory`, p.lessons),
     tab("dreams", "Dreams", `#/p/${P(p.name)}/dreams`, dreamsWait, true),
+    tab("map", "Code map", `#/p/${P(p.name)}/map`),
     feature("artifacts") ? tab("artifacts", "Artifacts", `#/p/${P(p.name)}/artifacts`) : null);
 };
 const tabsKey = (p) => [feature("artifacts"), p.display, p.icon, iconStamp, p.lessons, p.needs, openReview(p), p.waits, sessionsOf(p.name).map((s) => [s.alive, s.state])];
@@ -2246,7 +2264,7 @@ const tabsKey = (p) => [feature("artifacts"), p.display, p.icon, iconStamp, p.le
 // Its ⋯ ends every one of them: the same menu as the project's row in the sidebar, Project settings among it.
 const projectTop = (p, at, actions) => setTop([
   at === "home" ? h("h1", { class: "tail marked" }, mark(p, 20), h("span", { class: "t", dir: "auto", textContent: p.display }))
-    : [h("a", { class: "crumb-home", href: `#/p/${P(p.name)}`, title: p.display }, mark(p, 20), h("span", { class: "t", dir: "auto", textContent: p.display })), quietTail(at === "memory" ? "Memory" : at === "artifacts" ? "Artifacts" : "Dreams")],
+    : [h("a", { class: "crumb-home", href: `#/p/${P(p.name)}`, title: p.display }, mark(p, 20), h("span", { class: "t", dir: "auto", textContent: p.display })), quietTail(at === "memory" ? "Memory" : at === "artifacts" ? "Artifacts" : at === "map" ? "Code map" : "Dreams")],
   projectTabs(p, at)], [...actions, moreButton(`Actions for ${p.display}`, (anchor) => projectMenu(anchor, p), "project-more")], true);
 
 // ── Dream questions (feat/polish-pages): one wording and one row for what dreams leave you, wherever it shows ──
@@ -2507,7 +2525,7 @@ function pageHome(name) {
           : h("div", { class: "empty-line retry-line" }, h("button", { class: "retry", textContent: "Build a new agent", onclick: newAgent }))) : null,
       panel(data ? "Repositories" : null, null, data ? data.repos.map((r) => h("div", { class: "p" }, h("span", { class: "k", textContent: r.name }), h("span", { class: "v" }, h("span", { class: "mono", textContent: r.branch }), r.dirty ? h("small", { textContent: `${r.dirty} changed` }) : null))) : null,
         h("div", { class: "p dream-row" }, h("span", { class: "k", textContent: dreamTiming(schedule, "Dreams ") }), h("button", { class: `switch ${schedule ? "on" : ""}`, title: "Automatic dreams", "aria-pressed": schedule ? "true" : "false", onclick: guard(async () => { await api(`/api/p/${P(name)}/schedule`, { on: !schedule, hour }); await tick(); }) })),
-        dreamWhy(p.check), p.map ? mapRow(name, p.map) : null));
+        dreamWhy(p.check), p.map ? mapRow(name, p.map) : h("div", { class: "p map-off" }, h("a", { class: "k", href: `#/p/${P(name)}/map`, textContent: "Code map" }), h("a", { class: "retry", href: `#/p/${P(name)}/map`, "aria-label": "Set up the code map", textContent: "Set up" }))));
     markNav();
   };
   const load = async () => {
@@ -6316,9 +6334,108 @@ const mapRow = (name, m) => {
     else { const { graphify } = await api("/api/folders"); if (!(await agreeGraphify(graphify, "Install it"))) return; await api(`/api/p/${P(name)}/map`, { on: true, install: true }); }
     await tick();
   }, again);
-  return h("div", { class: "p map-row" }, h("span", { class: "k", textContent: "Code map" }), h("span", { class: "v" }, h("span", { textContent: mapWords(m) }), m.why ? h("small", { dir: "auto", textContent: m.why }) : null,
+  return h("div", { class: "p map-row" }, h("a", { class: "k", href: `#/p/${P(name)}/map`, textContent: "Code map" }), h("span", { class: "v" }, h("span", { textContent: mapWords(m) }), m.why ? h("small", { dir: "auto", textContent: m.why }) : null,
     m.state === "failed" || m.state === "missing" ? again : null));
 };
+// The Code map tab: turns the map on for a project you already have, says how its scans went, and looks things up in it.
+// What it finds is what sessions get from the same graph. The switch in Project settings is the same one.
+function pageMap(name, rest) {
+  const root = h("div", { class: "page code-map" }), strip = h("div"), found = h("div"), body = h("div"), count = h("div", { class: "sr-only", role: "status" });
+  const search = h("input", { type: "search", class: "search", placeholder: "Function, class or file", "aria-label": "Look up a function, class or file", autocomplete: "off", autocapitalize: "off", spellcheck: false,
+    oninput: () => { clearTimeout(wait); wait = setTimeout(look, 180); },
+    onkeydown: (e) => { if (e.key === "Escape" && search.value) { e.preventDefault(); e.stopPropagation(); ask(""); } else if (e.key === "Enter") { e.preventDefault(); clearTimeout(wait); look(); } } });
+  const finder = h("div", { class: "map-find", hidden: true }, search);
+  root.append(strip, finder, count, found, body);
+  view.append(root);
+  let data = null, failed = false, wait, asked = 0, gone = false, mapWas = "";
+  const base = `/api/p/${P(name)}/map`;
+  const ask = (text) => { clearTimeout(wait); search.value = text; look(); if (!phone.matches) search.focus({ preventScroll: true }); view.scrollTop = 0; };
+  const at = (row) => `${row.file}${row.line ? `:${row.line}` : ""}`;
+  const several = () => data && data.repos.length > 1;
+  const item = (row, side, open) => h("button", { type: "button", class: "map-item", onclick: () => ask(open) }, h("span", { class: "map-name" }, h("b", { textContent: row.name || row.file }), row.name ? h("small", { textContent: at(row) }) : null), side ? h("span", { class: "map-n", textContent: side }) : null);
+  const more = (n, list) => n > list.length ? h("div", { class: "empty-line", textContent: `and ${n - list.length} more` }) : null;
+  const look = async () => {
+    const q = search.value.trim(), mine = ++asked;
+    history.replaceState(null, "", `${location.pathname}${location.search}#/p/${P(name)}/map${q ? `/${encodeURIComponent(q)}` : ""}`);
+    if (q.length < 2) { fill(found); count.textContent = ""; body.hidden = false; return; }
+    let hits;
+    try { hits = await api(`${base}-find?q=${encodeURIComponent(q)}`); }
+    catch { if (mine === asked && !gone) { body.hidden = true; fill(found, retryLine("The look-up didn't run.", look)); } return; }
+    if (mine !== asked || gone) return;
+    body.hidden = true;
+    const total = hits.total + hits.total_files;
+    count.textContent = total ? `${total} ${total === 1 ? "match" : "matches"}` : `Nothing in the map is called ${q}`;
+    const who = (title, list, n, none) => h("div", {}, h("h3", { textContent: n ? `${title} (${n})` : title }), list.length ? list.map((row) => item(row, "", row.name)) : h("div", { class: "empty-line", textContent: none }), more(n, list));
+    // One or two matches show whole; more of them are a list to open from.
+    fill(found, total ? [
+      hits.names.length ? h("section", { class: "panel" }, h("header", {}, h("h2", { textContent: hits.total > hits.names.length ? `Functions and classes, ${hits.names.length} of ${hits.total}` : "Functions and classes" })),
+        hits.names.map((row, i) => h("details", { class: "map-hit", open: i === 0 }, h("summary", {}, h("span", { class: "chev" }, svg(UI.chev)), h("span", { class: "map-name" }, h("b", { textContent: row.name }), h("small", { textContent: `${several() ? `${row.repo} · ` : ""}${at(row)}` })), h("span", { class: "map-n", textContent: countOf(row.callers_n, "caller") })),
+          h("div", { class: "map-two" }, who("Called by", row.callers, row.callers_n, "Nothing the map can see calls it."), who("Calls", row.calls, row.calls_n, "Nothing in this codebase."))))) : null,
+      hits.files.length ? h("section", { class: "panel" }, h("header", {}, h("h2", { textContent: hits.total_files > hits.files.length ? `Files, ${hits.files.length} of ${hits.total_files}` : "Files" })),
+        hits.files.map((row, i) => h("details", { class: "map-hit", open: i === 0 && !hits.names.length }, h("summary", {}, h("span", { class: "chev" }, svg(UI.chev)), h("span", { class: "map-name" }, h("b", { textContent: row.file }), several() ? h("small", { textContent: row.repo }) : null), h("span", { class: "map-n", textContent: countOf(row.n, "name") })),
+          h("div", {}, row.names.length ? row.names.map((one) => item(one, "", one.name)) : h("div", { class: "empty-line", textContent: "No functions or classes in it." }), more(row.n, row.names))))) : null]
+      : h("div", { class: "empty-line", textContent: `Nothing in the map is called ${q}. It holds this project's own code, without libraries and generated files.` }));
+  };
+  const turnOn = async () => {
+    if (!(await agreeGraphify(data.graphify, "Install and scan"))) return;
+    await api(base, { on: true, install: data.graphify.state !== "ready" });
+    await tick(); await load();
+  };
+  const turnOff = async () => {
+    if (!(await confirmStep({ title: "Turn off the code map?", body: "The map is removed, and sessions in this project stop using it. Your code stays as it is, and you can turn it on again.", yes: "Turn off", no: "Keep it" }))) return;
+    await api(base, { on: false });
+    ask(""); await tick(); await load();
+  };
+  const again = async () => { await api(`${base}/retry`, {}); await tick(); await load(); };
+  const draw = () => {
+    const p = project(name);
+    if (!p) return;
+    if (differs(top_, "map", tabsKey(p))) projectTop(p, "map", []);
+    if (!data) { if (failed) fill(body, retryLine("The code map didn't load.", load)); return; }
+    const m = data.map, ready = data.repos.filter((r) => r.names), tool = data.graphify;
+    finder.hidden = !ready.length;
+    if (!m) {
+      const none = tool.state === "no-python", shut = data.repos.length && data.repos.every((r) => r.off_limits);
+      const start = h("button", { type: "button", class: "btn primary", textContent: "Map this codebase", "data-key": "map-on" });
+      start.onclick = once("One moment…", turnOn, start);
+      fill(strip);
+      fill(body, h("section", { class: "map-start" }, h("h2", { textContent: "Map this codebase with Graphify" }),
+        h("p", { textContent: "A scan lists every function and class, and what calls what. You can look things up here, and Claude's sessions use the same map instead of searching file by file." }),
+        h("ul", {}, h("li", { textContent: "Runs on this Mac, without AI or an API key." }), h("li", { textContent: "Writes nothing to your code." }), h("li", { textContent: "Scans again by itself when the code changes." })),
+        shut ? h("p", { class: "field-note", textContent: "This project's repositories are listed in no_vcs in the hub's config, so the hub doesn't scan them." }) : none ? h("p", { class: "field-note", textContent: tool.why }) : start));
+      return;
+    }
+    const busy = m.state === "scanning" || m.state === "installing" || m.refreshing;
+    const redo = h("button", { type: "button", class: "btn", textContent: m.tool ? "Install Graphify" : "Scan again", "data-key": "map-redo", disabled: busy });
+    redo.onclick = once("One moment…", m.tool ? turnOn : again, redo);
+    const off = h("button", { type: "button", class: "btn", textContent: "Turn off", "data-key": "map-off" });
+    off.onclick = once("One moment…", turnOff, off);
+    const sum = (key) => ready.reduce((n, r) => n + r[key], 0);
+    fill(strip, h("div", { class: "map-head" }, h("div", {}, h("b", { role: "status", textContent: mapWords(m) }), h("small", { textContent: ready.length ? `${countOf(sum("names"), "function or class", "functions and classes")} in ${countOf(sum("files"), "file")}` : busy ? "This page fills in when it's done." : "" }), m.why ? h("small", { class: "map-why", dir: "auto", textContent: m.why }) : null), h("div", { class: "map-acts" }, redo, off)),
+      ready.length && data.repos.some((r) => r.names && !r.told) ? h("div", { class: "map-kit" }, h("span", { textContent: "Sessions here don't know about the map yet: this project's copy of the memory kit is from an older version. Update it in a terminal, from Context Hub's folder:" }), h("code", { textContent: `sh agent-memory-kit/sync-kit.sh ${name}` }), copyButton(`sh agent-memory-kit/sync-kit.sh ${name}`)) : null);
+    fill(body, several() ? panel("Repositories", null, data.repos.map((r) => h("div", { class: "p" }, h("span", { class: "k", textContent: r.name }), h("span", { class: "v" }, h("span", { textContent: r.names ? `${countOf(r.names, "name")} in ${countOf(r.files, "file")}` : r.state === "empty" ? "No code to map yet" : r.why ? "Not mapped" : r.state === "ready" ? "Mapped, too large to show here" : "Waiting" }), r.why ? h("small", { textContent: r.why }) : null)))) : null,
+      ready.map((r) => h("div", { class: "map-lists" },
+        panel(several() ? `Most used in ${r.name}` : "Most used", null, r.used.length ? r.used.map((row) => item(row, countOf(row.n, "caller"), row.name)) : h("div", { class: "empty-line", textContent: "No calls between functions yet." })),
+        panel(several() ? `Largest files in ${r.name}` : "Largest files", null, r.biggest.map((row) => item(row, countOf(row.n, "name"), row.file))))),
+      !ready.length && m.state === "empty" ? h("div", { class: "empty-line", textContent: "The map fills in by itself once there is code." }) : null);
+  };
+  const load = async () => {
+    mapWas = JSON.stringify((project(name) || {}).map);
+    try { data = await api(base); failed = false; } catch { failed = true; }
+    if (gone) return;
+    draw();
+    if (search.value.trim().length >= 2) look();
+  };
+  draw();
+  load();
+  if (rest) search.value = rest;
+  bind([["/", "go to"], ["esc", "project"]], { Escape: () => go(`#/p/${P(name)}`) });
+  page.update = () => { draw_top(); if (JSON.stringify((project(name) || {}).map) !== mapWas) load(); };
+  const draw_top = () => { const p = project(name); if (p && differs(top_, "map", tabsKey(p))) projectTop(p, "map", []); };
+  page.leave = () => { gone = true; clearTimeout(wait); };
+}
+
+// ── New project, the page ──
 // Three questions, then what Create will do: where the code is (a new folder, or ones you have), its name, and, if you
 // like, what matters here and a map of the code. The name alone is enough. The list of what Create will do becomes its
 // progress: the hub says how far it is, then the page saves what you wrote, each as its own step. The name is shown as

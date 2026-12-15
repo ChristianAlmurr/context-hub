@@ -48,7 +48,11 @@ if mode == "naughty":
         except OSError: pass
 if mode == "broken":
     (out / "graph.json").write_text("{"); sys.exit(0)
-(out / "graph.json").write_text(json.dumps({"nodes": [{"label": p.stem, "source_file": str(p.relative_to(repo))} for p in sorted(repo.rglob("*.py"))], "links": []}))
+files = sorted(repo.rglob("*.py"))
+nodes = [{"id": f"{i}", "label": p.stem, "source_file": str(p.relative_to(repo)), "file_type": "code", "source_location": "L1"} for i, p in enumerate(files)]
+named = {n["label"]: n["id"] for n in nodes}
+links = [{"source": named["talks"], "target": named["main"], "relation": "calls", "source_file": "app/talks.py", "source_location": "L7"}] if "talks" in named and "main" in named else []
+(out / "graph.json").write_text(json.dumps({"nodes": nodes, "links": links}))
 """
 
 
@@ -111,6 +115,8 @@ try:
     while not mine and time.time() < end:  # made in this process: the server sees it at its next look
         mine = next((p for p in api("GET", "/api/state")[1]["projects"] if p["name"] == NAME), None) or time.sleep(0.3)
     check("its state carries map: None", mine and "map" in mine and mine["map"] is None, mine)
+    status, tab = api("GET", f"/api/p/{NAME}/map")
+    check("the tab of a project without a map says it is off, and whether Graphify is here", status == 200 and tab["map"] is None and tab["graphify"]["version"] == codemap.VERSION and len(tab["repos"]) == 1, tab)
     check("a session's start text says nothing of a map", "Code map" not in start_text(repo))
     (repo / "app").mkdir(); (repo / "vendor").mkdir()
     (repo / "app" / "main.py").write_text("def main():\n    return 1\n")
@@ -154,6 +160,20 @@ try:
     check("it reads code only, never with a model", seen["args"][0] == "extract" and "--code-only" in seen["args"])
     check("vendored and generated files and the kit's scripts are left out; one that only mentions the word stays", "vendor/" in left_out and "*.min.js" in left_out and "app/made.py" in left_out and "scripts/memwrite.py" in left_out and "app/talks.py" not in left_out, left_out)
     check("its output is in the hub's state, its home is the empty one, and it gets no key", seen["env"]["GRAPHIFY_OUT"] == str(out) and seen["env"]["HOME"] == str(codemap.PRIVATE_HOME) and "ANTHROPIC_API_KEY" not in seen["env"] and seen["env"]["GRAPHIFY_NO_AUTO_REFRESH"] == "1")
+
+    # ── the Code map tab ──
+    tab = codemap.page(NAME)
+    check("the tab has the repo's lists: its files, and the most used name with its callers counted", tab["map"]["state"] == "ready" and tab["repos"][0]["files"] >= 3 and tab["repos"][0]["used"][0]["name"] == "main" and tab["repos"][0]["used"][0]["n"] == 1, tab)
+    check("and says this repo's kit is new enough to tell its sessions", tab["repos"][0]["told"] is True)
+    hit = codemap.find(NAME, "MAIN()")
+    check("a look-up finds a name whatever its case, who calls it and where", hit["names"][0]["name"] == "main" and hit["names"][0]["callers"] == [{"name": "talks", "file": "app/talks.py", "line": 7}], hit)
+    check("the caller's side says what it calls", [row["name"] for row in codemap.find(NAME, "talks")["names"][0]["calls"]] == ["main"])
+    check("a file is found by its path, with what is in it", codemap.find(NAME, "app/main.py")["files"][0]["names"][0]["name"] == "main")
+    check("nothing by that name is an empty answer, and one letter is refused", codemap.find(NAME, "nobody")["total"] == 0 and api("GET", f"/api/p/{NAME}/map-find?q=a")[0] == 400)
+    kept = (out / "graph.json").read_text()
+    (out / "graph.json").write_text("{")
+    check("a graph that can't be read leaves the tab standing", codemap.page(NAME)["repos"][0]["files"] == 0 and codemap.find(NAME, "main")["total"] == 0)
+    (out / "graph.json").write_text(kept)
 
     # ── what sessions get ──
     text = start_text(repo)
@@ -231,6 +251,7 @@ try:
     if "--real" in sys.argv:
         codemap.ROOT, codemap.TOOL, codemap.PRIVATE_HOME = was["ROOT"], was["TOOL"], was["PRIVATE_HOME"]
         check("Graphify itself is installed in this instance", codemap.installed())
+        (repo / "app" / "calls.py").write_text("from app.main import main\n\n\ndef run():\n    return main()\n")
         before = tree(repo)
         check("the server turns it on", api("POST", f"/api/p/{NAME}/map", {"on": True})[0] == 200)
         end = time.time() + 60
@@ -242,6 +263,8 @@ try:
         script = str(codemap.ROOT / NAME / "map")
         (said,) = [look("outline", "app/main.py")]
         check("its outline answers; a vendored and a generated file and the kit are not in it", said.returncode == 0 and "main" in said.stdout and all(look("outline", f).returncode == 4 for f in ("vendor/lib.py", "app/made.py", "scripts/memwrite.py")), said)
+        hit = api("GET", f"/api/p/{NAME}/map-find?q=main")[1]
+        check("the tab's look-up reads Graphify's own graph: the name, its line, its caller", hit["names"][0]["name"] == "main()" and hit["names"][0]["line"] == 1 and [row["name"] for row in hit["names"][0]["callers"]] == ["run()"] and "run" in look("callers", "main").stdout, hit)
         check("off removes it", api("POST", f"/api/p/{NAME}/map", {"on": False})[0] == 200 and not (codemap.ROOT / NAME).exists() and not codemap.note_path(NAME).exists())
 except Exception as error:
     import traceback; traceback.print_exc()

@@ -383,6 +383,11 @@ file>`. The hub writes only the script's place and the map's time; the sentence 
 `ORG.md` or Steering lose a line. Turning the map off removes the graph, the script and the note. To remove Graphify
 itself, delete `codemaps/.tool` in the state folder.
 
+Every project has a **Code map** tab (`#/p/<id>/map`), also one made before maps existed: it turns the map on and off,
+scans again, says how each repo's scan went, and looks names and files up (`GET /api/p/<id>/map`, `map-find?q=`). The
+server reads the same `graph.json` itself and keeps the last four in memory; one over 150 MB is left to the sessions'
+script. Where a repo's kit is too old to tell its sessions about the map, the tab says so with the command to run.
+
 ## What needs you
 
 The hub is built so you never hunt for the session that needs you. In code it is one word per session,
@@ -1175,7 +1180,9 @@ starting point before the switch is first used, and Health says when the two dis
 Health lists what is wrong with the config and whether Claude Code, tmux, the hub's hooks, the kit and the launchd job
 are in place, each with a fix. `python3 hub/server.py --check` prints the same in a terminal and exits 1 when
 something is wrong. About shows the version and the branch followed, checks for updates, and lists what changed since
-the version you last saw; after an update a banner offers it once.
+the version you last saw; after an update a banner offers it once. The server keeps the commit it started from
+(`running.json`): when its clone has moved on and the hub's code with it, the notice offers the restart, and `update.sh`
+reads the same file to know whether one is due.
 
 Home shows a small checklist the first time the hub finds no settings, until you dismiss it.
 

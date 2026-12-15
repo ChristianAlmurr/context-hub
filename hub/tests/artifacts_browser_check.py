@@ -338,7 +338,7 @@ try:
     check("the session's panel no longer links to them", waited(lambda: c.js("!document.querySelector('.art-all')"), 15))
     c.go(f"#/p/{NAME}", "!!document.querySelector('.ptabs')")
     tabs = c.js("[...document.querySelectorAll('.ptab')].map(t => t.dataset.key)")
-    check("the project's tabs are as before: Sessions, Memory, Dreams", tabs == ["tab:home", "tab:memory", "tab:dreams"], tabs)
+    check("the project's tabs are as before: Sessions, Memory, Dreams, Code map", tabs == ["tab:home", "tab:memory", "tab:dreams", "tab:map"], tabs)
     c.open_hub(f"#/p/{NAME}/artifacts")
     check("after a reload, the old address shows the project's sessions page", waited(lambda: c.js("!document.querySelector('.art') && !!document.querySelector('.ptab.on[data-key=\"tab:home\"]')"), 15))
     c.js("window.saveSettings({ feature_artifacts: true })")

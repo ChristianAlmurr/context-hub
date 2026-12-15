@@ -397,6 +397,105 @@ def watch():
     threading.Thread(target=loop, daemon=True, name="codemaps").start()
 
 
+# ── the Code map tab: the same graph, read by the hub itself ──
+TOO_BIG = 150_000_000  # bytes of graph the hub won't hold in memory for a page; sessions' look-ups still work
+SHOWN, EACH, IN_FILE = 12, 12, 40
+_read = {}             # graph file -> (its time and size, what index() made of it), the last few
+
+
+def index(path: Path):
+    """One repo's graph, sorted for look-ups: its named things, its files, and who calls whom. None when it can't be read."""
+    try:
+        found = os.stat(path)
+        stamp = (found.st_mtime_ns, found.st_size)
+        with _lock:
+            if path in _read and _read[path][0] == stamp:
+                return _read[path][1]
+        if found.st_size > TOO_BIG:
+            return None
+        graph = json.loads(path.read_text())
+        names, files, callers, calls = {}, {}, {}, {}
+        for node in graph["nodes"]:
+            file = node.get("source_file")
+            if node.get("file_type") != "code" or not isinstance(file, str) or not isinstance(node.get("label"), str):
+                continue
+            files.setdefault(file, [])
+            if node["label"] == Path(file).name:  # the file itself
+                continue
+            names[node["id"]] = {"name": node["label"][:200], "file": file, "line": _line(node.get("source_location"))}
+            files[file].append(node["id"])
+        for link in graph.get("links") or []:
+            one, other = link.get("source"), link.get("target")
+            if link.get("relation") in ("calls", "indirect_call") and one != other and other in names:
+                where = {"name": names[one]["name"] if one in names else link.get("source_file") or "", "file": link.get("source_file") or "", "line": _line(link.get("source_location"))}
+                callers.setdefault(other, []).append(where)
+                if one in names:
+                    calls.setdefault(one, []).append(names[other])
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+    made = {"names": names, "files": files, "callers": callers, "calls": calls}
+    with _lock:
+        _read[path] = (stamp, made)
+        while len(_read) > 4:
+            _read.pop(next(iter(_read)))
+    return made
+
+
+def _line(text) -> int:
+    match = re.match(r"L(\d+)", text or "")
+    return int(match[1]) if match else 0
+
+
+def _told(repo: str) -> bool:
+    """Whether the kit in this repo is new enough to tell its sessions about a map."""
+    try:
+        return "def code_map(" in (Path(repo) / "scripts" / "memory_context.py").read_text(errors="replace")
+    except OSError:
+        return False
+
+
+def page(name: str) -> dict:
+    """The tab: whether the map is on, how each repo's scan went, and the two lists that say where a codebase's weight is."""
+    kept, rows = record(name), []
+    for repo in repos(name):
+        row = ((kept or {}).get("repos") or {}).get(repo) or {}
+        out = {"name": Path(repo).name, "state": row.get("state") or "", "at": row.get("at"), "why": row.get("why") or "", "told": _told(repo), "off_limits": bool(off_limits(repo)), "files": 0, "names": 0, "biggest": [], "used": []}
+        made = index(out_of(name, repo) / "graph.json") if row.get("state") == "ready" else None
+        if made:
+            used = sorted(made["callers"].items(), key=lambda item: (-len(item[1]), made["names"][item[0]]["name"]))[:SHOWN]
+            out.update(files=len(made["files"]), names=len(made["names"]), used=[{**made["names"][key], "n": len(by)} for key, by in used],
+                       biggest=[{"file": file, "n": len(ids)} for file, ids in sorted(made["files"].items(), key=lambda item: (-len(item[1]), item[0]))[:SHOWN] if ids])
+        rows.append(out)
+    return {"map": summary(name), "graphify": tool(), "repos": rows}
+
+
+def find(name: str, asked) -> dict:
+    """What the code calls by this name, with who calls it and what it calls; and the files whose path holds it."""
+    words = str(asked or "").strip().lower().removesuffix("()")
+    if not 2 <= len(words) <= 200:
+        raise Malformed("Type at least two letters of a name or a file.")
+    hits, files, read = [], [], 0
+    for repo in repos(name) if record(name) else []:
+        made = index(out_of(name, repo) / "graph.json")
+        if not made:
+            continue
+        read += 1
+        here = Path(repo).name
+        for key, row in made["names"].items():
+            plain = row["name"].lower().strip(".").removesuffix("()")
+            if words in plain:
+                hits.append((plain != words, not plain.startswith(words), -len(made["callers"].get(key, [])), plain, row["file"], row["line"], key, made, here))
+        for file, ids in made["files"].items():
+            if words in file.lower():
+                files.append((not file.lower().endswith(words), len(file), file, ids, made, here))
+    hits.sort(key=lambda hit: hit[:6])
+    files.sort(key=lambda hit: hit[:3])
+    return {"read": read, "total": len(hits), "total_files": len(files),
+            "names": [{**made["names"][key], "repo": here, "callers": made["callers"].get(key, [])[:EACH], "callers_n": len(made["callers"].get(key, [])),
+                       "calls": made["calls"].get(key, [])[:EACH], "calls_n": len(made["calls"].get(key, []))} for *_, key, made, here in hits[:SHOWN]],
+            "files": [{"file": file, "repo": here, "n": len(ids), "names": sorted((made["names"][key] for key in ids), key=lambda row: row["line"])[:IN_FILE]} for _, _, file, ids, made, here in files[:SHOWN]]}
+
+
 # ── what sessions are given ──
 SCRIPT = """#!/bin/sh
 # Made by Context Hub: look-ups in this project's code map. Reads the map and changes nothing.

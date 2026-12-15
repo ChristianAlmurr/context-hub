@@ -242,6 +242,10 @@ def route(method, parts, query, body):
                 return hub_worktrees.route_list(name)
             if what == "artifacts":
                 return artifacts.project_list(name)
+            if what == "map":
+                return hub.map_page(name)
+            if what == "map-find":
+                return hub.map_find(name, one("q"))
         if len(parts) == 4 and parts[:2] == ["api", "sessions"]:
             if parts[3] == "shared":
                 return hub.shared_items(parts[2])
@@ -665,6 +669,7 @@ async def main():
     raise_file_limit()
     base.claim()  # one server per tmux socket and per state folder
     hub.prepare()
+    hub_update.started()  # which version this server runs, whatever its clone moves to
     hub_update.check()  # in the background; a request never waits for it
     hub_codemap.watch()  # scans a project's code again once it changed, where its person turned the map on
     catcher.watch()  # carries out a Dream Catcher run once it finishes, whether or not a page is open
