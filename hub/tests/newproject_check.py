@@ -8,6 +8,10 @@
 - A create that fails part way takes back what it made (store, folder, memory link), so a second try starts clean.
 - Cancel goes back where you came from (Home after a fresh load); Esc in the empty field cancels; while Create runs,
   Cancel waits. Folders that don't load leave Create on, and a create with no folder then asks first.
+- New folder or one you have is the first choice. A long list has a search; a picked folder gives its name.
+- What Create will do is listed first, and the list is its progress. What you wrote is saved as you wrote it, by your own
+  save; Steering someone else wrote is never replaced without a yes; a step that fails keeps the project and can be retried.
+- The code map is off until ticked, and a download is asked for. With nothing run yet, the project page offers a first session.
 
 Runs against a second instance (the six HUB_* variables, see tests/instance.py). Makes hub-test-throwaway-<pid> and
 hub-test-throwaway-<parent pid>, and removes both.
@@ -24,6 +28,9 @@ CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 PORT = int(os.environ.get("HUB_CDP_PORT", "9361"))
 OTHER = f"hub-test-throwaway-{os.getppid()}"  # a second project: its folder is made by hand first, as a person's would be
 DISPLAY, OTHER_DISPLAY = NAME.replace("hub-test-throwaway", "Hub Test Throwaway").replace("-", " "), OTHER.replace("hub-test-throwaway", "Hub  test_Throwaway").replace("-", " ")
+PLAIN = f"{NAME}04".replace("hub-test", "Hub_Test")  # its project's id is NAME04
+BLOCKED = f"{NAME}03"  # a folder the kit can't be put in
+MINE, LATER = f"{NAME}01", f"{NAME}02"  # a git folder of the person's own, with code in it; and a project one step of which fails. Named so that a sweep finds them
 failures = 0
 
 
@@ -133,6 +140,25 @@ class CDP:
         time.sleep(0.3)
 
 
+def git(repo, *args):
+    return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True).stdout
+
+
+def whole(repo):
+    """Every file and link of a folder, its git folder too: what it holds and its mode. Git's index is left out, which any `git status` writes."""
+    return {str(p.relative_to(repo)): (os.readlink(p) if p.is_symlink() else p.read_bytes() if p.is_file() else "folder", p.lstat().st_mode) for p in sorted(Path(repo).rglob("*")) if p.name != "index"}
+
+
+def blocked_folder():
+    """A repo of the person's with a file named scripts, where the kit needs a folder: its install then fails for real."""
+    own = hub.PROJECTS / BLOCKED
+    if not own.exists():
+        own.mkdir()
+        (own / "app.py").write_text("mine = 1\n"); (own / "scripts").write_text("a file, not a folder\n")
+        git(own, "init", "-q", "-b", "main"); git(own, "add", "-A"); git(own, "commit", "-qm", "mine")
+    return own
+
+
 sweep()
 launchd_before = launchd_jobs()
 profile = tempfile.mkdtemp(prefix="hub-chrome.")
@@ -173,8 +199,42 @@ try:
         except hub.Refused as refused:
             check("a failed install is refused, in the kit's words", "made to, by this test" in str(refused), str(refused))
         check("and nothing it made is left: no store, no folder, no name", not (HOME / "agent-memory" / NAME).exists() and not (hub.PROJECTS / NAME).exists() and not (hub.PROFILES / f"{NAME}.json").exists())
+        own = blocked_folder()
+        (own / "scripts").unlink(); (own / "CLAUDE.md").write_text("# Mine\n"); (own / ".claude").mkdir(); (own / ".claude" / "settings.json").write_text('{"permissions": {"allow": ["Bash(ls:*)"]}}')
+        was = whole(own)
+        try:
+            hub.create_project({"name": BLOCKED, "folders": [BLOCKED]})
+            check("a failed create in a folder of yours is refused", False)
+        except hub.Refused:
+            check("a failed create in a folder of yours takes back its store, its link and all the kit wrote: every file is as it was, CLAUDE.md, settings and .git included", not (HOME / "agent-memory" / BLOCKED).exists() and whole(own) == was, [k for k in {**was, **whole(own)} if was.get(k) != whole(own).get(k)])
+        shutil.rmtree(own)
+        plain = hub.PROJECTS / BLOCKED
+        plain.mkdir(); (plain / "note.txt").write_text("mine\n")
+        was = whole(plain)
+        try:
+            hub.create_project({"name": BLOCKED, "folders": [BLOCKED]})
+        except hub.Refused:
+            check("a folder that was no git repository is none again", whole(plain) == was, sorted(whole(plain))[:8])
+        shutil.rmtree(plain)
+        check("and nothing is left running or half done: the next create can start", hub.create_progress() == {"name": "", "step": ""})
     finally:
         hub.kit.install = real_install
+
+    # A git that ignores .claude/, as many do: the kit is committed without it, and the create stands.
+    ignore = Path(tempfile.mkdtemp()) / "ignore"
+    ignore.write_text(".claude/\n")
+    given = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.excludesFile", "GIT_CONFIG_VALUE_0": str(ignore)}
+    hub.ENV.update(given)
+    try:
+        hub.create_project({"name": BLOCKED})
+        held = git(hub.PROJECTS / BLOCKED, "ls-files").splitlines()
+        check("with .claude/ ignored by your git, a new project is still made, and the rest of the kit committed", "scripts/memwrite.py" in held and "CLAUDE.md" in held and not any(f.startswith(".claude") for f in held), held[:5])
+        (hub.PROJECTS / BLOCKED / ".claude/commands/dream.md").open("a").write("more\n")
+        check("a change only in what is ignored is no failure", ".claude/commands/dream.md" in hub.commit_kit(BLOCKED, {"repo": str(hub.PROJECTS / BLOCKED)})["ignored"])
+    finally:
+        for key in given:
+            hub.ENV.pop(key, None)
+        remove_project(BLOCKED)
 
     # ── the page ──
     chrome = subprocess.Popen([CHROME, "--headless=new", "--disable-gpu", f"--user-data-dir={profile}", f"--remote-debugging-port={PORT}", "--window-size=1440,900", "about:blank"],
@@ -220,10 +280,12 @@ try:
     c.type_name(DISPLAY)
     hint = c.js("document.getElementById('name-hint').textContent")
     check("with no folder picked, the hint names the folder Create makes", hint == f"Makes the folder ~/projects/{NAME}.", hint)
+    c.js("document.querySelector('.pick-one input[value=have]').click()")
     c.js("(() => { const b = document.querySelector('.folder input'); if (b) { b.checked = true; b.dispatchEvent(new Event('change', { bubbles: true })); } })()")
     hint = c.js("document.getElementById('name-hint').textContent")
     check("with a folder picked, it names the id", hint == f"Its id: {NAME}.", hint)
     c.js("(() => { const b = document.querySelector('.folder input'); if (b) { b.checked = false; b.dispatchEvent(new Event('change', { bubbles: true })); } })()")
+    c.js("document.querySelector('.pick-one input[value=new]').click()")
     c.type_name("日本")
     check("a name with nothing for an id says so as you type", c.js("document.getElementById('name-hint').textContent") == "Use at least one letter or number.")
 
@@ -284,6 +346,142 @@ try:
     c.answer("Cancel")
     check("and Cancel there makes nothing", not (HOME / "agent-memory" / "hub-test-never-made").exists() and not (hub.PROJECTS / "hub-test-never-made").exists())
 
+    # Two folders, the second of which has a memory/ of its own: the first, which the kit was already in, is put back too.
+    first, second = blocked_folder(), hub.PROJECTS / MINE
+    (first / "scripts").unlink(); (first / "CLAUDE.md").write_text("# Mine\n"); (second / "memory").mkdir(parents=True); (second / "memory" / "own.txt").write_text("mine\n")
+    was = whole(first), whole(second)
+    status, said = api("POST", "/api/projects", {"name": BLOCKED, "folders": [BLOCKED, MINE]})
+    check("with two folders, one that can't be used leaves both as they were", status == 409 and (whole(first), whole(second)) == was and not (HOME / "agent-memory" / BLOCKED).exists(), (status, said, sorted(set(whole(first)) - set(was[0]))[:5]))
+    shutil.rmtree(first); shutil.rmtree(second)
+
+    # A /dream command of the person's own is never written over: refused before anything is touched.
+    first = blocked_folder()
+    (first / "scripts").unlink(); (first / ".claude" / "commands").mkdir(parents=True); (first / ".claude" / "commands" / "dream.md").write_text("My own dream command.\n")
+    was = whole(first)
+    status, said = api("POST", "/api/projects", {"name": BLOCKED, "folders": [BLOCKED]})
+    check("a folder with a /dream of its own is refused in words, and nothing in it changes", status == 409 and "/dream command of its own" in said["error"] and whole(first) == was and not (HOME / "agent-memory" / BLOCKED).exists(), said)
+    shutil.rmtree(first)
+
+    # A post-checkout hook of the person's own (Git LFS adds one): refused, kept, and no advice that a kit update would undo.
+    first = blocked_folder()
+    (first / "scripts").unlink(); (first / ".git/hooks").mkdir(exist_ok=True); (first / ".git/hooks/post-checkout").write_text("#!/bin/sh\necho mine\n"); (first / ".git/hooks/post-checkout").chmod(0o755)
+    was = whole(first)
+    status, said = api("POST", "/api/projects", {"name": BLOCKED, "folders": [BLOCKED]})
+    check("a folder with a post-checkout hook of its own is refused in plain words, and the hook is as it was", status == 409 and "can't be a project yet" in said.get("plain", "") and whole(first) == was and not (HOME / "agent-memory" / BLOCKED).exists(), said)
+    shutil.rmtree(first)
+
+    # A script of the person's with a name the kit needs: refused, by name, before anything is touched.
+    first = blocked_folder()
+    (first / "scripts").unlink(); (first / "scripts").mkdir(); (first / "scripts" / "store.py").write_text("mine = 1\n")
+    was = whole(first)
+    status, said = api("POST", "/api/projects", {"name": BLOCKED, "folders": [BLOCKED]})
+    check("a script of yours with a name the kit needs is refused by name, and nothing changes", status == 409 and "scripts/store.py" in said["error"] and said.get("plain") and whole(first) == was and not (HOME / "agent-memory" / BLOCKED).exists(), said)
+    shutil.rmtree(first)
+
+    # Committing the kit takes the kit's files and nothing else: what else is in scripts/ is the person's.
+    first = blocked_folder()
+    (first / "scripts").unlink(); (first / "scripts").mkdir(); (first / "scripts" / "own.sh").write_text("echo mine\n")
+    api("POST", "/api/projects", {"name": BLOCKED, "folders": [BLOCKED]})
+    status, said = api("POST", f"/api/p/{BLOCKED}/commit-kit", {"repo": str(first)})
+    held = git(first, "show", "--name-only", "--format=", "HEAD").splitlines()
+    check("Commit the kit commits the kit and leaves your own script alone", status == 200 and "scripts/memwrite.py" in held and "scripts/own.sh" not in held and "?? scripts/own.sh" in git(first, "status", "--short"), (status, said, git(first, "status", "--short")))
+    remove_project(BLOCKED)
+
+    # A folder that is no git repository, under a name a project's id would not give: picked from the list, used as it is.
+    (hub.PROJECTS / PLAIN).mkdir(); (hub.PROJECTS / PLAIN / "note.txt").write_text("mine\n")
+    c.fresh("#/new"); c.js("document.querySelector('.pick-one input[value=have]').click()")
+    row = c.js(f"(() => {{ const b = [...document.querySelectorAll('.folder input')].find(b => b.value === {json.dumps(PLAIN)}); b.click(); return b.closest('label').textContent; }})()")
+    listed = c.js("[...document.querySelectorAll('.plan .plan-text')].map(t => t.firstChild.textContent)")
+    check("a folder that is no git repository is in the list and says so, and the plan says Create makes it one", "not a git repository yet" in (row or "") and any("a git repository. Your files stay" in t for t in listed), (row, listed))
+    c.js("document.querySelector('form .actions button.primary').click()")
+    check("Create uses that very folder", waited(lambda: c.js("location.hash") == f"#/p/{NAME}04", 30) and (hub.PROJECTS / PLAIN / ".git").exists() and (hub.PROJECTS / PLAIN / "note.txt").read_text() == "mine\n" and "note.txt" in git(hub.PROJECTS / PLAIN, "status", "--short") and (hub.PROJECTS / PLAIN / "memory").is_symlink(), c.js("location.hash"))
+
+    # ── the choice, what you may add, and what Create will do ──
+    mine = hub.PROJECTS / MINE
+    (mine / ".claude").mkdir(parents=True)
+    (mine / "app.py").write_text("def main():\n    return 1\n")
+    subprocess.run(["git", "init", "-q", "-b", "main", str(mine)]); subprocess.run(["git", "-C", str(mine), "add", "-A"]); subprocess.run(["git", "-C", str(mine), "commit", "-qm", "mine"])
+    theirs = subprocess.run(["git", "-C", str(mine), "rev-parse", "HEAD"], capture_output=True, text=True).stdout
+    plan = lambda: c.js("[...document.querySelectorAll('.plan li')].map(li => [li.className, li.querySelector('.plan-text').firstChild.textContent])") or []
+    pick = lambda value: c.js(f"document.querySelector('.pick-one input[value={value}]').click()") or time.sleep(0.2)
+    c.fresh("#/new")
+    check("the first question is where the code is, with New folder on and no list in the way", c.js("[...document.querySelectorAll('.pick-one')].map(l => [l.querySelector('b').textContent, l.querySelector('input').checked])") == [["New folder", True], ["Existing folders", False]] and c.js("!document.querySelector('.folder-list').offsetParent"))
+    check("every field has a name a screen reader says", c.js("[...document.querySelectorAll('form input, form textarea')].every(i => i.labels && i.labels.length || i.getAttribute('aria-label'))"))
+    check("nothing is promised before there is a name", c.js("!document.querySelector('.plan-box').offsetParent"))
+    c.type_name("Hub Test Never Made")
+    check("then what Create will do is listed: folder, memory, kit", [t.split(" ")[0] for _, t in plan()] == ["Make", "Make", "Add"] and "commit it" in plan()[2][1], plan())
+    check("the code map is off, says what it does and what it downloads", c.js("!document.querySelector('.map-check input').checked") and any(w in (c.js("document.querySelector('#map-note').textContent") or "") for w in ("Downloads 18 MB", "is installed", "needs Python")), c.js("document.querySelector('#map-note').textContent"))
+    pick("have")
+    check("Existing folders shows the list", c.js("!!document.querySelector('.folder-list').offsetParent"))
+    if c.js("document.querySelectorAll('.folder').length") > 8:
+        c.js(f"(() => {{ const s = document.querySelector('.form .search'); s.value = {json.dumps(MINE)}; s.dispatchEvent(new Event('input')); }})()")
+        check("a long list has a search, and it finds the one", c.js("[...document.querySelectorAll('.folder')].filter(r => r.offsetParent).map(r => r.textContent)") == [MINE] and c.js("document.querySelector('.form .search ~ [role=status]').textContent").startswith("1 of"))
+    c.type_name("Hub Test Never Made"); c.press("Enter", "\r")
+    check("Create with none picked asks for one, and makes nothing", "Pick a folder" in c.js("document.querySelector('.form [role=alert]').textContent") and not (hub.PROJECTS / "hub-test-never-made").exists())
+    c.type_name("")
+    c.js(f"[...document.querySelectorAll('.folder input')].find(b => b.value === {json.dumps(MINE)}).click()"); time.sleep(0.2)
+    check("a picked folder gives its name", c.js("document.querySelector('input[name=project-name]').value") == MINE[:40], c.js("document.querySelector('input[name=project-name]').value"))
+    pick("new")
+    check("New folder sets the pick aside", not any("Use " in t for _, t in plan()))
+    pick("have")
+    check("and it is there when you come back", c.js("document.querySelectorAll('.folder input:checked').length") == 1 and c.js("document.querySelector('input[name=project-name]').value") == MINE[:40])
+    check("and the list names the files of yours that are added to, and that you commit", "CLAUDE.md and entries to .claude/settings.json" in plan()[3][1] and "you commit it" in plan()[3][1] and "link named memory" in plan()[2][1] and plan()[0][1].startswith(f"Use {MINE}"), plan())
+    c.js("document.querySelector('.more-setup').open = true")
+    write = lambda label, text: c.js(f"(() => {{ const t = [...document.querySelectorAll('.more-setup label')].find(l => l.textContent.startsWith({json.dumps(label)})).querySelector('textarea'); t.value = {json.dumps(text)}; t.dispatchEvent(new Event('input')); }})()")
+    write("What matters", "Look for slow queries. Ignore styling."); write("My principles", "- Ask before deleting data.")
+    check("what you wrote is in the list too", [t for _, t in plan()][4:] == ["Save what matters as Steering", "Save your principles in ORG.md"], plan())
+    c.shot("05-existing")
+    c.js("window.seen = []; new MutationObserver(() => window.seen.push([...document.querySelectorAll('.plan li')].map(l => l.className).join())).observe(document.querySelector('.plan'), { childList: true })")
+    c.js("document.querySelector('form .actions button.primary').click()")
+    check("it is made, and its page opens", waited(lambda: c.js("location.hash") == f"#/p/{MINE}", 30), c.js("[location.hash, document.querySelector('form') && document.querySelector('form').innerText]"))
+    seen = c.js("window.seen") or []
+    check("the list was its progress, step by step", any(row.startswith("done,doing,doing,doing") for row in seen) and "done,done,done,done,doing," in seen and seen[-1] == "done,done,done,done,done,done", seen)
+    store = HOME / "agent-memory" / MINE
+    check("your principles are in ORG.md and your Steering in the repo, word for word", "- Ask before deleting data." in (store / "ORG.md").read_text() and "Look for slow queries. Ignore styling." in api("GET", f"/api/p/{MINE}/file?path=steering")[1]["content"], (store / "ORG.md").read_text()[:200])
+    check("ORG.md is still yours alone: locked again after the save", not os.access(store / "ORG.md", os.W_OK) or os.stat(store / "ORG.md").st_mode & 0o222 == os.stat(HOME / "agent-memory" / NAME / "ORG.md").st_mode & 0o222)
+    check("your repo got no commit of ours, and your file is as it was", subprocess.run(["git", "-C", str(mine), "rev-parse", "HEAD"], capture_output=True, text=True).stdout == theirs and (mine / "app.py").read_text() == "def main():\n    return 1\n")
+    first = waited(lambda: c.js("document.querySelector('.start-here') && document.querySelector('.start-here').innerText"), 8)
+    check("its page offers the first session: an overview, as there is code", first and "Write that request" in first, first)
+    c.js("document.querySelector('.start-here button').click()"); time.sleep(0.4)
+    check("pressed, it only fills the prompt", "Read this codebase" in (c.js("[...document.querySelectorAll('textarea')].map(t => t.value).join()") or "") and not [s for s in api("GET", "/api/state")[1]["sessions"] if s.get("project") == MINE])
+    c.shot("06-first-session")
+
+    # The create itself fails, for real: all of it is taken back, and what was typed is still there to try again with.
+    own = blocked_folder()
+    was = whole(own)
+    c.fresh("#/new"); pick("have")
+    c.js(f"[...document.querySelectorAll('.folder input')].find(b => b.value === {json.dumps(BLOCKED)}).click()")
+    c.js("document.querySelector('.more-setup').open = true"); write("My principles", "- Keep this text.")
+    map_on = c.js("(() => { const b = document.querySelector('.map-check input'); if (document.querySelector('#map-note').textContent.includes('is installed')) b.click(); return b.checked; })()")
+    c.js("document.querySelector('form .actions button.primary').click()")
+    said = waited(lambda: c.js("document.querySelector('.stopped p') && document.querySelector('.stopped p').textContent"), 30)
+    check("a create that fails says why in plain words, with the kit's own behind a fold, and not under Name", "a file named scripts" in (said or "") and "mkdir" not in said and c.js("!document.querySelector('.stopped details').open && document.querySelector('.stopped pre').textContent.includes('scripts') && !document.querySelector('#name-problem').textContent"), said)
+    check("and stays there", said and "Everything is back as it was" in said and c.js("location.hash") == "#/new", said)
+    check("no project, store, link or map is left", not (HOME / "agent-memory" / BLOCKED).exists() and not (own / "memory").is_symlink() and not (hub.STATE / "codemaps" / BLOCKED).exists() and BLOCKED not in [p["name"] for p in api("GET", "/api/state")[1]["projects"]], map_on)
+    check("every file of your folder is as it was", whole(own) == was, [k for k in {**was, **whole(own)} if was.get(k) != whole(own).get(k)])
+    check("what you typed and picked is kept, the list is a plan again and Create is back", c.js("[document.querySelectorAll('.more-setup textarea')[1].value, document.querySelectorAll('.folder input:checked').length, document.querySelectorAll('.plan li.done, .plan li.doing').length, document.querySelector('form .actions button.primary').textContent, !!document.querySelector('.fields').inert]") == ["- Keep this text.", 1, 0, "Create", False])
+    c.shot("09-create-failed")
+    c.js("document.querySelectorAll('.more-setup textarea')[1].value = ''; document.querySelectorAll('.more-setup textarea')[1].dispatchEvent(new Event('input'))")
+
+    # A step after the create that fails: the project stays, the step says why, and Retry finishes.
+    c.fresh("#/new")
+    c.js("""(() => { const real = window.fetch; window.broken = true; window.fetch = (url, o) => window.broken && String(url).endsWith('/file') && o && o.method === 'POST' ? Promise.reject(new TypeError('offline')) : real(url, o); })()""")
+    c.type_name(f"{DISPLAY}02")
+    c.js("document.querySelector('.more-setup').open = true"); write("My principles", "- Keep it small.")
+    c.js("document.querySelector('form .actions button.primary').click()")
+    failed = waited(lambda: c.js("document.querySelector('.plan li.failed') && document.querySelector('.plan-box').innerText"), 30)
+    check("a save that fails keeps the project and says so, with Retry", failed and "is made" in failed and "Retry" in failed and (HOME / "agent-memory" / LATER).is_dir(), failed)
+    check("and the button now opens the project", waited(lambda: c.js("document.querySelector('form .actions button.primary').textContent") == "Open the project", 4))
+    c.shot("07-step-failed")
+    check("what you typed can still be changed, and nothing else", c.js("(() => { const [a, b] = document.querySelectorAll('.more-setup textarea'); return a.readOnly && !b.readOnly && !b.closest('[inert]') && !!document.querySelector('input[name=project-name]').closest('[inert]'); })()"))
+    c.js("document.querySelector('form .actions button.primary').click()")
+    asked = waited(c.confirm, 5)
+    check("opening the project then asks first, as it would lose it", asked and asked[0] == "Open without saving it?", asked)
+    c.answer("Stay")
+    c.js("window.broken = false; document.querySelector('.plan li.failed .retry').click()")
+    check("Retry saves it and opens the project", waited(lambda: c.js("location.hash") == f"#/p/{LATER}", 10) and "- Keep it small." in (HOME / "agent-memory" / LATER / "ORG.md").read_text(), c.js("location.hash"))
+
+
     # A phone: the field is 16px so iOS doesn't zoom, and the buttons fit.
     c.call("Emulation.setDeviceMetricsOverride", width=390, height=844, deviceScaleFactor=2, mobile=True)
     c.call("Emulation.setTouchEmulationEnabled", enabled=True)
@@ -293,6 +491,9 @@ try:
     check("on a phone nothing runs off the side", c.js("document.documentElement.scrollWidth <= innerWidth"))
     c.type_name("My Big Idea")
     c.shot("05-phone")
+    c.fresh(f"#/p/{MINE}")
+    check("on a phone the project page offers the first session too", waited(lambda: c.js("(() => { const b = document.querySelector('.start-here button'); return !!b && !!b.offsetParent && b.offsetHeight >= 44; })()"), 8))
+    c.shot("08-phone-project")
     check("no script errors", not c.errors, c.errors[:5])
 except Exception as error:
     check("the run went to its end", False, repr(error))
@@ -303,9 +504,10 @@ finally:
             chrome.wait()
         shutil.rmtree(profile, ignore_errors=True)
     finally:
-        for name in (NAME, OTHER):
+        for name in (NAME, OTHER, MINE, LATER, BLOCKED, f"{NAME}04"):
             left = remove_project(name)
             check(f"{name} is gone", not left, left)
+        shutil.rmtree(hub.PROJECTS / PLAIN, ignore_errors=True)
         check("launchd's folder holds what it held before", launchd_jobs() == launchd_before)
 print(f"--- failures: {failures}")
 sys.exit(1 if failures else 0)

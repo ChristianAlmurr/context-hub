@@ -70,8 +70,39 @@ def remembered(key: str, rests_on, work):
 # ── a new project, and its dream job ──
 def install(name: str, repos: list):
     """Make the store and put the kit into its folders. A hub that doesn't read launchd's folder leaves the dream job out."""
-    extra = {} if SCHEDULES else {"AGENT_KIT_NO_SCHEDULE": "1"}
+    extra = {"PYTHONDONTWRITEBYTECODE": "1", **({} if SCHEDULES else {"AGENT_KIT_NO_SCHEDULE": "1"})}
     return subprocess.run(["sh", str(KIT / "install-store.sh"), name, *map(str, repos)], env={**ENV, **extra}, capture_output=True, text=True, timeout=120)
+
+
+def unschedule(name: str, repo):
+    """Take a store off the dream schedule again, for a create that failed after the install put it there."""
+    if SCHEDULES and on_scheduler(name):
+        subprocess.run(["sh", str(KIT / "schedule-dream.sh"), str(repo), "--remove"], env=ENV, capture_output=True, text=True, timeout=60)
+
+
+def replaces(repo) -> bool:
+    """Whether the install would write over a /dream command that isn't the kit's: merge_settings.py keeps only what follows its Steering heading."""
+    mine = Path(repo) / ".claude/commands/dream.md"
+    return mine.is_file() and "\n## Steering" not in mine.read_text(errors="replace")
+
+
+def clashes(repo) -> list:
+    """Files of the person's own that have a name the kit needs. The install would keep them, so the kit's scripts would
+    load the wrong file, and a later sync-kit.sh would write over them. A folder that has the kit already has no clash."""
+    if (Path(repo) / "scripts/memwrite.py").exists():
+        return []
+    return [f for f in committed() if f.startswith(("scripts/", ".claude/agents/", ".claude/dream-apply")) and (Path(repo) / f).is_file() and (Path(repo) / f).read_bytes() != (KIT / f).read_bytes()]
+
+
+def committed() -> list:
+    """The kit's files in a repo that are meant to be committed, each by name: what else is in scripts/ or .claude/ is the person's."""
+    return [line for line in (KIT / "kit-files.txt").read_text().splitlines() if line] + ["CLAUDE.md", ".claude/settings.json", ".claude/commands/dream.md"]
+
+
+def writes(repo, trees: list, common) -> list:
+    """Every file install() may write in a folder and its git folder, so a create that fails can put each back. What
+    install-store.sh, merge_settings.py, exclude-local.sh and link-worktrees.sh write, apart from the memory link."""
+    return [Path(repo) / f for f in committed()] + [Path(tree) / ".claude/settings.local.json" for tree in trees] + [Path(common) / "info/exclude", Path(common) / "hooks/post-checkout"]
 
 
 def untouched_principles() -> str:

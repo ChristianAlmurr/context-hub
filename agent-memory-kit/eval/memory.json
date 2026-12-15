@@ -1,0 +1,12 @@
+{
+ "memory/project/decisions.md": [
+  "- [2026-11-03] Decision: the shop's day ends at 04:00 UTC, so a sale at 02:00 counts for the day before. Why: the bar sells past midnight and the books go by the evening. (by the owner)",
+  "- [2026-11-05] Decision: when an amount does not split evenly, the last share carries the leftover cents. Why: the invoice program does it so, and the two have to match. (by the owner)",
+  "- [2026-11-12] Decision: prices are shown with a point, never a comma. Why: the printer drops commas. (by the owner)"
+ ],
+ "memory/project/gotchas.md": [
+  "- [2026-11-07] A customer was charged twice after a dropped line → retry GET only, never POST: the service may have taken the first one (checked: two charges with one order id in its log)",
+  "- [2026-11-09] Changing a setting that holds: edit config/source.json, then run tools/release.py. settings.json is written over by it (checked: an edit of settings.json alone was gone after the release)",
+  "- [2026-11-14] The receipt printer cuts lines at 42 characters → wrap before printing (checked: a printed receipt)"
+ ]
+}

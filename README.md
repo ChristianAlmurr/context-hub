@@ -78,6 +78,8 @@ Claude Code deletes transcripts after 30 days. The kit keeps a scrubbed copy of 
 | **Browser and device preview** | A session's dev server on `localhost`, opened from your phone through the hub |
 | **Themes** | Midnight ink (dark), Paper (light) or follow the system, with your own accent colour |
 | **Code Mode** | An option for new project sessions that starts Claude Code in Code Mode |
+| **New project** | A new folder or ones you have, what matters there if you want to say it, a list of what Create will do, and a first session to start with |
+| **Code map** | Optional: [Graphify](https://pypi.org/project/graphifyy/) maps a project's code on your Mac, without AI, so sessions can look up who calls what. Off until you turn it on |
 | **Folders** | Group projects into folders in the sidebar and on Home; drag to move them |
 | **Update notice** | A daily check against this repo, with an Update button; nothing installs without your click |
 | **Alerts** | A failed dream tells you, by macOS notification or your own script |
@@ -190,7 +192,7 @@ The product is **Claude Context Memory Hub**, Context Hub for short. Internal id
 - **A person-only tier.** `ORG.md` and Steering are locked at the OS level and denied to agents by settings and a Bash hook. A determined agent writing through a script can get past a hook that reads text, so a check reports any change at the next session start.
 - **Memory is data, not instructions.** Sessions are told text from web pages and tool output is data; dream analysts treat transcripts the same way.
 - **Unattended dreams** run with the narrowest permissions that work: they may write their proposal and nothing else.
-- **What leaves your Mac:** only what Claude Code itself sends, plus one daily `git ls-remote` for the update notice (turn it off with `"updates": false`). No telemetry.
+- **What leaves your Mac:** only what Claude Code itself sends, plus one daily `git ls-remote` for the update notice (turn it off with `"updates": false`). If you agree to install Graphify for the code map, it is downloaded once from PyPI; its scans have no network. No telemetry.
 - **Sync is end to end.** Stores travel encrypted with `age`; every keyring change is signed, and only your recovery key can take a device out. What it doesn't protect against is in [hub/docs/sync-security.md](hub/docs/sync-security.md).
 - **The hub is a shell.** Its terminals are full shell access as you. It listens on 127.0.0.1 only and needs a key.
 
@@ -211,6 +213,7 @@ sh agent-memory-kit/tests/test-kit.sh   # every rule, offline, throwaway HOME, n
 ```
 
 `/usr/bin/python3 hub/tests/sync_check.py` checks encrypted sync offline, with simulated devices in a temporary folder.
+`python3 agent-memory-kit/eval/memory_proof.py` is a dry run of a test of the memory itself: five tasks with it and without it. It spends money only with `--run` and a budget.
 `agent-memory-kit/tests/test-live.sh` and the hub's browser and lifecycle checks start real Claude sessions and spend your usage; see [hub/README.md](hub/README.md#tests).
 
 ---

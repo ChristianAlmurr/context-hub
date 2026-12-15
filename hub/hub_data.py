@@ -8,6 +8,7 @@ from pathlib import Path
 from collections import Counter
 
 import hub_agents as agents
+import hub_codemap as codemap
 import hub_settings as settings
 import hub_status as status
 import hub_kit as kit
@@ -221,7 +222,7 @@ def setup_of(name: str, store: Path, repos: list) -> list:
         short = Path(repo).name
         if not trusted(repo):
             todo.append({"key": "trust", "text": f"Trust {short}: start a session and accept", "go": "sessions"})
-        if not off_limits(repo) and not run("git", "-C", repo, "ls-files", "scripts/memwrite.py").stdout.strip():  # a repo off limits keeps its kit untracked
+        if not off_limits(repo) and not run("git", "-C", repo, "ls-files", "scripts/memwrite.py").stdout.strip() and run("git", "-C", repo, "check-ignore", "-q", "scripts/memwrite.py").returncode != 0:  # a repo off limits, or one that ignores it, keeps its kit untracked
             todo.append({"key": "commit", "text": f"Commit the kit in {short}", "go": "commit", "repo": repo})
     if repos and kit.keeps_own_notes(store, repos):
         todo.append({"key": "own-notes", "text": "Move Claude's own notes into memory", "go": "dreams", "carried": notes_carried(store),
@@ -283,7 +284,8 @@ def folders() -> dict:
             used.update(repos_of(store))
     found = [p for p in PROJECTS.iterdir() if not p.name.startswith(".")] if PROJECTS.is_dir() else []
     free = sorted(p.name for p in found if (p / ".git").exists() and str(p) not in used)
-    return {"root": pasteable(PROJECTS), "folders": free, "taken": sorted(p.name for p in found if p.name not in free)}
+    plain = sorted(p.name for p in found if p.is_dir() and not p.is_symlink() and not (p / ".git").exists() and str(p) not in used)  # can be picked too: Create makes it a repo
+    return {"root": pasteable(PROJECTS), "folders": free, "plain": plain, "taken": sorted(p.name for p in found if p.name not in free), "stores": pasteable(STORES), "schedules": kit.SCHEDULES, "graphify": codemap.tool()}
 
 
 def slug_of(text: str) -> str:
@@ -296,6 +298,11 @@ def slug_of(text: str) -> str:
 
 
 _creating = threading.Lock()  # one New project at a time: two presses of the same name must not both make it
+_step = {"name": "", "step": ""}  # how far the create that runs now has got, for the page: folder, memory, commit
+
+
+def create_progress() -> dict:
+    return dict(_step)
 
 
 def create_project(body: dict):
@@ -312,7 +319,11 @@ def create_project(body: dict):
     if not NAME.match(name):
         raise Refused("Use at least one letter or number.")
     with _creating:
-        return _create(name, display, [str(f) for f in body.get("folders", [])], body.get("use_existing") is True)
+        try:
+            _step.update(name=name, step="folder")
+            return _create(name, display, [str(f) for f in body.get("folders", [])], body.get("use_existing") is True)
+        finally:
+            _step.update(name="", step="")
 
 
 def _create(name: str, display: str, chosen: list, use_existing: bool):
@@ -329,7 +340,8 @@ def _create(name: str, display: str, chosen: list, use_existing: bool):
         if path.parent != PROJECTS.resolve() or not path.is_dir():
             raise Refused(f"{folder} isn't a folder in {pasteable(PROJECTS)}.")
         repos.append(path)
-    made_folder = made_git = fresh = False
+    made_folder = fresh = False
+    made_git = [path for path in repos if not (path / ".git").exists()]  # folders this create makes a git repository
     if not repos:
         path = PROJECTS / name
         if path.exists() or path.is_symlink():
@@ -340,10 +352,7 @@ def _create(name: str, display: str, chosen: list, use_existing: bool):
                 raise Refused(f"{pasteable(path)} already belongs to {profile_of(owner)['display']}. Pick another name.")
             if not use_existing:
                 raise Refused(f"{pasteable(path)} is already there.", folder=pasteable(path), git=(path / ".git").exists())
-            if not (path / ".git").exists():
-                run("git", "init", "-q", "-b", "main", path)
-                run("git", "-C", path, "commit", "-q", "--allow-empty", "-m", "Start")  # nothing of yours is added: the kit stays for you to commit
-                made_git = True
+            made_git = [] if (path / ".git").exists() else [path]
         else:
             PROJECTS.mkdir(parents=True, exist_ok=True)
             path.mkdir()
@@ -352,47 +361,116 @@ def _create(name: str, display: str, chosen: list, use_existing: bool):
             run("git", "-C", path, "commit", "-q", "--allow-empty", "-m", "Start")
             fresh = True
         repos = [path]
-    had_link = {str(r): (Path(r) / "memory").is_symlink() or (Path(r) / "memory").exists() for r in repos}
+    for path in repos:
+        if kit.replaces(path):
+            _stop(f"{pasteable(path)} has a /dream command of its own (.claude/commands/dream.md), and the kit would write over it. Rename that file, then press Create again. Nothing was changed.")
+        theirs = kit.clashes(path)
+        if theirs:
+            _stop(f"{pasteable(path)} has {'a file' if len(theirs) == 1 else 'files'} of its own with a name the memory kit needs: {', '.join(theirs[:5])}{f' and {len(theirs) - 5} more' if len(theirs) > 5 else ''}. Rename {'it' if len(theirs) == 1 else 'them'}, then press Create again. Nothing was changed.")
+    for path in made_git:
+        run("git", "init", "-q", "-b", "main", path)
+        run("git", "-C", path, "commit", "-q", "--allow-empty", "-m", "Start")  # nothing of yours is added: the kit stays for you to commit
+    before = [_as_it_is(r) for r in repos]
     try:
+        _step["step"] = "memory"
         result = kit.install(name, repos)
         if result.returncode != 0:
-            raise Refused(result.stderr.strip()[:300] or "The install failed.")
+            raise Refused(result.stderr.strip()[-300:] or "The install failed.")
         if fresh:  # a brand-new repo has nobody else's work on it, so the kit goes straight onto main
+            _step["step"] = "commit"
             commit_paths(str(repos[0]))
-    except Exception:
-        _take_back(name, repos, had_link, made_folder, made_git)
-        raise
+    except Exception as error:
+        whole = _take_back(name, repos, before, made_folder, made_git)
+        if not isinstance(error, Refused):
+            raise
+        plain = f"The project wasn't made. {'Everything is back as it was.' if whole else 'Not every file could be put back: look at git status in the folder.'} {_why(str(error))}"
+        raise Refused(f"{plain} The kit said: {error}", plain=plain, detail=str(error))
     if display != name:
         PROFILES.mkdir(parents=True, exist_ok=True)
         (PROFILES / f"{name}.json").write_text(json.dumps({"display": display, "icon": None}))
-    return {"name": name, "display": display}
+    return {"name": name, "display": display, "fresh": str(repos[0]) if fresh else None}
 
 
-def _take_back(name: str, repos: list, had_link: dict, made_folder: bool, made_git: bool):
-    """Undo a create that failed part way: the store it made, the memory links it put in folders, the folder or the
-    .git it made. Only what this create made: the store didn't exist before it (it was checked), nor did the rest."""
-    store = STORES / name
-    for repo in repos:
-        link = Path(repo) / "memory"
-        if not had_link[str(repo)] and link.is_symlink() and os.path.realpath(link) == os.path.realpath(store):
-            link.unlink()
+def _stop(plain: str):
+    raise Refused(plain, plain=plain)  # `plain`: the page says it beside Create, as the name isn't what is wrong
+
+
+def _why(said: str) -> str:
+    """What stopped the kit's install, in words for the person: its own go beside them, behind a fold."""
+    if "/memory already exists" in said:
+        return "The folder has something of its own named memory, where the kit puts its link. Rename it and try again."
+    if "post-checkout" in said:
+        return "The folder has a post-checkout git hook of its own (Git LFS adds one), and the kit needs that place for itself: its updates write the whole hook again. A folder that needs its own hook there can't be a project yet."
+    if "JSONDecodeError" in said:
+        return "A settings file in the folder's .claude isn't valid JSON. Put it right and try again."
+    if "scripts" in said and "File exists" in said:
+        return "The folder has a file named scripts, where the kit needs a folder. Rename it and try again."
+    return "The memory kit couldn't be added to the folder."
+
+
+def _as_it_is(repo) -> dict:
+    """What the kit's install may change in a folder, as it is before: each file's bytes and mode (None: not there),
+    the folders that aren't there yet, and which of it and its worktrees have no memory yet."""
+    common = run("git", "-C", repo, "rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip() or str(Path(repo) / ".git")
+    trees = [line[9:] for line in run("git", "-C", repo, "worktree", "list", "--porcelain").stdout.splitlines() if line.startswith("worktree ")] or [str(repo)]
+    files, folders = {}, set()
+    for path in kit.writes(repo, trees, common):
+        files[path] = (path.read_bytes(), path.stat().st_mode) if path.is_file() else None
+        folders.update(p for p in path.parents if not p.exists())
+    return {"files": files, "folders": folders, "unlinked": [Path(tree) / "memory" for tree in trees if not os.path.lexists(Path(tree) / "memory")]}
+
+
+def _take_back(name: str, repos: list, before: list, made_folder: bool, made_git: list):
+    """Undo a create that failed part way: the store it made, the memory links it put in folders, what the kit wrote in
+    them (a file of yours it added to gets its own text back), the folder or the .git it made. Only what this create
+    made: the store didn't exist before it (it was checked), and _as_it_is says what the folders held. True when every file could be put back."""
+    store, whole = STORES / name, True
+    kit.unschedule(name, repos[0])  # while its memory link still says which store it is
+    for had in before:
+        for link in had["unlinked"]:
+            if link.is_symlink() and os.path.realpath(link) == os.path.realpath(store):
+                link.unlink()
+        for path, was in had["files"].items():
+            try:
+                if was is None:
+                    if path.is_file():
+                        path.unlink()
+                elif not path.is_file() or path.read_bytes() != was[0]:
+                    path.write_bytes(was[0])
+                    path.chmod(was[1] & 0o7777)
+            except OSError as error:  # the rest is still put back
+                whole = False
+                print(f"error: {path} could not be put back: {error}", flush=True)
+        for folder in sorted(had["folders"], key=lambda p: -len(p.parts)):
+            try:
+                folder.rmdir()  # only one that is empty goes
+            except OSError:
+                pass
     if store.is_dir():
         subprocess.run(["chflags", "-R", "nouchg", str(store)], capture_output=True)  # ORG.md is locked against every route
         shutil.rmtree(store, ignore_errors=True)
     if made_folder:
         shutil.rmtree(repos[0], ignore_errors=True)
-    elif made_git:
-        shutil.rmtree(Path(repos[0]) / ".git", ignore_errors=True)
+    for path in made_git:
+        shutil.rmtree(Path(path) / ".git", ignore_errors=True)
+    return whole
 
 
-KIT_PATHS = ("CLAUDE.md", "scripts", ".claude/settings.json", ".claude/commands", ".claude/agents")
-
-
-def commit_paths(repo: str):
-    run("git", "-C", repo, "add", "--", *KIT_PATHS)
-    result = run("git", "-C", repo, "commit", "-q", "-m", "Add the agent memory kit", "--", *KIT_PATHS)
+def commit_paths(repo: str) -> list:
+    """Commit the kit's files and nothing else, and give the ones git ignores, which stay as they are. Once they are in, a later commit holds a change to them (Steering, a newer kit)."""
+    paths = [path for path in kit.committed() if (Path(repo) / path).exists()]  # an older kit has fewer
+    ignored = run("git", "-C", repo, "check-ignore", "--", *paths).stdout.splitlines()  # by the repo's .gitignore or yours: git would refuse the whole commit over one of them
+    paths = [path for path in paths if path not in ignored]
+    if not paths:
+        return ignored
+    had = run("git", "-C", repo, "ls-files", "scripts/memwrite.py").stdout.strip()
+    run("git", "-C", repo, "add", "--", *paths)
+    if ignored and run("git", "-C", repo, "diff", "--cached", "--quiet", "--", *paths).returncode == 0:
+        return ignored  # what changed is ignored
+    result = run("git", "-C", repo, "commit", "-q", "-m", "Update the agent memory kit" if had else "Add the agent memory kit", "--", *paths)
     if result.returncode != 0:
         raise Refused(result.stderr.strip()[:200] or "Nothing to commit.")
+    return ignored
 
 
 def commit_kit(name: str, body: dict):
@@ -404,8 +482,26 @@ def commit_kit(name: str, body: dict):
         raise Refused(f"The hub never commits in {Path(repo).name}: its kit files stay untracked there.")
     if (Path(repo) / ".jj").exists():
         raise Refused("This repo uses jj, so commit the kit there with jj.")
-    commit_paths(repo)
-    return {"ok": True}
+    return {"ok": True, "ignored": commit_paths(repo)}
+
+
+def set_map(name: str, body: dict):
+    """The code map's switch (hub_codemap.py). Downloading Graphify is the person's to agree to."""
+    store_of(name)
+    if body.get("install"):
+        the_person("install Graphify")
+    return codemap.set_on(name, body)
+
+
+def retry_map(name: str, body: dict):
+    store_of(name)
+    return codemap.retry(name)
+
+
+def has_code(repos: list) -> bool:
+    """Whether a project has files of its own yet, beside the kit's: its first session then starts by reading them."""
+    ours = set(kit.committed())
+    return any(path not in ours and not path.startswith(".claude/") for repo in repos for path in run("git", "-C", repo, "ls-files").stdout.splitlines())
 
 
 # ── memory ──
@@ -2885,7 +2981,7 @@ def home_of(name: str) -> dict:
     # Only the numbers: the Dreams page asks the kit who is dreaming and what its check finds, and a homepage that is
     # redrawn every few seconds for every project must not.
     return {"repos": repos, "activity": activity[:14], "metrics": dream_metrics(store), "dreams": len(kit.record_of(store)["proposals"]),
-            "files": len(memory_files(name)), "store": str(store), "agents": project_agents(name),
+            "files": len(memory_files(name)), "code": has_code(repos_of(store)), "store": str(store), "agents": project_agents(name),
             "pulse": [{"day": d, "n": n} for d, n in pulse_of(repos_of(store), store).items()]}
 
 
@@ -3319,7 +3415,7 @@ def project_state(store: Path, live) -> dict:
     known = kit.record_of(store)
     latest = proposal_summary(store, known["proposals"][-1]) if known["proposals"] else None
     needs, asks = asks_of(store)
-    return {"name": name, **profile_of(name), "repos": repos, "schedule": kit.schedule_of(name), "check": kit.dream_check_of(name), "dreaming": dream_running(name, live),
+    return {"name": name, **profile_of(name), "repos": repos, "map": codemap.summary(name), "schedule": kit.schedule_of(name), "check": kit.dream_check_of(name), "dreaming": dream_running(name, live),
                      "batch": len(list((store / "dreams" / "_batch").glob("[!_]*.md"))) if (store / "dreams" / "_batch").exists() else 0,
                      "latest": latest, "setup": setup_of(name, store, repos), "lessons": sum(entries(p) for p in (store / "project").glob("*.md")),
                      "waits": {who: sum(1 for entry in known["left"] if entry["waiting"] == who) for who in ("you", "a session")}, "needs": needs, "asks": asks}

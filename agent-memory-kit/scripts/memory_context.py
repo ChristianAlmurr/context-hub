@@ -19,11 +19,12 @@ that are still a shipped placeholder with its `<…>` in it (own()).
 
 When everything together would pass LIMIT, something gives way, in this order, and the start
 note says what: the index is made again shorter (build_index.py leaves out the end of its
-order), then it is left out but for one line, then Steering is cut at a line, then ORG.md.
+order), then it is left out but for one line, then Steering is cut at a line, then ORG.md. The note about
+a code map (code_map()) is left out before ORG.md or Steering would lose a line to it.
 The person's text goes last, but it does go: past 10,000 characters Claude Code hands a
 session a file path instead of any of this, and a session that gets nothing is worse.
 """
-import json, os, re, sys
+import json, os, re, shlex, sys
 from pathlib import Path
 
 import memcheck
@@ -72,6 +73,8 @@ STEERING_SHIPPED = ("""\
 INDEX_OUT = "The memory index is left out of this start: read memory/INDEX.md."
 STEERING = "STEERING.md"  # in the store: Steering for every repository of it, once it is there
 SECTION = re.compile(r"^## (.+?)\s*$")
+MAPS = Path.home() / ".local" / "state" / "agent-memory" / "start"  # Context Hub says here which stores have a code map: <store>--<hub>.json
+MAP_ROOM = 500  # characters of the note about it, at most
 
 
 def own(text: str, shipped: tuple) -> str:
@@ -214,6 +217,28 @@ def parts(event: dict, root=None, mem: Path = MEM, broken=None):
     return name, note, said, steer, index
 
 
+def code_map(mem: Path = MEM) -> str:
+    """The note about this project's code map, when Context Hub made one, else "". Only where the script is and when the
+    map was made come from the file, each held to its shape: the words are this function's, so nothing written there
+    can tell a session anything else."""
+    for path in sorted(MAPS.glob(f"{mem.resolve().name}--*.json")):
+        try:
+            found = json.loads(path.read_text()) if path.stat().st_size < 4000 else {}
+            script, made = str(found["map"]), str(found["made"])
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        if not re.fullmatch(r"/[^\x00-\x1f\x7f`]+/map", script) or not re.fullmatch(r"\d{4}-\d\d-\d\d \d\d:\d\d", made) or not os.access(script, os.X_OK):
+            continue
+        home = str(Path.home())
+        short = "~" + script[len(home):] if script.startswith(home + "/") else script
+        call = short if re.fullmatch(r"[\w@%+=:,./~-]+", short) else shlex.quote(script)
+        note = (f"Code map of this project, made {made} from the code: `{call} outline <file>` lists what a file holds; `callers <function>` in its place, who calls it;"
+                " `affected <function or file>`, what a change reaches. Use it beside search. It can lag behind edits, so read the code before you rely on it.")
+        if len(note) <= MAP_ROOM:
+            return note
+    return ""
+
+
 def cut(text: str, room: int, what: str) -> tuple:
     """(the text's first whole lines that fit in `room` characters, what to say about it; None when all of it fits)."""
     if len(text) <= room:
@@ -231,12 +256,16 @@ def theirs_fit(note: str, org: str, steer: str) -> bool:
     return len("\n\n".join(part for part in (note, org, steer) if part)) + 2 + len(INDEX_OUT) <= LIMIT - OVER
 
 
-def joined(note: str, org: str, steer: str, index: str, mem: Path = MEM) -> str:
-    """The loaded text, never longer than LIMIT. What gives way when the whole would be, and in which order, is at the top of this file."""
-    if wanted(note, org, steer, index) > LIMIT:
+def joined(note: str, org: str, steer: str, index: str, mem: Path = MEM, extra: str = "") -> str:
+    """The loaded text, never longer than LIMIT. What gives way when the whole would be, and in which order, is at the top of this file.
+    `extra` is the code map's note: it counts within LIMIT, and is left out where ORG.md and Steering need its room."""
+    if extra and not theirs_fit("\n\n".join((note, extra)), org, steer):
+        extra = ""
+    held = len(extra) + 2 if extra else 0  # of LIMIT, what everything else has to do without
+    if wanted(note, org, steer, index) > LIMIT - held:
         import build_index  # only past the limit: every other start needs nothing beyond this file and memcheck.py
         gave = []
-        room = LIMIT - len(note) - OVER - 2 - len(INDEX_OUT)  # for ORG.md and Steering: the index keeps at least its one line
+        room = LIMIT - held - len(note) - OVER - 2 - len(INDEX_OUT)  # for ORG.md and Steering: the index keeps at least its one line
         org, said = cut(org, room - 2, "memory/ORG.md")
         gave += [said + " (read the file for the rest)"] if said else []
         room -= len(org) + 2 if org else 0
@@ -255,7 +284,7 @@ def joined(note: str, org: str, steer: str, index: str, mem: Path = MEM) -> str:
             gave.append(f"{usual - shown:,} of the index's titles are left out, the oldest first (memory/INDEX.md has them all)")
         if gave:  # nothing when INDEX.md on disk was only longer than what the store makes now
             note += f" This start would pass its limit of {LIMIT:,} characters, so " + "; ".join(gave) + "."
-    return "\n\n".join(part for part in (note, org, steer) if part) + "\n\n" + index
+    return "\n\n".join(part for part in (note, org, steer, extra) if part) + "\n\n" + index
 
 
 def wanted(note: str, org: str, steer: str, index: str) -> int:
@@ -274,7 +303,7 @@ def main():
     found = parts(event if isinstance(event, dict) else {}, store.run_for(ROOT, MEM))
     if found is None:
         sys.exit(0)
-    print(json.dumps({"hookSpecificOutput": {"hookEventName": found[0], "additionalContext": joined(*found[1:])}}))
+    print(json.dumps({"hookSpecificOutput": {"hookEventName": found[0], "additionalContext": joined(*found[1:], extra=code_map())}}))
 
 
 if __name__ == "__main__":

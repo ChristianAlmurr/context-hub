@@ -96,6 +96,17 @@ Hub never ships, creates or prints a token.
 
 ## A five-minute tour
 
+**Make a project.** Press + beside Projects. Choose New folder or Existing folders (with a search when there are many),
+and give it a name: that is enough. If you like, open "Tell Claude what matters" and write your Steering and your
+principles; they are saved word for word, and an empty box is left for later. "Create will" lists what is made or
+changed before you press Create, then shows each step as it is done. In a folder you have, your files stay as they are
+and the kit's files are left for you to commit. The new project's page then offers a first session.
+
+**Map the code, if you want.** "Map this codebase with Graphify" is off by default, in New project and in Project
+settings. The first time, the hub asks before it downloads Graphify (18 MB, 160 MB on disk). It then scans in the
+background, again when the code changes, and the project page says how it stands. Sessions are told how to look up what
+a file holds, who calls a function and what a change reaches. Turning it off removes the map.
+
 **Start a session.** Open the project in the hub, type a task in "What should Claude do?", pick a mode and a model,
 press Start. The session runs in a tmux terminal in your browser; it keeps running if you close the tab. It starts with
 `ORG.md`, Steering and the memory index already loaded, at most 9,500 characters.
@@ -201,7 +212,10 @@ The longer explanation is in [docs/how-it-works.md](how-it-works.md). The full r
 - **What leaves your Mac.** Only what Claude Code itself sends: the sessions you and the dreams run go to Anthropic as
   any Claude Code session does. The hub fetches a link's preview card (title and picture) when you rest the pointer
   on a link, from public addresses only. Once a day the hub asks the git remote it was cloned from whether there is a
-  newer version (see [Updates](#updates)). Nothing else is sent anywhere; there is no telemetry.
+  newer version (see [Updates](#updates)). If you agree to install Graphify, the hub downloads it once from PyPI, each
+  package checked against a hash in `hub/graphify.lock`. Nothing else is sent anywhere; there is no telemetry.
+- **The code map writes nothing to your repos.** A scan runs in macOS's sandbox with no network, no key of yours and no
+  model, and may write only to its own folder in the hub's state.
 - **The hub is a shell.** Its terminals are full shell access as you. It listens on 127.0.0.1 only and needs the key
   cookie (or, behind Tailscale Serve, your Tailscale login), the right Host, and for writes the right Origin. Other
   programs running as you can read the key, as they could use your shell anyway.
@@ -256,11 +270,14 @@ undo), `past.py` (search earlier sessions), `memcheck.py` (is the store intact),
 Tests: `sh agent-memory-kit/tests/test-kit.sh` runs every rule offline in a throwaway HOME (about seven minutes, no
 cost). `agent-memory-kit/tests/test-live.sh` and the hub's `tests/test_hub.py`, `lifecycle_check.py`,
 `status_check.py` and `browser_check.py` start real Claude sessions; see [hub/README.md](../hub/README.md#tests).
+`python3 agent-memory-kit/eval/memory_proof.py` checks, for free, a test of whether the memory helps; with `--run --budget <dollars>`
+it runs that test with real Claude sessions and spends money.
 
 ## Requirements and platform support
 
 - **macOS**, with Apple's Python 3.9 or newer at `/usr/bin/python3`. Built and tested on one Mac with Python 3.9.6.
-  Standard library only: nothing to `pip install`.
+  Standard library only: nothing to `pip install`. The optional code map is the one exception: it needs Python 3.12,
+  3.13 or 3.14 (`brew install python@3.14`), and the hub installs Graphify into its own folder when you agree.
 - **Claude Code**, signed in. Sessions started by the hub use `--remote-control` so they can be followed from the
   Claude app; that depends on your account having Remote Control.
 - **git**, **tmux** 3.2 or newer. Optional: **jj** (for jj repositories), **Tailscale** (to reach the hub from your
@@ -321,6 +338,10 @@ Tailscale Serve entry, the hub's settings and state, the kit's state and session
   the terminal.
 - **Sessions don't get memory.** Run `/hooks` and `/permissions` in Claude Code in that repo to see that the kit's
   settings loaded, and `python3 scripts/memcheck.py` to check the store.
+- **The code map says it failed.** The project page says why, with Retry, which starts from nothing. The project itself
+  is never affected. "Graphify can't run here" means no Python 3.12 to 3.14 was found.
+- **Sessions don't mention the code map.** A repo attached before this version needs the newer kit: run
+  `sh agent-memory-kit/sync-kit.sh <store>`.
 - **"Dream failed" alerts.** Usually the sign-in ran out: see the token step in the quick start. The dream's log is
   `~/.local/state/agent-memory/dream-<store>.log`.
 - **`amk` says the Python on record has changed.** Run `amk interpreter record` after updating Xcode or Python.
