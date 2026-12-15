@@ -223,6 +223,31 @@ try:
     c.open(f"#/p/{NAME}", 0)
     c.fake(STATES)
     waited(lambda: c.js("!!document.querySelector('.needs-here')"), 10)
+    c.js(f"location.hash = '#/p/{NAME}/map'"); time.sleep(1.2)
+    check("a project you already have has a Code map tab, where the map can be turned on", c.js("document.querySelector('#top .ptab.on').dataset.key") == "tab:map" and c.js("!!document.querySelector('[data-key=map-on]') || !!document.querySelector('.map-start .field-note')"))
+    c.js("""(() => { const nodes = [...Array(30)].map((_, i) => ({ id: `d${i}`, label: `file_number_${i}.py`, file: `a/file_number_${i}.py`, line: 0, n: i, group: `g${i % 7}` }));
+      window.said = []; const box = document.createElement('div'); box.id = 'g-test'; box.style.cssText = 'position:fixed;inset:60px;z-index:99;background:#000'; document.body.append(box);
+      window.drawn_ = dotGraph({ nodes, links: nodes.slice(1, 22).map((d, i) => ({ a: d.id, b: i % 3 ? 'd0' : 'd1', n: 1 })).filter((l) => l.a !== l.b), label: 'test', pick: (d, open) => window.said.push([d && d.id, open]) }); box.append(window.drawn_.face); window.drawn_.fit(); })()""")
+    time.sleep(0.5)
+    boxes = c.js("[...document.querySelectorAll('#g-test .g-dot.named text')].map(t => { const r = t.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; })")
+    over = [(a, b) for i, a in enumerate(boxes) for b in boxes[i + 1:] if min(a[2], b[2]) - max(a[0], b[0]) > 1 and min(a[3], b[3]) - max(a[1], b[1]) > 4]
+    check("the graph's names don't cover each other, and every dot is in sight", len(boxes) > 8 and not over and c.js("(() => { const f = document.querySelector('#g-test svg').getBoundingClientRect(); return [...document.querySelectorAll('#g-test .g-face')].every(x => { const r = x.getBoundingClientRect(); return r.left >= f.left && r.right <= f.right && r.top >= f.top && r.bottom <= f.bottom; }); })()"), (len(boxes), over[:2]))
+    c.js("""(() => { const g = document.querySelector('#g-test .g-dot'), key = () => g.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); key(); key(); })()""")
+    check("a dot is picked with Enter, and opened with a second", c.js("JSON.stringify(window.said)") == '[["d0",false],["d0",true]]', c.js("JSON.stringify(window.said)"))
+    c.js("(() => { window.drawn_.leave(); document.querySelector('#g-test').remove(); })()")
+    show = lambda u: c.js("(() => { paintUpdate(" + json.dumps(u) + "); const b = document.querySelector('.banner.update'); return b.hidden ? null : { text: b.textContent, go: [...b.querySelectorAll('button')].filter(x => x.offsetParent).map(x => x.textContent) }; })()")
+    old = {"commit": "aaaaaaa", "date": "2026-12-12"}
+    said = show({"state": "restart", "remote": "b1", "version": old, "now": {"commit": "bbbbbbb", "date": "2026-12-15"}})
+    check("a hub older than its own files offers its restart", said and "still runs aaaaaaa" in said["text"] and "bbbbbbb" in said["text"] and "Restart the hub" in said["go"], said)
+    said = show({"state": "available", "remote": "b2", "behind": 1, "commits": [], "version": old, "run": {"state": "failed", "said": "it broke"}})
+    check("an update that stopped says why, and can be tried again", said and "it broke" in said["text"] and "Try again" in said["go"], said)
+    said = show({"state": "by hand", "remote": "b3", "version": old, "why": "It has commits of its own.", "fix": "git pull --rebase"})
+    check("one only you can take shows the command, and no Update button", said and "git pull --rebase" in said["text"] and "Update" not in said["go"], said)
+    more = {"state": "available", "remote": "b4", "behind": 1, "commits": [], "version": old}
+    show(more); c.js("[...document.querySelectorAll('.banner.update button')].find(b => b.textContent === 'Later').click()")
+    check("Later hides it", show(more) is None)
+    check("and Check for updates brings it back", c.js("(() => { paintUpdate(" + json.dumps(more) + ", true); return !document.querySelector('.banner.update').hidden; })()"))
+    c.js("paintUpdate({ state: 'current' })"); c.js(f"location.hash = '#/p/{NAME}'"); time.sleep(1)
     check("a project's first tab is its Overview", c.js("document.querySelector('#top .ptab[data-key=\"tab:home\"]').firstChild.textContent") == "Overview")
     order = c.js("(() => { const top = (s) => { const e = document.querySelector(s); return e ? e.getBoundingClientRect().top : null; }; return [top('.needs-here'), top('.compose-panel'), top('.board')]; })()")
     check("it leads with what needs you, then the prompt, then what runs", order and None not in order and order[0] < order[1] < order[2], order)

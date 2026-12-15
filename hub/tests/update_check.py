@@ -6,7 +6,7 @@ project's origin, a clone of it is the install, and a store in the temporary HOM
 check runs in a child process with all six HUB_* variables pointing into that folder, so nothing of a real hub is read.
 Run: /usr/bin/python3 tests/update_check.py
 """
-import json, os, shutil, subprocess, sys, tempfile
+import json, os, plistlib, shutil, subprocess, sys, tempfile
 from pathlib import Path
 
 RELEASE = Path(__file__).resolve().parents[2]
@@ -36,13 +36,13 @@ def git(where, *args):
     return done.stdout.strip()
 
 
-def look(install, updates=True):
-    """What the hub's check finds for this install, run as a second instance of the hub would run it."""
+def look(install, updates=True, then="d = u.look()"):
+    """What the hub's check finds for this install, run as a second instance of the hub would run it. `then` sets d."""
     config = place / "config.json"
     config.write_text(json.dumps({"login": "you@example.com", "origin": "http://127.0.0.1:1", **({} if updates else {"updates": False})}))
     instance = {"HUB_PORT": "1", "HUB_STATE": str(place / "state"), "HUB_TMUX": "update-check", "HUB_CONFIG": str(config),
                 "HUB_KIT": str(install / "agent-memory-kit"), "HUB_JOBS": str(place / "jobs")}
-    code = "import json, sys; sys.path.insert(0, sys.argv[1]); import hub_update as u; print(json.dumps(u.look()))"
+    code = f"import json, sys; sys.path.insert(0, sys.argv[1]); import hub_update as u\n{then}\nprint(json.dumps(d))"
     done = sh("/usr/bin/python3", "-c", code, install / "hub", extra=instance)
     assert done.returncode == 0, done.stderr
     return json.loads(done.stdout)
@@ -99,7 +99,7 @@ try:
     url = git(install, "remote", "get-url", "origin")
     git(install, "remote", "set-url", "origin", str(place / "nowhere.git"))
     found, ran = look(install), update(install)
-    check("an unreachable remote is quiet (offline)", found["state"] == "offline", found)
+    check("an unreachable remote is quiet (offline), and what git said is kept", found["state"] == "offline" and "nowhere" in found.get("why", ""), found)
     check("update.sh with no network changes nothing", ran.returncode == 1 and "couldn't reach origin" in ran.stderr and git(install, "rev-parse", "HEAD") == head, ran.stderr)
     git(install, "remote", "set-url", "origin", url)
 
@@ -112,6 +112,68 @@ try:
     check("with no launchd job it says to restart the hub", "Restart the hub" in ran.stdout, ran.stdout)
     found, again = look(install), update(install)
     check("afterwards the check is current, and a second run says up to date", found["state"] == "current" and again.returncode == 0 and "up to date" in again.stdout, again.stdout)
+
+    # moved by hand: `git pull` brings the files, and nothing else. The kit in the repos and the running hub stay old,
+    # which looks exactly like an update that did nothing.
+    git(repo, "add", "-A"); git(repo, "commit", "-qm", "the kit again")
+    (source / "agent-memory-kit/scripts/needs.py").write_text((source / "agent-memory-kit/scripts/needs.py").read_text() + "\n# a second change\n")
+    (source / "hub/hub_diff.py").write_text((source / "hub/hub_diff.py").read_text() + "\n# a change to the hub\n")
+    git(source, "commit", "-qam", "Kit and hub: a second change"); git(source, "push", "-q", "origin", "main")
+    started = git(install, "rev-parse", "HEAD")
+    (place / "state").mkdir(exist_ok=True)
+    was = look(install, then=f"u.started(); import subprocess; subprocess.run(['git', '-C', {str(install)!r}, 'pull', '-q'], check=True); d = u.status()")
+    check("a hub whose clone was pulled by hand says it still runs the older version", was["state"] == "restart" and was["version"]["commit"] == started[:len(was["version"]["commit"])], was)
+    (HOME / ".local/state/agent-hub").mkdir(parents=True)
+    (HOME / ".local/state/agent-hub/running.json").write_text(json.dumps({"commit": started, "clone": str(install)}))
+    ran = update(install)
+    check("update.sh after a pull by hand still brings the kit to the repos", ran.returncode == 0 and "# a second change" in (repo / "scripts/needs.py").read_text(), ran.stdout + ran.stderr)
+    check("and says the running hub needs its restart", "Restart the hub" in ran.stdout, ran.stdout)
+    (HOME / ".local/state/agent-hub/running.json").write_text(json.dumps({"commit": git(install, "rev-parse", "HEAD"), "clone": str(install)}))
+    again = update(install)
+    check("once that is done, it is up to date and does nothing", again.returncode == 0 and "up to date" in again.stdout and "Copying" not in again.stdout and "Restart" not in again.stdout, again.stdout)
+
+    # two copies on one Mac: updating the one the hub doesn't run from changes nothing you can see
+    jobs = HOME / "Library/LaunchAgents"; jobs.mkdir(parents=True)
+    (jobs / "ai.agent-hub.plist").write_bytes(plistlib.dumps({"Label": "ai.agent-hub", "ProgramArguments": ["/usr/bin/python3", str(place / "elsewhere/hub/server.py")]}))
+    (place / "elsewhere").mkdir()
+    ran = update(install)
+    (place / "elsewhere").rmdir()
+    check("in a copy the hub doesn't run from, update.sh names the one it does, and restarts nothing", str(place / "elsewhere") in ran.stdout and "Restarted" not in ran.stdout, ran.stdout)
+    (jobs / "ai.agent-hub.plist").write_bytes(plistlib.dumps({"Label": "ai.agent-hub", "ProgramArguments": ["/usr/bin/python3", "-u", str(install / "hub/server.py")]}))
+    (HOME / ".local/state/agent-hub/running.json").write_text(json.dumps({"commit": git(install, "rev-parse", "HEAD")}))
+    typed = install.parent / "INSTALL"  # the same folder where letter case doesn't count, as on a Mac
+    ran = update(typed if typed.is_dir() else install)
+    check("the hub's own copy is known as that, whatever letter case it was typed in or options its job has", "another copy" not in ran.stdout + ran.stderr and "up to date" in ran.stdout, ran.stdout + ran.stderr)
+    (jobs / "ai.agent-hub.plist").write_bytes(plistlib.dumps({"Label": "ai.agent-hub", "ProgramArguments": ["/usr/bin/python3", str(place / "elsewhere/hub/server.py")]}))
+    ran = update(install)
+    check("a job that points to a folder that is gone is told to install again", "install.sh" in ran.stdout, ran.stdout)
+    (place / "elsewhere").mkdir()
+    (install / "README.md").write_text("local edit\n")
+    ran = update(install)
+    check("also when it refuses, where it names the files in the way", ran.returncode == 1 and str(place / "elsewhere") in ran.stderr and "README.md" in ran.stderr, ran.stderr)
+    git(install, "checkout", "-q", "--", "README.md"); shutil.rmtree(HOME / "Library")
+
+    # the Update button: what update.sh said comes back to the page, above all when it stopped
+    (source / "MORE.md").write_text("more\n"); git(source, "add", "-A"); git(source, "commit", "-qm", "more"); git(source, "push", "-q", "origin", "main")
+    press = "import time; u.FILE.write_text(json.dumps(u.look())); u.apply()\nfor _ in range(200):\n    d = u.status()\n    if (d.get('run') or {}).get('state') != 'running': break\n    time.sleep(.1)"
+    (install / "update.sh").rename(place / "kept.sh"); (install / "update.sh").write_text("echo 'update.sh: it broke' >&2; exit 1\n")
+    git(install, "update-index", "--assume-unchanged", "update.sh")
+    was = look(install, then=press)
+    check("an update that stops says why on the page, not \"Updating\" for ever", (was.get("run") or {}).get("state") == "failed" and "it broke" in was["run"]["said"], was)
+    shutil.move(place / "kept.sh", install / "update.sh"); git(install, "update-index", "--no-assume-unchanged", "update.sh")
+    was = look(install, then="u.started()\n" + press)
+    check("one that works is done, and the clone has moved", (was.get("run") or {}).get("state") == "done" and git(install, "rev-parse", "HEAD") == git(source, "rev-parse", "HEAD"), was)
+
+    # a project the kit couldn't reach: the page says so, and the next run finishes it
+    (source / "agent-memory-kit/scripts/needs.py").write_text((source / "agent-memory-kit/scripts/needs.py").read_text() + "\n# a third change\n")
+    git(source, "commit", "-qam", "Kit: a third change"); git(source, "push", "-q", "origin", "main")
+    repo.rename(repo.parent / "away")
+    ran = update(install)
+    was = look(install, then="u.started(); u.FILE.write_text(json.dumps(u.look())); d = u.status()")
+    check("a project whose folder is gone is named on the page: the update isn't finished", was["state"] == "kit" and "app was not synced" in was["why"], (was, ran.stdout))
+    (repo.parent / "away").rename(repo)
+    was = update(install)
+    check("and the next run finishes it", "# a third change" in (repo / "scripts/needs.py").read_text() and look(install, then="u.started(); u.FILE.write_text(json.dumps(u.look())); d = u.status()")["state"] == "current", was.stdout)
 
     # diverged: a local commit and a new remote commit
     (install / "LOCAL.md").write_text("mine\n"); git(install, "add", "LOCAL.md"); git(install, "commit", "-qm", "a local commit")

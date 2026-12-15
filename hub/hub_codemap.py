@@ -184,6 +184,8 @@ def summary(name: str):
     made = [r for r in rows if r.get("state") == "ready"]
     failed = [r for r in rows if r.get("why")]
     busy = name in _busy
+    if not repos(name) and not busy:
+        return {"at": None, "names": 0, "why": "This project's folder isn't on this Mac, so there is nothing to scan.", "refreshing": False, "state": "failed"}
     out = {"at": min((r["at"] for r in made), default=None), "names": sum(r.get("names", 0) for r in made), "why": failed[0]["why"] if failed else "", "refreshing": busy and bool(made)}
     if not installed() and not busy:
         can = tool()
@@ -395,6 +397,181 @@ def watch():
                 print(f"error: code maps: {type(error).__name__}: {error}", flush=True)
             time.sleep(LOOK_EVERY)
     threading.Thread(target=loop, daemon=True, name="codemaps").start()
+
+
+# ── the Code map tab: the same graph, read by the hub itself ──
+TOO_BIG = 150_000_000  # bytes of graph the hub won't hold in memory for a page; sessions' look-ups still work
+SHOWN, EACH, IN_FILE = 12, 12, 40
+DRAWN = 120            # dots in one drawing: more than this is a blot, not a graph
+USES = ("calls", "indirect_call", "imports", "imports_from", "re_exports", "references", "inherits", "uses")  # one file leaning on another
+_read = {}             # graph file -> (its time and size, what index() made of it), the last few
+
+
+def index(path: Path):
+    """One repo's graph, sorted for look-ups: its named things, its files, and who calls whom. None when it can't be read."""
+    try:
+        found = os.stat(path)
+        stamp = (found.st_mtime_ns, found.st_size)
+        with _lock:
+            if path in _read and _read[path][0] == stamp:
+                return _read[path][1]
+        if found.st_size > TOO_BIG:
+            return None
+        graph = json.loads(path.read_text())
+        names, files, callers, calls, file_of, pairs, between = {}, {}, {}, {}, {}, set(), {}
+        for node in graph["nodes"]:
+            file = node.get("source_file")
+            if node.get("file_type") != "code" or not isinstance(file, str) or not isinstance(node.get("label"), str):
+                continue
+            files.setdefault(file, [])
+            file_of[node["id"]] = file
+            if node["label"] == Path(file).name:  # the file itself
+                continue
+            names[node["id"]] = {"name": node["label"][:200], "file": file, "line": _line(node.get("source_location"))}
+            files[file].append(node["id"])
+        for link in graph.get("links") or []:
+            one, other = link.get("source"), link.get("target")
+            a, b = file_of.get(one), file_of.get(other)
+            if a and b and a != b and link.get("relation") in USES:
+                between[a, b] = between.get((a, b), 0) + 1
+            if link.get("relation") in ("calls", "indirect_call") and one != other and other in names:
+                where = {"name": names[one]["name"] if one in names else link.get("source_file") or "", "file": link.get("source_file") or "", "line": _line(link.get("source_location"))}
+                callers.setdefault(other, []).append(where)
+                if one in names:
+                    calls.setdefault(one, []).append(names[other])
+                    pairs.add((one, other))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+    made = {"names": names, "files": files, "callers": callers, "calls": calls, "pairs": pairs, "between": between}
+    with _lock:
+        _read[path] = (stamp, made)
+        while len(_read) > 4:
+            _read.pop(next(iter(_read)))
+    return made
+
+
+def _line(text) -> int:
+    match = re.match(r"L(\d+)", text or "")
+    return int(match[1]) if match else 0
+
+
+def _told(repo: str) -> bool:
+    """Whether the kit in this repo is new enough to tell its sessions about a map."""
+    try:
+        return "def code_map(" in (Path(repo) / "scripts" / "memory_context.py").read_text(errors="replace")
+    except OSError:
+        return False
+
+
+def page(name: str) -> dict:
+    """The tab: whether the map is on, how each repo's scan went, and the two lists that say where a codebase's weight is."""
+    kept, rows = record(name), []
+    for repo in repos(name):
+        row = ((kept or {}).get("repos") or {}).get(repo) or {}
+        out = {"name": Path(repo).name, "state": row.get("state") or "", "at": row.get("at"), "why": row.get("why") or "", "told": _told(repo), "off_limits": bool(off_limits(repo)), "files": 0, "names": 0, "biggest": [], "used": []}
+        if out["state"] == "ready" and not (out_of(name, repo) / "graph.json").is_file():
+            out["state"] = ""  # being made again
+        made = index(out_of(name, repo) / "graph.json") if out["state"] == "ready" else None
+        if made:
+            used = sorted(made["callers"].items(), key=lambda item: (-len(item[1]), made["names"][item[0]]["name"]))[:SHOWN]
+            out.update(files=len(made["files"]), names=len(made["names"]), used=[{**made["names"][key], "n": len(by)} for key, by in used],
+                       biggest=[{"file": file, "n": len(ids)} for file, ids in sorted(made["files"].items(), key=lambda item: (-len(item[1]), item[0]))[:SHOWN] if ids])
+        rows.append(out)
+    return {"map": summary(name), "graphify": tool(), "repos": rows}
+
+
+def _search(name: str, asked):
+    """Names and files that hold these words, best first, across the project's repos; and how many repos could be read.
+    Written as Graphify writes one, `name()` or `.method()`, it means that name alone, however short."""
+    said = str(asked or "").strip().lower()
+    words, whole = said.strip(".").removesuffix("()"), said.endswith("()") or len(said) == 1  # a class has no brackets: one letter can only be a whole name
+    if not (1 if whole else 2) <= len(words) <= 200:
+        raise Malformed("Type a name or a file.")
+    hits, files, read = [], [], 0
+    for at, repo in enumerate(repos(name) if record(name) else []):
+        made = index(out_of(name, repo) / "graph.json")
+        if not made:
+            continue
+        read += 1
+        here = (made, Path(repo).name, at)
+        for key, row in made["names"].items():
+            plain = row["name"].lower().strip(".").removesuffix("()")
+            if plain == words if whole else words in plain:
+                hits.append(((plain != words, not plain.startswith(words), -len(made["callers"].get(key, [])), plain, row["file"], row["line"], str(key)), key, here))
+        for file in made["files"] if not whole else ():
+            if said in file.lower():
+                files.append(((file.lower() != said, not file.lower().endswith(said), len(file), file), file, here))
+    hits.sort(key=lambda hit: (hit[0], hit[2][2]))
+    files.sort(key=lambda hit: (hit[0], hit[2][2]))
+    return hits, files, read
+
+
+def find(name: str, asked) -> dict:
+    """What the code calls by this name, with who calls it and what it calls; and the files whose path holds it."""
+    hits, files, read = _search(name, asked)
+    return {"read": read, "total": len(hits), "total_files": len(files),
+            "names": [{**made["names"][key], "repo": here, "callers": made["callers"].get(key, [])[:EACH], "callers_n": len(made["callers"].get(key, [])),
+                       "calls": made["calls"].get(key, [])[:EACH], "calls_n": len(made["calls"].get(key, []))} for _, key, (made, here, _) in hits[:SHOWN]],
+            "files": [{"file": file, "repo": here, "n": len(made["files"][file]), "names": sorted((made["names"][key] for key in made["files"][file]), key=lambda row: row["line"])[:IN_FILE]}
+                      for _, file, (made, here, _) in files[:SHOWN]]}
+
+
+def graph(name: str, asked=None, at=None) -> dict:
+    """The map as dots and lines. Three views: every file and which leans on which; one file's names and what they touch;
+    one name with who calls it and what it calls. `asked` is words to look up (the best match is drawn), `at` a dot of an
+    earlier drawing: "f:<repo>:<path>" or "n:<repo>:<id>". At most DRAWN dots, the most connected; `total` says of how many."""
+    listed = repos(name) if record(name) else []
+    if not at and asked:
+        hits, files, _ = _search(name, asked)
+        exact = files and not files[0][0][0]
+        if exact or (files and (not hits or (hits[0][0][0] and not files[0][0][1]))):
+            at = f"f:{files[0][2][2]}:{files[0][1]}"
+        elif hits:
+            at = f"n:{hits[0][2][2]}:{hits[0][1]}"
+        else:
+            return {"view": "none", "nodes": [], "links": [], "total": 0}
+    if not at:
+        nodes, links = {}, []
+        for n, repo in enumerate(listed):
+            made = index(out_of(name, repo) / "graph.json")
+            for file, ids in (made["files"] if made else {}).items():
+                nodes[f"f:{n}:{file}"] = {**_file_dot(n, file, len(ids)), "repo": Path(repo).name}
+            links += [(f"f:{n}:{a}", f"f:{n}:{b}", count) for (a, b), count in (made["between"] if made else {}).items()]
+        return {"view": "files", **_drawing(nodes, links)}
+    kind, _, rest = str(at).partition(":")
+    n, _, key = rest.partition(":")
+    made = index(out_of(name, listed[int(n)]) / "graph.json") if n.isdigit() and int(n) < len(listed) else None
+    if not made or (key not in made["files"] if kind == "f" else key not in made["names"]):
+        raise Refused("That is no longer in the map. Look it up again.")
+    n = int(n)
+    middle = set(made["files"][key]) if kind == "f" else {key}
+    near = {end for pair in made["pairs"] if middle & set(pair) for end in pair} | middle
+    nodes = {f"n:{n}:{one}": {"id": f"n:{n}:{one}", "label": made["names"][one]["name"], "file": made["names"][one]["file"], "line": made["names"][one]["line"], "n": len(made["callers"].get(one, [])),
+                              "group": made["names"][one]["file"], "in": kind == "n" and one in middle} for one in near}
+    links = [(f"n:{n}:{a}", f"n:{n}:{b}", 1) for a, b in made["pairs"] if a in near and b in near and (kind == "n" or a in middle or b in middle)]
+    home = key if kind == "f" else made["names"][key]["file"]
+    return {"view": "file" if kind == "f" else "name", "at": f"{kind}:{n}:{key}", "file": home, "file_at": f"f:{n}:{home}", "name": made["names"][key]["name"] if kind == "n" else "", **_drawing(nodes, links)}
+
+
+def _file_dot(n: int, file: str, count: int) -> dict:
+    parent = str(Path(file).parent)
+    return {"id": f"f:{n}:{file}", "label": Path(file).name, "file": file, "line": 0, "n": count, "group": "/" if parent == "." else parent, "in": False}
+
+
+def _drawing(nodes: dict, links: list) -> dict:
+    """The dots worth drawing, the asked-for name and then the most connected first, and the lines between those. Each
+    dot says how many it uses and is used by, drawn or not."""
+    weight = {}
+    for one in nodes.values():
+        one.update(uses=0, used=0)
+    for a, b, count in links:
+        nodes[a]["uses"] += 1
+        nodes[b]["used"] += 1
+        weight[a] = weight.get(a, 0) + count
+        weight[b] = weight.get(b, 0) + count
+    kept = sorted(nodes, key=lambda one: (not nodes[one]["in"], -weight.get(one, 0), -nodes[one]["n"], one))
+    kept = set(kept[:DRAWN])
+    return {"nodes": [nodes[one] for one in sorted(kept)], "links": [{"a": a, "b": b, "n": count} for a, b, count in sorted(links) if a in kept and b in kept], "total": len(nodes)}
 
 
 # ── what sessions are given ──

@@ -313,6 +313,16 @@ whose kit files now differ so you can commit them yourself, and restarts the hub
 (otherwise it tells you to restart the hub). Running sessions keep running: their terminals live in tmux. Run it again
 and it says the hub is up to date.
 
+**It doesn't seem to update.** Three things look the same from the page, and `sh update.sh` tells them apart:
+
+- You ran `git pull` yourself. That brings the files, not the restart or the kit, so the hub goes on as the older
+  version. `sh update.sh` finishes it; the page also offers **Restart the hub**.
+- This Mac has two copies and the hub runs from the other one. `update.sh` names the copy it runs from.
+- The copy has changes or commits of its own. `update.sh` and the notice name them, with the command to use.
+
+When **Update** stops halfway, the notice says what stopped it. The whole output is in
+`~/.local/state/agent-hub/update.log`.
+
 What the check sends: a normal git request to your clone's `origin`, which reveals your IP address and that this copy
 asked, as any `git fetch` does. Nothing about you or your projects. Turn it off with `"updates": false` in
 `~/.config/agent-hub/config.json`. It also stays quiet when the hub doesn't run from a git clone, the clone has no
@@ -340,6 +350,8 @@ Tailscale Serve entry, the hub's settings and state, the kit's state and session
   settings loaded, and `python3 scripts/memcheck.py` to check the store.
 - **The code map says it failed.** The project page says why, with Retry, which starts from nothing. The project itself
   is never affected. "Graphify can't run here" means no Python 3.12 to 3.14 was found.
+- **Where is the code map for a project I already have?** Its **Code map** tab, or the switch in Project settings (the
+  ⋯ beside its name).
 - **Sessions don't mention the code map.** A repo attached before this version needs the newer kit: run
   `sh agent-memory-kit/sync-kit.sh <store>`.
 - **"Dream failed" alerts.** Usually the sign-in ran out: see the token step in the quick start. The dream's log is

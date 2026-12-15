@@ -493,6 +493,21 @@ def set_map(name: str, body: dict):
     return codemap.set_on(name, body)
 
 
+def map_page(name: str):
+    store_of(name)
+    return codemap.page(name)
+
+
+def map_find(name: str, asked):
+    store_of(name)
+    return codemap.find(name, asked)
+
+
+def map_graph(name: str, asked, at):
+    store_of(name)
+    return codemap.graph(name, asked, at)
+
+
 def retry_map(name: str, body: dict):
     store_of(name)
     return codemap.retry(name)

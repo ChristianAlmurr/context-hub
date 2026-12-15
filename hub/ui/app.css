@@ -100,6 +100,7 @@ input[type=checkbox]:checked { background: var(--accent); box-shadow: inset 0 0 
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; border: 0; }
 .banner, .term-bar, #toast.sticky { flex: none; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; min-height: 32px; padding: 4px 16px; background: var(--raise); color: var(--ink); font-size: calc(13 * var(--tp)); box-shadow: inset 2px 0 0 var(--trouble); }
 .banner[hidden], .term-bar[hidden] { display: none; }
+.banner [hidden] { display: none !important; }  /* a phone gives these buttons a display of their own */
 .term-bar { position: absolute; inset: 0 0 auto; z-index: 3; }
 .term-bar.quiet { box-shadow: none; color: var(--soft); }
 .term-copied { position: absolute; top: 8px; right: 12px; z-index: 3; padding: 2px 8px; background: var(--raise); color: var(--soft); font-size: calc(12 * var(--tp)); line-height: calc(20 * var(--tp)); opacity: 0; transform: translateY(-2px); transition: opacity .15s, transform .2s var(--out); pointer-events: none; }
@@ -3497,6 +3498,72 @@ dialog.pick-sheet[open] { display: flex; flex-direction: column; }
 .start-here .btn { margin-inline-start: auto; }
 .start-here h2 { font-weight: 500; }
 .start-here p { margin: 0; color: var(--soft); max-width: 72ch; }
+/* The Code map tab: a line that says how the map is, the look-up, and two lists. */
+.page.code-map { max-width: 1040px; }
+.code-map [hidden] { display: none !important; }
+.map-start { max-width: 60ch; padding: 16px 0; }
+.map-start h2 { font-size: calc(16 * var(--tp)); font-weight: 500; }
+.map-start p, .map-start ul { color: var(--soft); }
+.map-start ul { margin: 12px 0 20px; padding-inline-start: 18px; }
+.map-start li { padding: 2px 0; }
+.map-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px 16px; margin-bottom: 16px; }
+.map-head > div:first-child { flex: 1 1 260px; min-width: 0; }
+.map-head b { display: block; font-weight: 500; }
+.map-head small { display: block; color: var(--soft); font-size: calc(13 * var(--tp)); line-height: calc(18 * var(--tp)); overflow-wrap: anywhere; }
+.map-head .map-why { color: var(--ink); }
+.map-acts { display: flex; gap: 8px; }
+.map-kit { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 16px; padding: 12px 16px; background: var(--field); color: var(--soft); font-size: calc(13 * var(--tp)); }
+.map-kit code, .update-fix code { color: var(--ink); font: calc(12 * var(--tp)) var(--mono); overflow-wrap: anywhere; user-select: all; }
+.map-kit > span { flex: 1 1 100%; }
+.update-fix { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-width: 0; }
+.update-fix[hidden] { display: none; }
+.map-find { display: flex; align-items: center; gap: 8px; margin-bottom: 16px; }
+.map-find .search { flex: 1; min-width: 0; max-width: none; height: 36px; }
+.map-find .seg { flex: none; display: inline-flex; flex-wrap: nowrap; align-self: center; }
+.map-find .seg button { height: 36px; }
+/* The map as a graph. The drawing keeps its own pan and zoom, so a finger on it never scrolls the page. */
+.g-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; min-height: 32px; margin-bottom: 8px; }
+.g-way { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; overflow-wrap: anywhere; font-size: calc(13 * var(--tp)); }
+.g-way b { font-weight: 500; }
+.g-tools { display: flex; gap: 8px; }
+.g-tools .btn { min-width: 36px; justify-content: center; text-align: center; }
+.g-box { height: clamp(320px, 62vh, 720px); background: var(--ground); box-shadow: inset 0 0 0 1px var(--line); }
+.g-svg { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; user-select: none; -webkit-user-select: none; }
+.g-svg:active { cursor: grabbing; }
+.g-line { stroke: var(--line2); vector-effect: non-scaling-stroke; }
+.g-tip { fill: var(--mark); }
+.g-dot { cursor: pointer; outline: none; }
+.g-face { stroke: var(--ground); stroke-width: 1.5; }
+.g-dot text { display: none; fill: var(--ink); font: 11px var(--mono); paint-order: stroke; stroke: var(--ground); stroke-width: 3px; stroke-linejoin: round; pointer-events: none; }
+.g-dot.named text { display: block; }
+.g-svg.lit .g-line { opacity: .25; } .g-svg.lit .g-line.on { opacity: 1; stroke: var(--accent-ink); }
+.g-svg.lit .g-dot:not(.near) { opacity: .28; }
+.g-dot.on .g-face, .g-dot:focus-visible .g-face { stroke: var(--ink); stroke-width: 2.5; }
+.g-said { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; min-height: 52px; padding: 8px 0; color: var(--soft); font-size: calc(13 * var(--tp)); }
+.g-said .map-name { flex: 1 1 220px; color: var(--ink); }
+.g-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; color: var(--soft); font-size: calc(12 * var(--tp)); }
+.g-legend span { display: inline-flex; align-items: center; gap: 6px; overflow-wrap: anywhere; }
+.g-legend i { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.g-cut { flex-basis: 100%; }
+@media (forced-colors: active) { .g-face { forced-color-adjust: none; } .g-line { stroke: CanvasText; } }
+.code-map .panel + .panel, .map-lists + .map-lists, .panel + .map-lists { margin-top: 8px; }
+.map-lists { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.map-lists .panel + .panel { margin-top: 0; }
+.map-item, .map-hit summary { display: flex; align-items: center; gap: 12px; width: calc(100% + 16px); margin: 0 -8px; padding: 6px 8px; min-height: 36px; text-align: start; cursor: pointer; transition: background-color .1s; }
+@media (hover: hover) { .map-item:hover, .map-hit summary:hover { background: var(--field); } }
+.map-hit summary { list-style: none; }
+.map-hit summary::-webkit-details-marker { display: none; }
+.map-hit .chev { display: inline-flex; flex: none; width: 10px; color: var(--soft); }
+.map-hit .chev svg { width: 10px; height: 10px; transition: transform .15s var(--out); }
+.map-hit[open] > summary .chev svg { transform: rotate(90deg); }
+.map-hit > div { padding: 0 0 12px 22px; }
+.map-name { flex: 1; min-width: 0; }
+.map-name b { display: block; font: 500 calc(13 * var(--tp))/calc(18 * var(--tp)) var(--mono); overflow-wrap: anywhere; }
+.map-name small { display: block; color: var(--soft); font: calc(12 * var(--tp))/calc(16 * var(--tp)) var(--mono); overflow-wrap: anywhere; }
+.map-n { flex: none; color: var(--soft); font-size: calc(12 * var(--tp)); font-variant-numeric: tabular-nums; }
+.map-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 24px; }
+.map-two h3 { margin: 4px 0; color: var(--soft); font-size: calc(12 * var(--tp)); font-weight: 500; }
+a.k:hover { color: var(--ink); }
 .map-row { flex-wrap: wrap; }
 .map-row .v { text-align: end; min-width: 0; }
 .map-row .v small { display: block; overflow-wrap: anywhere; }
@@ -3505,6 +3572,14 @@ dialog.pick-sheet[open] { display: flex; flex-direction: column; }
 .map-set .switch { margin-top: 3px; flex: none; }
 @media (max-width: 760px), (pointer: coarse) and (max-height: 500px) {
   .folder-list { max-height: 308px; }
+  .map-lists, .map-two { grid-template-columns: minmax(0, 1fr); }
+  .map-item, .map-hit summary, .map-find .search, .map-row a.k, .map-off a.k { min-height: 44px; }
+  .map-row a.k, .map-off a.k { display: flex; align-items: center; }
+  .map-find .seg button, .g-tools .btn { min-height: 44px; }
+  .g-tools .btn { min-width: 44px; }
+  .g-box { height: 50vh; }
+  .map-acts { width: 100%; }
+  .map-acts .btn { flex: 1; justify-content: center; text-align: center; }
   .folder-list .check.folder, .more-setup summary { min-height: 44px; }
   .more-setup summary, .map-check { padding-block: 4px; }
   .form .actions .right { flex: 1; }
