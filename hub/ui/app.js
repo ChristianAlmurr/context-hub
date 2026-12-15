@@ -381,27 +381,28 @@ const updateLater = h("button", { class: "retry", textContent: "Later" });
 const updateBanner = h("div", { class: "banner update", hidden: true }, updateText, updateLink, updateGo, updateLater, h("details", { class: "update-more" }, h("summary", { textContent: "What changed" }), updateList));
 staleBanner.after(updateBanner);
 const laterKey = () => { try { return localStorage.getItem("hub.updateLater") || ""; } catch (e) { return ""; } };
-// Four things to say: an update to take, one only you can (why, and the command), a hub older than its own files (a
-// `git pull` moved the clone, the server runs on), and how an update went. `asked`: you pressed Check, so what Later
+// What there is to say: an update to take, one only you can (why, and the command), a hub older than its own files (a
+// `git pull` moved the clone, the server runs on), a kit that didn't reach every project, and how an update went. `asked`: you pressed Check, so what Later
 // hid shows again, and a repository that can't be reached says what git said.
 let updatePoll = null;
 const updateFix = h("span", { class: "update-fix", hidden: true });
 updateText.after(updateFix);
 const paintUpdate = (u, asked) => {
   hubVersion = u.version || null;
-  const run = u.run || null, restart = u.state === "restart";
-  const newest = `${u.state}:${u.remote || (u.commits && u.commits[0] ? u.commits[0].commit : "")}`;
+  const run = u.run || null, restart = u.state === "restart", kit = u.state === "kit";
   if (asked) { try { localStorage.removeItem("hub.updateLater"); } catch (e) {} }
-  const going = run && run.state === "running", failed = run && run.state === "failed", left = run && run.state === "done" && restart;
+  const going = run && run.state === "running", failed = !asked && run && run.state === "failed", left = run && run.state === "done" && restart;
   if (!going && updatePoll) { clearInterval(updatePoll); updatePoll = null; }
-  const show = going || failed || restart || u.state === "available" || u.state === "by hand" || (asked && u.state === "offline");
-  if (!show || (!going && !failed && laterKey() === newest)) { updateBanner.hidden = true; return; }
+  const newest = failed ? `failed:${run.said}` : `${u.state}:${u.remote || (u.commits && u.commits[0] ? u.commits[0].commit : "")}`;
+  const show = going || failed || restart || kit || u.state === "available" || u.state === "by hand" || (asked && u.state === "offline");
+  if (!show || (!going && laterKey() === newest)) { updateBanner.hidden = true; return; }
   updateBanner.dataset.newest = newest;
   const n = u.behind || 0;
   updateText.textContent = going ? "Updating. The hub restarts when it's done, and this page offers to reload."
     : failed ? `The update stopped: ${run.said}`
     : left ? run.said
-    : restart ? `A newer version is in the hub's folder${u.now ? ` (${u.now.commit})` : ""}, but the hub still runs ${u.version ? u.version.commit : "the older one"}. Restart it to use the new one. Sessions keep running.`
+    : restart ? `The hub's folder holds version ${u.now ? u.now.commit : "another one"}, but the hub still runs ${u.version ? u.version.commit : "the one before"}. Restart it to finish the update. Sessions keep running.`
+    : kit ? `The memory kit isn't up to date in every project. ${u.why}`
     : u.state === "offline" ? `Couldn't reach the repository. ${u.why || ""}`
     : u.state === "by hand" ? `Context Hub has an update. ${u.why}`
     : `Update available: ${n} ${n === 1 ? "change" : "changes"}, newest ${u.newest || ""}.${u.why ? ` ${u.why}` : ""}`;
@@ -410,8 +411,8 @@ const paintUpdate = (u, asked) => {
   fill(updateList, (u.commits || []).map((c) => h("li", {}, h("code", { textContent: c.commit }), ` ${c.subject} `, h("span", { class: "faint", textContent: c.date }))));
   updateList.parentNode.hidden = !(u.commits || []).length;
   updateLink.hidden = !u.link || going; if (u.link) updateLink.href = u.link;
-  updateGo.textContent = failed ? "Try again" : restart ? "Restart the hub" : "Update";
-  updateGo.hidden = going || left || !(restart || (u.state === "available" && !u.why));
+  updateGo.textContent = failed ? "Try again" : restart ? "Restart the hub" : kit ? "Finish the update" : "Update";
+  updateGo.hidden = going || left || !(restart || kit || (u.state === "available" && !u.why));
   updateLater.hidden = going;
   updateBanner.hidden = false;
   if (going && !updatePoll) updatePoll = setInterval(pollUpdate, 1500);
@@ -430,7 +431,7 @@ const checkUpdates = async (button) => {
       const u = await api("/api/update");
       if (u.checking) continue;
       paintUpdate(u, true);
-      button.textContent = { current: "Up to date", restart: "Restart to finish", available: `${u.behind} new ${u.behind === 1 ? "change" : "changes"}`, offline: "Couldn't reach the repository", "by hand": "Update by hand", "no origin": "No repository to check", "not a clone": "Not a git clone" }[u.state] || "Checked";
+      button.textContent = { current: "Up to date", restart: "Restart to finish", kit: "Not finished", available: `${u.behind} new ${u.behind === 1 ? "change" : "changes"}`, offline: "Couldn't reach the repository", "by hand": "Update by hand", "no origin": "No repository to check", "not a clone": "Not a git clone" }[u.state] || "Checked";
       return;
     }
     button.textContent = "Still checking";
@@ -6337,27 +6338,165 @@ const mapRow = (name, m) => {
   return h("div", { class: "p map-row" }, h("a", { class: "k", href: `#/p/${P(name)}/map`, textContent: "Code map" }), h("span", { class: "v" }, h("span", { textContent: mapWords(m) }), m.why ? h("small", { dir: "auto", textContent: m.why }) : null,
     m.state === "failed" || m.state === "missing" ? again : null));
 };
+// ── The code map as a graph: dots and the lines between them, drawn as SVG ──
+// Where the dots go is worked out once (springs along the lines, every dot pushing the others off) from the same start
+// each time, so a drawing looks the same when you come back to it. Drag moves the paper, a wheel or two fingers zoom,
+// a dot is picked with a press or Enter. `pick(node, open)`: open on a second press of the picked dot.
+const SVG_NS = "http://www.w3.org/2000/svg";
+const s_ = (tag, attrs = {}, ...kids) => { const el = document.createElementNS(SVG_NS, tag); for (const [k, v] of Object.entries(attrs)) if (v !== null && v !== undefined) el.setAttribute(k, v); el.append(...kids.filter(Boolean)); return el; };
+const layoutDots = (nodes, links) => {
+  const tied = new Set(links.flatMap((l) => [l.a, l.b])), all = nodes.filter((d) => tied.has(d.id)), alone = nodes.filter((d) => !tied.has(d.id));
+  const n = all.length, gap = 80, at = all.map((_, i) => { const r = gap * 0.6 * Math.sqrt(i + 0.5), t = i * 2.39996; return { x: r * Math.cos(t), y: r * Math.sin(t) }; });
+  const where = new Map(all.map((d, i) => [d.id, i])), pairs = links.map((l) => [where.get(l.a), where.get(l.b)]);
+  for (let step = 0; step < 260; step++) {
+    const heat = gap * 0.9 * (1 - step / 260) + 0.5, dx = new Float64Array(n), dy = new Float64Array(n);
+    for (let i = 0; i < n; i++) {
+      for (let j = i + 1; j < n; j++) {
+        const x = at[i].x - at[j].x || 0.01 * (i - j), y = at[i].y - at[j].y || 0.01, d2 = x * x + y * y, f = gap * gap / d2;
+        dx[i] += x * f; dy[i] += y * f; dx[j] -= x * f; dy[j] -= y * f;
+      }
+      dx[i] -= at[i].x * 0.4; dy[i] -= at[i].y * 0.6;  // toward the middle, so groups with no line between them stay in sight
+    }
+    pairs.forEach(([p, q]) => { const x = at[p].x - at[q].x, y = at[p].y - at[q].y, f = Math.hypot(x, y) / gap * 0.4; dx[p] -= x * f; dy[p] -= y * f; dx[q] += x * f; dy[q] += y * f; });
+    for (let i = 0; i < n; i++) { const d = Math.hypot(dx[i], dy[i]) || 1, m = Math.min(d, heat); at[i].x += dx[i] / d * m; at[i].y += dy[i] / d * m; }
+  }
+  for (let step = 0; step < 80; step++) for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {  // then room for a name under each
+    const x = (at[i].x - at[j].x) / 70 || 0.01, y = (at[i].y - at[j].y) / 44 || 0.01, d = Math.hypot(x, y);
+    if (d < 1) { const m = (1 - d) / d / 2; at[i].x += x * m * 70; at[j].x -= x * m * 70; at[i].y += y * m * 44; at[j].y -= y * m * 44; }
+  }
+  // What touches nothing else has no place of its own: rows under the rest.
+  const xs = at.map((p) => p.x), low = n ? Math.max(...at.map((p) => p.y)) + 80 : 0, mid = n ? (Math.min(...xs) + Math.max(...xs)) / 2 : 0;
+  const wide = n ? Math.max(Math.ceil(Math.sqrt(alone.length * 1.2)), Math.floor((Math.max(...xs) - Math.min(...xs)) / 110) + 1) : Math.ceil(Math.sqrt(alone.length * 1.6));
+  const spots = new Map(all.map((d, i) => [d.id, at[i]]));
+  alone.forEach((d, i) => { const row = Math.floor(i / wide), len = Math.min(wide, alone.length - row * wide); spots.set(d.id, { x: mid + (i % wide - (len - 1) / 2) * 110, y: low + row * 60 }); });
+  return nodes.map((d) => spots.get(d.id));
+};
+function dotGraph({ nodes, links, picked, pick, label }) {
+  const at = layoutDots(nodes, links), spot = new Map(nodes.map((d, i) => [d.id, at[i]]));
+  const most = Math.max(1, ...nodes.map((d) => d.n)), size = (d) => 5 + 11 * Math.sqrt(d.n / most);
+  const busy = new Map();
+  links.forEach((l) => [l.a, l.b].forEach((id) => busy.set(id, (busy.get(id) || 0) + 1)));
+  // The five groups with the most dots have a colour; the rest share one. The list beside it says which is which.
+  const tally = new Map(); nodes.forEach((d) => tally.set(d.group, (tally.get(d.group) || 0) + 1));
+  const groups = [...tally].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).map(([g]) => g), colour = (g) => { const i = groups.indexOf(g); return i < 5 ? `var(--id-${[0, 1, 2, 4, 5][i]})` : "var(--mark)"; };
+  const byId = new Map(nodes.map((d) => [d.id, d]));
+  const lines = links.map((l) => ({ l, el: s_("line", { class: "g-line", "stroke-width": Math.min(3, 0.8 + Math.log2(l.n) * 0.5), "marker-end": "url(#g-arrow)" }) }));
+  const dots = nodes.map((d) => {
+    const r = size(d);
+    const el = s_("g", { class: "g-dot", tabindex: "0", role: "button", "aria-label": `${d.label}, ${d.file}${d.line ? ` line ${d.line}` : ""}` },
+      s_("circle", { class: "g-face", r, style: `fill:${colour(d.group)}` }), s_("text", { y: r + 13, "text-anchor": "middle" }, document.createTextNode(d.label.length > 28 ? `${d.label.slice(0, 27)}…` : d.label)));
+    el.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.stopPropagation(); choose(d, true); } });
+    el.addEventListener("mouseenter", () => { if (!down.size) light(d.id); }); el.addEventListener("mouseleave", () => { if (!down.size) light(chosen); });
+    return { d, el };
+  });
+  const paper = s_("g", {}, s_("g", {}, ...lines.map((x) => x.el)), s_("g", {}, ...dots.map((x) => x.el)));
+  const tip = s_("marker", { id: "g-arrow", viewBox: "0 0 8 8", refX: 7, refY: 4, markerUnits: "userSpaceOnUse", orient: "auto" }, s_("path", { d: "M0 1 8 4 0 7z", class: "g-tip" }));
+  const face = s_("svg", { class: "g-svg", role: "group", "aria-label": label }, s_("defs", {}, tip), paper);
+  let chosen = null, view_ = { x: 0, y: 0, k: 1 }, touched = false;
+  // Dots, arrows and names keep their size on the screen whatever the zoom; only the room between them changes.
+  let sized = 0, queued = 0;
+  const place = () => {
+    paper.setAttribute("transform", `translate(${view_.x} ${view_.y}) scale(${view_.k})`);
+    if (sized !== view_.k) {
+      const one = 1 / (sized = view_.k), small = Math.max(0.6, Math.min(1, view_.k * 1.4));
+      dots.forEach(({ d, el }) => { const p = spot.get(d.id); el.setAttribute("transform", `translate(${p.x} ${p.y}) scale(${one * (small < 1 ? small : 1)})`); });
+      tip.setAttribute("markerWidth", 7 * one); tip.setAttribute("markerHeight", 7 * one);
+      lines.forEach(({ l, el }) => { const p = spot.get(l.a), q = spot.get(l.b), far = Math.hypot(q.x - p.x, q.y - p.y) || 1, cut = Math.min(0.9, (size(byId.get(l.b)) * small + 3) * one / far);
+        el.setAttribute("x1", p.x); el.setAttribute("y1", p.y); el.setAttribute("x2", q.x - (q.x - p.x) * cut); el.setAttribute("y2", q.y - (q.y - p.y) * cut); });
+    }
+    if (!queued) queued = requestAnimationFrame(() => { queued = 0; name_(); });
+  };
+  // Names, the picked dot's and its neighbours' first, then the most connected: each only where it covers no other.
+  const name_ = () => {
+    const small = Math.max(0.6, Math.min(1, view_.k * 1.4)), taken = [], rank = (x) => (x.d.id === chosen ? 2e6 : 0) + (x.el.classList.contains("near") ? 1e6 : 0) + (busy.get(x.d.id) || 0) * 100 + x.d.n / most;
+    const room = (box) => { if (taken.some((t) => box[0] < t[2] && box[2] > t[0] && box[1] < t[3] && box[3] > t[1])) return false; taken.push(box); return true; };
+    [...dots].sort((a, b) => rank(b) - rank(a)).forEach((x) => {
+      const p = spot.get(x.d.id), wide = Math.min(28, x.d.label.length) * 6.8 * small / 2 + 3, cx = p.x * view_.k + view_.x, cy = p.y * view_.k + view_.y + (size(x.d) + 10) * small;
+      x.el.classList.toggle("named", room([cx - wide, cy - 8 * small, cx + wide, cy + 6 * small]));
+    });
+  };
+  const light = (id) => {
+    const near = new Set(id ? [id] : []);
+    lines.forEach(({ l, el }) => { const on = !!id && (l.a === id || l.b === id); el.classList.toggle("on", on); if (on) { near.add(l.a); near.add(l.b); } });
+    dots.forEach(({ d, el }) => { el.classList.toggle("near", near.has(d.id)); el.classList.toggle("on", d.id === chosen); el.setAttribute("aria-pressed", d.id === chosen ? "true" : "false"); });
+    face.classList.toggle("lit", !!id);
+    name_();
+  };
+  const choose = (d, again) => { const open = again && d && chosen === d.id; chosen = d ? d.id : null; light(chosen); pick(d, open, d ? links.filter((l) => l.a === d.id || l.b === d.id) : []); };
+  const fit = () => {
+    const w = face.clientWidth, t = face.clientHeight;
+    if (!w || !t || !at.length) return;
+    const xs = at.map((p) => p.x), ys = at.map((p) => p.y), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys) + 8;
+    const k = Math.max(0.1, Math.min(1.6, (w - Math.min(140, w * 0.3)) / (x1 - x0 || 1), (t - 72) / (y1 - y0 || 1)));
+    view_ = { k, x: w / 2 - k * (x0 + x1) / 2, y: t / 2 - k * (y0 + y1) / 2 }; touched = false; place();
+  };
+  const zoom = (by, x = face.clientWidth / 2, y = face.clientHeight / 2) => { const k = Math.max(0.1, Math.min(6, view_.k * by)), f = k / view_.k; view_ = { k, x: x - (x - view_.x) * f, y: y - (y - view_.y) * f }; touched = true; place(); };
+  const here = (e) => { const box = face.getBoundingClientRect(); return { x: e.clientX - box.left, y: e.clientY - box.top }; };
+  const nearest = (p) => { let best = null, far = 24; nodes.forEach((d) => { const q = spot.get(d.id), off = Math.hypot(q.x * view_.k + view_.x - p.x, q.y * view_.k + view_.y - p.y); if (off < far) { far = off; best = d; } }); return best; };  // a finger needs no aim
+  const down = new Map();
+  let moved = 0, from = null, hit = null, pinched = false;
+  face.addEventListener("wheel", (e) => { e.preventDefault(); const p = here(e); zoom(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0018)), p.x, p.y); }, { passive: false });
+  face.addEventListener("pointerdown", (e) => { if (e.button) return; if (!down.size) { moved = 0; from = here(e); pinched = false; hit = nearest(here(e)); } else pinched = true; down.set(e.pointerId, here(e)); try { face.setPointerCapture(e.pointerId); } catch (error) { /* a pointer already gone */ } });
+  face.addEventListener("pointermove", (e) => {
+    const was = down.get(e.pointerId);
+    if (!was) return;
+    if (e.pointerType === "mouse" && !e.buttons) { down.clear(); hit = null; return; }  // let go where the page couldn't see it
+    const now = here(e), other = [...down].find(([id]) => id !== e.pointerId);
+    if (other) { const o = other[1], a = Math.hypot(was.x - o.x, was.y - o.y) || 1; zoom(Math.hypot(now.x - o.x, now.y - o.y) / a, (now.x + o.x) / 2, (now.y + o.y) / 2); }
+    moved = Math.max(moved, Math.hypot(now.x - from.x, now.y - from.y));
+    if (!other && moved > 5) { view_.x += now.x - was.x; view_.y += now.y - was.y; touched = true; place(); }
+    down.set(e.pointerId, now);
+  });
+  const up = (e) => { if (!down.delete(e.pointerId) || down.size) return; if (e.type === "pointerup" && !pinched && moved <= 5) choose(hit, true); hit = null; };
+  face.addEventListener("pointerup", up); face.addEventListener("pointercancel", up);
+  const watch = new ResizeObserver(() => { if (!touched) fit(); });
+  watch.observe(face);
+  if (picked && spot.has(picked)) { chosen = picked; light(picked); }
+  return { face, fit, zoom, choose, leave: () => watch.disconnect(), legend: groups.slice(0, 5).map((g) => [g, colour(g)]), others: groups.length > 5 };
+}
+
 // The Code map tab: turns the map on for a project you already have, says how its scans went, and looks things up in it.
 // What it finds is what sessions get from the same graph. The switch in Project settings is the same one.
 function pageMap(name, rest) {
   const root = h("div", { class: "page code-map" }), strip = h("div"), found = h("div"), body = h("div"), count = h("div", { class: "sr-only", role: "status" });
   const search = h("input", { type: "search", class: "search", placeholder: "Function, class or file", "aria-label": "Look up a function, class or file", autocomplete: "off", autocapitalize: "off", spellcheck: false,
-    oninput: () => { clearTimeout(wait); wait = setTimeout(look, 180); },
+    oninput: () => { clearTimeout(wait); focus = null; wait = setTimeout(look, 180); },
     onkeydown: (e) => { if (e.key === "Escape" && search.value) { e.preventDefault(); e.stopPropagation(); ask(""); } else if (e.key === "Enter") { e.preventDefault(); clearTimeout(wait); look(); } } });
-  const finder = h("div", { class: "map-find", hidden: true }, search);
-  root.append(strip, finder, count, found, body);
+  // List or graph: the same map, and the same box looks things up in both. The choice is kept on this device.
+  let graphed = false, drawing = null, drawnAs = "", focus = null;
+  try { graphed = localStorage.getItem("hub.mapView") === "graph"; } catch (e) { /* no storage: the list */ }
+  const ways = [["list", "List"], ["graph", "Graph"]].map(([key, word]) => h("button", { type: "button", textContent: word, "data-key": `map-${key}`, onclick: () => {
+    graphed = key === "graph";
+    try { localStorage.setItem("hub.mapView", key); } catch (e) { /* not kept, then */ }
+    if (!graphed) focus = null;
+    paintWays(); look();
+  } }));
+  const paintWays = () => ways.forEach((b) => { const on = (b.dataset.key === "map-graph") === graphed; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on ? "true" : "false"); });
+  paintWays();
+  const finder = h("div", { class: "map-find", hidden: true }, search, h("div", { class: "seg", role: "group", "aria-label": "Show the map as" }, ways));
+  const picture = h("div", { hidden: true });
+  root.append(strip, finder, count, found, picture, body);
   view.append(root);
   let data = null, failed = false, wait, asked = 0, gone = false, mapWas = "";
   const base = `/api/p/${P(name)}/map`;
-  const ask = (text) => { clearTimeout(wait); search.value = text; look(); if (!phone.matches) search.focus({ preventScroll: true }); view.scrollTop = 0; };
+  const ask = (text) => { clearTimeout(wait); focus = null; search.value = text; look(); if (!phone.matches) search.focus({ preventScroll: true }); view.scrollTop = 0; };
   const at = (row) => `${row.file}${row.line ? `:${row.line}` : ""}`;
   const several = () => data && data.repos.length > 1;
   const item = (row, side, open) => h("button", { type: "button", class: "map-item", onclick: () => ask(open) }, h("span", { class: "map-name" }, h("b", { textContent: row.name || row.file }), row.name ? h("small", { textContent: at(row) }) : null), side ? h("span", { class: "map-n", textContent: side }) : null);
   const more = (n, list) => n > list.length ? h("div", { class: "empty-line", textContent: `and ${n - list.length} more` }) : null;
   const look = async () => {
     const q = search.value.trim(), mine = ++asked;
+    if (!data || !data.map || finder.hidden) {  // nothing mapped yet, off, or turned off elsewhere: nothing to look in, and the button that turns it on stays in sight
+      if (drawing) { drawing.leave(); drawing = null; }
+      fill(found); fill(picture); picture.hidden = true; body.hidden = false; count.textContent = "";
+      return;
+    }
     history.replaceState(null, "", `${location.pathname}${location.search}#/p/${P(name)}/map${q ? `/${encodeURIComponent(q)}` : ""}`);
-    if (q.length < 2) { fill(found); count.textContent = ""; body.hidden = false; return; }
+    const drawn_ = graphed && !finder.hidden;
+    picture.hidden = !drawn_;
+    if (!drawn_ && drawing) { drawing.leave(); drawing = null; fill(picture); }
+    if (drawn_) { fill(found); body.hidden = true; return drawGraph(q, mine); }
+    if (q.length < 2 && !data.repos.some((r) => [...r.used, ...r.biggest].some((x) => x.name === q))) { fill(found); count.textContent = ""; body.hidden = false; return; }
     let hits;
     try { hits = await api(`${base}-find?q=${encodeURIComponent(q)}`); }
     catch { if (mine === asked && !gone) { body.hidden = true; fill(found, retryLine("The look-up didn't run.", look)); } return; }
@@ -6375,6 +6514,40 @@ function pageMap(name, rest) {
         hits.files.map((row, i) => h("details", { class: "map-hit", open: i === 0 && !hits.names.length }, h("summary", {}, h("span", { class: "chev" }, svg(UI.chev)), h("span", { class: "map-name" }, h("b", { textContent: row.file }), several() ? h("small", { textContent: row.repo }) : null), h("span", { class: "map-n", textContent: countOf(row.n, "name") })),
           h("div", {}, row.names.length ? row.names.map((one) => item(one, "", one.name)) : h("div", { class: "empty-line", textContent: "No functions or classes in it." }), more(row.n, row.names))))) : null]
       : h("div", { class: "empty-line", textContent: `Nothing in the map is called ${q}. It holds this project's own code, without libraries and generated files.` }));
+  };
+  // The graph: every file first; a file opens into its functions, a function into its callers and what it calls.
+  const drawGraph = async (q, mine) => {
+    let g;
+    const query = focus ? `?at=${encodeURIComponent(focus)}` : q.length >= 2 ? `?q=${encodeURIComponent(q)}` : "";
+    try { g = await api(`${base}-graph${query}`); }
+    catch (error) { if (mine === asked && !gone) { if (drawing) { drawing.leave(); drawing = null; } focus = null; fill(picture, retryLine(error.message || "The graph didn't load.", look)); } return; }
+    if (mine !== asked || gone) return;
+    const same = JSON.stringify(g);
+    if (drawing && same === drawnAs) return;  // a scan that found nothing new leaves your zoom and your dot alone
+    drawnAs = same;
+    if (drawing) { drawing.leave(); drawing = null; }
+    if (g.view === "none") { count.textContent = `Nothing in the map is called ${q}`; fill(picture, h("div", { class: "empty-line", textContent: `Nothing in the map is called ${q}. It holds this project's own code, without libraries and generated files.` })); return; }
+    const whole = g.view === "files", open = (id, keep) => { focus = id; search.value = ""; look().then(() => { const first = keep && picture.querySelector(".g-dot.on, .g-dot"); if (first) first.focus({ preventScroll: true }); }); };
+    const said = h("div", { class: "g-said", role: "status" });
+    const hint = whole ? "A line goes from a file to one it uses. Bigger dots hold more functions. Press a dot to see its links, and again to open it."
+      : g.view === "file" ? "This file's functions, and what they call or are called by. Press a dot twice to centre on it." : "Who calls it, and what it calls. Press a dot twice to centre on it.";
+    const tell = (d) => fill(said, d ? [h("span", { class: "map-name" }, h("b", { textContent: d.label }), h("small", { textContent: `${several() && d.repo ? `${d.repo} · ` : ""}${at(d)}` })),
+      h("span", { class: "map-n", textContent: whole ? `uses ${d.uses}, used by ${d.used}` : countOf(d.n, "caller") }),
+      h("button", { type: "button", class: "retry", textContent: whole ? "Show its functions" : "Centre on it", hidden: d.id === g.at, onclick: () => open(d.id) }),
+      h("button", { type: "button", class: "retry", textContent: "Open in the list", onclick: () => { graphed = false; try { localStorage.setItem("hub.mapView", "list"); } catch (e) { /* not kept */ } paintWays(); ask(whole ? d.file : d.label); } })] : h("span", { textContent: hint }));
+    drawing = dotGraph({ nodes: g.nodes, links: g.links, picked: g.view === "name" ? g.at : null, label: whole ? "Files of this codebase and which uses which" : `${g.name || g.file} and what it touches`,
+      pick: (d, again) => { if (again && d && d.id !== g.at) { open(d.id, true); return; } tell(d); } });
+    const tool = (text, title, run) => h("button", { type: "button", class: "btn", title, "aria-label": title, textContent: text, onclick: run });
+    const way = whole ? [h("b", { textContent: "All files" })] : [h("button", { type: "button", class: "retry", textContent: "All files", "data-key": "graph-all", onclick: () => open(null) }), h("span", { class: "faint", textContent: "/" }),
+      g.view === "name" ? [h("button", { type: "button", class: "retry", textContent: g.file, onclick: () => open(g.file_at) }), h("span", { class: "faint", textContent: "/" }), h("b", { textContent: g.name })] : h("b", { textContent: g.file })];
+    fill(picture, h("div", { class: "g-top" }, h("div", { class: "g-way" }, way), h("div", { class: "g-tools" }, tool("−", "Zoom out", () => drawing.zoom(1 / 1.4)), tool("+", "Zoom in", () => drawing.zoom(1.4)), tool("Fit", "Fit it all in", () => drawing.fit()))),
+      said, h("div", { class: "g-box" }, drawing.face),
+      h("div", { class: "g-legend" }, drawing.legend.map(([g_, colour]) => h("span", {}, h("i", { style: `background:${colour}` }), g_ === "/" ? "top folder" : g_)), drawing.others ? h("span", {}, h("i", { style: "background:var(--mark)" }), "the rest") : null,
+        g.total > g.nodes.length ? h("span", { class: "g-cut", textContent: `The ${g.nodes.length} most connected of ${g.total}. Look one up to see the others.` }) : null));
+    const first = g.view === "name" ? g.nodes.find((d) => d.id === g.at) : null;
+    tell(first);
+    count.textContent = `Graph of ${countOf(g.nodes.length, "dot")} and ${countOf(g.links.length, "line")}`;
+    drawing.fit();
   };
   const turnOn = async () => {
     if (!(await agreeGraphify(data.graphify, "Install and scan"))) return;
@@ -6424,7 +6597,7 @@ function pageMap(name, rest) {
     try { data = await api(base); failed = false; } catch { failed = true; }
     if (gone) return;
     draw();
-    if (search.value.trim().length >= 2) look();
+    if (search.value.trim().length >= 2 || graphed || drawing) look();
   };
   draw();
   load();
@@ -6432,7 +6605,7 @@ function pageMap(name, rest) {
   bind([["/", "go to"], ["esc", "project"]], { Escape: () => go(`#/p/${P(name)}`) });
   page.update = () => { draw_top(); if (JSON.stringify((project(name) || {}).map) !== mapWas) load(); };
   const draw_top = () => { const p = project(name); if (p && differs(top_, "map", tabsKey(p))) projectTop(p, "map", []); };
-  page.leave = () => { gone = true; clearTimeout(wait); };
+  page.leave = () => { gone = true; clearTimeout(wait); if (drawing) drawing.leave(); };
 }
 
 // ── New project, the page ──

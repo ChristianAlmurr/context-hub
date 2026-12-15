@@ -503,6 +503,11 @@ def map_find(name: str, asked):
     return codemap.find(name, asked)
 
 
+def map_graph(name: str, asked, at):
+    store_of(name)
+    return codemap.graph(name, asked, at)
+
+
 def retry_map(name: str, body: dict):
     store_of(name)
     return codemap.retry(name)

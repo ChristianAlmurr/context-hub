@@ -246,6 +246,8 @@ def route(method, parts, query, body):
                 return hub.map_page(name)
             if what == "map-find":
                 return hub.map_find(name, one("q"))
+            if what == "map-graph":
+                return hub.map_graph(name, one("q"), one("at"))
         if len(parts) == 4 and parts[:2] == ["api", "sessions"]:
             if parts[3] == "shared":
                 return hub.shared_items(parts[2])

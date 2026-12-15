@@ -3517,8 +3517,35 @@ dialog.pick-sheet[open] { display: flex; flex-direction: column; }
 .map-kit > span { flex: 1 1 100%; }
 .update-fix { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-width: 0; }
 .update-fix[hidden] { display: none; }
-.map-find { margin-bottom: 16px; }
-.map-find .search { max-width: none; height: 36px; }
+.map-find { display: flex; align-items: center; gap: 8px; margin-bottom: 16px; }
+.map-find .search { flex: 1; min-width: 0; max-width: none; height: 36px; }
+.map-find .seg { flex: none; display: inline-flex; flex-wrap: nowrap; align-self: center; }
+.map-find .seg button { height: 36px; }
+/* The map as a graph. The drawing keeps its own pan and zoom, so a finger on it never scrolls the page. */
+.g-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; min-height: 32px; margin-bottom: 8px; }
+.g-way { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; overflow-wrap: anywhere; font-size: calc(13 * var(--tp)); }
+.g-way b { font-weight: 500; }
+.g-tools { display: flex; gap: 8px; }
+.g-tools .btn { min-width: 36px; justify-content: center; text-align: center; }
+.g-box { height: clamp(320px, 62vh, 720px); background: var(--ground); box-shadow: inset 0 0 0 1px var(--line); }
+.g-svg { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; user-select: none; -webkit-user-select: none; }
+.g-svg:active { cursor: grabbing; }
+.g-line { stroke: var(--line2); vector-effect: non-scaling-stroke; }
+.g-tip { fill: var(--mark); }
+.g-dot { cursor: pointer; outline: none; }
+.g-face { stroke: var(--ground); stroke-width: 1.5; }
+.g-dot text { display: none; fill: var(--ink); font: 11px var(--mono); paint-order: stroke; stroke: var(--ground); stroke-width: 3px; stroke-linejoin: round; pointer-events: none; }
+.g-dot.named text { display: block; }
+.g-svg.lit .g-line { opacity: .25; } .g-svg.lit .g-line.on { opacity: 1; stroke: var(--accent-ink); }
+.g-svg.lit .g-dot:not(.near) { opacity: .28; }
+.g-dot.on .g-face, .g-dot:focus-visible .g-face { stroke: var(--ink); stroke-width: 2.5; }
+.g-said { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; min-height: 52px; padding: 8px 0; color: var(--soft); font-size: calc(13 * var(--tp)); }
+.g-said .map-name { flex: 1 1 220px; color: var(--ink); }
+.g-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; color: var(--soft); font-size: calc(12 * var(--tp)); }
+.g-legend span { display: inline-flex; align-items: center; gap: 6px; overflow-wrap: anywhere; }
+.g-legend i { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.g-cut { flex-basis: 100%; }
+@media (forced-colors: active) { .g-face { forced-color-adjust: none; } .g-line { stroke: CanvasText; } }
 .code-map .panel + .panel, .map-lists + .map-lists, .panel + .map-lists { margin-top: 8px; }
 .map-lists { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .map-lists .panel + .panel { margin-top: 0; }
@@ -3548,6 +3575,9 @@ a.k:hover { color: var(--ink); }
   .map-lists, .map-two { grid-template-columns: minmax(0, 1fr); }
   .map-item, .map-hit summary, .map-find .search, .map-row a.k, .map-off a.k { min-height: 44px; }
   .map-row a.k, .map-off a.k { display: flex; align-items: center; }
+  .map-find .seg button, .g-tools .btn { min-height: 44px; }
+  .g-tools .btn { min-width: 44px; }
+  .g-box { height: 50vh; }
   .map-acts { width: 100%; }
   .map-acts .btn { flex: 1; justify-content: center; text-align: center; }
   .folder-list .check.folder, .more-setup summary { min-height: 44px; }

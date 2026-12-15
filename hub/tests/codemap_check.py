@@ -50,6 +50,7 @@ if mode == "broken":
     (out / "graph.json").write_text("{"); sys.exit(0)
 files = sorted(repo.rglob("*.py"))
 nodes = [{"id": f"{i}", "label": p.stem, "source_file": str(p.relative_to(repo)), "file_type": "code", "source_location": "L1"} for i, p in enumerate(files)]
+nodes += [{"id": i, "label": label, "source_file": nodes[0]["source_file"], "file_type": "code", "source_location": "L3"} for i, label in (("m", ".render()"), ("h", "h()"))] if nodes else []
 named = {n["label"]: n["id"] for n in nodes}
 links = [{"source": named["talks"], "target": named["main"], "relation": "calls", "source_file": "app/talks.py", "source_location": "L7"}] if "talks" in named and "main" in named else []
 (out / "graph.json").write_text(json.dumps({"nodes": nodes, "links": links}))
@@ -169,7 +170,20 @@ try:
     check("a look-up finds a name whatever its case, who calls it and where", hit["names"][0]["name"] == "main" and hit["names"][0]["callers"] == [{"name": "talks", "file": "app/talks.py", "line": 7}], hit)
     check("the caller's side says what it calls", [row["name"] for row in codemap.find(NAME, "talks")["names"][0]["calls"]] == ["main"])
     check("a file is found by its path, with what is in it", codemap.find(NAME, "app/main.py")["files"][0]["names"][0]["name"] == "main")
-    check("nothing by that name is an empty answer, and one letter is refused", codemap.find(NAME, "nobody")["total"] == 0 and api("GET", f"/api/p/{NAME}/map-find?q=a")[0] == 400)
+    check("nothing by that name is an empty answer; one letter means that name alone, and no letters are refused", codemap.find(NAME, "nobody")["total"] == 0 and codemap.find(NAME, "a")["total"] == 0 and api("GET", f"/api/p/{NAME}/map-find?q=")[0] == 400)
+    check("a method is found the way Graphify writes it, with its dot, and a one-letter function too", [codemap.find(NAME, q)["names"][0]["name"] for q in (".render()", "render", "h()")] == [".render()", ".render()", "h()"])
+    check("a name written whole means that name alone", codemap.find(NAME, "h()")["total"] == 1)
+    all_ = codemap.graph(NAME)
+    dots = {d["file"]: d["id"] for d in all_["nodes"]}
+    check("the graph: every file a dot, and a line from the file that calls to the one called", all_["view"] == "files" and len(dots) == tab["repos"][0]["files"] and {"a": dots["app/talks.py"], "b": dots["app/main.py"], "n": 1} in all_["links"], all_)
+    one = codemap.graph(NAME, "main()")
+    check("a name's graph: it and who calls it", one["view"] == "name" and one["name"] == "main" and {d["label"] for d in one["nodes"]} == {"main", "talks"} and len(one["links"]) == 1, one)
+    inside = codemap.graph(NAME, at=dots["app/main.py"])
+    check("a file's graph: its names and what touches them", inside["view"] == "file" and {"main", "talks"} <= {d["label"] for d in inside["nodes"]}, inside)
+    check("the same through the server; nothing found is an empty drawing, and a dot that is gone is refused in words", api("GET", f"/api/p/{NAME}/map-graph")[0] == 200 and codemap.graph(NAME, "nobody")["view"] == "none"
+          and all(refused(lambda a=a: codemap.graph(NAME, at=a)) for a in ("f:0:gone.py", "n:9:1", "x", "n:-1:1")))
+    many = {f"f:0:{i}": codemap._file_dot(0, f"{i}.py", 1) for i in range(400)}
+    check("a drawing holds so many dots at most, and says of how many", len(codemap._drawing(many, [])["nodes"]) == codemap.DRAWN and codemap._drawing(many, [])["total"] == 400)
     kept = (out / "graph.json").read_text()
     (out / "graph.json").write_text("{")
     check("a graph that can't be read leaves the tab standing", codemap.page(NAME)["repos"][0]["files"] == 0 and codemap.find(NAME, "main")["total"] == 0)

@@ -384,7 +384,10 @@ file>`. The hub writes only the script's place and the map's time; the sentence 
 itself, delete `codemaps/.tool` in the state folder.
 
 Every project has a **Code map** tab (`#/p/<id>/map`), also one made before maps existed: it turns the map on and off,
-scans again, says how each repo's scan went, and looks names and files up (`GET /api/p/<id>/map`, `map-find?q=`). The
+scans again, says how each repo's scan went, and looks names and files up (`GET /api/p/<id>/map`, `map-find?q=`). **List / Graph**
+switches between lists and a drawing (`map-graph?q=` or `at=`): every file and which uses which, then one file's
+functions, then one function with its callers and calls; 120 dots at most, the most connected. It is plain SVG laid out
+by the page (`dotGraph` in `app.js`), with no library. The
 server reads the same `graph.json` itself and keeps the last four in memory; one over 150 MB is left to the sessions'
 script. Where a repo's kit is too old to tell its sessions about the map, the tab says so with the command to run.
 

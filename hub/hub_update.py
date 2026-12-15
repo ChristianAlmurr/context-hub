@@ -72,6 +72,20 @@ def behind_itself(head: str) -> bool:
     return bool(_boot and _boot["head"] and head and head != _boot["head"] and out("diff", "--name-only", _boot["head"], head, "--", "hub/*.py", "hub/ui"))
 
 
+def kit_left() -> str:
+    """What update.sh could not finish in the repos, in its words; or that a pull by hand brought a newer kit than they
+    have. "" when all is well, or when no update.sh that keeps these notes has run."""
+    try:
+        return ". ".join(line.strip().rstrip(".") for line in (ROOT / ".git" / "context-hub-kit-left").read_text().splitlines() if line.strip())[:1000]
+    except OSError:
+        pass
+    try:
+        was = (ROOT / ".git" / "context-hub-kit").read_text().strip()
+    except OSError:
+        return ""
+    return "The files here are newer than the copies in your projects." if re.match(r"^[0-9a-f]{40,64}$", was) and out("diff", "--name-only", was, "HEAD", "--", "agent-memory-kit") else ""
+
+
 def first_line(text: str) -> str:
     return next((line.strip() for line in (text or "").splitlines() if line.strip()), "")[:300]
 
@@ -179,6 +193,10 @@ def status() -> dict:
     old = behind_itself(head)
     if old and (record.get("state") != "available" or record.get("why")):  # an update that can be taken restarts the hub too
         record = {"state": "restart", "at": record.get("at"), "branch": record.get("branch"), "remote": head, "now": version()}
+    elif record.get("state") in ("current", "offline", "off") and enabled():
+        left = kit_left()
+        if left:
+            record = {"state": "kit", "at": record.get("at"), "branch": record.get("branch"), "remote": head, "why": left}
     return {**record, "checking": _busy, "run": _run_now, "version": {key: _boot[key] for key in ("commit", "date")} if old else version()}
 
 
@@ -191,11 +209,12 @@ def check_now() -> dict:
 
 def apply() -> dict:
     """Run update.sh from the clone, detached, so it survives the hub's own restart. It takes nothing from the request.
-    When the files are here already and only this server is old, it runs the steps after the fetch alone."""
+    When the files are here already, and only this server or the kit in the repos is old, it runs the steps after the
+    fetch alone."""
     global _run_now
     record = status()
-    only_restart = record["state"] == "restart"
-    if not only_restart and (record.get("state") != "available" or record.get("why")):
+    finish = record["state"] in ("restart", "kit")
+    if not finish and (record.get("state") != "available" or record.get("why")):
         raise Refused(record.get("why") or "There is no update to apply.")
     script = ROOT / "update.sh"
     if not script.is_file():
@@ -206,7 +225,7 @@ def apply() -> dict:
         _run_now = {"state": "running", "said": ""}
     try:
         with open(LOG, "w") as log:
-            proc = subprocess.Popen(["/bin/sh", str(script), "--restart" if only_restart else "--from-hub"], cwd=str(ROOT), env={k: v for k, v in ENV.items() if not k.startswith("GIT_")},
+            proc = subprocess.Popen(["/bin/sh", str(script), "--finish" if finish else "--from-hub"], cwd=str(ROOT), env={k: v for k, v in ENV.items() if not k.startswith("GIT_")},
                                     stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
     except OSError as error:
         _run_now = {"state": "failed", "said": f"update.sh didn't start: {error}"}

@@ -135,8 +135,19 @@ try:
     # two copies on one Mac: updating the one the hub doesn't run from changes nothing you can see
     jobs = HOME / "Library/LaunchAgents"; jobs.mkdir(parents=True)
     (jobs / "ai.agent-hub.plist").write_bytes(plistlib.dumps({"Label": "ai.agent-hub", "ProgramArguments": ["/usr/bin/python3", str(place / "elsewhere/hub/server.py")]}))
+    (place / "elsewhere").mkdir()
     ran = update(install)
+    (place / "elsewhere").rmdir()
     check("in a copy the hub doesn't run from, update.sh names the one it does, and restarts nothing", str(place / "elsewhere") in ran.stdout and "Restarted" not in ran.stdout, ran.stdout)
+    (jobs / "ai.agent-hub.plist").write_bytes(plistlib.dumps({"Label": "ai.agent-hub", "ProgramArguments": ["/usr/bin/python3", "-u", str(install / "hub/server.py")]}))
+    (HOME / ".local/state/agent-hub/running.json").write_text(json.dumps({"commit": git(install, "rev-parse", "HEAD")}))
+    typed = install.parent / "INSTALL"  # the same folder where letter case doesn't count, as on a Mac
+    ran = update(typed if typed.is_dir() else install)
+    check("the hub's own copy is known as that, whatever letter case it was typed in or options its job has", "another copy" not in ran.stdout + ran.stderr and "up to date" in ran.stdout, ran.stdout + ran.stderr)
+    (jobs / "ai.agent-hub.plist").write_bytes(plistlib.dumps({"Label": "ai.agent-hub", "ProgramArguments": ["/usr/bin/python3", str(place / "elsewhere/hub/server.py")]}))
+    ran = update(install)
+    check("a job that points to a folder that is gone is told to install again", "install.sh" in ran.stdout, ran.stdout)
+    (place / "elsewhere").mkdir()
     (install / "README.md").write_text("local edit\n")
     ran = update(install)
     check("also when it refuses, where it names the files in the way", ran.returncode == 1 and str(place / "elsewhere") in ran.stderr and "README.md" in ran.stderr, ran.stderr)
@@ -152,6 +163,17 @@ try:
     shutil.move(place / "kept.sh", install / "update.sh"); git(install, "update-index", "--no-assume-unchanged", "update.sh")
     was = look(install, then="u.started()\n" + press)
     check("one that works is done, and the clone has moved", (was.get("run") or {}).get("state") == "done" and git(install, "rev-parse", "HEAD") == git(source, "rev-parse", "HEAD"), was)
+
+    # a project the kit couldn't reach: the page says so, and the next run finishes it
+    (source / "agent-memory-kit/scripts/needs.py").write_text((source / "agent-memory-kit/scripts/needs.py").read_text() + "\n# a third change\n")
+    git(source, "commit", "-qam", "Kit: a third change"); git(source, "push", "-q", "origin", "main")
+    repo.rename(repo.parent / "away")
+    ran = update(install)
+    was = look(install, then="u.started(); u.FILE.write_text(json.dumps(u.look())); d = u.status()")
+    check("a project whose folder is gone is named on the page: the update isn't finished", was["state"] == "kit" and "app was not synced" in was["why"], (was, ran.stdout))
+    (repo.parent / "away").rename(repo)
+    was = update(install)
+    check("and the next run finishes it", "# a third change" in (repo / "scripts/needs.py").read_text() and look(install, then="u.started(); u.FILE.write_text(json.dumps(u.look())); d = u.status()")["state"] == "current", was.stdout)
 
     # diverged: a local commit and a new remote commit
     (install / "LOCAL.md").write_text("mine\n"); git(install, "add", "LOCAL.md"); git(install, "commit", "-qm", "a local commit")

@@ -79,7 +79,7 @@ Claude Code deletes transcripts after 30 days. The kit keeps a scrubbed copy of 
 | **Themes** | Midnight ink (dark), Paper (light) or follow the system, with your own accent colour |
 | **Code Mode** | An option for new project sessions that starts Claude Code in Code Mode |
 | **New project** | A new folder or ones you have, what matters there if you want to say it, a list of what Create will do, and a first session to start with |
-| **Code map** | Optional: [Graphify](https://pypi.org/project/graphifyy/) maps a project's code on your Mac, without AI, so you and your sessions can look up who calls what. Any project, new or old, has it in its Code map tab. Off until you turn it on |
+| **Code map** | Optional: [Graphify](https://pypi.org/project/graphifyy/) maps a project's code on your Mac, without AI, so you and your sessions can look up who calls what. Any project, new or old, has it in its Code map tab, as a list or a graph. Off until you turn it on |
 | **Folders** | Group projects into folders in the sidebar and on Home; drag to move them |
 | **Update notice** | A daily check against this repo, with an Update button; nothing installs without your click |
 | **Alerts** | A failed dream tells you, by macOS notification or your own script |
