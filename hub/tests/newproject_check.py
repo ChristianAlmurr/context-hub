@@ -28,6 +28,7 @@ CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 PORT = int(os.environ.get("HUB_CDP_PORT", "9361"))
 OTHER = f"hub-test-throwaway-{os.getppid()}"  # a second project: its folder is made by hand first, as a person's would be
 DISPLAY, OTHER_DISPLAY = NAME.replace("hub-test-throwaway", "Hub Test Throwaway").replace("-", " "), OTHER.replace("hub-test-throwaway", "Hub  test_Throwaway").replace("-", " ")
+BLOCKED = f"{NAME}03"  # a folder the kit can't be put in
 MINE, LATER = f"{NAME}01", f"{NAME}02"  # a git folder of the person's own, with code in it; and a project one step of which fails. Named so that a sweep finds them
 failures = 0
 
@@ -138,6 +139,20 @@ class CDP:
         time.sleep(0.3)
 
 
+def git(repo, *args):
+    return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True).stdout
+
+
+def blocked_folder():
+    """A repo of the person's with a file named scripts, where the kit needs a folder: its install then fails for real."""
+    own = hub.PROJECTS / BLOCKED
+    if not own.exists():
+        own.mkdir()
+        (own / "app.py").write_text("mine = 1\n"); (own / "scripts").write_text("a file, not a folder\n")
+        git(own, "init", "-q", "-b", "main"); git(own, "add", "-A"); git(own, "commit", "-qm", "mine")
+    return own
+
+
 sweep()
 launchd_before = launchd_jobs()
 profile = tempfile.mkdtemp(prefix="hub-chrome.")
@@ -178,6 +193,14 @@ try:
         except hub.Refused as refused:
             check("a failed install is refused, in the kit's words", "made to, by this test" in str(refused), str(refused))
         check("and nothing it made is left: no store, no folder, no name", not (HOME / "agent-memory" / NAME).exists() and not (hub.PROJECTS / NAME).exists() and not (hub.PROFILES / f"{NAME}.json").exists())
+        own = blocked_folder()
+        head = git(own, "rev-parse", "HEAD")
+        try:
+            hub.create_project({"name": BLOCKED, "folders": [BLOCKED]})
+            check("a failed create in a folder of yours is refused", False)
+        except hub.Refused:
+            check("a failed create in a folder of yours takes back its store and link, and leaves your folder, commit and files", not (HOME / "agent-memory" / BLOCKED).exists() and not (own / "memory").is_symlink() and git(own, "rev-parse", "HEAD") == head and git(own, "diff", "HEAD") == "" and (own / "app.py").read_text() == "mine = 1\n", git(own, "status", "--short"))
+        check("and nothing is left running or half done: the next create can start", hub.create_progress() == {"name": "", "step": ""})
     finally:
         hub.kit.install = real_install
 
@@ -341,6 +364,22 @@ try:
     check("pressed, it only fills the prompt", "Read this codebase" in (c.js("[...document.querySelectorAll('textarea')].map(t => t.value).join()") or "") and not [s for s in api("GET", "/api/state")[1]["sessions"] if s.get("project") == MINE])
     c.shot("06-first-session")
 
+    # The create itself fails, for real: all of it is taken back, and what was typed is still there to try again with.
+    own = blocked_folder()
+    head = git(own, "rev-parse", "HEAD")
+    c.fresh("#/new"); pick("have")
+    c.js(f"[...document.querySelectorAll('.folder input')].find(b => b.value === {json.dumps(BLOCKED)}).click()")
+    c.js("document.querySelector('.more-setup').open = true"); write("My principles", "- Keep this text.")
+    map_on = c.js("(() => { const b = document.querySelector('.map-check input'); if (document.querySelector('#map-note').textContent.includes('is installed')) b.click(); return b.checked; })()")
+    c.js("document.querySelector('form .actions button.primary').click()")
+    said = waited(lambda: c.js("document.querySelector('#name-problem').textContent"), 30)
+    check("a create that fails says so on the page, and stays there", said and c.js("location.hash") == "#/new", said)
+    check("no project, store, link or map is left", not (HOME / "agent-memory" / BLOCKED).exists() and not (own / "memory").is_symlink() and not (hub.STATE / "codemaps" / BLOCKED).exists() and BLOCKED not in [p["name"] for p in api("GET", "/api/state")[1]["projects"]], map_on)
+    check("your folder has its commit and files as they were", git(own, "rev-parse", "HEAD") == head and git(own, "diff", "HEAD") == "", git(own, "status", "--short"))
+    check("what you typed and picked is kept, the list is a plan again and Create is back", c.js("[document.querySelectorAll('.more-setup textarea')[1].value, document.querySelectorAll('.folder input:checked').length, document.querySelectorAll('.plan li.done, .plan li.doing').length, document.querySelector('form .actions button.primary').textContent, !!document.querySelector('.fields').inert]") == ["- Keep this text.", 1, 0, "Create", False])
+    c.shot("09-create-failed")
+    c.js("document.querySelectorAll('.more-setup textarea')[1].value = ''; document.querySelectorAll('.more-setup textarea')[1].dispatchEvent(new Event('input'))")
+
     # A step after the create that fails: the project stays, the step says why, and Retry finishes.
     c.fresh("#/new")
     c.js("""(() => { const real = window.fetch; window.broken = true; window.fetch = (url, o) => window.broken && String(url).endsWith('/file') && o && o.method === 'POST' ? Promise.reject(new TypeError('offline')) : real(url, o); })()""")
@@ -382,7 +421,7 @@ finally:
             chrome.wait()
         shutil.rmtree(profile, ignore_errors=True)
     finally:
-        for name in (NAME, OTHER, MINE, LATER):
+        for name in (NAME, OTHER, MINE, LATER, BLOCKED):
             left = remove_project(name)
             check(f"{name} is gone", not left, left)
         check("launchd's folder holds what it held before", launchd_jobs() == launchd_before)
