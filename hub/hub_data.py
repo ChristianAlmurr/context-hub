@@ -400,7 +400,7 @@ def _why(said: str) -> str:
     if "/memory already exists" in said:
         return "The folder has something of its own named memory, where the kit puts its link. Rename it and try again."
     if "post-checkout" in said:
-        return "The folder has a post-checkout git hook of its own (Git LFS adds one), and the kit needs that place. Put it aside, press Create, then add its lines to the end of the new hook, before exit 0."
+        return "The folder has a post-checkout git hook of its own (Git LFS adds one), and the kit needs that place for itself: its updates write the whole hook again. A folder that needs its own hook there can't be a project yet."
     if "JSONDecodeError" in said:
         return "A settings file in the folder's .claude isn't valid JSON. Put it right and try again."
     if "scripts" in said and "File exists" in said:

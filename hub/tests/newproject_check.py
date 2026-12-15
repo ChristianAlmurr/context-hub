@@ -362,6 +362,14 @@ try:
     check("a folder with a /dream of its own is refused in words, and nothing in it changes", status == 409 and "/dream command of its own" in said["error"] and whole(first) == was and not (HOME / "agent-memory" / BLOCKED).exists(), said)
     shutil.rmtree(first)
 
+    # A post-checkout hook of the person's own (Git LFS adds one): refused, kept, and no advice that a kit update would undo.
+    first = blocked_folder()
+    (first / "scripts").unlink(); (first / ".git/hooks").mkdir(exist_ok=True); (first / ".git/hooks/post-checkout").write_text("#!/bin/sh\necho mine\n"); (first / ".git/hooks/post-checkout").chmod(0o755)
+    was = whole(first)
+    status, said = api("POST", "/api/projects", {"name": BLOCKED, "folders": [BLOCKED]})
+    check("a folder with a post-checkout hook of its own is refused in plain words, and the hook is as it was", status == 409 and "can't be a project yet" in said.get("plain", "") and whole(first) == was and not (HOME / "agent-memory" / BLOCKED).exists(), said)
+    shutil.rmtree(first)
+
     # A script of the person's with a name the kit needs: refused, by name, before anything is touched.
     first = blocked_folder()
     (first / "scripts").unlink(); (first / "scripts").mkdir(); (first / "scripts" / "store.py").write_text("mine = 1\n")
