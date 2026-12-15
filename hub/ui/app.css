@@ -3458,6 +3458,7 @@ dialog.pick-sheet[open] { display: flex; flex-direction: column; }
 .form [hidden] { display: none !important; }
 .form .search { width: 100%; max-width: none; margin: 0 0 4px; }
 .folder-list { max-height: 252px; overflow-y: auto; overscroll-behavior: contain; box-shadow: inset 0 0 0 1px var(--line); padding: 4px 12px; }
+.check.folder small { color: var(--soft); font-size: calc(12 * var(--tp)); }
 .more-setup { margin-top: 20px; }
 .more-setup summary { display: flex; align-items: flex-start; gap: 8px; cursor: pointer; list-style: none; }
 .more-setup summary::-webkit-details-marker { display: none; }

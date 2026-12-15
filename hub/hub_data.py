@@ -284,7 +284,8 @@ def folders() -> dict:
             used.update(repos_of(store))
     found = [p for p in PROJECTS.iterdir() if not p.name.startswith(".")] if PROJECTS.is_dir() else []
     free = sorted(p.name for p in found if (p / ".git").exists() and str(p) not in used)
-    return {"root": pasteable(PROJECTS), "folders": free, "taken": sorted(p.name for p in found if p.name not in free), "stores": pasteable(STORES), "schedules": kit.SCHEDULES, "graphify": codemap.tool()}
+    plain = sorted(p.name for p in found if p.is_dir() and not p.is_symlink() and not (p / ".git").exists() and str(p) not in used)  # can be picked too: Create makes it a repo
+    return {"root": pasteable(PROJECTS), "folders": free, "plain": plain, "taken": sorted(p.name for p in found if p.name not in free), "stores": pasteable(STORES), "schedules": kit.SCHEDULES, "graphify": codemap.tool()}
 
 
 def slug_of(text: str) -> str:
@@ -339,7 +340,8 @@ def _create(name: str, display: str, chosen: list, use_existing: bool):
         if path.parent != PROJECTS.resolve() or not path.is_dir():
             raise Refused(f"{folder} isn't a folder in {pasteable(PROJECTS)}.")
         repos.append(path)
-    made_folder = made_git = fresh = False
+    made_folder = fresh = False
+    made_git = [path for path in repos if not (path / ".git").exists()]  # folders this create makes a git repository
     if not repos:
         path = PROJECTS / name
         if path.exists() or path.is_symlink():
@@ -350,10 +352,7 @@ def _create(name: str, display: str, chosen: list, use_existing: bool):
                 raise Refused(f"{pasteable(path)} already belongs to {profile_of(owner)['display']}. Pick another name.")
             if not use_existing:
                 raise Refused(f"{pasteable(path)} is already there.", folder=pasteable(path), git=(path / ".git").exists())
-            if not (path / ".git").exists():
-                run("git", "init", "-q", "-b", "main", path)
-                run("git", "-C", path, "commit", "-q", "--allow-empty", "-m", "Start")  # nothing of yours is added: the kit stays for you to commit
-                made_git = True
+            made_git = [] if (path / ".git").exists() else [path]
         else:
             PROJECTS.mkdir(parents=True, exist_ok=True)
             path.mkdir()
@@ -362,7 +361,10 @@ def _create(name: str, display: str, chosen: list, use_existing: bool):
             run("git", "-C", path, "commit", "-q", "--allow-empty", "-m", "Start")
             fresh = True
         repos = [path]
-    had_link = {str(r): (Path(r) / "memory").is_symlink() or (Path(r) / "memory").exists() for r in repos}
+    for path in made_git:
+        run("git", "init", "-q", "-b", "main", path)
+        run("git", "-C", path, "commit", "-q", "--allow-empty", "-m", "Start")  # nothing of yours is added: the kit stays for you to commit
+    before = [_as_it_is(r) for r in repos]
     try:
         _step["step"] = "memory"
         result = kit.install(name, repos)
@@ -372,7 +374,7 @@ def _create(name: str, display: str, chosen: list, use_existing: bool):
             _step["step"] = "commit"
             commit_paths(str(repos[0]))
     except Exception:
-        _take_back(name, repos, had_link, made_folder, made_git)
+        _take_back(name, repos, before, made_folder, made_git)
         raise
     if display != name:
         PROFILES.mkdir(parents=True, exist_ok=True)
@@ -380,21 +382,49 @@ def _create(name: str, display: str, chosen: list, use_existing: bool):
     return {"name": name, "display": display, "fresh": str(repos[0]) if fresh else None}
 
 
-def _take_back(name: str, repos: list, had_link: dict, made_folder: bool, made_git: bool):
-    """Undo a create that failed part way: the store it made, the memory links it put in folders, the folder or the
-    .git it made. Only what this create made: the store didn't exist before it (it was checked), nor did the rest."""
+def _as_it_is(repo) -> dict:
+    """What the kit's install may change in a folder, as it is before: each file's bytes and mode (None: not there),
+    the folders that aren't there yet, and which of it and its worktrees have no memory yet."""
+    common = run("git", "-C", repo, "rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip() or str(Path(repo) / ".git")
+    trees = [line[9:] for line in run("git", "-C", repo, "worktree", "list", "--porcelain").stdout.splitlines() if line.startswith("worktree ")] or [str(repo)]
+    files, folders = {}, set()
+    for path in kit.writes(repo, trees, common):
+        files[path] = (path.read_bytes(), path.stat().st_mode) if path.is_file() else None
+        folders.update(p for p in path.parents if not p.exists())
+    return {"files": files, "folders": folders, "unlinked": [Path(tree) / "memory" for tree in trees if not os.path.lexists(Path(tree) / "memory")]}
+
+
+def _take_back(name: str, repos: list, before: list, made_folder: bool, made_git: list):
+    """Undo a create that failed part way: the store it made, the memory links it put in folders, what the kit wrote in
+    them (a file of yours it added to gets its own text back), the folder or the .git it made. Only what this create
+    made: the store didn't exist before it (it was checked), and _as_it_is says what the folders held."""
     store = STORES / name
-    for repo in repos:
-        link = Path(repo) / "memory"
-        if not had_link[str(repo)] and link.is_symlink() and os.path.realpath(link) == os.path.realpath(store):
-            link.unlink()
+    for had in before:
+        for link in had["unlinked"]:
+            if link.is_symlink() and os.path.realpath(link) == os.path.realpath(store):
+                link.unlink()
+        for path, was in had["files"].items():
+            try:
+                if was is None:
+                    if path.is_file():
+                        path.unlink()
+                elif not path.is_file() or path.read_bytes() != was[0]:
+                    path.write_bytes(was[0])
+                    path.chmod(was[1] & 0o7777)
+            except OSError as error:  # the rest is still put back
+                print(f"error: {path} could not be put back: {error}", flush=True)
+        for folder in sorted(had["folders"], key=lambda p: -len(p.parts)):
+            try:
+                folder.rmdir()  # only one that is empty goes
+            except OSError:
+                pass
     if store.is_dir():
         subprocess.run(["chflags", "-R", "nouchg", str(store)], capture_output=True)  # ORG.md is locked against every route
         shutil.rmtree(store, ignore_errors=True)
     if made_folder:
         shutil.rmtree(repos[0], ignore_errors=True)
-    elif made_git:
-        shutil.rmtree(Path(repos[0]) / ".git", ignore_errors=True)
+    for path in made_git:
+        shutil.rmtree(Path(path) / ".git", ignore_errors=True)
 
 
 KIT_PATHS = ("CLAUDE.md", "scripts", ".claude/settings.json", ".claude/commands", ".claude/agents", ".claude/dream-apply.md")

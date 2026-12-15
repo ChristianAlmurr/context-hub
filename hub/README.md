@@ -355,10 +355,10 @@ off, anything else a dash (`Unreal Estate` is `unreal-estate`; `slug_of` in `hub
 The hint under the field says the id or the folder Create will make. A name whose id or name another project has is
 refused in words. With no folder picked, Create makes `<projects folder>/<id>` and a git repo there with the kit
 committed; when that folder is already there it asks before using it (a plain folder is made a repo, and your files and
-the kit stay uncommitted). A create that fails part way takes back the store, folder and memory link it made. If the
+the kit stay uncommitted). A create that fails part way takes back all it made, and puts every file of yours the kit added to back as it was (`_as_it_is`, `_take_back`). If the
 folder list doesn't load, Create stays on and asks before making a new folder, so a folder you meant to pick isn't
-passed over quietly. The first choice is where the code is: New folder, or Existing folders, which shows the git folders no
-project has (with a search past eight) and takes its name from the first one picked. Steering and principles can be
+passed over quietly. The first choice is where the code is: New folder, or Existing folders, which shows the folders no
+project has (one that isn't a git repository says so, and Create makes it one) (with a search past eight) and takes its name from the first one picked. Steering and principles can be
 written there; they are optional, and the page saves them through the Memory page's own save (`POST /api/p/<id>/file`),
 so the person-only rules are the same. Steering already in a folder is never replaced without a yes. "Create will"
 lists what is made or changed and becomes the progress: the hub's own steps come from `GET /api/projects/progress`, the

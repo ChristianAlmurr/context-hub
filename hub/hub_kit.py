@@ -74,6 +74,14 @@ def install(name: str, repos: list):
     return subprocess.run(["sh", str(KIT / "install-store.sh"), name, *map(str, repos)], env={**ENV, **extra}, capture_output=True, text=True, timeout=120)
 
 
+def writes(repo, trees: list, common) -> list:
+    """Every file install() may write in a folder and its git folder, so a create that fails can put each back. What
+    install-store.sh, merge_settings.py, exclude-local.sh and link-worktrees.sh write, apart from the memory link."""
+    listed = [line for line in (KIT / "kit-files.txt").read_text().splitlines() if line]
+    inside = [*listed, "CLAUDE.md", ".claude/settings.json", ".claude/commands/dream.md"]
+    return [Path(repo) / f for f in inside] + [Path(tree) / ".claude/settings.local.json" for tree in trees] + [Path(common) / "info/exclude", Path(common) / "hooks/post-checkout"]
+
+
 def untouched_principles() -> str:
     return (KIT / "memory-template" / "ORG.md").read_text()
 

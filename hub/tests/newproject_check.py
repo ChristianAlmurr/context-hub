@@ -28,6 +28,7 @@ CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 PORT = int(os.environ.get("HUB_CDP_PORT", "9361"))
 OTHER = f"hub-test-throwaway-{os.getppid()}"  # a second project: its folder is made by hand first, as a person's would be
 DISPLAY, OTHER_DISPLAY = NAME.replace("hub-test-throwaway", "Hub Test Throwaway").replace("-", " "), OTHER.replace("hub-test-throwaway", "Hub  test_Throwaway").replace("-", " ")
+PLAIN = f"{NAME}04".replace("hub-test", "Hub_Test")  # its project's id is NAME04
 BLOCKED = f"{NAME}03"  # a folder the kit can't be put in
 MINE, LATER = f"{NAME}01", f"{NAME}02"  # a git folder of the person's own, with code in it; and a project one step of which fails. Named so that a sweep finds them
 failures = 0
@@ -143,6 +144,11 @@ def git(repo, *args):
     return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True).stdout
 
 
+def whole(repo):
+    """Every file and link of a folder, its git folder too: what it holds and its mode. Git's index is left out, which any `git status` writes."""
+    return {str(p.relative_to(repo)): (os.readlink(p) if p.is_symlink() else p.read_bytes() if p.is_file() else "folder", p.lstat().st_mode) for p in sorted(Path(repo).rglob("*")) if p.name != "index"}
+
+
 def blocked_folder():
     """A repo of the person's with a file named scripts, where the kit needs a folder: its install then fails for real."""
     own = hub.PROJECTS / BLOCKED
@@ -194,12 +200,22 @@ try:
             check("a failed install is refused, in the kit's words", "made to, by this test" in str(refused), str(refused))
         check("and nothing it made is left: no store, no folder, no name", not (HOME / "agent-memory" / NAME).exists() and not (hub.PROJECTS / NAME).exists() and not (hub.PROFILES / f"{NAME}.json").exists())
         own = blocked_folder()
-        head = git(own, "rev-parse", "HEAD")
+        (own / "scripts").unlink(); (own / "CLAUDE.md").write_text("# Mine\n"); (own / ".claude").mkdir(); (own / ".claude" / "settings.json").write_text('{"permissions": {"allow": ["Bash(ls:*)"]}}')
+        was = whole(own)
         try:
             hub.create_project({"name": BLOCKED, "folders": [BLOCKED]})
             check("a failed create in a folder of yours is refused", False)
         except hub.Refused:
-            check("a failed create in a folder of yours takes back its store and link, and leaves your folder, commit and files", not (HOME / "agent-memory" / BLOCKED).exists() and not (own / "memory").is_symlink() and git(own, "rev-parse", "HEAD") == head and git(own, "diff", "HEAD") == "" and (own / "app.py").read_text() == "mine = 1\n", git(own, "status", "--short"))
+            check("a failed create in a folder of yours takes back its store, its link and all the kit wrote: every file is as it was, CLAUDE.md, settings and .git included", not (HOME / "agent-memory" / BLOCKED).exists() and whole(own) == was, [k for k in {**was, **whole(own)} if was.get(k) != whole(own).get(k)])
+        shutil.rmtree(own)
+        plain = hub.PROJECTS / BLOCKED
+        plain.mkdir(); (plain / "note.txt").write_text("mine\n")
+        was = whole(plain)
+        try:
+            hub.create_project({"name": BLOCKED, "folders": [BLOCKED]})
+        except hub.Refused:
+            check("a folder that was no git repository is none again", whole(plain) == was, sorted(whole(plain))[:8])
+        shutil.rmtree(plain)
         check("and nothing is left running or half done: the next create can start", hub.create_progress() == {"name": "", "step": ""})
     finally:
         hub.kit.install = real_install
@@ -314,6 +330,23 @@ try:
     c.answer("Cancel")
     check("and Cancel there makes nothing", not (HOME / "agent-memory" / "hub-test-never-made").exists() and not (hub.PROJECTS / "hub-test-never-made").exists())
 
+    # Two folders, the second of which has a memory/ of its own: the first, which the kit was already in, is put back too.
+    first, second = blocked_folder(), hub.PROJECTS / MINE
+    (first / "scripts").unlink(); (first / "CLAUDE.md").write_text("# Mine\n"); (second / "memory").mkdir(parents=True); (second / "memory" / "own.txt").write_text("mine\n")
+    was = whole(first), whole(second)
+    status, said = api("POST", "/api/projects", {"name": BLOCKED, "folders": [BLOCKED, MINE]})
+    check("with two folders, one that can't be used leaves both as they were", status == 409 and (whole(first), whole(second)) == was and not (HOME / "agent-memory" / BLOCKED).exists(), (status, said, sorted(set(whole(first)) - set(was[0]))[:5]))
+    shutil.rmtree(first); shutil.rmtree(second)
+
+    # A folder that is no git repository, under a name a project's id would not give: picked from the list, used as it is.
+    (hub.PROJECTS / PLAIN).mkdir(); (hub.PROJECTS / PLAIN / "note.txt").write_text("mine\n")
+    c.fresh("#/new"); c.js("document.querySelector('.pick-one input[value=have]').click()")
+    row = c.js(f"(() => {{ const b = [...document.querySelectorAll('.folder input')].find(b => b.value === {json.dumps(PLAIN)}); b.click(); return b.closest('label').textContent; }})()")
+    listed = c.js("[...document.querySelectorAll('.plan .plan-text')].map(t => t.firstChild.textContent)")
+    check("a folder that is no git repository is in the list and says so, and the plan says Create makes it one", "not a git repository yet" in (row or "") and any("a git repository. Your files stay" in t for t in listed), (row, listed))
+    c.js("document.querySelector('form .actions button.primary').click()")
+    check("Create uses that very folder", waited(lambda: c.js("location.hash") == f"#/p/{NAME}04", 30) and (hub.PROJECTS / PLAIN / ".git").exists() and (hub.PROJECTS / PLAIN / "note.txt").read_text() == "mine\n" and "note.txt" in git(hub.PROJECTS / PLAIN, "status", "--short") and (hub.PROJECTS / PLAIN / "memory").is_symlink(), c.js("location.hash"))
+
     # ── the choice, what you may add, and what Create will do ──
     mine = hub.PROJECTS / MINE
     (mine / ".claude").mkdir(parents=True)
@@ -366,7 +399,7 @@ try:
 
     # The create itself fails, for real: all of it is taken back, and what was typed is still there to try again with.
     own = blocked_folder()
-    head = git(own, "rev-parse", "HEAD")
+    was = whole(own)
     c.fresh("#/new"); pick("have")
     c.js(f"[...document.querySelectorAll('.folder input')].find(b => b.value === {json.dumps(BLOCKED)}).click()")
     c.js("document.querySelector('.more-setup').open = true"); write("My principles", "- Keep this text.")
@@ -375,7 +408,7 @@ try:
     said = waited(lambda: c.js("document.querySelector('#name-problem').textContent"), 30)
     check("a create that fails says so on the page, and stays there", said and c.js("location.hash") == "#/new", said)
     check("no project, store, link or map is left", not (HOME / "agent-memory" / BLOCKED).exists() and not (own / "memory").is_symlink() and not (hub.STATE / "codemaps" / BLOCKED).exists() and BLOCKED not in [p["name"] for p in api("GET", "/api/state")[1]["projects"]], map_on)
-    check("your folder has its commit and files as they were", git(own, "rev-parse", "HEAD") == head and git(own, "diff", "HEAD") == "", git(own, "status", "--short"))
+    check("every file of your folder is as it was", whole(own) == was, [k for k in {**was, **whole(own)} if was.get(k) != whole(own).get(k)])
     check("what you typed and picked is kept, the list is a plan again and Create is back", c.js("[document.querySelectorAll('.more-setup textarea')[1].value, document.querySelectorAll('.folder input:checked').length, document.querySelectorAll('.plan li.done, .plan li.doing').length, document.querySelector('form .actions button.primary').textContent, !!document.querySelector('.fields').inert]") == ["- Keep this text.", 1, 0, "Create", False])
     c.shot("09-create-failed")
     c.js("document.querySelectorAll('.more-setup textarea')[1].value = ''; document.querySelectorAll('.more-setup textarea')[1].dispatchEvent(new Event('input'))")
@@ -421,9 +454,10 @@ finally:
             chrome.wait()
         shutil.rmtree(profile, ignore_errors=True)
     finally:
-        for name in (NAME, OTHER, MINE, LATER, BLOCKED):
+        for name in (NAME, OTHER, MINE, LATER, BLOCKED, f"{NAME}04"):
             left = remove_project(name)
             check(f"{name} is gone", not left, left)
+        shutil.rmtree(hub.PROJECTS / PLAIN, ignore_errors=True)
         check("launchd's folder holds what it held before", launchd_jobs() == launchd_before)
 print(f"--- failures: {failures}")
 sys.exit(1 if failures else 0)

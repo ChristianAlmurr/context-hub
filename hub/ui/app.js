@@ -6350,7 +6350,7 @@ function pageNew() {
 
   // Where the code is. An empty list that is really a failure must not quietly make a new repo where an existing one was
   // meant: with the list not loaded, a create with no folder picked asks first. While it loads, Create waits for it.
-  let folders = "loading", list = { root: null, folders: [], taken: [], graphify: null }, loading = null;
+  let folders = "loading", list = { root: null, folders: [], plain: [], taken: [], graphify: null }, loading = null;
   const boxes = h("div", { class: "folder-list", onchange: () => drawPicked() });
   const ticked = () => [...boxes.querySelectorAll("input:checked")].map((b) => b.value);
   const picked = () => where === "have" ? ticked() : [];  // ticks are kept while New folder is on, and don't count
@@ -6363,7 +6363,7 @@ function pageNew() {
   const trouble = h("div");  // folders that didn't load, said whichever choice is on
   let where = "new";
   const choice = (value, title, line) => h("label", { class: "pick-one" }, h("input", { type: "radio", name: "where", value, checked: value === "new", onchange: () => setWhere(value) }), h("span", {}, h("b", { textContent: title }), h("small", { textContent: line })));
-  const choices = h("div", { class: "pick-ones", role: "radiogroup", "aria-label": "Where the code is" }, choice("new", "New folder", "Starts empty, as a git repository"), choice("have", "Existing folders", "One or more git repositories"));
+  const choices = h("div", { class: "pick-ones", role: "radiogroup", "aria-label": "Where the code is" }, choice("new", "New folder", "Starts empty, as a git repository"), choice("have", "Existing folders", "One or more, used where they are"));
   const setWhere = (value) => {
     where = value;
     have.hidden = value !== "have";
@@ -6389,8 +6389,8 @@ function pageNew() {
   const steer = h("textarea", { rows: 3, spellcheck: true, "aria-describedby": "steer-note", oninput: () => drawHint(), onkeydown: submitOn });
   const org = h("textarea", { rows: 3, spellcheck: true, "aria-describedby": "org-note", oninput: () => drawHint(), onkeydown: submitOn });
   const more = h("details", { class: "more-setup" }, h("summary", {}, h("span", { class: "chev" }, svg(UI.chev)), h("span", {}, h("b", { textContent: "Tell Claude what matters" }), h("small", { textContent: "Optional. You can write it later on the Memory page." }))),
-    h("label", { class: "field" }, h("span", { textContent: "What matters in this project" }), steer, h("small", { id: "steer-note", class: "field-hint", textContent: "Saved as Steering: what sessions and dreams should look for here, and what to ignore." })),
-    h("label", { class: "field" }, h("span", { textContent: "My principles" }), org, h("small", { id: "org-note", class: "field-hint", textContent: "Saved in ORG.md, which every session reads. Only you can change it." })));
+    h("label", { class: "field" }, h("span", { textContent: "What matters in this project (Steering)" }), steer, h("small", { id: "steer-note", class: "field-hint", textContent: "What sessions and dreams should look for here, and what to ignore." })),
+    h("label", { class: "field" }, h("span", { textContent: "My principles" }), org, h("small", { id: "org-note", class: "field-hint", textContent: "Saved in ORG.md, which every session in this project reads." })));
   let install = false;
   const mapBox = h("input", { type: "checkbox", name: "map", disabled: true, "aria-describedby": "map-note", onchange: async () => {
     install = false;
@@ -6413,18 +6413,20 @@ function pageNew() {
   const planList = h("ol", { class: "plan" }), planTitle = h("h2", { id: "plan-title" }), planNote = h("small", { class: "field-hint" });
   const plan = h("section", { class: "plan-box", "aria-labelledby": "plan-title", hidden: true }, planTitle, planList, planNote);
   const progress = {};  // step -> doing, done, or { why, act, retry }
+  const isThere = (id) => [...list.folders, ...list.taken].some((f) => f.toLowerCase() === id);  // a Mac's disk takes MyApp and myapp for one folder
   const steps = () => {
     const id = slugOf(name.value), chosen = picked(), at = `${list.root || "your projects folder"}/${id}`;
-    const there = !chosen.length && [...list.folders, ...list.taken].includes(id), fresh = !chosen.length && !there;
+    const there = !chosen.length && isThere(id), fresh = !chosen.length && !there;
     return [
       { key: "folder", text: chosen.length ? `Use ${chosen.join(", ")}, where ${chosen.length > 1 ? "they are" : "it is"}` : there ? `Use ${at}, which is already there, if you say so` : `Make the folder ${at}, a new git repository` },
+      chosen.some((f) => list.plain.includes(f)) ? { key: "folder", text: `Make ${chosen.filter((f) => list.plain.includes(f)).join(", ")} a git repository. Your files stay, uncommitted` } : null,
       { key: "memory", text: `Make its memory, ${list.stores || "~/agent-memory"}/${id}${list.schedules ? ", and check each hour if a dream is due" : ""}` },
       fresh ? { key: "commit", text: "Add the memory kit to the folder: CLAUDE.md, scripts/ and .claude/, and commit it" }
         : { key: "memory", text: `Add the memory kit to ${chosen.length > 1 ? "each folder" : "the folder"}: scripts/, .claude/ and a link named memory` },
       fresh ? null : { key: "memory", text: "Add a section to CLAUDE.md and entries to .claude/settings.json. What is there stays, and you commit it" },
       steer.value.trim() ? { key: "steering", text: "Save what matters as Steering" } : null,
       org.value.trim() ? { key: "org", text: "Save your principles in ORG.md" } : null,
-      mapBox.checked ? { key: "map", text: install ? `Download Graphify (${list.graphify.download}), then map the code ${fresh ? "once there is some" : "in the background"}` : fresh ? "Map the code once there is some" : "Map the code in the background" } : null,
+      mapBox.checked ? { key: "map", text: install ? `Download Graphify (${list.graphify.download}), then map the code ${fresh ? "once there is some" : "in the background"}` : fresh ? "Map the code once there is some" : "Start mapping the code, in the background" } : null,
     ].filter(Boolean);
   };
   let drawn = "";
@@ -6453,7 +6455,7 @@ function pageNew() {
     if (typed && !id) text = "Use at least one letter or number.";
     else if (named) text = `There's already a project called ${named.display}.`;
     else if (typed && project(id)) text = `${project(id).display} already has the id ${id}.`;
-    else if (typed && !picked().length && where === "new") text = [...list.folders, ...list.taken].includes(id) ? `${at} is already there. Create asks before using it.` : `Makes the folder ${at}.`;
+    else if (typed && !picked().length && where === "new") text = isThere(id) ? `${at} is already there. Create asks before using it.` : `Makes the folder ${at}.`;
     else if (typed && id !== typed) text = `Its id: ${id}.`;
     hint.textContent = text;
     drawPlan();
@@ -6560,9 +6562,10 @@ function pageNew() {
     folders = "ready";
     fill(trouble);
     const before = new Set(ticked());
-    fill(boxes, list.folders.length ? list.folders.map((f) => h("label", { class: "check folder" }, h("input", { type: "checkbox", value: f, checked: before.has(f) }), h("span", { textContent: f }))) : h("div", { class: "empty-line", textContent: `No folders in ${list.root} to pick.` }));
-    find.hidden = list.folders.length <= 8;
-    foldersNote.textContent = `These are the git repositories in ${list.root} that no project has. To use a folder there that isn't one yet, choose New folder and type its name: Create asks first.`;
+    const all = [...list.folders, ...list.plain].sort((a, b) => a.localeCompare(b));
+    fill(boxes, all.length ? all.map((f) => h("label", { class: "check folder" }, h("input", { type: "checkbox", value: f, checked: before.has(f) }), h("span", {}, f, list.plain.includes(f) ? h("small", { textContent: " not a git repository yet" }) : null))) : h("div", { class: "empty-line", textContent: `No folders in ${list.root} to pick.` }));
+    find.hidden = all.length <= 8;
+    foldersNote.textContent = `These are the folders in ${list.root} that no project has.`;
     drawMap();
     drawFound();
     drawHint();
