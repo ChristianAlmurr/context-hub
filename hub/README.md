@@ -24,6 +24,7 @@ address). The design reasoning is in `docs/brief.md`.
 | Encrypted sync of stores between your Macs (age, ed25519 via ssh-keygen, HMAC), `/api/sync*` | `hub_sync.py`, design in `docs/sync-security.md` |
 | The state kept fresh while a page watches, and its changes pushed to open pages | `hub_push.py`, `GET /api/stream` |
 | What a session made, found in its transcript and served sandboxed to the viewer | `hub_artifacts.py` |
+| A project's code map: installing Graphify on a yes, scans, the look-up script and note for sessions | `hub_codemap.py`, exact versions and hashes in `graphify.lock` |
 | Terminals | tmux on its own socket (`tmux -L agent-hub`), so they outlive the browser and the server |
 | The Dream Catcher: its runs, and carrying out its verdicts; its instructions; the check its session runs | `hub_catcher.py`, `dream_catcher.md`, `catcher_verdicts.py` |
 | What a test run talks to | `tests/instance.py` |
@@ -356,8 +357,31 @@ refused in words. With no folder picked, Create makes `<projects folder>/<id>` a
 committed; when that folder is already there it asks before using it (a plain folder is made a repo, and your files and
 the kit stay uncommitted). A create that fails part way takes back the store, folder and memory link it made. If the
 folder list doesn't load, Create stays on and asks before making a new folder, so a folder you meant to pick isn't
-passed over quietly. Cancel (and Esc in the empty field) goes back where you came from, Home after a fresh load; while
+passed over quietly. The first choice is where the code is: New folder, or Existing folders, which shows the git folders no
+project has (with a search past eight) and takes its name from the first one picked. Steering and principles can be
+written there; they are optional, and the page saves them through the Memory page's own save (`POST /api/p/<id>/file`),
+so the person-only rules are the same. Steering already in a folder is never replaced without a yes. "Create will"
+lists what is made or changed and becomes the progress: the hub's own steps come from `GET /api/projects/progress`, the
+saves after it are the page's. A save that fails leaves the project and can be retried. Until something has run in it,
+the project's page leads with a first session: one that only reads, where there is code. Cancel (and Esc in the empty field) goes back where you came from, Home after a fresh load; while
 Create runs it waits, since the hub finishes what it started.
+
+**The code map** (`hub_codemap.py`) is an option per project, off by default, in New project and Project settings
+(`POST /api/p/<id>/map`, `map/retry`). It uses Graphify (PyPI `graphifyy`), the one thing the hub can install: on the
+person's yes only, the exact versions of `graphify.lock` with every wheel's sha256 checked, in a venv under `codemaps/`
+in the hub's state folder. It needs Python 3.12 to 3.14; without one, or without Graphify, the project is made all the
+same and its page says what is missing. A scan reads code only (`extract --code-only`): no model, no key. It runs under
+`sandbox-exec` with no network and no writes outside its own folder, with an environment made from nothing and an empty
+home folder. That last part matters: any Graphify command rewrites an older Graphify skill it finds in `~/.claude`, so
+never run the bare command from the hub. `graphify install` and its git hooks are never run. Vendored folders, files
+that say they are generated and the kit's own scripts are left out. One scan runs at a time, for ten minutes at most.
+The hub looks once a minute whether a mapped repo changed and scans again, two minutes after the last scan at the
+soonest; code that failed is not tried again by itself. A failed scan never touches the project: the page shows why and
+Retry, and an older map stays in use. Sessions get one note from the kit's start hook, 500 characters at most and
+inside the 9,500, that names a small script: `map outline <file>`, `map callers <function>`, `map affected <function or
+file>`. The hub writes only the script's place and the map's time; the sentence is the kit's, and it gives way before
+`ORG.md` or Steering lose a line. Turning the map off removes the graph, the script and the note. To remove Graphify
+itself, delete `codemaps/.tool` in the state folder.
 
 ## What needs you
 
@@ -1293,7 +1317,7 @@ is decided, that a finished reply quoting "trust this folder", "Enter to confirm
 and how a finish is held. `tests/restart_check.py` (why, asks, `asks_as_needs`, `alive_at`, a restart and Resume all,
 with real sessions) and `tests/detect_browser_check.py <folder>` (the same in the page, desk and phone) need the app. `tests/chat_check.py` is offline: questions in the record and options at the end of a reply. `tests/chat_browser_check.py <folder>` drives the chat at a desk and on a phone over made-up sessions (a tmux pane showing a captured screen), with no Claude. `tests/questions_check.py` answers them for real from the page, at a desk and
 on a phone, in headless Chrome. `tests/newproject_check.py [folder]` covers New project: names and ids, a folder already there, a
-failed create taken back, Cancel and Esc, folders that don't load, and the phone, through the API and in headless Chrome (no Claude session). `tests/guards_check.py`, `tests/media_check.py` and `tests/catcher_check.py` are offline: no server, no Claude session (`/usr/bin/python3 tests/guards_check.py`, with the
+failed create taken back, Cancel and Esc, folders that don't load, the choice of folder and its search, what you may write, the list that becomes the progress, a save that fails, the first session offered, and the phone, through the API and in headless Chrome (no Claude session). `tests/codemap_check.py [--real]` covers the code map with a stand-in for Graphify: off, missing, a scan, a failed scan, a refresh, and that no file of the repo changes, `.git` included; `--real` scans once more with the Graphify installed in that instance. `tests/guards_check.py`, `tests/media_check.py` and `tests/catcher_check.py` are offline: no server, no Claude session (`/usr/bin/python3 tests/guards_check.py`, with the
 six variables of a second instance set). `media_check.py` feeds made-up transcript lines for every way a picture, video,
 recording or PDF reaches a chat to the chat builder, and checks what it may and may not show. The others need the app running, and start real, short Claude sessions (which
 cost usage and also appear on the phone while they run).
