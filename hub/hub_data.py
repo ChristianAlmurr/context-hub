@@ -222,7 +222,7 @@ def setup_of(name: str, store: Path, repos: list) -> list:
         short = Path(repo).name
         if not trusted(repo):
             todo.append({"key": "trust", "text": f"Trust {short}: start a session and accept", "go": "sessions"})
-        if not off_limits(repo) and not run("git", "-C", repo, "ls-files", "scripts/memwrite.py").stdout.strip():  # a repo off limits keeps its kit untracked
+        if not off_limits(repo) and not run("git", "-C", repo, "ls-files", "scripts/memwrite.py").stdout.strip() and run("git", "-C", repo, "check-ignore", "-q", "scripts/memwrite.py").returncode != 0:  # a repo off limits, or one that ignores it, keeps its kit untracked
             todo.append({"key": "commit", "text": f"Commit the kit in {short}", "go": "commit", "repo": repo})
     if repos and kit.keeps_own_notes(store, repos):
         todo.append({"key": "own-notes", "text": "Move Claude's own notes into memory", "go": "dreams", "carried": notes_carried(store),
@@ -363,7 +363,10 @@ def _create(name: str, display: str, chosen: list, use_existing: bool):
         repos = [path]
     for path in repos:
         if kit.replaces(path):
-            raise Refused(f"{pasteable(path)} has a /dream command of its own (.claude/commands/dream.md), and the kit would write over it. Rename that file, then create the project. Nothing was changed.")
+            _stop(f"{pasteable(path)} has a /dream command of its own (.claude/commands/dream.md), and the kit would write over it. Rename that file, then press Create again. Nothing was changed.")
+        theirs = kit.clashes(path)
+        if theirs:
+            _stop(f"{pasteable(path)} has {'a file' if len(theirs) == 1 else 'files'} of its own with a name the memory kit needs: {', '.join(theirs[:5])}{f' and {len(theirs) - 5} more' if len(theirs) > 5 else ''}. Rename {'it' if len(theirs) == 1 else 'them'}, then press Create again. Nothing was changed.")
     for path in made_git:
         run("git", "init", "-q", "-b", "main", path)
         run("git", "-C", path, "commit", "-q", "--allow-empty", "-m", "Start")  # nothing of yours is added: the kit stays for you to commit
@@ -388,12 +391,16 @@ def _create(name: str, display: str, chosen: list, use_existing: bool):
     return {"name": name, "display": display, "fresh": str(repos[0]) if fresh else None}
 
 
+def _stop(plain: str):
+    raise Refused(plain, plain=plain)  # `plain`: the page says it beside Create, as the name isn't what is wrong
+
+
 def _why(said: str) -> str:
     """What stopped the kit's install, in words for the person: its own go beside them, behind a fold."""
     if "/memory already exists" in said:
         return "The folder has something of its own named memory, where the kit puts its link. Rename it and try again."
     if "post-checkout" in said:
-        return "The folder has a post-checkout git hook of its own (Git LFS adds one), and the kit needs that place."
+        return "The folder has a post-checkout git hook of its own (Git LFS adds one), and the kit needs that place. Put it aside, press Create, then add its lines to the end of the new hook, before exit 0."
     if "JSONDecodeError" in said:
         return "A settings file in the folder's .claude isn't valid JSON. Put it right and try again."
     if "scripts" in said and "File exists" in said:
@@ -449,14 +456,21 @@ def _take_back(name: str, repos: list, before: list, made_folder: bool, made_git
     return whole
 
 
-def commit_paths(repo: str):
-    """Commit the kit's files and nothing else. Once they are in, a later commit holds a change to them (Steering, a newer kit)."""
+def commit_paths(repo: str) -> list:
+    """Commit the kit's files and nothing else, and give the ones git ignores, which stay as they are. Once they are in, a later commit holds a change to them (Steering, a newer kit)."""
     paths = [path for path in kit.committed() if (Path(repo) / path).exists()]  # an older kit has fewer
+    ignored = run("git", "-C", repo, "check-ignore", "--", *paths).stdout.splitlines()  # by the repo's .gitignore or yours: git would refuse the whole commit over one of them
+    paths = [path for path in paths if path not in ignored]
+    if not paths:
+        return ignored
     had = run("git", "-C", repo, "ls-files", "scripts/memwrite.py").stdout.strip()
     run("git", "-C", repo, "add", "--", *paths)
+    if ignored and run("git", "-C", repo, "diff", "--cached", "--quiet", "--", *paths).returncode == 0:
+        return ignored  # what changed is ignored
     result = run("git", "-C", repo, "commit", "-q", "-m", "Update the agent memory kit" if had else "Add the agent memory kit", "--", *paths)
     if result.returncode != 0:
         raise Refused(result.stderr.strip()[:200] or "Nothing to commit.")
+    return ignored
 
 
 def commit_kit(name: str, body: dict):
@@ -468,8 +482,7 @@ def commit_kit(name: str, body: dict):
         raise Refused(f"The hub never commits in {Path(repo).name}: its kit files stay untracked there.")
     if (Path(repo) / ".jj").exists():
         raise Refused("This repo uses jj, so commit the kit there with jj.")
-    commit_paths(repo)
-    return {"ok": True}
+    return {"ok": True, "ignored": commit_paths(repo)}
 
 
 def set_map(name: str, body: dict):

@@ -86,6 +86,14 @@ def replaces(repo) -> bool:
     return mine.is_file() and "\n## Steering" not in mine.read_text(errors="replace")
 
 
+def clashes(repo) -> list:
+    """Files of the person's own that have a name the kit needs. The install would keep them, so the kit's scripts would
+    load the wrong file, and a later sync-kit.sh would write over them. A folder that has the kit already has no clash."""
+    if (Path(repo) / "scripts/memwrite.py").exists():
+        return []
+    return [f for f in committed() if f.startswith(("scripts/", ".claude/agents/", ".claude/dream-apply")) and (Path(repo) / f).is_file() and (Path(repo) / f).read_bytes() != (KIT / f).read_bytes()]
+
+
 def committed() -> list:
     """The kit's files in a repo that are meant to be committed, each by name: what else is in scripts/ or .claude/ is the person's."""
     return [line for line in (KIT / "kit-files.txt").read_text().splitlines() if line] + ["CLAUDE.md", ".claude/settings.json", ".claude/commands/dream.md"]

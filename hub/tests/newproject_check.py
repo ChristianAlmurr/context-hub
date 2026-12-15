@@ -220,6 +220,22 @@ try:
     finally:
         hub.kit.install = real_install
 
+    # A git that ignores .claude/, as many do: the kit is committed without it, and the create stands.
+    ignore = Path(tempfile.mkdtemp()) / "ignore"
+    ignore.write_text(".claude/\n")
+    given = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.excludesFile", "GIT_CONFIG_VALUE_0": str(ignore)}
+    hub.ENV.update(given)
+    try:
+        hub.create_project({"name": BLOCKED})
+        held = git(hub.PROJECTS / BLOCKED, "ls-files").splitlines()
+        check("with .claude/ ignored by your git, a new project is still made, and the rest of the kit committed", "scripts/memwrite.py" in held and "CLAUDE.md" in held and not any(f.startswith(".claude") for f in held), held[:5])
+        (hub.PROJECTS / BLOCKED / ".claude/commands/dream.md").open("a").write("more\n")
+        check("a change only in what is ignored is no failure", ".claude/commands/dream.md" in hub.commit_kit(BLOCKED, {"repo": str(hub.PROJECTS / BLOCKED)})["ignored"])
+    finally:
+        for key in given:
+            hub.ENV.pop(key, None)
+        remove_project(BLOCKED)
+
     # ── the page ──
     chrome = subprocess.Popen([CHROME, "--headless=new", "--disable-gpu", f"--user-data-dir={profile}", f"--remote-debugging-port={PORT}", "--window-size=1440,900", "about:blank"],
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -344,6 +360,14 @@ try:
     was = whole(first)
     status, said = api("POST", "/api/projects", {"name": BLOCKED, "folders": [BLOCKED]})
     check("a folder with a /dream of its own is refused in words, and nothing in it changes", status == 409 and "/dream command of its own" in said["error"] and whole(first) == was and not (HOME / "agent-memory" / BLOCKED).exists(), said)
+    shutil.rmtree(first)
+
+    # A script of the person's with a name the kit needs: refused, by name, before anything is touched.
+    first = blocked_folder()
+    (first / "scripts").unlink(); (first / "scripts").mkdir(); (first / "scripts" / "store.py").write_text("mine = 1\n")
+    was = whole(first)
+    status, said = api("POST", "/api/projects", {"name": BLOCKED, "folders": [BLOCKED]})
+    check("a script of yours with a name the kit needs is refused by name, and nothing changes", status == 409 and "scripts/store.py" in said["error"] and said.get("plain") and whole(first) == was and not (HOME / "agent-memory" / BLOCKED).exists(), said)
     shutil.rmtree(first)
 
     # Committing the kit takes the kit's files and nothing else: what else is in scripts/ is the person's.

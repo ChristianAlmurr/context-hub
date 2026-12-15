@@ -2472,7 +2472,7 @@ function pageHome(name) {
     const starting = !!data && !sessions.length && !hubwide.length && !p.latest;
     if (starting !== (composeBox.nextElementSibling === setupBox)) { if (starting) composeBox.after(setupBox); else dash.append(setupBox); }
     if (differs(setupBox, p.setup)) fill(setupBox, p.setup.length ? panel("Finish setting up", null, p.setup.map((item, i) => h("a", { class: "notice", href: item.go === "sessions" || item.go === "commit" ? `#/p/${P(name)}` : `#/p/${P(name)}/${item.go}`, "data-nav": `setup:${i}`,
-        onclick: item.go === "sessions" ? (e) => { e.preventDefault(); openClaude(name); } : item.go === "commit" ? guard(async (e) => { e.preventDefault(); await api(`/api/p/${P(name)}/commit-kit`, { repo: item.repo }); toast("Committed"); await tick(); }) : undefined }, dot(), h("span", { class: "t", textContent: item.text }), item.go === "commit" ? h("span", { class: "go", textContent: "Commit" }) : null))) : null);
+        onclick: item.go === "sessions" ? (e) => { e.preventDefault(); openClaude(name); } : item.go === "commit" ? guard(async (e) => { e.preventDefault(); const { ignored } = await api(`/api/p/${P(name)}/commit-kit`, { repo: item.repo }); toast(ignored && ignored.length ? `Committed, but for ${countOf(ignored.length, "file")} your git ignores` : "Committed"); await tick(); }) : undefined }, dot(), h("span", { class: "t", textContent: item.text }), item.go === "commit" ? h("span", { class: "go", textContent: "Commit" }) : null))) : null);
     // What needs you here: its sessions that ask, then what its dreams left, in Home's own rows.
     const needRows = [...[...asking, ...hubAsking].map((s) => ({ nav: s.id, href: `#/s/${s.id}`, state: s.state, title: bareTitle(s), line: `${s.project === HUB ? "Hub-wide · " : ""}${s.state === "error" ? s.error || "Stopped with an error" : oneLine(s.asking) || "Needs your input"}`, at: s.activity && s.activity.since })),
       ...dreamRows(p, true)];
@@ -6540,7 +6540,7 @@ function pageNew() {
       }
     } catch (error) {
       stop();
-      if (error.plain) { fill(stopped, h("p", { textContent: error.plain }), h("details", {}, h("summary", { textContent: "What the kit said" }), h("pre", { textContent: error.detail }))); create.focus(); stopped.scrollIntoView({ block: "nearest" }); }
+      if (error.plain) { fill(stopped, h("p", { textContent: error.plain }), error.detail ? h("details", {}, h("summary", { textContent: "What the kit said" }), h("pre", { textContent: error.detail })) : null); create.focus(); stopped.scrollIntoView({ block: "nearest" }); }
       else { setProblem(error.known ? error.message : NO_ANSWER); name.focus(); }
       return;
     }
