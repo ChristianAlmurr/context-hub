@@ -358,6 +358,9 @@ try:
     check("on a phone nothing runs off the side", c.js("document.documentElement.scrollWidth <= innerWidth"))
     c.type_name("My Big Idea")
     c.shot("05-phone")
+    c.fresh(f"#/p/{MINE}")
+    check("on a phone the project page offers the first session too", waited(lambda: c.js("(() => { const b = document.querySelector('.start-here button'); return !!b && !!b.offsetParent && b.offsetHeight >= 44; })()"), 8))
+    c.shot("08-phone-project")
     check("no script errors", not c.errors, c.errors[:5])
 except Exception as error:
     check("the run went to its end", False, repr(error))

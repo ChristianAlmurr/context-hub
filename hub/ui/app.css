@@ -3503,6 +3503,9 @@ dialog.pick-sheet[open] { display: flex; flex-direction: column; }
   .form .actions .right { flex: 1; }
   .form .actions .right .btn { flex: 1; justify-content: center; min-height: 44px; }
   .form .actions > span:empty { display: none; }
-  .start-here .btn { min-height: 44px; }
+  .ideas:has(.start-here) { display: block; }  /* ideas are left out on a phone; a project's first step is not one of them */
+  .start-here > div { flex-basis: 100%; }
+  .start-here .btn { min-height: 44px; flex: 1; justify-content: center; }
+  .page.catcher .retry { min-width: 44px; }  /* a short word (Copy) is still a thumb wide */
 }
 @media (max-width: 400px) { .pick-one { padding: 12px 10px; gap: 8px; } }

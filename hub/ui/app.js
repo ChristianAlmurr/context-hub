@@ -2565,7 +2565,7 @@ function projectSettings(name) {
     const now = (project(name) || {}).map;
     mapSwitch.classList.toggle("on", mapOn);
     mapSwitch.setAttribute("aria-pressed", mapOn ? "true" : "false");
-    mapNote.textContent = mapOn ? `${now ? `${mapWords(now)}. ` : ""}Turning it off removes the map.` : `${MAP_LINE} Graphify downloads 18 MB, once.`;
+    mapNote.textContent = mapOn ? `${now ? mapWords(now).replace(/([^….])$/, "$1.") + " " : ""}Turning it off removes the map.` : `${MAP_LINE} Graphify downloads 18 MB, once.`;
   };
   paintMap();
   fill(dialog, h("h1", { textContent: "Project settings" }),
