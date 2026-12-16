@@ -2142,7 +2142,7 @@ const sessionTip = (s) => {
 const projectTip = (p, el) => {
   const open = sessionsOf(p.name).filter((s) => !gone(s)), listed = !!el.closest(".side-group.open, .rail-group");
   const n = attentionCounts(open), counts = [n.needs && [`${n.needs} ${n.needs === 1 ? "needs" : "need"} you`, "needs"], n.working && [`${n.working} working`, "working"], n.done && [`${n.done} finished, not read`, "finished"], n.idle && [`${n.idle} idle`, "idle"]].filter(Boolean);
-  const waits = [openReview(p) ? `${countOf(p.latest.total, "dream proposal")} to review` : "", p.needs ? `${countOf(p.needs, "dream question")} for you` : ""].filter(Boolean);
+  const waits = [openReview(p) ? `${changesWord(p.latest.changes)} to review` : "", p.needs ? `${countOf(p.needs, "dream question")} for you` : ""].filter(Boolean);
   const rows = listed ? [] : byAttention(open).slice(0, 4);  // its sessions aren't in sight: name them
   return [h("b", { class: "tip-title", dir: "auto", textContent: p.display }),
     p.dreaming ? h("div", { class: "tip-state" }, orbOf(`t:p:${p.name}`, "dreaming"), h("span", { textContent: "Dreaming now" })) : null,

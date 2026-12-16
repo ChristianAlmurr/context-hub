@@ -488,7 +488,8 @@ try:
     # ── Touch, and less motion ──
     c.call("Emulation.setEmulatedMedia", features=[{"name": "prefers-reduced-motion", "value": "reduce"}]); time.sleep(0.2)
     point(row(A1), 0.52)
-    check("with less motion the card is simply there", up() and c.js("document.querySelector('#tip').getAnimations().length") == 0)
+    shown = waited(up, 2); moving = c.js("document.querySelector('#tip').getAnimations().filter((x) => x.effect.getTiming().duration > 1).length")  # app.css leaves .01ms ones
+    check("with less motion the card is simply there", shown and moving == 0, [shown, moving])
     c.call("Emulation.setEmulatedMedia", features=[]); away()
     for w, h in ((390, 844), (320, 640)):
         size(w, h, True); c.js("setSide(true)"); time.sleep(0.6)
