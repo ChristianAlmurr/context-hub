@@ -719,12 +719,12 @@ function closeSide() { setSide(false); }
 window.addEventListener("hashchange", () => { if (phone.matches && sideOpen()) closeSide(); });  // going back with the drawer open must not leave it over the next page
 
 // ── Shell: the sidebar's width and its icon rail, kept per browser ──
-const SIDE = { min: 180, max: 420, start: 240, rail: 48 };
+const SIDE = { min: 180, max: 420, start: 240, rail: 56 };
 const shell = { w: SIDE.start, rail: false, ...saved.get("shell", {}) };
 const clampSide = (w) => Math.round(Math.min(SIDE.max, Math.max(SIDE.min, w)));
 // A phone has its drawer instead, so the rail is a desktop thing only.
 const railed = () => !phone.matches && !!shell.rail;
-const sideEdge = h("div", { class: "side-edge", role: "separator", tabindex: 0, "aria-orientation": "vertical", "aria-label": "Resize the sidebar", "aria-controls": "side", "aria-valuemin": SIDE.min, "aria-valuemax": SIDE.max, title: "Drag to resize, double-click to reset" });
+const sideEdge = h("div", { class: "side-edge", role: "separator", tabindex: 0, "aria-orientation": "vertical", "aria-label": "Resize the sidebar", "aria-controls": "side", "aria-valuemin": SIDE.min, "aria-valuemax": SIDE.max, "aria-description": "Drag to resize, double-click to reset" });
 side.after(sideEdge);
 const applyShell = () => {
   document.body.dataset.sidebar = sidebarAt();
@@ -845,18 +845,22 @@ const moreButton = (label, open, key) => h("button", { class: "icon top-more", t
 
 let sideKey = "", sideEdit = {}, sideHash = "";
 let syncNeedsYou = false;  // Sync (in Settings) sets it; Settings' row counts it
-// The list scrolls; what waits for you, notifications and New project stay put beneath it.
+// The list scrolls over its whole height. What waits out of sight lies over its foot, so it never moves a row; Settings stays beneath.
 const sideList = h("div", { class: "side-list" });
 const sideWrap = h("div", { class: "side-wrap" }, sideList);
 const alertsSay = h("div", { class: "sr-only", role: "status" });
 const alertsList = h("div", { class: "alert-list" });
 const alertsBox = h("div", { id: "alerts" }, alertsSay, alertsList);
 const sideEnd = h("div", { class: "side-end" });
-const sideFoot = h("div", { class: "side-foot" }, alertsBox, sideEnd);
+const sideFoot = h("div", { class: "side-foot" }, sideEnd);
 side.append(sideWrap, sideFoot);
 const markSideEdge = () => sideWrap.classList.toggle("more", sideList.scrollTop + sideList.clientHeight < sideList.scrollHeight - 1);
 sideList.addEventListener("scroll", markSideEdge, { passive: true });
 new ResizeObserver(markSideEdge).observe(sideList);
+// While the pointer is in the list nothing in it changes height or place by itself: what a poll would move waits for it
+// to leave. Colours, marks, words and times still follow at once.
+const listHeld = () => !phone.matches && sideList.matches(":hover");
+sideList.addEventListener("pointerleave", () => { if (hub.ready) setTimeout(() => { if (!listHeld()) drawSide(); }, 0); });
 const expanded = () => saved.get("expanded", {});
 const isOpen = (p, r) => { const v = expanded()[p.name]; return v === undefined ? r.project === p.name || sessionsOf(p.name).some((s) => s.alive) || (r.name === "session" && r.ids.some((id) => session(id) && ownerName(session(id)) === p.name)) : v; };
 // Every row of the sidebar has the same two edges: its mark in a 15px slot at the row's inset, and its words after it.
@@ -884,28 +888,64 @@ const noticeCatcher = () => {
 };
 // A project's mark rolls up its sessions: needs you, then a finished turn you haven't read, then working, then dreaming.
 const projectOrb = (p, sessions) => {
-  const kind = attention(p.name) ? "needs" : rollupOf(sessions);
+  const kind = attention(p.name) || p.needs ? "needs" : rollupOf(sessions);  // p.needs: a dream's question waits here
   return kind ? orbOf(`p:${p.name}`, ROLLUP_ORB[kind]) : p.dreaming ? orbOf(`p:${p.name}`, "dreaming") : null;
 };
-let sideLive = "";
+// A project has work while a session of its own is open, something in it needs you, or it dreams. In a long list those
+// lead and the rest are quiet, under a heading that folds; a short one keeps the order you gave it. Which is which
+// waits while the pointer is in the list.
+const LONG_LIST = 8;
+const hasWork = (p) => sessionsOf(p.name).some((s) => !gone(s)) || !!attention(p.name) || !!p.dreaming || !!p.needs;
+let workKept = null;
+const workNow = () => {
+  if (!workKept || !listHeld()) workKept = new Set(S.projects.filter(hasWork).map((p) => p.name));
+  return workKept;
+};
+const loosely = (list) => list.filter((p) => !groupOf(p.name));
+const splitsQuiet = () => { const loose = loosely(sideProjects()), busy = loose.filter((p) => workNow().has(p.name)).length; return loose.length > LONG_LIST && busy > 0 && busy < loose.length; };
+const isQuiet = (name) => splitsQuiet() && !groupOf(name) && !workNow().has(name);
+// Whether a row has its second line: what it does or asks. A finish you have read, and a quiet terminal, need only a name.
+const twoKept = new Map();
+const wantsLine = (s) => !gone(s) && !!(turnSince(s) || rowLine(s)) && (phone.matches || s.state !== "finished" || asksYou(s) || !isRead(s));
+const hasLine = (s) => {
+  const was = twoKept.get(s.id), want = wantsLine(s);
+  if (was !== undefined && was !== want && listHeld()) return was;
+  twoKept.set(s.id, want);
+  return want;
+};
+// Open, its sessions wear their own marks right under it: the project's says only what they don't (a dream, a proposal).
+const groupOrb = (p, sessions, open) => {
+  const loud = sessions.filter((s) => !s.pinned && !gone(s)).some((s) => s.state === "needs");
+  return open && sessions.length && !((attention(p.name) || p.needs) && !loud) && !p.dreaming ? null : projectOrb(p, sessions);
+};
+const projectActs = (p, menu) => rowActs(
+  p.hub ? null : rowAct("dots", "More", `Actions for ${p.display}`, { class: "hover-add more", "aria-haspopup": "menu", "data-key": `pmore:${p.name}`, onclick: (e) => menu(e.currentTarget) }),
+  rowAct("plus", p.hub ? "New hub-wide session" : "New session", p.hub ? "New hub session: every project's memory, no permission prompts" : `New session in ${p.display}`, { "data-key": `new:${p.name}`, onclick: () => newSession(p.name) }));
+let sideLive = "", sideWork = "";
 const drawSide = () => {
   if (sideEdit.kind === "rename" && side.querySelector(".side-input")) return;
   const r = route(), order = railed() ? "rail" : sideOrder();
   // What is listed, and in what order, rebuilds the list; what a listed session is doing is patched in place (patchSide).
   const key = JSON.stringify([location.hash, hub.ready, hub.down, sideEdit, settingsProblems(), order, !!window.hubOrb, S.projects.map((p) => [p.name, p.display, p.icon, openReview(p), p.dreaming, p.needs]),
     S.sessions.map((s) => [s.id, s.title, s.project, s.alive, s.pinned, gone(s) ? s.state : ""]), order === "attention" ? attentionOrder().map((s) => [s.id, attentionKind(s)]) : order === "rail" ? [homeNeeds(), S.projects.map((p) => attention(p.name))] : null,
-    expanded(), iconStamp, S.groups, saved.get("foldersShut", {}), catcherShown(), sidebarExtrasKey(), saved.get("termsOpen", {}), S.sessions.map((s) => s.kind === "shell" && shownState(s) === "shell" && s.created), Math.floor(Date.now() / 300000), saved.get("hub.tabs", [])]);
+    expanded(), iconStamp, S.groups, saved.get("foldersShut", {}), catcherShown(), sidebarExtrasKey(), saved.get("termsOpen", {}), S.sessions.map((s) => s.kind === "shell" && shownState(s) === "shell" && s.created), Math.floor(Date.now() / 300000), saved.get("hub.tabs", []), [...workNow()], saved.get("quietShut", false)]);
   const live = sideNow();
-  if (key === sideKey) { if (live !== sideLive) { sideLive = live; patchSide(); } return; }
+  if (key === sideKey) { if (live !== sideLive) { sideLive = live; patchSide(); keepTip(); } return; }
   sideKey = key; sideLive = live;
   drawScreen(r);
   const before = order === "attention" ? rowsAt() : new Map();
+  const work = [...workNow()].join(), regroups = order === "project" && sideWork && sideWork !== work && splitsQuiet();
+  const groupsWere = regroups ? rowsAt(sideList, SIDE_GROUPS) : new Map();
+  sideWork = work;
   sideList.classList.toggle("by-attention", order === "attention");
   if (order === "rail") drawRail(r); else if (order === "attention") drawByAttention(r); else drawTree(r);
   decorateSide(order);
   patchSide();
   moveRows(before);
+  moveRows(groupsWere, sideList, SIDE_GROUPS);
   markSideEdge();
+  keepTip();
+  if (hub.ready) drawAlerts();
   if (document.body.dataset.jumpKeys) showJumps(document.body.dataset.jumpKeys);  // rows rebuilt while ⌥ is held keep their numbers
   const input = sideList.querySelector(".side-input");
   if (input) { input.focus(); input.select(); }
@@ -915,7 +955,7 @@ const drawSide = () => {
 // count on Home's own Needs you tab, so the two never disagree on one screen.
 const homeNeeds = () => S.sessions.filter((s) => s.state === "needs" || s.state === "error").length
   + S.projects.filter((p) => openReview(p)).length + S.projects.filter((p) => p.needs).length + S.projects.filter((p) => p.waits && p.waits.you).length;
-const goToRow = () => h("button", { type: "button", class: "nav side-go", "data-key": "goto", title: "Go to a session, project, board or setting", onclick: () => { closeSide(); openPalette(); } },
+const goToRow = () => h("button", { type: "button", class: "nav side-go", "data-key": "goto", onclick: () => { closeSide(); openPalette(); } },
   slot(uiIcon("find")), h("span", { class: "label", textContent: "Go to" }), h("kbd", { class: "side-kbd", "aria-hidden": "true", textContent: "⌘K" }));
 const homeRow = (r) => {
   const count = homeNeeds();
@@ -964,7 +1004,7 @@ const drawScreen = (r) => {
     const name = `${bareTitle(s)}, ${p ? p.display : s.project}, ${state}${on ? ", in focus" : ""}`;
     return h("button", { type: "button", class: `nav screen-row ${rail ? "rail-item" : ""} ${on ? "on" : ""} ${r.zoom && r.zoom !== s.id ? "behind" : ""}`, "data-screen": s.id, "data-key": `o:${s.id}`, "aria-label": name, "aria-current": on ? "true" : undefined, onclick: run, oncontextmenu: (e) => { e.preventDefault(); sessionMenu(e.currentTarget, s); } },
       h("span", { class: "slot pane-map", "aria-hidden": "true" }, paneMap(r.layout, s.id)),
-      rail ? h("span", { class: "mono-name", "aria-hidden": "true", textContent: initials(s) }) : [h("span", { class: "lines" }, h("span", { class: "label", dir: "auto", textContent: bareTitle(s) }), short ? null : whose), short ? whose : null, h("span", { class: "state" }, orbOf(`o:${s.id}`, orbState(s)))]);
+      rail ? h("span", { class: "rail-word", "aria-hidden": "true", textContent: railWord(s) }) : [h("span", { class: "lines" }, h("span", { class: "label", dir: "auto", textContent: bareTitle(s) }), short ? null : whose), short ? whose : null, h("span", { class: "state" }, orbOf(`o:${s.id}`, orbState(s)))]);
   }));
   sideList.style.scrollPaddingBlockStart = list.length ? `${screenBox.offsetHeight}px` : "";  // a row brought into view stops under the band, not behind it
   if (held) { const again = screenBox.querySelector(`[data-key="${CSS.escape(held)}"]`); if (again) again.focus({ preventScroll: true }); }
@@ -977,38 +1017,41 @@ const markFocus = (id) => {
   drawScreen(r);
   sideList.querySelectorAll(".side-row[data-sid]").forEach((row) => row.classList.toggle("focus", row.dataset.sid === focus && row.classList.contains("on")));
 };
-// Two letters that tell one session from the next when the sidebar shows icons only: from its title's first words, and
-// from a later word when a neighbour has taken them.
+// One word that tells a session from its neighbours when the sidebar shows icons only: the first of its title that says
+// something, or the next one when a neighbour has taken it.
 const SMALL_WORDS = new Set(["the", "a", "an", "to", "of", "for", "and", "in", "on", "with", "is", "my"]);
-const initialsOf = (title) => {
-  const all = title.split(/[^\p{L}\p{N}]+/u).filter(Boolean), words = all.filter((w) => !SMALL_WORDS.has(w.toLowerCase())), list = words.length ? words : all;
-  const first = [...(list[0] || "?")], out = list.slice(1).map((w) => first[0] + [...w][0]);
-  return [...out, first.slice(0, 2).join(""), first[0] + (first[2] || first[0])].map((x) => x.toLocaleUpperCase());
+const titleWords = (title) => {
+  const all = title.split(/[^\p{L}\p{N}]+/u).filter(Boolean), words = all.filter((w) => !SMALL_WORDS.has(w.toLowerCase()));
+  return words.length ? words : all.length ? all : ["?"];
 };
-const initials = (s) => {
+const railWord = (s) => {
   const taken = new Set();
   for (const other of sessionsOf(ownerName(s)).filter((x) => !gone(x)).sort((a, b) => a.created - b.created || (a.id < b.id ? -1 : 1))) {
-    const tries = initialsOf(bareTitle(other)), mine = tries.find((x) => !taken.has(x)) || tries[0];
+    const words = titleWords(bareTitle(other));
+    let mine = words.find((w) => !taken.has(w.toLowerCase()));
+    for (let n = 2; !mine; n++) if (!taken.has(`${n} ${words[0]}`.toLowerCase())) mine = `${n} ${words[0]}`;  // the number first: the end of a long word is cut
     if (other.id === s.id) return mine;
-    taken.add(mine);
+    taken.add(mine.toLowerCase());
   }
-  return initialsOf(bareTitle(s))[0];
+  return titleWords(bareTitle(s))[0];
 };
 const IDLE_TERMINAL = 1800;  // seconds before an untouched terminal counts as idle in the sidebar
+// A row's own buttons: one group at its end, over the row rather than beside its words, so nothing in it moves.
+const rowActs = (...acts) => h("span", { class: "row-acts" }, acts);
+const rowAct = (icon, word, name, attrs) => h("button", { type: "button", class: "hover-add", "aria-label": name, "data-label": word, ...attrs }, uiIcon(icon));
 // A session's row, the same one wherever the sidebar lists it. A click opens it, ⌘-click opens it beside.
 const sideRow = (s, r, withProject) => {
   if (sideEdit.id === s.id) return renameRow(s);
   const shown = r.name === "session" && r.ids.includes(s.id);
   const addable = r.name === "session" && s.alive && !shown;
   const beside = () => { closeSide(); if (r.ids.length < MAX_PANES) goLayout(layoutAdd(r.layout, s.id)); else toast("Close a pane first"); };
-  const line = gone(s) ? "" : rowLine(s), from = turnSince(s);
-  return h("div", { class: `side-row ${shown ? "on" : ""} ${shown && inFocus(r) === s.id ? "focus" : ""} ${line || from || withProject ? "two" : ""}`, title: rowTip(s), "data-sid": s.id },
+  return h("div", { class: `side-row ${shown ? "on" : ""} ${shown && inFocus(r) === s.id ? "focus" : ""} ${hasLine(s) || withProject ? "two" : ""}`, "data-sid": s.id },
     h("a", { class: "nav session", href: `#/s/${s.id}`, "aria-current": shown ? "page" : undefined, "data-key": `s:${s.id}`, "data-drag-sid": s.id,
       oncontextmenu: (e) => { e.preventDefault(); sessionMenu(e.currentTarget, s); },
       onclick: (e) => { if ((e.metaKey || e.ctrlKey || e.shiftKey) && addable) { e.preventDefault(); beside(); } else if (shown && r.ids.length > 1 && !e.metaKey && !e.ctrlKey && !e.shiftKey) { e.preventDefault(); closeSide(); pageKeys.jump(r.ids.indexOf(s.id)); } else closeSide(); } },
       slot(orbOf(`s:${s.id}`, orbState(s))), sideLines(s, withProject), shown && r.ids.length > 1 ? h("span", { class: "pane-map", "aria-hidden": "true" }, paneMap(r.layout, s.id)) : null),
-    addable && !phone.matches && r.ids.length < MAX_PANES ? h("button", { class: "hover-add", title: `Open ${bareTitle(s)} beside`, "data-key": `beside:${s.id}`, onclick: beside }, uiIcon("split")) : null,
-    h("button", { class: "hover-add more", title: `Actions for ${bareTitle(s)}`, "aria-haspopup": "menu", "data-key": `more:${s.id}`, onclick: (e) => sessionMenu(e.currentTarget, s) }, uiIcon("dots")));
+    rowActs(addable && !phone.matches && r.ids.length < MAX_PANES ? rowAct("split", "Open beside", `Open ${bareTitle(s)} beside`, { "data-key": `beside:${s.id}`, onclick: beside }) : null,
+      rowAct("dots", "More", `Actions for ${bareTitle(s)}`, { class: "hover-add more", "aria-haspopup": "menu", "data-key": `more:${s.id}`, onclick: (e) => sessionMenu(e.currentTarget, s) })));
 };
 // Pinned sessions lead the sidebar, whatever its order, and are listed only there: a row is in one place.
 const pinnedNow = () => S.sessions.filter((s) => s.pinned && !isHiddenProject(ownerName(s))).sort((a, b) => a.pinned - b.pinned);
@@ -1047,14 +1090,15 @@ function drawTree(r) {
         onclick: () => { saved.set("closedOpen", { ...saved.get("closedOpen", {}), [p.name]: !pastOpen }); sideKey = ""; drawSide(); } },
         h("span", { class: `slot chev ${pastOpen ? "open" : ""}`, "aria-hidden": "true" }, svg(UI.chev)), h("span", { textContent: pastWord }), h("span", { class: "fold-n", textContent: past.length })) : null,
       past.length && pastOpen ? h("div", { class: "side-past" }, past.map(sessionRow)) : null)) : null;
-    return h("div", { class: `side-group ${open && sessions.length ? "open" : ""} ${p.hub ? "hub-group" : ""}`, "data-project": p.name },
+    const here = r.project === p.name || (r.name === "session" && r.ids.some((id) => session(id) && ownerName(session(id)) === p.name));
+    return h("div", { class: `side-group ${open && sessions.length ? "open" : ""} ${here ? "here" : ""} ${hasWork(p) ? "" : "resting"} ${p.hub ? "hub-group" : ""}`, "data-project": p.name },
       h("div", { class: `side-row project ${activeHome || heldInside ? "on" : ""} ${!open && sessions.length ? "folded" : ""}`, draggable: !p.hub && !phone.matches ? "true" : undefined,
         ondragstart: p.hub ? undefined : (e) => { e.dataTransfer.setData("text/x-hub-project", p.name); e.dataTransfer.effectAllowed = "move"; } },
         h("a", { class: "nav", href: `#/p/${P(p.name)}`, onclick: closeSide, "aria-current": activeHome ? "page" : undefined, "data-key": `p:${p.name}`, oncontextmenu: p.hub ? undefined : (e) => { e.preventDefault(); menu(e.currentTarget); } },
-          slot(p.hub ? uiIcon("hub") : mark(p, 15)), h("span", { class: "label", dir: "auto", textContent: p.display }), h("span", { class: "state" }, projectOrb(p, sessions))),
-        p.hub ? null : h("button", { class: "hover-add more", title: `Actions for ${p.display}`, "aria-haspopup": "menu", "data-key": `pmore:${p.name}`, onclick: (e) => menu(e.currentTarget) }, uiIcon("dots")),
-        h("button", { class: "hover-add", title: p.hub ? "New hub session: every project's memory, no permission prompts" : `New session in ${p.display}`, "data-key": `new:${p.name}`, onclick: () => newSession(p.name) }, uiIcon("plus")),
-        sessions.length ? h("button", { class: `chev ${open ? "open" : ""}`, title: `${open ? "Collapse" : "Expand"} ${p.display}`, "aria-expanded": open ? "true" : "false", "data-key": `chev:${p.name}`, onclick: toggle }, svg(UI.chev)) : null),
+          slot(p.hub ? uiIcon("hub") : mark(p, 15)), h("span", { class: "label", dir: "auto", textContent: p.display }), h("span", { class: "state" }, groupOrb(p, sessions, open)),
+          !open && all.length ? h("span", { class: "fold-n", "aria-label": `${all.length} open`, textContent: all.length }) : null),
+        projectActs(p, menu),
+        sessions.length ? h("button", { class: `chev ${open ? "open" : ""}`, "aria-label": `${open ? "Collapse" : "Expand"} ${p.display}`, "data-label": open ? "Collapse" : "Expand", "aria-expanded": open ? "true" : "false", "data-key": `chev:${p.name}`, onclick: toggle }, svg(UI.chev)) : null),
       open && sessions.length ? h("div", { class: "side-sessions" }, live.map(sessionRow),
         terms.length ? h("button", { class: "side-fold terms-fold", type: "button", "aria-expanded": termsOpen ? "true" : "false", "data-key": `terms:${p.name}`,
           onclick: () => { saved.set("termsOpen", { ...saved.get("termsOpen", {}), [p.name]: !termsOpen }); sideKey = ""; drawSide(); const again = sideList.querySelector(`[data-key="terms:${CSS.escape(p.name)}"]`); if (again) again.focus({ preventScroll: true }); } },
@@ -1081,10 +1125,13 @@ function drawTree(r) {
         h("button", { class: "nav folder-nav", type: "button", "aria-expanded": open ? "true" : "false", "data-key": `folder:${f.id}`, onclick: toggle, oncontextmenu: (e) => { e.preventDefault(); folderMenu(e.currentTarget, f); } },
           h("span", { class: `slot chev ${open ? "open" : ""}`, "aria-hidden": "true" }, svg(UI.chev)), h("span", { class: "label", dir: "auto", textContent: f.name }),
           !open && (waiting || working) ? h("span", { class: "state" }, rowOrb(waiting ? "needs" : "working")) : h("span", { class: "fold-n", textContent: inside.length })),
-        h("button", { class: "hover-add more", title: `Actions for the folder ${f.name}`, "aria-haspopup": "menu", "data-key": `fmore:${f.id}`, onclick: (e) => folderMenu(e.currentTarget, f) }, uiIcon("dots"))),
+        rowActs(rowAct("dots", "More", `Actions for the folder ${f.name}`, { class: "hover-add more", "aria-haspopup": "menu", "data-key": `fmore:${f.id}`, onclick: (e) => folderMenu(e.currentTarget, f) }))),
       open ? h("div", { class: "folder-items" }, inside.length ? inside.map(projectNode) : h("div", { class: "side-none", textContent: phone.matches ? "Empty. Use a project's ⋯ to move it here." : "Empty. Drag a project here, or use its ⋯ menu." })) : null);
   };
-  const loose = sideProjects().filter((p) => !groupOf(p.name));
+  const loose = loosely(sideProjects()), splits = splitsQuiet(), quiet = splits ? loose.filter((p) => isQuiet(p.name)) : [];
+  // Folded, the quiet ones still show the one you are in.
+  const quietShut = !!saved.get("quietShut", false), isHere = (p) => r.project === p.name || (r.name === "session" && r.ids.some((id) => session(id) && ownerName(session(id)) === p.name));
+  const foldQuiet = () => { saved.set("quietShut", !quietShut); sideKey = ""; drawSide(); const again = sideList.querySelector('[data-key="quiet"]'); if (again) again.focus({ preventScroll: true }); };
   const looseDrop = (e) => { const name = e.dataTransfer.getData("text/x-hub-project"); e.currentTarget.classList.remove("drop-on"); if (name && groupOf(name)) { e.preventDefault(); changeGroups({ op: "move", project: name, id: null }, "Out of its folder"); } };
   fill(sideList,
     h("div", { class: "brand" }, slot(h("i")), h("span", { class: "label", textContent: "Context Hub" })),
@@ -1094,7 +1141,10 @@ function drawTree(r) {
     sideSection("Projects", { ondragover: (e) => { if ([...e.dataTransfer.types].includes("text/x-hub-project")) { e.preventDefault(); e.currentTarget.classList.add("drop-on"); } }, ondragleave: (e) => e.currentTarget.classList.remove("drop-on"), ondrop: looseDrop },
       sideOrderToggle(), h("button", { class: "side-title-act", type: "button", title: "New folder", "aria-label": "New folder", "data-key": "new-folder", onclick: () => newFolder() }, uiIcon("folderPlus")), newProjectAct()),
     groups().map(folderNode),
-    loose.map(projectNode),
+    loose.filter((p) => !quiet.includes(p)).map(projectNode),
+    quiet.length ? h("button", { class: "side-fold quiet-fold", type: "button", "aria-expanded": quietShut ? "false" : "true", "aria-label": `Quiet projects, ${quiet.length}`, "data-key": "quiet", onclick: foldQuiet },
+      h("span", { textContent: "Quiet" }), h("span", { class: "fold-n", textContent: quiet.length }), h("span", { class: `slot chev ${quietShut ? "" : "open"}`, "aria-hidden": "true" }, svg(UI.chev))) : null,
+    quiet.filter((p) => !quietShut || isHere(p)).map(projectNode),
     hiddenProjectsRow(r, projectNode),
     hub.ready && !S.projects.length ? h("div", { class: "side-none" }, h("a", { class: "in-link", href: "#/new", onclick: closeSide, textContent: "Create your first project" })) : null);
   drawSideFoot(r);
@@ -1106,7 +1156,7 @@ function drawRail(r) {
   const railSession = (s) => {
     const shown = r.name === "session" && r.ids.includes(s.id);
     const link = item({ href: `#/s/${s.id}`, class: "session", "aria-current": shown ? "page" : undefined, "data-key": `s:${s.id}`, "data-drag-sid": s.id, oncontextmenu: (e) => { e.preventDefault(); sessionMenu(e.currentTarget, s); } }, railLabel(s), orbOf(`s:${s.id}`, orbState(s)));
-    link.append(h("span", { class: "mono-name", "aria-hidden": "true", textContent: initials(s) }));
+    link.append(h("span", { class: "rail-word", "aria-hidden": "true", textContent: railWord(s) }));
     return h("div", { class: `side-row ${shown ? "on" : ""} ${shown && inFocus(r) === s.id ? "focus" : ""}`, "data-sid": s.id }, link);
   };
   // Projects with something running come first in view; the quiet ones wait behind one button, so marks you don't need
@@ -1118,7 +1168,7 @@ function drawRail(r) {
   const railProject = (p) => {
     const live = liveOf(p), activeHome = r.name === "project" && r.project === p.name;
     return h("div", { class: `side-group rail-group ${live.length ? "holds" : ""}` },
-      item({ href: `#/p/${P(p.name)}`, class: activeHome ? "on" : "", "aria-current": activeHome && r.tab === "home" ? "page" : undefined, "data-key": `p:${p.name}`, "data-count": live.length || undefined, oncontextmenu: p.hub ? undefined : (e) => { e.preventDefault(); projectMenu(e.currentTarget, p); } }, p.display, p.hub ? uiIcon("hub") : mark(p, 15), attention(p.name) ? h("span", { class: "rail-count", "aria-hidden": "true" }) : null),
+      item({ href: `#/p/${P(p.name)}`, class: activeHome ? "on" : "", "aria-current": activeHome && r.tab === "home" ? "page" : undefined, "data-key": `p:${p.name}`, oncontextmenu: p.hub ? undefined : (e) => { e.preventDefault(); projectMenu(e.currentTarget, p); } }, p.display, p.hub ? uiIcon("hub") : mark(p, 20), attention(p.name) ? h("span", { class: "rail-count", "aria-hidden": "true" }) : null),
       live.map(railSession));
   };
   const foldQuiet = () => { saved.set("railAll", !openQuiet); sideKey = ""; drawSide(); const again = sideList.querySelector('[data-key="rail-all"]'); if (again) again.focus({ preventScroll: true }); };
@@ -1132,7 +1182,7 @@ function drawRail(r) {
     screenBox,
     hubLoose().filter((s) => !gone(s)).map((s) => railSession(s)),
     all.filter((p) => !folds || busy(p)).map(railProject),
-    folds ? h("button", { type: "button", class: "nav rail-item rail-rest", "data-key": "rail-all", "aria-expanded": openQuiet ? "true" : "false", "aria-label": openQuiet ? "Hide the quiet projects" : `${quiet.length} more projects, nothing running`, onclick: foldQuiet }, openQuiet ? slot(svg(UI.chev)) : h("span", { class: "mono-name", "aria-hidden": "true", textContent: `+${quiet.length}` })) : null,
+    folds ? h("button", { type: "button", class: "nav rail-item rail-rest", "data-key": "rail-all", "aria-expanded": openQuiet ? "true" : "false", "aria-label": openQuiet ? "Hide the quiet projects" : `${quiet.length} more projects, nothing running`, onclick: foldQuiet }, openQuiet ? slot(svg(UI.chev)) : h("span", { class: "rail-word", "aria-hidden": "true", textContent: `+${quiet.length}` })) : null,
     folds && openQuiet ? quiet.map(railProject) : null);
   drawSideFoot(r);
 }
@@ -1618,37 +1668,53 @@ const openWaiting = (id) => {
   if (r.name === "session" && r.ids.includes(id)) { pageKeys.jump(r.ids.indexOf(id)); return; }
   if (r.name === "session" && r.ids.length > 1 && r.ids.length < MAX_PANES) goLayout(layoutAdd(r.layout, id)); else go(`#/s/${id}`);
 };
-// The sidebar holds what's waiting; on a phone, or with the sidebar hidden, one bar under the top row does. Home has its own list.
+// A session that waits says so in its own row. The sidebar's foot names one only when that row is out of sight: scrolled
+// away, folded or hidden. On a phone, or with the sidebar hidden, one bar under the top row does it. Home has its own list.
 const barred = () => phone.matches || railed();
 const placeAlerts = () => {
   alertsBox.classList.toggle("alert-bar", barred());
   if (barred()) { if (alertsBox.previousElementSibling !== banner) banner.after(alertsBox); }
-  else if (alertsBox.parentNode !== sideFoot) sideFoot.prepend(alertsBox);
+  else if (alertsBox.parentNode !== sideWrap) sideWrap.append(alertsBox);
+};
+// Seen: whole, between the On screen band and where the foot's card would lie, whether or not it is there.
+const DOCK = 56;
+const rowInSight = (id) => {
+  if (screenBox.querySelector(`[data-screen="${CSS.escape(id)}"]`)) return true;
+  const row = sideList.querySelector(`.side-row[data-sid="${CSS.escape(id)}"]`);
+  if (!row || !row.offsetParent) return false;
+  const a = row.getBoundingClientRect(), b = sideList.getBoundingClientRect();
+  return a.top >= b.top + (screenBox.hidden ? 0 : screenBox.offsetHeight) - 4 && a.bottom <= b.bottom - DOCK + 4;
 };
 const oneLine = (text) => (text || "").replace(/\s+/g, " ").trim();
-// The dock takes what the window can spare: the list keeps a working height and the foot's two rows stay in reach.
-const cardRoom = () => Math.max(0, Math.min(3, Math.floor((side.clientHeight - 8 - sideEnd.offsetHeight - 36 - 160) / 86)));
 const drawAlerts = () => {
   placeAlerts();
   const told = S.sessions.filter((s) => s.state === "needs" && !alerts.dismissed.has(s.id) && !watching(s.id));
   const line = told.length ? `${told.length} ${told.length === 1 ? "session needs" : "sessions need"} you` : "";
   if (alertsSay.textContent !== line) alertsSay.textContent = line;  // a screen reader hears of each one, card or not
-  const waiting = told.filter((s) => !askedInView(s.id)), count = waiting.length;
   // Home and Sessions lead with them, and so does a sidebar sorted by what needs you: never the same session twice.
   const onHome = ["now", "sessions"].includes(route().name) || (!barred() && sideOrder() === "attention");
-  const cards = onHome ? [] : waiting.slice(0, barred() ? 1 : cardRoom());
-  const more = onHome ? 0 : count - cards.length;
+  const asking = onHome ? [] : told.filter((s) => !askedInView(s.id));
+  // Room for the card stays at the list's end while any waits, so it can come and go without the list moving.
+  sideWrap.classList.toggle("docks", !barred() && asking.length > 0);
+  const waiting = barred() ? asking : asking.filter((s) => !rowInSight(s.id));
+  const cards = waiting.slice(0, 1), more = waiting.length - cards.length;
   const key = JSON.stringify([cards.map((s) => [s.id, bareTitle(s), s.asking]), more, barred()]);
   if (key === alerts.key) return;
+  const was = !!alertsList.firstChild;
   alerts.key = key;
+  const dismiss = (s) => h("button", { class: "icon alert-x", type: "button", title: "Dismiss", "aria-label": `Dismiss ${bareTitle(s)}`, "data-key": `dismiss:${s.id}`, onclick: () => { alerts.dismissed.add(s.id); drawAlerts(); } }, uiIcon("close"));
   fill(alertsList, cards.map((s) => h("div", { class: "alert" },
-    h("button", { class: "alert-open", "data-key": `alert:${s.id}`, title: s.asking || undefined, onclick: () => openWaiting(s.id) }, slot(orbOf(`a:${s.id}`, "needs")),
+    h("button", { class: "alert-open", type: "button", "data-key": `alert:${s.id}`, onclick: () => openWaiting(s.id) }, slot(orbOf(`a:${s.id}`, "needs")),
       h("span", { class: "alert-text" }, h("b", { dir: "auto", textContent: bareTitle(s) || (ownerOf(s) || {}).display || s.project }),
         h("small", { dir: "auto" }, ownerOf(s) ? h("span", { class: "alert-proj" }, mark(ownerOf(s), 12), " ", ownerOf(s).display, " · ") : null, oneLine(s.asking) || "Needs your input"))),
-    h("button", { class: "icon", title: "Dismiss", "data-key": `dismiss:${s.id}`, onclick: () => { alerts.dismissed.add(s.id); drawAlerts(); } }, uiIcon("close")))),
-    more ? h("a", { class: "alert-more", href: "#/", textContent: `${more} more` }) : null,
+    dismiss(s))),
+    more ? h("a", { class: "alert-more", href: "#/", "aria-label": `${more} more ${more === 1 ? "needs" : "need"} you, on Home`, textContent: barred() ? `${more} more` : `+${more}` }) : null,
     barred() && cards.length ? h("button", { class: "alert-next", type: "button", "data-key": "alert-next", title: "Next session that needs you", "aria-label": "Next session that needs you", onclick: nextForYou }, h("span", { textContent: "Next" }), svg(UI.chev)) : null);
+  if (!was && cards.length && !barred() && !stillMotion() && alertsList.animate) alertsList.animate([{ opacity: 0, transform: "translateY(8px)" }, { opacity: 1, transform: "none" }], { duration: 160, easing: "cubic-bezier(.23, 1, .32, 1)" });
 };
+// Scrolling a waiting row in or out of sight takes its card away or brings it.
+let dockAt = 0;
+sideList.addEventListener("scroll", () => { if (!dockAt && hub.ready) dockAt = requestAnimationFrame(() => { dockAt = 0; drawAlerts(); }); }, { passive: true });
 const noticeNeeds = () => {
   const waiting = S.sessions.filter((s) => s.state === "needs");
   const now = new Set(waiting.map((s) => s.id));
@@ -1683,7 +1749,6 @@ const drawFavicon = (state) => {
   faviconShown = state;
   faviconEl.href = `data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%230b1020'/%3E%3Crect x='${state ? 7 : 12}' y='7' width='8' height='18' fill='%232f62f5'/%3E${FAVICON[state]}%3C/svg%3E`;
 };
-const refreshTips = () => railed() || side.querySelectorAll("[data-sid]").forEach((row) => { const s = session(row.dataset.sid); if (s) row.title = rowTip(s); });
 document.getElementById("scrim").addEventListener("click", () => { closeSide(); drawPhoneBar(); });
 document.querySelector(".skip-link").addEventListener("click", (e) => { e.preventDefault(); view.focus(); });
 phone.addEventListener("change", () => { syncSide(); drawAlerts(); });
@@ -1765,7 +1830,7 @@ const render = () => {
 // A click spanning a poll must land on the button it started on, so nothing is redrawn mid-press.
 let pressing = false, pressedAt = 0, owed = false;
 const held = () => pressing && Date.now() - pressedAt < 5000;
-const settle = guard(async () => { carryNames(); carryReads(); readWatched(); noticeNeeds(); noticeChanges(); noticeClosed(); noticeCatcher(); noticeTriggers(); render(); refreshTips(); });
+const settle = guard(async () => { carryNames(); carryReads(); readWatched(); noticeNeeds(); noticeChanges(); noticeClosed(); noticeCatcher(); noticeTriggers(); render(); });
 const letGo = () => { pressing = false; if (owed) { owed = false; setTimeout(settle, 60); } };
 window.addEventListener("pointerdown", () => { pressing = true; pressedAt = Date.now(); }, true);
 ["pointerup", "pointercancel"].forEach((name) => window.addEventListener(name, letGo, true));
@@ -2040,80 +2105,198 @@ const sideOrderToggle = () => {
     onclick: () => { saveSetting("sidebar_order", by ? "project" : "attention"); sideKey = ""; drawSide(); const again = sideList.querySelector('[data-key="side-order"]'); if (again) again.focus({ preventScroll: true }); } }, svg(ORDER_ICON));
 };
 
-// ── Names on pointing: one pill, for every mark without a word ──
-// In the icons-only sidebar it slides out of the icon itself, the height of its row, and can be clicked like it. Beside a
-// header's icon it is a small label with its key. The first waits a moment; while one is up the next comes at once, and
-// glides between rows. Keyboard focus shows it too. The browser's own tooltip is held back while ours is on.
+// ── Pointing at something: one card, in two sizes ──
+// A session or a project opens a card: its full name, its state, what it asks or does, and its one useful action. An
+// icon or a small button gets a label: its name and its key. In the sidebar both stand outside the panel, joined to the
+// row they speak for, so they never lie over the list; anywhere else the label sits under its icon.
+// A row waits before its card comes, so running down the list shows nothing; once one is up the next follows the pointer.
+// Moving towards the card keeps it, whatever rows lie on the way. A click on the card is a click on its row. Focus by
+// keyboard shows it too, Esc puts it away, and the browser's own tooltip is held back while ours is on.
 const tipBox = h("div", { id: "tip", hidden: true, "aria-hidden": "true" });
 document.body.append(tipBox);
-const TIPPED = ".rail-item, .icon[title], .view-seg button[title], .side-title-act[title], .strip-act[title]";
-let tipFor = null, tipTimer = 0, tipLeft = 0, tipOff = 0;
+const TIPPED = ".rail-item, .screen-row, .side-row[data-sid], .side-row.project, .alert-open, #side [data-label], #side [title], .icon[title], .view-seg button[title], .side-title-act[title], .strip-act[title]";
+const TIP_WAIT = { row: 450, icon: 350, rail: 80 };
+let tipFor = null, tipTimer = 0, tipLeft = 0, tipOff = 0, tipSig = "", tipRow = null, tipMuted = "", tipNext = null, tipByKey = false;
+const tipTrail = [];  // where the pointer was in the last moments
+// What an element stands for: a session, a project, or only itself.
+const tipAbout = (el) => {
+  const key = el.dataset.key || "", sid = el.matches(".side-row") ? el.dataset.sid : el.dataset.screen || (/^(s|o|alert):/.test(key) ? key.replace(/^\w+:/, "") : "");
+  if (sid) return { s: session(sid) };
+  const name = el.matches(".side-row.project") ? (el.closest(".side-group") || { dataset: {} }).dataset.project : /^p:/.test(key) ? key.slice(2) : "";
+  return name ? { p: name === HUB ? hubProject() : project(name) } : {};
+};
+const tipKey = (el) => { const a = tipAbout(el); return a.s ? `s:${a.s.id}` : a.p ? `p:${a.p.name}` : el.dataset.key || ""; };
 const tipWords = (el) => { const all = el.dataset.label || el.getAttribute("aria-label") || "", m = all.match(/^(.*\S)\s*\(([^()]{1,10})\)$/s); return m ? [m[1], m[2]] : [all, ""]; };
+const tipAct = (word, kbd, run) => h("div", { class: "tip-foot" }, h("button", { type: "button", class: "tip-act", tabindex: -1, onclick: (e) => { e.stopPropagation(); hideTip(); run(); } }, word), kbd && tipByKey ? h("kbd", { textContent: kbd }) : null);  // the key works while the row has the focus, so only then is it shown
+const tipTime = (at) => at ? h("time", { textContent: ago(at) === "now" ? "just now" : ago(at) }) : null;
+const sessionTip = (s) => {
+  const p = ownerOf(s), state = orbState(s), kind = attentionKind(s), from = turnSince(s), a = s.state === "working" && s.activity;
+  const said = gone(s) ? noteLine(s.note) : a ? [DOING[a.tool] || a.tool, a.target].filter(Boolean).join(" ") : rowLine(s);
+  const word = asksYou(s) ? "Done · asks you" : DOT_WORDS[state] || s.state;
+  const act = kind === "needs" || asksYou(s) ? ["Answer", "space", () => peekSession(s.id)] : kind === "done" ? ["Mark as read", "", () => { setRead([s.id], true); render(); }]
+    : canResume(s) ? ["Resume", "", guard(() => resumeSession(s))] : s.kind === "claude" ? ["Peek", "space", () => peekSession(s.id)] : null;
+  const crew = (s.agents && s.agents.running) || 0;
+  return [h("b", { class: "tip-title", dir: "auto", textContent: bareTitle(s) }),
+    h("div", { class: "tip-of" }, p ? mark(p, 12) : uiIcon("hub"), h("span", { dir: "auto", textContent: p ? p.display : "Hub-wide" }), s.project === HUB && p ? h("span", { class: "tip-more", textContent: "Hub-wide session" }) : null),
+    h("div", { class: `tip-state st-${shownState(s)}` }, orbOf(`t:${s.id}`, state), h("span", { textContent: word }), from ? ticking(from) : tipTime(gone(s) ? s.closedAt : s.changedAt)),
+    said && said !== word ? h("p", { class: "tip-says", dir: "auto", textContent: said }) : null,
+    crew ? h("p", { class: "tip-why", textContent: `${countOf(crew, "subagent")} running` }) : null,
+    act ? tipAct(...act) : null];
+};
+const projectTip = (p, el) => {
+  const open = sessionsOf(p.name).filter((s) => !gone(s)), listed = !!el.closest(".side-group.open, .rail-group");
+  const n = attentionCounts(open), counts = [n.needs && [`${n.needs} ${n.needs === 1 ? "needs" : "need"} you`, "needs"], n.working && [`${n.working} working`, "working"], n.done && [`${n.done} done, not read`, "finished"], n.idle && [`${n.idle} idle`, "idle"]].filter(Boolean);
+  const waits = [openReview(p) ? `${countOf(p.latest.total, "dream proposal")} to review` : "", p.needs ? `${countOf(p.needs, "dream question")} for you` : ""].filter(Boolean);
+  const rows = listed ? [] : byAttention(open).slice(0, 4);  // its sessions aren't in sight: name them
+  return [h("b", { class: "tip-title", dir: "auto", textContent: p.display }),
+    p.dreaming ? h("div", { class: "tip-state" }, orbOf(`t:p:${p.name}`, "dreaming"), h("span", { textContent: "Dreaming now" })) : null,
+    waits.map((w) => h("div", { class: "tip-state st-needs" }, rowOrb("needs"), h("span", { textContent: w }))),
+    rows.length ? rows.map((s) => h("div", { class: "tip-state" }, orbOf(`t:${s.id}`, orbState(s)), h("span", { dir: "auto", textContent: bareTitle(s) })))
+      : counts.map(([words, state]) => h("div", { class: `tip-state st-${state}` }, rowOrb(state), h("span", { textContent: words }))),
+    open.length > rows.length && rows.length ? h("p", { class: "tip-why", textContent: `and ${open.length - rows.length} more` }) : null,
+    !open.length && !waits.length && !p.dreaming ? h("p", { class: "tip-says", textContent: "Nothing open here" }) : null,
+    tipAct("New session", "", () => newSession(p.name))];
+};
 const tipBody = (el) => {
-  const key = el.dataset.key || "", s = /^[so]:/.test(key) && el.matches(".rail-item") ? session(key.slice(2)) : null;
-  if (s) {
-    const p = ownerOf(s), line = gone(s) ? "" : rowLine(s), state = shownState(s);
-    return [h("span", { class: "tip-name", dir: "auto", textContent: bareTitle(s) }), h("span", { class: `sub st-${state}` }, h("span", { class: "proj" }, p ? mark(p, 12) : null, h("span", { dir: "auto", textContent: p ? p.display : s.project })), h("span", { class: "what", dir: "auto", textContent: line || DOT_WORDS[state] || s.state }))];
-  }
-  const [words, kbd] = tipWords(el), n = Number(el.dataset.count || 0);
-  return [h("span", { class: "tip-name", dir: "auto" }, h("span", { textContent: words }), kbd ? h("kbd", { textContent: kbd }) : null, n ? h("span", { class: "tip-n", textContent: `${n} open` }) : null)];
+  const { s, p } = tipAbout(el);
+  if (s) return sessionTip(s);
+  if (p) return projectTip(p, el);
+  const [words, kbd] = tipWords(el);
+  return [h("span", { class: "tip-name", dir: "auto", textContent: words }), kbd ? h("kbd", { textContent: kbd }) : null];
+};
+// What the card says, as a key: a poll that changes none of it leaves the card, and a button under the pointer, alone.
+const tipSays = (el) => {
+  const { s, p } = tipAbout(el), one = (x) => [x.id, bareTitle(x), x.state, orbState(x), rowLine(x), attentionKind(x), turnSince(x), x.changedAt && ago(x.changedAt), x.note, x.agents && x.agents.running];
+  return JSON.stringify(s ? one(s) : p ? [p.name, p.display, p.dreaming, p.needs, openReview(p), p.latest && p.latest.total, sessionsOf(p.name).map(one)] : tipWords(el));
 };
 const giveTitle = (el) => { if (el && el.dataset.held !== undefined) { if (!el.title) el.title = el.dataset.held; delete el.dataset.held; delete el.dataset.label; } };
 const takeTitle = (el) => { if (!el.title) return; if (!el.getAttribute("aria-label") && !el.textContent.trim()) el.setAttribute("aria-label", el.title); el.dataset.held = el.dataset.label = el.title; el.removeAttribute("title"); };
+const dropTipped = () => { if (tipFor) { tipFor.classList.remove("tipped"); giveTitle(tipFor); } if (tipRow) tipRow.classList.remove("tipped"); tipRow = null; };
 const hideTip = () => {
   clearTimeout(tipTimer); clearTimeout(tipOff);
-  if (tipFor) { tipFor.classList.remove("tipped"); giveTitle(tipFor); if (!tipBox.hidden) tipLeft = performance.now(); }
-  tipFor = null; tipBox.hidden = true;
+  if (tipNext && tipNext !== tipFor) giveTitle(tipNext);
+  if (tipFor && !tipBox.hidden) tipLeft = performance.now();
+  dropTipped();
+  tipFor = tipNext = null; tipBox.hidden = true; tipByKey = false;
+};
+const tipShort = (el) => { const a = tipAbout(el); return !a.s && !a.p; };
+const placeTip = (el) => {
+  const inSide = !!el.closest("#side"), right = inSide && sidebarAt() === "right", W = window.innerWidth, H = window.innerHeight - (inSide ? document.getElementById("status").offsetHeight : 0);
+  // In the sidebar it stands at the edge of the row, so a button inside the row still speaks from there.
+  const row = inSide ? el.closest(".rail-item, .side-row, .screen-row, .side-title, .side-fold, .alert") || el : el;
+  if (tipRow && tipRow !== row) tipRow.classList.remove("tipped");
+  tipRow = inSide ? row : null;
+  if (inSide && !tipShort(el)) row.classList.add("tipped");
+  if (inSide && row.matches(".rail-item")) row.classList.add("tipped");
+  const a = row.getBoundingClientRect(), b = tipBox.getBoundingClientRect();
+  const centred = a.top + a.height / 2 - b.height / 2;
+  // Every row ends at the same edge, the panel's inner one; on the right-hand side rows start at different depths, and the
+  // card stands clear of the shallowest, joined to its row by the seam.
+  const edge = right ? Math.min(a.left, side.getBoundingClientRect().left + parseFloat(getComputedStyle(side).paddingLeft)) : a.right;
+  const left = inSide ? (right ? edge - b.width : edge) : Math.min(W - b.width - 8, Math.max(8, tipShort(el) ? a.left + a.width / 2 - b.width / 2 : a.left));
+  const top = inSide ? Math.max(4, Math.min(H - b.height - 4, tipShort(el) ? centred : a.top)) : a.bottom + 4 + b.height > H ? a.top - b.height - 4 : a.bottom + 4;
+  tipBox.style.left = `${Math.round(left)}px`; tipBox.style.top = `${Math.round(top)}px`;
+  // The seam: where the card meets its row there is no line between them.
+  const from = Math.max(0, a.top - top), to = Math.min(b.height, a.bottom - top);
+  tipBox.style.setProperty("--seam-y", `${Math.round(from)}px`); tipBox.style.setProperty("--seam-h", `${Math.max(0, Math.round(to - from))}px`);
+  tipBox.style.setProperty("--seam-w", `${Math.round(right ? a.left - edge : 0) + 1}px`);
+  return { top, right, inSide };
 };
 const showTip = (el) => {
-  const from = tipBox.hidden ? null : tipBox.getBoundingClientRect(), wasRail = tipBox.classList.contains("from-rail");
-  if (tipFor && tipFor !== el) { tipFor.classList.remove("tipped"); giveTitle(tipFor); }
-  if (!el.isConnected || !el.offsetParent) { hideTip(); return; }
-  tipFor = el;
-  const rail = !!el.closest("#side") && railed(), right = rail && sidebarAt() === "right";
-  tipBox.className = rail ? `from-rail ${right ? "leftward" : ""}` : "";
-  fill(tipBox, ...tipBody(el));
+  const from = tipBox.hidden ? null : tipBox.getBoundingClientRect(), wasSide = tipBox.classList.contains("from-side");
+  if (!el.isConnected || !el.offsetParent || phone.matches || document.querySelector(".popup.menu, .peek-pop, #side .side-input")) { hideTip(); return; }
+  if (tipFor && tipFor !== el) dropTipped();
+  tipFor = el; tipNext = null;
+  const inSide = !!el.closest("#side");
+  tipBox.className = `${tipShort(el) ? "label" : "card"} ${inSide ? "from-side" : ""} ${inSide && railed() ? "from-rail" : ""} ${inSide && sidebarAt() === "right" ? "leftward" : ""}`;
+  fill(tipBox, ...tipBody(el).flat(), inSide ? h("i", { class: "tip-seam" }) : null);
+  tipSig = tipSays(el);
   tipBox.hidden = false;
-  el.classList.toggle("tipped", rail);
-  const a = el.getBoundingClientRect(), b = tipBox.getBoundingClientRect(), W = window.innerWidth, H = window.innerHeight;
-  const left = rail ? (right ? a.left - b.width : a.right) : Math.min(W - b.width - 8, Math.max(8, a.left + a.width / 2 - b.width / 2));
-  const top = rail ? Math.min(H - b.height - 4, Math.max(4, a.top + a.height / 2 - b.height / 2)) : a.bottom + 6 + b.height > H ? a.top - b.height - 6 : a.bottom + 6;
-  tipBox.style.left = `${Math.round(left)}px`; tipBox.style.top = `${Math.round(top)}px`;
-  if (stillMotion() || !tipBox.animate) return;
   tipBox.getAnimations().forEach((x) => x.cancel());
+  const { top, right } = placeTip(el);
+  if (stillMotion() || !tipBox.animate) return;
   const ease = "cubic-bezier(.23, 1, .32, 1)";
-  if (rail && from && wasRail) tipBox.animate([{ transform: `translateY(${from.top - top}px)` }, { transform: "none" }], { duration: 120, easing: ease });
-  else if (rail) tipBox.animate([{ clipPath: right ? "inset(0 0 0 100%)" : "inset(0 100% 0 0)" }, { clipPath: "inset(0 0 0 0)" }], { duration: 160, easing: ease });
-  else if (!from) tipBox.animate([{ opacity: 0, transform: "translateY(-2px)" }, { opacity: 1, transform: "none" }], { duration: 100, easing: ease });
+  if (inSide && from && wasSide) { if (Math.abs(from.top - top) > 1) tipBox.animate([{ transform: `translateY(${from.top - top}px)` }, { transform: "none" }], { duration: 120, easing: ease }); }
+  else if (inSide) tipBox.animate([{ clipPath: right ? "inset(-24px 0 -24px 100%)" : "inset(-24px 100% -24px 0)" }, { clipPath: "inset(-24px -24px -24px -24px)" }], { duration: 140, easing: ease });
+  else if (!from) tipBox.animate([{ opacity: 0, transform: "translateY(-2px)" }, { opacity: 1, transform: "none" }], { duration: 120, easing: ease });
+};
+// Heading for the card: kept up, the way the pointer went in the last moments ends on the card's near edge.
+const headingForCard = () => {
+  const now = performance.now(), trail = tipTrail.filter((t) => now - t.at < 250);
+  if (tipBox.hidden || !tipBox.classList.contains("from-side") || trail.length < 2) return false;
+  const a = trail[0], b = trail[trail.length - 1], card = tipBox.getBoundingClientRect(), edge = tipBox.classList.contains("leftward") ? card.right : card.left;
+  const way = Math.sign(edge - a.x) * (b.x - a.x);
+  if (way < 3) return false;
+  const y = a.y + (b.y - a.y) * Math.abs((edge - a.x) / (b.x - a.x));
+  return y > card.top - 16 && y < card.bottom + 16;
 };
 const wantTip = (el, wait) => {
   clearTimeout(tipTimer); clearTimeout(tipOff);
+  if (tipNext && tipNext !== el && tipNext !== tipFor) giveTitle(tipNext);
+  tipNext = null;
   if (tipFor === el) return;
   takeTitle(el);
+  tipNext = el;
   const soon = !tipBox.hidden || performance.now() - tipLeft < 300;
-  if (soon) showTip(el); else tipTimer = setTimeout(() => showTip(el), wait);
+  // While it heads for the card that is up, the row under it waits.
+  const when = () => { if (headingForCard()) tipTimer = setTimeout(when, 120); else showTip(el); };
+  tipTimer = setTimeout(when, soon ? (headingForCard() ? 120 : 40) : wait);
 };
-const dropTip = (el) => { clearTimeout(tipTimer); if (tipFor !== el) giveTitle(el); clearTimeout(tipOff); tipOff = setTimeout(hideTip, 60); };
+const dropTip = () => { clearTimeout(tipTimer); if (tipNext && tipNext !== tipFor) { giveTitle(tipNext); tipNext = null; } clearTimeout(tipOff); const off = () => { if (headingForCard()) tipOff = setTimeout(off, 120); else hideTip(); }; tipOff = setTimeout(off, headingForCard() ? 200 : 90); };
+const tipTarget = (node) => node && node.closest ? node.closest(TIPPED) : null;
+let tipStill = false;  // the page moved under a pointer at rest: nobody pointed at what is there now, until it moves
+const tipWay = (e) => { const now = performance.now(); tipTrail.push({ x: e.clientX, y: e.clientY, at: now }); while (tipTrail.length > 2 && (tipTrail.length > 24 || now - tipTrail[0].at > 250)) tipTrail.shift(); };
+document.addEventListener("pointermove", (e) => { if (tipStill) { tipStill = false; tipOver(e); } tipWay(e); }, { passive: true });
 document.addEventListener("pointerover", (e) => {
+  const last = tipTrail[tipTrail.length - 1];
+  tipStill = !!last && last.x === e.clientX && last.y === e.clientY;
+  if (!tipStill) tipWay(e);
+  if (!tipStill || tipBox.contains(e.target)) tipOver(e);
+});
+function tipOver(e) {
   if (e.pointerType === "touch" || e.buttons || phone.matches || !e.target.closest) return;
-  if (tipBox.contains(e.target)) { clearTimeout(tipOff); return; }
-  const el = e.target.closest(TIPPED);
-  if (el && !document.querySelector(".popup.menu")) wantTip(el, el.matches(".rail-item") ? 60 : 350);
-});
+  if (tipBox.contains(e.target)) { clearTimeout(tipOff); clearTimeout(tipTimer); if (tipNext) { giveTitle(tipNext); tipNext = null; } return; }
+  const el = tipTarget(e.target), key = el ? tipKey(el) : "";
+  if (tipMuted && key !== tipMuted) tipMuted = "";
+  if (!el || (tipMuted && key === tipMuted) || document.querySelector(".popup.menu")) return;
+  tipByKey = false;
+  wantTip(el, el.matches(".rail-item") ? TIP_WAIT.rail : tipShort(el) ? TIP_WAIT.icon : TIP_WAIT.row);
+}
 document.addEventListener("pointerout", (e) => {
-  const el = e.target.closest && (tipBox.contains(e.target) ? tipFor : e.target.closest(TIPPED)), to = e.relatedTarget;
-  if (el && !(to && (el.contains(to) || tipBox.contains(to)))) dropTip(el);
+  const el = tipBox.contains(e.target) ? tipFor : tipTarget(e.target), to = e.relatedTarget;
+  if (el && !(to && to.closest && (tipBox.contains(to) || tipTarget(to) === el))) dropTip();
 });
-document.addEventListener("focusin", (e) => { const el = e.target.closest && e.target.closest(TIPPED); if (el && el.matches(":focus-visible") && !phone.matches) wantTip(el, 60); else if (!tipBox.hidden) hideTip(); });
-document.addEventListener("focusout", (e) => { if (tipFor && tipFor === e.target) dropTip(tipFor); });
-document.addEventListener("pointerdown", (e) => { if (!tipBox.contains(e.target)) hideTip(); }, true);
-document.addEventListener("keydown", hideTip, true);
+document.addEventListener("focusin", (e) => {
+  const el = tipTarget(e.target);
+  if (el && e.target.matches(":focus-visible") && !phone.matches) { wantTip(el, tipShort(el) ? TIP_WAIT.icon : TIP_WAIT.row); tipByKey = true; } else if (!tipBox.hidden) hideTip();
+});
+document.addEventListener("focusout", (e) => { if (tipFor && tipFor === tipTarget(e.target)) dropTip(); });
+// Pressed, a row has been chosen: its card goes, and stays away until the pointer has been somewhere else.
+document.addEventListener("pointerdown", (e) => { if (tipBox.contains(e.target)) return; const el = tipTarget(e.target); tipMuted = el ? tipKey(el) : ""; hideTip(); }, true);
+// Esc puts the card away. One the keyboard brought takes the key; one the pointer brought lets it through, to whatever has the focus.
+window.addEventListener("keydown", (e) => {
+  if (["Shift", "Meta", "Alt", "Control"].includes(e.key)) return;
+  if (e.key === "Escape" && !tipBox.hidden) { const el = tipFor; if (tipByKey) { e.preventDefault(); e.stopImmediatePropagation(); } hideTip(); if (el) tipMuted = tipKey(el); return; }
+  hideTip();
+}, true);
 ["hashchange", "blur", "resize"].forEach((name) => window.addEventListener(name, hideTip));
-sideList.addEventListener("scroll", hideTip, { passive: true });
-// The pill is the icon, drawn wider: a click on it, with whatever is held down, goes to the icon.
-tipBox.addEventListener("click", (e) => { const el = tipFor; hideTip(); if (el) el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, metaKey: e.metaKey, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey })); });
-// A poll can redraw the icon under the pointer: the pill moves to the new one, or goes.
-setInterval(() => { if (!tipFor || tipBox.hidden) return; if (tipFor.isConnected && !tipFor.matches(":hover, :focus-visible") && !tipBox.matches(":hover")) { hideTip(); return; } if (tipFor.isConnected) { if (tipFor.closest("#side")) fill(tipBox, ...tipBody(tipFor)); return; } const again = tipFor.dataset.key && side.querySelector(`[data-key="${CSS.escape(tipFor.dataset.key)}"]`); if (again && railed()) { tipFor = again; again.classList.add("tipped"); } else hideTip(); }, 500);
+document.addEventListener("scroll", (e) => { if ((tipFor || tipNext) && e.target.contains && e.target.contains(tipFor || tipNext)) hideTip(); }, { capture: true, passive: true });
+tipBox.addEventListener("mousedown", (e) => e.preventDefault());  // pressing it takes no focus, so whoever was typing still is
+// The card is the row, drawn wider: a click on it, with whatever is held down, goes to the row.
+tipBox.addEventListener("click", (e) => { const el = tipFor; hideTip(); const to = el && (el.matches(".side-row") ? el.querySelector(":scope > .nav") : el); if (to) to.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, metaKey: e.metaKey, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey })); });
+// A poll can draw the row again, or change what it says: the card stays with the new row, and says the new thing.
+function keepTip() {
+  if (!tipFor || tipBox.hidden) return;
+  if (!tipFor.isConnected) {
+    const key = tipKey(tipFor), again = key && [...side.querySelectorAll(TIPPED)].find((el) => el.offsetParent && tipKey(el) === key && el.matches(".rail-item") === tipFor.matches(".rail-item"));
+    if (!again) { hideTip(); return; }
+    takeTitle(again); tipFor = again; tipRow = null;
+  }
+  const says = tipSays(tipFor);
+  if (says !== tipSig) { tipSig = says; fill(tipBox, ...tipBody(tipFor).flat(), tipFor.closest("#side") ? h("i", { class: "tip-seam" }) : null); }
+  placeTip(tipFor);
+}
+setInterval(() => { if (!tipFor || tipBox.hidden) return; if (tipFor.isConnected && !tipByKey && !tipNext && !headingForCard() && !tipFor.matches(":hover") && !tipBox.matches(":hover")) { hideTip(); return; } keepTip(); }, 500);
 // Pointing at a session in the sidebar outlines its pane.
 const pointPane = (e) => {
   const row = e && e.target.closest("[data-screen], .side-row.on[data-sid]"), id = row && (row.dataset.screen || row.dataset.sid);
@@ -2127,12 +2310,14 @@ sideList.addEventListener("pointerleave", () => pointPane(null));
 // ── The sidebar between rebuilds ──
 // A rebuild happens when what is listed or its order changes. A poll that only changed what sessions are doing, or
 // which are read, updates those rows where they are: no flicker, and hover, focus and scroll stay put.
-const linesSig = (s, withProject) => JSON.stringify([bareTitle(s), !!hubwideTag(s), gone(s) ? "" : rowLine(s), turnSince(s), shownState(s), asksYou(s), !!s.pinned, withProject ? [(ownerOf(s) || {}).display || s.project, (ownerOf(s) || {}).icon, iconStamp] : ""]);
+const linesSig = (s, withProject) => JSON.stringify([bareTitle(s), !!hubwideTag(s), hasLine(s), gone(s) ? "" : rowLine(s), turnSince(s), shownState(s), asksYou(s), !!s.pinned, withProject ? [(ownerOf(s) || {}).display || s.project, (ownerOf(s) || {}).icon, iconStamp] : ""]);
 const sideLines = (s, withProject) => {
-  const line = gone(s) ? "" : rowLine(s), from = turnSince(s), p = withProject ? ownerOf(s) : null, asks = asksYou(s);
+  const two = hasLine(s), from = two ? turnSince(s) : null, p = withProject ? ownerOf(s) : null, asks = two && asksYou(s);
+  const line = !two ? "" : rowLine(s) || (withProject || from ? "" : DOT_WORDS[shownState(s)] || s.state);
   const label = h("span", { class: "label", dir: "auto", textContent: bareTitle(s) });
   // Listed away from its project, a row leads its second line with it, so the name above has the row's whole width.
   const tag = hubwideTag(s);
+  if (tag) tag.removeAttribute("title");  // the row's card says it
   const what = asks && line === "Asks you" ? "" : line;  // the tag before it says so already
   const lines = h("span", { class: "lines" }, tag || (withProject && from) ? h("span", { class: "head" }, tag, label, withProject && from ? ticking(from) : null) : label,
     line || from || withProject ? h("span", { class: `sub st-${shownState(s)}` }, withProject ? h("span", { class: "proj" }, p ? mark(p, 12) : null, h("span", { dir: "auto", textContent: p ? p.display : s.project })) : null,
@@ -2148,25 +2333,25 @@ const patchSide = () => {
     const s = session(row.dataset.sid), nav = row.querySelector(":scope > .nav");
     if (!s || !nav) return;
     const withProject = sorted || !!row.closest(".band-pinned");
-    const tip = rowTip(s);
-    if (!railed() && row.title !== tip) row.title = tip;
     const holder = nav.querySelector(":scope > .slot"), orb = orbOf(`s:${s.id}`, orbState(s));
     if (holder && holder.firstChild !== orb) holder.replaceChildren(orb);
-    const kind = attentionKind(s);
+    const kind = attentionKind(s), more = hasLine(s) || gone(s) ? "" : rowLine(s);
+    if ((nav.getAttribute("aria-description") || "") !== more) { if (more) nav.setAttribute("aria-description", more); else nav.removeAttribute("aria-description"); }
+    row.classList.toggle("needs-you", kind === "needs");
     row.classList.toggle("done-unread", kind === "done");
     row.classList.toggle("done-read", s.state === "finished" && kind !== "done" && kind !== "needs");
     const lines = nav.querySelector(":scope > .lines");
     if (lines && lines.dataset.sig !== linesSig(s, withProject)) {
       const next = sideLines(s, withProject);
       lines.replaceWith(next);
-      row.classList.toggle("two", !!next.querySelector(".sub"));
+      row.classList.toggle("two", withProject || !!next.querySelector(".sub"));
     }
-    if (nav.classList.contains("rail-item")) { const label = railLabel(s); if (nav.getAttribute("aria-label") !== label) nav.setAttribute("aria-label", label); const short = nav.querySelector(".mono-name"), letters = initials(s); if (short && short.textContent !== letters) short.textContent = letters; }
+    if (nav.classList.contains("rail-item")) { const label = railLabel(s); if (nav.getAttribute("aria-label") !== label) nav.setAttribute("aria-label", label); const short = nav.querySelector(".rail-word"), word = railWord(s); if (short && short.textContent !== word) short.textContent = word; }
   });
   sideList.querySelectorAll(".side-group[data-project]").forEach((group) => {
     const p = project(group.dataset.project), spot = group.querySelector(":scope > .side-row.project .state");
     if (!p || !spot) return;
-    const want = projectOrb(p, sessionsOf(p.name));
+    const want = groupOrb(p, sessionsOf(p.name), group.classList.contains("open"));
     if (want ? spot.firstChild !== want || spot.childNodes.length !== 1 : spot.firstChild) spot.replaceChildren(...(want ? [want] : []));
   });
   // A shut folder shows what its projects roll up to; an open one, how many it holds.
@@ -2192,6 +2377,7 @@ const patchSide = () => {
   pruneOrbs();
 };
 // Rows that move glide to their new place (each from where it was), and a new row fades in. Reduced motion: they jump.
+const SIDE_GROUPS = { rows: ".side-list > .side-group[data-project]", key: "project", ms: 200 };
 const SIDE_ROWS = { rows: ".side-row[data-sid]", key: "sid", ms: 240 }, QUEUE_ROWS = { rows: ".qrow[data-nav]", key: "nav", ms: 200 };
 const rowsAt = (list = sideList, { rows, key } = SIDE_ROWS, from = 0) => new Map([...list.querySelectorAll(rows)].map((row) => [row.dataset[key], row.getBoundingClientRect().top - from]));
 const moveRows = (before, list = sideList, { rows, key, ms } = SIDE_ROWS, from = 0) => {
@@ -2227,12 +2413,11 @@ function drawByAttention(r) {
   const projectRow = (p) => {
     const on = r.name === "project" && r.project === p.name && r.tab === "home";
     const menu = (anchor) => projectMenu(anchor, p);
-    return h("div", { class: `side-group ${p.hub ? "hub-group" : ""}`, "data-project": p.name },
+    return h("div", { class: `side-group ${hasWork(p) ? "" : "resting"} ${r.project === p.name ? "here" : ""} ${p.hub ? "hub-group" : ""}`, "data-project": p.name },
       h("div", { class: `side-row project ${on ? "on" : ""}` },
         h("a", { class: "nav", href: `#/p/${P(p.name)}`, onclick: closeSide, "aria-current": on ? "page" : undefined, "data-key": `p:${p.name}`, oncontextmenu: p.hub ? undefined : (e) => { e.preventDefault(); menu(e.currentTarget); } },
           slot(p.hub ? uiIcon("hub") : mark(p, 15)), h("span", { class: "label", dir: "auto", textContent: p.display }), h("span", { class: "state" }, projectOrb(p, sessionsOf(p.name)))),
-        p.hub ? null : h("button", { class: "hover-add more", title: `Actions for ${p.display}`, "aria-haspopup": "menu", "data-key": `pmore:${p.name}`, onclick: (e) => menu(e.currentTarget) }, uiIcon("dots")),
-        h("button", { class: "hover-add", title: p.hub ? "New hub session: every project's memory, no permission prompts" : `New session in ${p.display}`, "data-key": `new:${p.name}`, onclick: () => newSession(p.name) }, uiIcon("plus"))));
+        projectActs(p, menu)));
   };
   const bands = ATTENTION_BANDS.map(([kind, word]) => [kind, word, order.filter((s) => attentionKind(s) === kind)]).filter(([, , list]) => list.length);
   fill(sideList,
@@ -10255,9 +10440,14 @@ function moveProject(name, target, after) {
   if (from !== to) changeGroups({ op: "move", project: name, id: to || null }, to ? `Moved to ${(groups().find((f) => f.id === to) || {}).name || "the folder"}` : "Out of its folder");
   sideKey = ""; drawSide();
 }
-// One step up or down among the projects beside it (the same folder, or none), by ⌥↑ ⌥↓ or the ⋯ menu.
+// The projects drawn beside it, which a step moves among: the same folder, or none, and then the same half of a list
+// that keeps its quiet projects apart.
+function projectPeers(name) { return sideProjects().filter((p) => groupOf(p.name) === groupOf(name) && isQuiet(p.name) === isQuiet(name)); }
+// A quiet project can't be dropped among the ones with work, nor the other way: it would not be drawn there.
+function landsBeside(name, target) { return !!groupOf(target) || !splitsQuiet() || workNow().has(name) === workNow().has(target); }
+// One step up or down among those, by ⌥↑ ⌥↓ or the ⋯ menu.
 function stepProject(name, by) {
-  const peers = sideProjects().filter((p) => groupOf(p.name) === groupOf(name));
+  const peers = projectPeers(name);
   const at = peers.findIndex((p) => p.name === name), next = peers[at + by];
   if (at < 0 || !next) { say(by < 0 ? "It's first already" : "It's last already"); return false; }
   moveProject(name, next.name, by > 0);
@@ -10300,7 +10490,7 @@ function projectMenuExtras(p) {
   const items = [];
   if (feature("project_order") || feature("project_colours") || feature("hide_projects")) items.push({ group: "In the sidebar" });
   if (feature("project_order") && !isHiddenProject(p.name)) {
-    const peers = sideProjects().filter((x) => groupOf(x.name) === groupOf(p.name)), at = peers.findIndex((x) => x.name === p.name);
+    const peers = projectPeers(p.name), at = peers.findIndex((x) => x.name === p.name);
     if (at > 0) items.push({ name: "Move up", say: "⌥↑", icon: "updown", run: () => stepProject(p.name, -1) });
     if (at >= 0 && at < peers.length - 1) items.push({ name: "Move down", say: "⌥↓", icon: "updown", run: () => stepProject(p.name, 1) });
   }
@@ -10337,7 +10527,7 @@ function armProjectRow(row) {
   row.addEventListener("dragstart", () => { SB.dragging = name; });
   row.addEventListener("dragend", () => { SB.dragging = null; sideList.querySelectorAll(".drop-before, .drop-after").forEach((el) => el.classList.remove("drop-before", "drop-after")); });
   row.addEventListener("dragover", (e) => {
-    if (![...e.dataTransfer.types].includes("text/x-hub-project") || SB.dragging === name) return;
+    if (![...e.dataTransfer.types].includes("text/x-hub-project") || SB.dragging === name || (SB.dragging && !landsBeside(SB.dragging, name))) return;
     e.preventDefault(); e.stopPropagation();
     e.dataTransfer.dropEffect = "move";
     const after = half(e);
@@ -10347,7 +10537,7 @@ function armProjectRow(row) {
   row.addEventListener("drop", (e) => {
     const moving = e.dataTransfer.getData("text/x-hub-project");
     clear();
-    if (!moving || moving === name) return;
+    if (!moving || moving === name || !landsBeside(moving, name)) return;
     e.preventDefault(); e.stopPropagation();
     moveProject(moving, name, half(e));
     say(`Moved ${(project(moving) || {}).display || moving}`);
