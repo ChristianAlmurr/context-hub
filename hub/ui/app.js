@@ -6527,7 +6527,7 @@ function pageDreams(name, rest) {
         h("p", { class: "dr-lead", textContent: "Claude checks what they taught against memory and the code. It changes nothing: what it suggests waits here for you. You can leave this page." })));
     if (data.held) return card("A dream holds this project", [data.held, "No other dream can start until it ends or you give it up."], h("button", { type: "button", class: "btn", "data-key": "release", textContent: "Give it up", onclick: () => askRelease(data.held) }));
     if (failed) return card("The last dream didn't finish", [`It was tried ${agoWords(failed.at)} and wrote no proposal. Nothing in memory changed, and the next dream reads the same sessions.`], dreamButton(true));
-    if (!data.dreams.length && !data.earlier.length && !lastTry(p)) return card("A dream turns sessions into lessons", ["Claude rereads what happened here lately and suggests what this project should remember: a trap to avoid, a decision you made, a line that is no longer true. You say yes or no to each.", "It is one Claude run, so it counts towards your usage, and it changes nothing by itself."], dreamButton(true));
+    if (!data.dreams.length && !data.earlier.length && !lastTry(p)) return card("A dream turns sessions into lessons", ["Claude rereads what happened here lately and suggests what this project should remember: a trap to avoid, a decision you made, a line that is no longer true. You say yes or no to each.", "It counts towards your usage and changes nothing by itself."], dreamButton(true));
     return null;
   };
   const drawSheet = (how = 0) => {
