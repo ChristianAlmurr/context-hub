@@ -247,7 +247,8 @@ def dream_check_of(name: str):
         damaged(path, why)
         return {"problem": f"The kit can't read its record of this project's dream checks, so they aren't shown. Correct {str(path).replace(str(HOME), '~', 1)}, or move it away."}
     return {"verdict": data.get("verdict") or "", "checked": data.get("checked"), "reason": data.get("last_reason") or "", "dreamed": data.get("last_dream"),
-            "reminded": data.get("reminded"), "waiting_said": data.get("waiting_said")}
+            "reminded": data.get("reminded"), "waiting_said": data.get("waiting_said"),
+            "tries": [{"at": t["at"], "ended": t["ended"]} for t in data.get("tries") or []]}
 
 
 ARCHIVE_KEEP_DAYS = 180  # the kit's archive.KEEP_DAYS: a stored session that ended longer ago than this is removed

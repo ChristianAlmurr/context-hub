@@ -282,7 +282,7 @@ try:
 
     # ── Dreams ──
     c.js(f"location.hash = '#/p/{NAME}/dreams'"); time.sleep(2.5)
-    dr = c.js("(() => { const box = document.querySelector('.callout.needs'); return box ? [box.querySelector('h2').textContent, [...box.querySelectorAll('.qrow.ask-row p.q-t')].map(e => e.textContent), [...box.querySelectorAll('.need-acts button')].map(b => b.textContent)] : null; })()")
+    dr = c.js("(() => { const box = document.querySelector('.needs'); return box ? [box.querySelector('h2').textContent, [...box.querySelectorAll('.qrow.ask-row p.q-t')].map(e => e.textContent), [...box.querySelectorAll('.need-acts button')].map(b => b.textContent)] : null; })()")
     check("Dreams lists them in the same row, with their choices", dr == ["2 dream questions", [Q1, Q2], ["Approve fix", "Reject", "Done", "Reject"]], dr)
 
     # ── the Dream Catcher ──

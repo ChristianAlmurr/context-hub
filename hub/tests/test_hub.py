@@ -592,7 +592,7 @@ try:
     wrote = json.loads(decided.read_text()) if decided.exists() else {}
     check("the kit's dream_due.py finds a new project not due and records it", ran.returncode == 3 and ran.stdout.strip() == wrote.get("verdict") == "not due: 0 sessions, 0 memory lines, 0 days", ran.stdout + ran.stderr)
     seen = project()["check"]
-    check("the hub reads the state file the kit wrote", seen == {"verdict": wrote["verdict"], "checked": wrote["checked"], "reason": "", "dreamed": wrote["last_dream"], "reminded": None, "waiting_said": None} and wrote["last_reason"] is None and wrote["tries"] == [], f"{seen} from {wrote}")
+    check("the hub reads the state file the kit wrote", seen == {"verdict": wrote["verdict"], "checked": wrote["checked"], "reason": "", "dreamed": wrote["last_dream"], "reminded": None, "waiting_said": None, "tries": [{"at": t["at"], "ended": t["ended"]} for t in wrote["tries"]]} and wrote["last_reason"] is None and wrote["tries"] == [], f"{seen} from {wrote}")
     if decided.exists():
         before = decided.read_bytes()
         decided.unlink()
@@ -602,7 +602,7 @@ try:
         now = int(time.time())
         decided.write_text(json.dumps({"last_dream": now - 3 * 86400, "last_reason": "due: 27 sessions since 8 Nov", "checked": now - 7200, "verdict": "not due: 2 sessions, 1 memory line, 3 days"}))
         seen = project()["check"]
-        check("the kit's last verdict and reason are read", seen == {"verdict": "not due: 2 sessions, 1 memory line, 3 days", "checked": now - 7200, "reason": "due: 27 sessions since 8 Nov", "dreamed": now - 3 * 86400, "reminded": None, "waiting_said": None}, str(seen))
+        check("the kit's last verdict and reason are read", seen == {"verdict": "not due: 2 sessions, 1 memory line, 3 days", "checked": now - 7200, "reason": "due: 27 sessions since 8 Nov", "dreamed": now - 3 * 86400, "reminded": None, "waiting_said": None, "tries": []}, str(seen))
         decided.write_text(json.dumps({"checked": now, "verdict": "not due: 0 sessions, 0 memory lines, 0 days"}))
         seen = project()["check"]
         check("a first check with no dream yet has a verdict and no reason", seen and seen["verdict"].startswith("not due") and seen["reason"] == "" and seen["dreamed"] is None, str(seen))
@@ -625,11 +625,11 @@ try:
                 check(f"a state file with {label} is read", "problem" not in seen and others(), str(seen))
         decided.write_text(json.dumps({"last_dream": None, "last_reason": None, "checked": None, "verdict": None, "tries": None}))
         seen = project()["check"]
-        check("a state file with every key null says nothing yet", seen == {"verdict": "", "checked": None, "reason": "", "dreamed": None, "reminded": None, "waiting_said": None}, str(seen))
+        check("a state file with every key null says nothing yet", seen == {"verdict": "", "checked": None, "reason": "", "dreamed": None, "reminded": None, "waiting_said": None, "tries": []}, str(seen))
         held = "not due: the last try on 8 Nov failed; next try from 11 Nov"
         decided.write_text(json.dumps({"last_dream": 100, "last_reason": "27 sessions since 8 Nov", "checked": 200, "verdict": held, "tries": [{"at": 150, "ended": "failed"}]}))
         seen = project()["check"]
-        check("the kit's back-off verdict is passed on as the kit words it", seen == {"verdict": held, "checked": 200, "reason": "27 sessions since 8 Nov", "dreamed": 100, "reminded": None, "waiting_said": None}, str(seen))
+        check("the kit's back-off verdict is passed on as the kit words it", seen == {"verdict": held, "checked": 200, "reason": "27 sessions since 8 Nov", "dreamed": 100, "reminded": None, "waiting_said": None, "tries": [{"at": 150, "ended": "failed"}]}, str(seen))
         waits = f"not due: the proposal {time.strftime('%Y-%m-%d')}-proposal.md (of 9 Nov, open for 3 days) has not been applied or dismissed"
         decided.write_text(json.dumps({"last_dream": 100, "last_reason": "started by hand", "checked": 200, "verdict": waits, "tries": [], "reminded": {"proposal": f"{time.strftime('%Y-%m-%d')}-proposal.md", "at": 150}}))
         seen = project()["check"]
@@ -638,7 +638,9 @@ try:
         check("when the person was last reminded of what waits is passed on", project()["check"]["waiting_said"] == 180)
         decided.write_text(json.dumps({"last_dream": 100, "last_reason": "started by hand", "checked": None, "verdict": None, "tries": [], "reminded": None, "waiting_said": None}))
         seen = project()["check"]
-        check("after a dream finishes the last check is void, and only the last dream is said", seen == {"verdict": "", "checked": None, "reason": "started by hand", "dreamed": 100, "reminded": None, "waiting_said": None}, str(seen))
+        check("after a dream finishes the last check is void, and only the last dream is said", seen == {"verdict": "", "checked": None, "reason": "started by hand", "dreamed": 100, "reminded": None, "waiting_said": None, "tries": []}, str(seen))
+        decided.write_text(json.dumps({"checked": 200, "verdict": "not due", "tries": [{"at": 50, "ended": "failed", "alerted": 60}, {"at": 90, "ended": "nothing"}]}))
+        check("the last tries are passed on, each with when and how it ended and nothing else", project()["check"]["tries"] == [{"at": 50, "ended": "failed"}, {"at": 90, "ended": "nothing"}], str(project()["check"]))
         skipped = "due: 12 memory lines since 8 Nov; 3 changelog rows skipped (time unreadable)"
         decided.write_text(json.dumps({"checked": 200, "verdict": skipped}))
         check("a verdict that says rows were skipped is passed on whole", project()["check"]["verdict"] == skipped)
