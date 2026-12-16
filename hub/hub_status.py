@@ -510,6 +510,23 @@ def _detail_above(lines: list, top: int) -> str:
     return text[:4000]
 
 
+def _wants(lines: list, top: int):
+    """What a command is for, in Claude's own words: a Bash permission shows the line Claude gave with the command between
+    its heading and the dashes over the command. {"say", "run", "from"}, or None when Claude gave none: it is never made up."""
+    start = next((j for j in range(top - 1, -1, -1) if re.match(r"\s*Bash command\b", lines[j])), None)
+    if start is None:
+        return None
+    marks = [j for j in range(start + 1, top) if DASHES.match(lines[j])]
+    if len(marks) < 2:
+        return None
+    say = " ".join(line.strip() for line in lines[start + 1:marks[0]] if line.strip() and not line.strip().startswith("Tip:"))
+    body = lines[marks[0] + 1:marks[1]]
+    width = min((_indent(line) for line in body if line.strip()), default=0)
+    run = "\n".join(line[width:].rstrip() for line in body).strip("\n")
+    agent = re.search(r"·\s+(from the .+?)(?:\s{2,}|$)", lines[start])
+    return {"say": say, "run": run[:4000], "from": agent[1] if agent else ""} if say and run and len(say) <= 200 else None
+
+
 def _plan_text(text: str) -> str:
     """A plan as Markdown again: the lines the terminal wrapped joined back, without Claude Code's own heading."""
     out = []
@@ -747,6 +764,9 @@ def dialog_in(pane: str):
             detail = _plan_text(detail)
         if detail:
             dialog["detail"] = detail
+        wants = _wants(lines, top) if dialog["kind"] == "permission" else None
+        if wants:
+            dialog["wants"] = wants
     dialog["question"] = dialog["question"].strip(" │╭╮╰╯─")[:240]
     return dialog
 
