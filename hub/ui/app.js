@@ -2787,7 +2787,7 @@ function askSheet(first, { inProject, changed }) {
   const el = h("section", { class: "hm-ask rv-sheet", "data-nav": row.nav, "data-state": row.state, tabindex: "-1", "aria-label": `${row.name || "Dream"}: ${row.title}` }, orb, head, body, status);
   const inside = () => el.contains(document.activeElement);
   const tell = (text) => { status.textContent = text; status.hidden = !text; };
-  const settling = () => Date.now() < calm;
+  const settling = (e) => e.timeStamp < calm;  // when it was pressed, not when a busy page got to it
   const drawHead = () => {
     const s = id && session(id);
     if (!differs(head, row, row.at && ago(row.at), orbsReady, iconStamp, s && s.title)) return;
@@ -2841,7 +2841,7 @@ function askSheet(first, { inProject, changed }) {
     if (d) {
       const key = JSON.stringify([d.sign, d.kind, d.step, d.question, d.detail]);
       const swapped = key !== shown;
-      if (swapped) { shown = key; calm = Date.now() + ASK_CALM; tell(""); replied = null; }  // it asks something else: your last answer wasn't to this
+      if (swapped) { shown = key; calm = performance.now() + ASK_CALM; tell(""); replied = null; }  // it asks something else: your last answer wasn't to this
       shape(d);
       panel.show(d, s.asking);
       arrange(body, panel.el, foot);
@@ -2850,7 +2850,7 @@ function askSheet(first, { inProject, changed }) {
       const options = data.options || [], text = (data.text || "").split("\n").filter((line) => !options.some((o) => new RegExp(`^\\s*${o.n}[.)]\\s`).test(line))).join("\n").trim();
       const key = JSON.stringify(["words", row.title, row.state, text, options, data.live]);
       if (key === shown) return;
-      if (!shown.startsWith('["words"')) calm = Date.now() + ASK_CALM;
+      if (!shown.startsWith('["words"')) calm = performance.now() + ASK_CALM;
       shown = key; tell("");
       fill(words, h("p", { class: `qa-q ${row.state === "error" ? "err" : ""}`, dir: "auto", textContent: row.title }),
         text && !text.includes(row.title) ? h("div", { class: "hm-said" }, markdown(text, { sid: id })) : null,
@@ -2876,11 +2876,11 @@ function askSheet(first, { inProject, changed }) {
     if (data.dialog) panel.focus(); else { const first_ = words.querySelector("button"); (first_ || (data.live ? reply : openLinkEl)).focus({ preventScroll: true }); }
   };
   // A click or a key on a choice that came up a moment ago is meant for what was there before.
-  el.addEventListener("click", (e) => { if (settling() && e.target.closest(".qa, .hm-choices")) { e.preventDefault(); e.stopPropagation(); } }, true);
+  el.addEventListener("click", (e) => { if (settling(e) && e.target.closest(".qa, .hm-choices")) { e.preventDefault(); e.stopPropagation(); } }, true);
   el.addEventListener("keydown", (e) => {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     const typing = isTyping(e.target);
-    if ((settling() || e.repeat) && !typing && (/^[1-9]$/.test(e.key) || (["Enter", " "].includes(e.key) && e.target.closest(".qa, .hm-choices")))) { e.preventDefault(); e.stopPropagation(); return; }
+    if ((settling(e) || e.repeat) && !typing && (/^[1-9]$/.test(e.key) || (["Enter", " "].includes(e.key) && e.target.closest(".qa, .hm-choices")))) { e.preventDefault(); e.stopPropagation(); return; }
     if (typing || !data) return;
     if (data.dialog) { if (!panel.el.contains(e.target) && /^[1-9]$/.test(e.key) && panel.key(e)) { e.preventDefault(); e.stopPropagation(); } return; }
     const o = /^[1-9]$/.test(e.key) && (data.options || []).find((x) => x.n === Number(e.key));
@@ -5004,17 +5004,17 @@ const openPeek = (id, origin, was) => {
     place();
   };
   const load = async (quiet) => {
-    try { data = await api(`/api/sessions/${id}/peek`); shownKey = quiet ? shownKey : ""; if (calm === Infinity) calm = Date.now() + SWAP_CALM; draw(); }
+    try { data = await api(`/api/sessions/${id}/peek`); shownKey = quiet ? shownKey : ""; draw(); if (calm === Infinity) calm = performance.now() + SWAP_CALM; }
     catch (error) { if (!data) { calm = 0; fill(body, retryLine("This session didn't load.", () => load())); place(); } }
   };
   const away = (e) => { if (!box.contains(e.target) && !e.target.closest?.(`[data-sid="${CSS.escape(id)}"], [data-screen="${CSS.escape(id)}"], [data-key="answer:${CSS.escape(id)}"]`)) closePeek(false); };
-  const settling = () => Date.now() < calm;
-  box.addEventListener("click", (e) => { if (settling() && e.target.closest(".peek-body, .peek-choices")) { e.preventDefault(); e.stopPropagation(); } }, true);
+  const settling = (e) => e.timeStamp < calm;  // when it was pressed, not when a busy page got to it
+  box.addEventListener("click", (e) => { if (settling(e) && e.target.closest(".peek-body, .peek-choices")) { e.preventDefault(); e.stopPropagation(); } }, true);
   const onkey = (e) => {
     if (!box.contains(document.activeElement) && document.activeElement !== document.body) return;
     const inField = isTyping(document.activeElement), plain = !e.metaKey && !e.ctrlKey && !e.altKey;
     if (e.key === "n" && plain && !inField && !next.hidden) { e.preventDefault(); e.stopPropagation(); if (!e.repeat) swap(); return; }
-    if (settling() && plain && !["Escape", "Tab", "Shift"].includes(e.key)) { e.preventDefault(); e.stopPropagation(); return; }
+    if (plain && !["Escape", "Tab", "Shift"].includes(e.key) && (settling(e) || (e.repeat && !inField && /^[1-9]$/.test(e.key)))) { e.preventDefault(); e.stopPropagation(); return; }
     if (document.activeElement === next && (e.key === "Enter" || e.key === " ")) { e.stopPropagation(); if (e.repeat) e.preventDefault(); return; }  // the button's own press, not the question's
     if (e.key !== "Escape" && data && data.dialog && panel.key(e)) { e.preventDefault(); e.stopPropagation(); return; }
     if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closePeek(); return; }
