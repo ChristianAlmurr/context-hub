@@ -2620,7 +2620,7 @@ function askSheet(first, { inProject, changed }) {
     if (d) {
       const key = JSON.stringify([d.sign, d.kind, d.step, d.question, d.detail]);
       const swapped = key !== shown;
-      if (swapped) { shown = key; calm = Date.now() + ASK_CALM; tell(""); }
+      if (swapped) { shown = key; calm = Date.now() + ASK_CALM; tell(""); replied = null; }  // it asks something else: your last answer wasn't to this
       shape(d);
       panel.show(d, s.asking);
       arrange(body, panel.el, foot);
