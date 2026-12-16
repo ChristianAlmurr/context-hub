@@ -576,9 +576,11 @@ hooks or saved session and starts in an empty folder, so it can change nothing. 
 **Dream Catcher**, pinned under Home in the sidebar with its own mark, is a Claude session on call that works through
 everything dreams left waiting on you and finishes it: afterwards only what truly needs you waits (a credential to type,
 a login, a payment, a secret value). Its count is what its last run
-left for you; while it runs its orb works. Its page (`#/catcher`) has **Catch dreams now**, the switch for whether it acts,
-the last run's report, and what waits on you, project by project, each with the catcher's one-line reason, what it
-checked, and the same choices Dreams gives (Approve or Approve fix, Reject, Done for a need only you can put right).
+left for you; while it runs its orb works. Its page (`#/catcher`) says first how many wait for you, then lists them
+project by project. A proposed change reads as it does on Dreams (its kind, its headline, the line that goes and the
+one that comes), with the catcher's one-line reason, what it checked, and the choices Approve or Approve fix, Reject,
+and Done for a need only you can put right. These act at once, unlike the answers on Dreams. Beside the list are the
+switch for whether it acts and its last runs; **Catch dreams now** is in the top bar, the last report under the list.
 
 **What it looks at.** Every store in scope (`"dream_catcher_stores"` in the config, every store when unset): the open
 proposal's unticked items, needs that are open, stopped or fixed (a fixed one is checked and closed), the files in
@@ -819,7 +821,7 @@ in `dreams/` that the record doesn't know. A project has one open proposal at mo
 - **Dismiss** closes the open proposal without applying it (`dream_proposal.py dismiss <name>`). It asks first and says
   what it means: nothing is applied, every item goes to the next dream, none counts as declined. What the kit prints
   is shown.
-- Under the switch, Dreams says what closed proposals left, in three groups, sorted by the kit's own word for each
+- Dreams says what closed proposals left, in three groups, sorted by the kit's own word for each
   item (`waiting` in the record) and by nothing else:
   - **Approved, not yet done**, oldest first: you approved it and it waits for you (ORG.md, Steering) or for a session
     (a skill, a scratchpad, an inbox item). It stays through later proposals until it is done or you take it back.
@@ -831,29 +833,48 @@ in `dreams/` that the record doesn't know. A project has one open proposal at mo
   - **Declined**: passed over twice when a proposal was applied, so no dream proposes them again.
   An item is known by its proposal and its id, never by its number: scratchpad and inbox items have none. **May be proposed again** on a declined item
   runs `dream_proposal.py forget` for it and shows the kit's answer.
-- **Dream now** first asks the kit who is dreaming (`dream_owner.py`) and which proposal is open (`dream_proposal.py`).
+- **Dream now** (in the page: the sheet when there is nothing else on it, else under the switch; `r` by key, which asks)
+  first asks the kit who is dreaming (`dream_owner.py`) and which proposal is open (`dream_proposal.py`).
   If a dream is alive or a proposal is open, it shows that sentence and starts nothing. A dream that holds the project
   is also said on the Dreams page, with **Give it up** (`dream_owner.py release`), which asks first and shows what the
   kit discarded.
 - What the kit's `memcheck.py` finds wrong with the store is listed on Dreams: a record of proposals it can't read, a
   proposal no dream finished, writes around the protocol. The hub had no place for these before.
 
-A proposal reads as a code review. Its totals (proposed, ticked, facts carried) stay at the top while you scroll.
-Changes are grouped by the file they change, in the order the dream wrote them, each group with its ticks and
+**One change at a time.** The open proposal is a sheet that shows one change: its kind ("Add a trap", "Change a
+decision"), the lesson as a headline (a trap without its fix, a decision without its reason), the change itself, why, and
+in how many sessions it was seen. **Y** (or the button, which says what a yes does: "Remember it", "Remove it") ticks the
+item in the proposal and moves on; **N** leaves its box empty and moves on. Neither writes memory, and the page says so.
+The proposal can't tell a no from a change you haven't come to, so this browser keeps the noes (`hub.dreamNoes`, the last
+20 proposals); on another device they read as not answered. The steps over the change show each answer and take a click;
+`j` and `k` go on and back, `x` turns an answer round, a key held down answers once. After the last one comes the summary:
+what will be applied, what not, what has no answer (a no, if you apply), then Apply and Dismiss. It opens with the focus on
+its heading, so the key that gave the last answer can't apply. `a` goes to the summary, and from there asks first. A poll
+never redraws the change in front of you. An answer the hub refuses, because the proposal changed elsewhere, is taken back
+and asked again on the version read anew. The words of a proposed change can't be edited here.
+
+When there is no proposal the sheet says what is: what a dream is for, that one is running, that another session holds the
+project, or that the last try failed. **Earlier dreams** has one row per dream: how many sessions it read and how many
+changes you said yes to, or that you dismissed it. Tries that failed or found nothing are rows too, from the `tries` in
+the kit's state file. A row opens the closed proposal, to read.
+
+**See all** shows the same answers as a list, read as a code review. Its totals (proposed, ticked, facts carried)
+stay at the top while you scroll. Changes are grouped by the file they change, in the order the dream wrote them, each group with its ticks and
 **Viewed**: a viewed file folds, and viewed is kept in this browser for that proposal (`hub.viewed`). Under each
 change is one faint line (how often it was seen, what it costs, and once applied what became of it); the dream's why
 and its evidence are behind the chevron that starts the line. Apply and Dismiss stay docked at the bottom. What needs
-you sits above the proposals: three at a time, then "more", with its buttons at the row's edge.
+you sits under the sheet, with a link to it at the top of the page: three at a time, then "more", with its
+buttons at the row's edge.
 
-A proposal is read in the shape the kit's `/dream` writes it. Under each change:
+A proposal is read in the shape the kit's `/dream` writes it. In each change:
 
-- an **edit** shows the line it replaces, struck through, under the line that comes. The `replaces:` line is taken whole
+- an **edit** shows the line that goes and, under it, the line that comes, with the words that differ marked (never the
+  day, and nothing when the two share little). The `replaces:` line is taken whole
 - a **merge** shows the one line that stays and the opening words of the lines it stands for
 - a **split** shows each new file and the lines that move there
 - a decision, or an approach that worked, is an added line like any other
 
-- a **pin** (an edit whose two lines differ only by ` (pin)` at the end) shows the line once, with the pin mark and
-  "Pin" or "Unpin" in place of the struck-through line
+- a **pin** (an edit whose two lines differ only by ` (pin)` at the end) shows the line once, with the pin mark
 
 Two sections sit beside the memory changes. Ticks in **ORG.md and Steering** are text only you change: applying leaves
 them for you (see Yours to apply). **Claude's own notes** come from the notes Claude Code keeps by itself for a folder.
@@ -866,7 +887,7 @@ refused, left out. **Unchecked facts from Claude's own notes** are ordinary add 
 the check, and the hub never ticks one for you. Older proposals list the notes left behind as "Not carried over".
 
 **Needs you.** What a dream found that needs you and isn't memory (a bug, a README to fix, a question only you can
-answer) is kept by the kit in `dreams/needs.json` until you close it. Dreams lists each one at the top, with the
+answer) is kept by the kit in `dreams/needs.json` until you close it. Dreams lists each one, with the
 proposal that said it, the evidence and who can put it right: an agent, in which repository and what to change; only
 you, and why; or not sorted (said before dreams said who). The homepage counts the ones that wait for you per project.
 One an agent can fix, or one not sorted, has **Approve fix** and **Reject**; one that is yours has **Done** and
@@ -877,7 +898,7 @@ each is yours alone, like the rest of the person's tier. After that the row says
 and no dream says it again; a done one too, until a dream sees it again. **Run fixes now** starts the kit's
 `run-fix.sh` for what is approved, in a terminal of its own (`hub-fix-<project>`); the fixer is described in the kit's
 README. The hub never writes the file, and never puts a tick box on these. In a proposal, its "Needs you" section shows only what isn't
-listed at the top: lines closed since, and the ones a dream found put right.
+listed there: lines closed since, and the ones a dream found put right.
 
 **Read and not proposed.** Proposals written since 12 November 2026 have a file beside them, `<stem>-notes.md`, that
 the dream writes and the kit commits with the proposal: each of Claude's own notes with its counts, what was stale,
@@ -1381,7 +1402,7 @@ rather than overwritten.
 - Restart the server: `launchctl kickstart -k gui/$(id -u)/ai.agent-hub`.
 - Open tabs are told. Each poll carries the build the server runs; a page from an earlier build shows "Context Hub was
   updated" with **Reload**. Until it is reloaded it may show what the new server no longer accepts, and get a refusal.
-- Proposals from before the kit kept a record are not in the kit's record. They are listed on Dreams under **Earlier**, to read; nothing in them can be ticked or applied.
+- Proposals from before the kit kept a record are not in the kit's record. They are the last rows of Dreams' **Earlier dreams**, to read; nothing in them can be ticked or applied.
 - Deploy the kit first, or together: without the kit's `dream_proposal.py` and `own_notes.py` the hub says so in
   place of the proposals and leaves the "Claude's own notes" row out.
 

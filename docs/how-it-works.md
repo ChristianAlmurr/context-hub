@@ -95,9 +95,10 @@ During the run `memwrite.py` refuses every write: a dream proposes, it never cha
 
 ## 5. You decide
 
-In the hub, the proposal reads like a code review. Tick the changes you agree with and press Apply (or tick in the
-file and run `/dream apply`). `dream_apply.py` applies each ticked item as its own checked write and records what
-became of it in `<date>-applied.json`: applied, already applied, refused (with why), yours, or needs a session.
+In the hub, the proposal shows one change at a time: say yes or no to each (or see them all as a list), check the
+summary, and press Apply. Nothing is written to memory before that. Or tick in the file and run `/dream apply`.
+`dream_apply.py` applies each ticked item as its own checked write and records what became of it in
+`<date>-applied.json`: applied, already applied, refused (with why), yours, or needs a session.
 
 - Items for `ORG.md` or Steering wait for you: lift the lock and run `python3 scripts/dream_apply.py --yours` in a
   terminal; it shows each change, asks, writes, and locks again however it ends.
