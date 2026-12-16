@@ -12,6 +12,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 import hub_artifacts as artifacts
 import hub_base as base
+import hub_brief
 import hub_browser as browser
 import hub_catcher as catcher
 import hub_codemap
@@ -199,6 +200,10 @@ def route(method, parts, query, body):
             return hub.create_progress()
         if parts == ["api", "catcher"]:
             return catcher.page()
+        if parts == ["api", "brief"]:  # the playbook and the last briefs
+            return hub_brief.page(one("project"))
+        if len(parts) == 4 and parts[:3] == ["api", "brief", "job"]:
+            return hub_brief.job(parts[3])
         if parts == ["api", "home"]:
             return hub.platform()
         if parts == ["api", "settings"]:
@@ -300,6 +305,10 @@ def route(method, parts, query, body):
             return hub.set_boards(body)
         if len(parts) == 3 and parts[:2] == ["api", "catcher"]:
             action = {"run": catcher.start, "accept": catcher.accept, "decide": catcher.decide, "auto": catcher.set_auto}.get(parts[2])
+            if action:
+                return action(body)
+        if len(parts) == 3 and parts[:2] == ["api", "brief"]:
+            action = {"write": hub_brief.write, "stop": hub_brief.stop, "forget": hub_brief.forget, "refresh": hub_brief.refresh}.get(parts[2])
             if action:
                 return action(body)
         if len(parts) == 4 and parts[:2] == ["api", "sessions"]:

@@ -26,6 +26,7 @@ address). The design reasoning is in `docs/brief.md`.
 | What a session made, found in its transcript and served sandboxed to the viewer | `hub_artifacts.py` |
 | A project's code map: installing Graphify on a yes, scans, the look-up script and note for sessions | `hub_codemap.py`, exact versions and hashes in `graphify.lock` |
 | Terminals | tmux on its own socket (`tmux -L agent-hub`), so they outlive the browser and the server |
+| Brief: what you want turned into the best request, and the playbook; how it writes; the techniques and their advice; its page | `hub_brief.py`, `brief.md`, `playbook.json`, `ui/brief.js` |
 | The Dream Catcher: its runs, and carrying out its verdicts; its instructions; the check its session runs | `hub_catcher.py`, `dream_catcher.md`, `catcher_verdicts.py` |
 | What a test run talks to | `tests/instance.py` |
 | Interface (no build step) | `ui/` |
@@ -541,6 +542,34 @@ mark before its name, and `#/p/@hub` lands on Home. So they are reachable either
 The page that starts one (`#/p/@hub/new`) offers model and effort only, no mode and no worktree. A hub session has no Changes, no Mode control and no "Still running from this folder" (its folder is the home
 folder); its header says "No prompts", and the files it shares can be previewed from the stores and `~/projects`,
 not the whole home folder. The kit doesn't archive or dream on it, because it ran in no store's repo.
+
+## Brief
+
+**Brief**, right under Home, takes what you want in your own words and gives you the best way to ask Claude for it in the
+project you pick: the outcome, what proves it's done, the limits and the report, with the model, effort and mode to start
+with. Every part can be edited, and the panel beside it says why it is asked that way. Techniques that fit (a goal, an
+interview, a failing test, a workflow, a review afterwards and more) can be ticked, and each opens to its full prompt to
+copy. **Start** opens a session with the prompt; **Copy prompt** takes it elsewhere. A vague request gets one question first.
+
+**What it costs.** One request on your own Claude sign-in, only when you press. Measured on 2026-12-16 at API prices:
+3 to 5 cents and 10 to 24 seconds with Sonnet (the default), 6 to 9 cents with Opus (Settings › Sessions, `brief_model`).
+One that would pass $1 is stopped. The page shows what each brief used.
+
+**What it reads and can do.** Your words, the project's `CLAUDE.md`, `README.md`, top-level file names and script names, and
+the playbook, with your own skills' names and descriptions. That goes to Claude. The writer has no tools, MCP servers,
+hooks or saved session and starts in an empty folder, so it can change nothing. The last 40 briefs stay in `STATE/brief`.
+
+**How the Playbook stays up to date** (`hub_brief.look`, in the background when the page opens):
+- *What you have.* `claude -p "/context"` lists this Mac's commands, skills and agents without calling a model, so it is
+  free. It runs when Claude Code was updated, and once a day. Your own skills and the project's are read from disk.
+- *What is new.* Anthropic's public command list is read at the same times (a plain request that says nothing about you; off
+  with `"updates": false`). A command that appears is marked **New** for 30 days and shown in its official words, and the
+  writer may suggest it. If the page can't be read, the last good list stays.
+- *The advice* (when it helps, when it doesn't) is written by hand in `playbook.json`, and comes with updates of the hub.
+
+**Not tried yet** comes from the command names in Claude Code's own prompt history, counted on this Mac.
+
+`tests/brief_check.py` covers all of it with a stand-in `claude`, so it costs nothing.
 
 ## The Dream Catcher
 

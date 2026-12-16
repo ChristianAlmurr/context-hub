@@ -1,0 +1,494 @@
+"""Brief: what you want, turned into the best request for Claude, with the reasons.
+
+Three things live here.
+- The playbook: playbook.json (shipped, with advice written by hand), joined with what Claude Code on this Mac says it
+  has and with Anthropic's own list of commands. So a command that came out yesterday is there today, with its official
+  line, before anybody wrote advice for it. Asking Claude Code costs nothing: `/context` answers without a model.
+- A brief: one call to Claude with your own sign-in, only when you press. It gets your words, the project's notes and the
+  playbook, and no tools at all, so it can change nothing.
+- What it wrote: the last ones, kept in this hub's state, with what each cost.
+
+Only one thing leaves this Mac besides that call: a plain request for the public command list, which says nothing about
+you. It stops with "updates": false, like the hub's own update check."""
+import json, os, re, secrets, shutil, signal, subprocess, threading, time
+from pathlib import Path
+
+import hub_data as hub
+import hub_settings as settings
+from hub_base import APP, ENV, HOME, HUB_PROJECT, SETTINGS, STATE, Refused, off_limits
+
+ROOT = STATE / "brief"
+KEPT = ROOT / "briefs"
+INSTALLED, DOCS = ROOT / "installed.json", ROOT / "commands.json"
+DOCS_URL = "https://code.claude.com/docs/en/commands.md"
+EVERY = 24 * 3600          # seconds between two looks at either list, unless Claude Code itself changed
+NEW_FOR = 30 * 24 * 3600   # how long a command that appeared says so
+KEEP, LONGEST = 40, 6000   # briefs kept; characters of a task
+PATIENCE = 180             # seconds for one brief
+MOST = "1.00"              # dollars: a brief that would cost more is stopped
+KINDS = ("start", "line", "after", "stuck", "setting", "mode", "setup")
+PARTS = ("outcome", "done", "limits", "report")
+_lock = threading.Lock()
+_looking = False
+_jobs = {}                 # id → {"state": writing, done or failed, "process", …}
+_used = (None, {})
+
+
+# ── the playbook ──
+def _read(path, default):
+    try:
+        found = json.loads(Path(path).read_text())
+    except (OSError, ValueError):
+        return default
+    return found if isinstance(found, type(default)) else default
+
+
+def _write(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    spare = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}")
+    spare.write_text(json.dumps(data, ensure_ascii=False))
+    os.replace(spare, path)
+
+
+def _claude() -> str:
+    return shutil.which("claude", path=ENV["PATH"]) or hub.CLAUDE
+
+
+def _which_claude() -> str:
+    """What changes when Claude Code is updated: the real file behind the name, and its time."""
+    try:
+        real = os.path.realpath(_claude())
+        return f"{real}:{int(os.stat(real).st_mtime)}"
+    except OSError:
+        return ""
+
+
+def _env() -> dict:
+    env = {k: v for k, v in ENV.items() if not k.startswith(("CLAUDE_CODE_SESSION", "HUB_SESSION", "AGENT_MEMORY"))}
+    env.pop("CLAUDECODE", None)
+    return {**env, "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1", "ENABLE_CLAUDEAI_MCP_SERVERS": "false"}
+
+
+def _empty() -> Path:
+    """A folder with nothing in it to start Claude in, so no project's notes or hooks are read by accident."""
+    folder = ROOT / "empty"
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
+
+
+def _ask_installed() -> dict:
+    """The commands, skills and agents of the Claude Code on this Mac, in its own words. `/context` is answered by
+    Claude Code itself: no model is called and nothing is charged."""
+    done = subprocess.run([_claude(), "-p", "/context", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--strict-mcp-config"],
+                          cwd=_empty(), env=_env(), stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+    for line in done.stdout.splitlines():
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(row, dict) and row.get("type") == "system" and row.get("subtype") == "init":
+            names = lambda key: sorted({str(n if not isinstance(n, dict) else n.get("name", ""))[:80] for n in row.get(key) or []} - {""})
+            return {"version": str(row.get("claude_code_version", ""))[:40], "commands": names("slash_commands"), "terminal": names("terminal_slash_commands"),
+                    "skills": names("skills"), "agents": names("agents")}
+    return {}
+
+
+ROW = re.compile(r"^\|\s*`/([a-z0-9][a-z0-9:_-]*)([^`]*)`\s*\|(.*)\|\s*$")
+
+
+def plain(text: str) -> str:
+    """A line of the docs' Markdown as plain words: it is shown as text, never as markup."""
+    text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", text.replace("\\|", "|"))
+    text = re.sub(r"\*\*(Skill|Workflow)\.?\*\*\.?\s*", "", text)
+    return " ".join(re.sub(r"[`*]|<[^>]{0,80}>", "", text).split())
+
+
+def parse_docs(text: str) -> dict:
+    """Anthropic's table of commands: {name: {"args", "what"}}."""
+    found = {}
+    for line in text.splitlines():
+        row = ROW.match(line.strip())
+        if row:
+            words = plain(row[3])
+            found[row[1]] = {"args": row[2].replace("\\|", "|").strip()[:120], "what": words[:400]}
+    return found
+
+
+def _fetch_docs() -> str:
+    done = subprocess.run(["/usr/bin/curl", "--silent", "--fail", "--proto", "=https", "--max-time", "20", "--max-filesize", "2000000", "--user-agent", "context-hub", DOCS_URL],
+                          env={"PATH": "/usr/bin:/bin"}, stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
+    return done.stdout.decode("utf-8", "replace") if done.returncode == 0 else ""
+
+
+def look(force: bool = False):
+    """Bring both lists up to date. What can't be read leaves the last good list as it was."""
+    now, which = time.time(), _which_claude()
+    had = _read(INSTALLED, {})
+    changed = which and had.get("which") != which
+    if which and (force or changed or now - had.get("at", 0) > EVERY):
+        try:
+            got = _ask_installed()
+        except (OSError, subprocess.SubprocessError):
+            got = {}
+        if got.get("commands"):
+            before = set(had.get("commands") or []) | set(had.get("terminal") or [])
+            seen = {n: at for n, at in (had.get("seen") or {}).items() if now - at < NEW_FOR}
+            if before:  # the first look has nothing to compare with: nothing is new yet
+                seen.update({n: now for n in [*got["commands"], *got["terminal"]] if n not in before})
+            _write(INSTALLED, {**got, "which": which, "at": now, "seen": seen})
+        else:
+            _write(INSTALLED, {**had, "which": which, "at": now, "failed": True})
+    listed = _read(DOCS, {})
+    if SETTINGS.get("updates", True) is not False and (force or changed or now - listed.get("at", 0) > EVERY):
+        try:
+            got = parse_docs(_fetch_docs())
+        except (OSError, subprocess.SubprocessError):
+            got = {}
+        if len(got) >= 40:  # a page that was redrawn gives a few rows or none: the last good list stays
+            before = listed.get("commands") or {}
+            seen = {n: at for n, at in (listed.get("seen") or {}).items() if now - at < NEW_FOR and n in got}
+            if before:
+                seen.update({n: now for n in got if n not in before})
+            _write(DOCS, {"commands": got, "at": now, "good": now, "seen": seen})
+        else:
+            _write(DOCS, {**listed, "at": now, "failed": True})
+
+
+def look_soon(force: bool = False):
+    """look(), in the background and never twice at once."""
+    global _looking
+    with _lock:
+        if _looking:
+            return
+        _looking = True
+
+    def run():
+        global _looking
+        try:
+            look(force)
+        finally:
+            _looking = False
+    threading.Thread(target=run, daemon=True).start()
+
+
+def _about_skill(folder: Path) -> str:
+    """What a skill says it is for, from the head of its SKILL.md."""
+    try:
+        with open(folder / "SKILL.md", encoding="utf-8", errors="replace") as f:
+            head = f.read(6000)
+    except OSError:
+        return ""
+    if not head.startswith("---"):
+        return ""
+    head = head[3:].split("\n---", 1)[0]
+    found = re.search(r"^description:[ \t]*(.*(?:\n[ \t]+.*)*)", head, re.M)
+    return " ".join(re.sub(r"^[>|][-+]?\s", "", found[1]).split()).strip("\"'")[:300] if found else ""
+
+
+def own_skills(repos=()) -> list:
+    """The person's own skills and the project's, with what each says it is for."""
+    found = {}
+    for where, base in [("yours", HOME / ".claude" / "skills"), *[("project", Path(r) / ".claude" / "skills") for r in repos]]:
+        try:
+            folders = sorted(p for p in base.iterdir() if (p / "SKILL.md").is_file())
+        except OSError:
+            continue
+        for folder in folders[:200]:
+            if re.match(r"^[\w-]{1,64}$", folder.name):
+                found[folder.name] = {"name": folder.name, "what": _about_skill(folder), "where": where}
+    return sorted(found.values(), key=lambda s: s["name"])
+
+
+def used() -> dict:
+    """How often each command was typed on this Mac, from Claude Code's own prompt history. Only the command is counted;
+    nothing else of a prompt is kept or sent."""
+    global _used
+    path = HOME / ".claude" / "history.jsonl"
+    try:
+        stamp = (path.stat().st_mtime_ns, path.stat().st_size)
+    except OSError:
+        return {}
+    if _used[0] == stamp:
+        return _used[1]
+    counts = {}
+    try:
+        with open(path, "rb") as f:
+            f.seek(max(0, stamp[1] - 20_000_000))
+            for line in f:
+                got = re.match(rb'\{"display":"/([a-z0-9][a-z0-9:_-]*)', line)
+                if got:
+                    name = got[1].decode()
+                    counts[name] = counts.get(name, 0) + 1
+    except OSError:
+        return {}
+    _used = (stamp, counts)
+    return counts
+
+
+def playbook(repos=()) -> dict:
+    """Everything there is to pick from: the techniques with advice, then commands that only have their official line,
+    then skills of your own."""
+    book, mine, docs, counts = _read(APP / "playbook.json", {}), _read(INSTALLED, {}), _read(DOCS, {}), used()
+    here = set(mine.get("commands") or []) | set(mine.get("terminal") or [])
+    official, seen = docs.get("commands") or {}, {**(mine.get("seen") or {}), **(docs.get("seen") or {})}
+    rows, known = [], set()
+    for t in book.get("techniques", []):
+        c = t["command"]
+        known.add(c)
+        rows.append({**t, "new": bool(c and c in seen), "used": counts.get(c, 0) if c else None,
+                     "gone": bool(c and official and here and c not in official and c not in here)})
+    skills = own_skills(repos)
+    own = {s["name"] for s in skills}
+    more = []
+    for name in sorted(set(official) | {n for n in here if not n.startswith("_") and ":" not in n}):
+        if name in known or name in own:
+            continue
+        info = official.get(name) or {}
+        if info or name in seen:  # a built-in the docs don't list is plumbing, unless it only just came
+            more.append({"id": f"cmd:{name}", "name": f"/{name}", "command": name, "use": f"/{name} {info.get('args', '')}".strip(), "what": info.get("what") or "Claude Code added this. It isn't in the documentation yet.",
+                         "doc": DOCS_URL[:-3], "new": name in seen, "used": counts.get(name, 0)})
+    return {"techniques": rows, "more": more, "skills": [{**s, "id": f"skill:{s['name']}", "used": counts.get(s["name"], 0)} for s in skills],
+            "checked": {"version": mine.get("version", ""), "at": mine.get("at"), "docs": docs.get("good"), "looking": _looking, "updates": SETTINGS.get("updates", True) is not False,
+                        "docs_failed": bool(docs.get("failed")), "installed_failed": bool(mine.get("failed"))}}
+
+
+def page(project: str = "") -> dict:
+    if _read(INSTALLED, {}).get("which") != _which_claude() or time.time() - min(_read(INSTALLED, {}).get("at", 0), _read(DOCS, {}).get("at", 0) if SETTINGS.get("updates", True) is not False else time.time()) > EVERY:
+        look_soon()
+    repos = hub.repos_of(hub.store_of(project)) if project and project != HUB_PROJECT else []
+    return {"book": playbook(repos), "recent": recent()}
+
+
+# ── a brief ──
+def _text(path: Path, most: int) -> str:
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return f.read(most + 1)[:most]
+    except OSError:
+        return ""
+
+
+def notes_of(project: str) -> str:
+    """What the project says about itself, for the writer: its notes, how it is built and tested, and what is in its top
+    folder. Read as files; git is never run."""
+    repos = hub.repos_of(hub.store_of(project))
+    out = [f"Project: {hub.profile_of(project)['display']}"]
+    for repo in [Path(r) for r in repos][:3]:
+        if off_limits(repo):
+            continue
+        out.append(f"\n## Folder {repo.name}")
+        try:
+            names = sorted(p.name + ("/" if p.is_dir() else "") for p in repo.iterdir() if not p.name.startswith("."))[:60]
+            out.append("Holds: " + ", ".join(names))
+        except OSError:
+            continue
+        for name, most in (("CLAUDE.md", 5000), ("README.md", 2500)):
+            words = _text(repo / name, most).strip()
+            if words:
+                out.append(f"### {name}\n{words}")
+        try:
+            scripts = json.loads(_text(repo / "package.json", 200_000) or "{}").get("scripts")
+        except (ValueError, AttributeError):
+            scripts = None
+        if isinstance(scripts, dict):
+            out.append("### npm scripts\n" + "\n".join(f"{k}: {str(v)[:120]}" for k, v in list(scripts.items())[:25]))
+        targets = re.findall(r"^([a-zA-Z][\w-]*):(?!=)", _text(repo / "Makefile", 60_000), re.M)
+        if targets:
+            out.append("### make targets\n" + ", ".join(targets[:30]))
+    return "\n".join(out)[:16000]
+
+
+def _schema() -> dict:
+    s, text = {"type": "string"}, lambda *keys: {"type": "object", "properties": {k: {"type": "string"} for k in keys}, "required": list(keys), "additionalProperties": False}
+    listed = lambda item: {"type": "array", "items": item}
+    technique = text("id", "why", "text")
+    technique["properties"]["on"] = {"type": "boolean"}
+    technique["required"].append("on")
+    props = {"question": {"anyOf": [{"type": "null"}, {"type": "object", "properties": {"ask": s, "why": s, "answers": listed(s)}, "required": ["ask", "why", "answers"], "additionalProperties": False}]},
+             **{k: s for k in PARTS}, "model": {"enum": ["opus", "sonnet", "haiku", "fable"]}, "model_why": s, "effort": {"enum": list(hub.EFFORTS)}, "effort_why": s,
+             "mode": {"enum": ["plan", "manual", "acceptEdits", "auto"]}, "mode_why": s, "blanks": listed(s), "techniques": listed(technique), "left_out": listed(text("what", "why")),
+             "lessons": {"type": "object", "properties": {k: text("title", "why", "weaker") for k in PARTS}, "required": list(PARTS), "additionalProperties": False}}
+    return {"type": "object", "properties": props, "required": list(props), "additionalProperties": False}
+
+
+def _book_text(book: dict) -> str:
+    tried = lambda row: "" if row["used"] is None else " · tried" if row["used"] else " · not tried"
+    lines = ["# Techniques (id · kind · how to use it)"]
+    lines += [f"- {t['id']} · {t['kind']} · {t['use']}{tried(t)}: {t['what']} Good when: {t['when']} Not when: {t['never']}" for t in book["techniques"] if not t["gone"]]
+    fresh = [m for m in book["more"] if m["new"]]
+    if fresh:
+        lines += ["# New commands (kind: after)"] + [f"- {m['id']} · {m['use']}: {m['what'][:240]}" for m in fresh[:12]]
+    if book["skills"]:
+        lines += ["# The person's own skills (kind: line, or start when the skill is the job)"] + [f"- {s['id']}: {s['what'][:160]}" for s in book["skills"][:60]]
+    return "\n".join(lines)
+
+
+def _fence(name: str, text: str) -> str:
+    return f"<{name}>\n{re.sub(rf'</?{name}>', '', text)}\n</{name}>"
+
+
+def writer_args(model: str) -> list:
+    """Claude with no tools, no MCP servers, no hooks, no project and no saved session: it can only answer."""
+    return [_claude(), "-p", "--restricted", "--strict-mcp-config", "--tools", "", "--disable-slash-commands", "--settings", json.dumps({"disableAllHooks": True}), "--system-prompt-file", str(APP / "brief.md"),
+            "--model", model, "--effort", "medium", "--output-format", "json", "--json-schema", json.dumps(_schema()), "--max-budget-usd", MOST, "--no-session-persistence"]
+
+
+def _short(value, most: int) -> str:
+    return re.sub(r"[ \t]+", " ", str(value or "")).strip()[:most]
+
+
+def shape(raw: dict, book: dict) -> dict:
+    """The answer as the page takes it: only techniques that exist, one starter at most, and nothing longer than it
+    should be. The kind of a technique is the playbook's, never the answer's."""
+    if not isinstance(raw, dict):
+        raise ValueError("no answer")
+    asked = raw.get("question")
+    if isinstance(asked, dict) and _short(asked.get("ask"), 300) and len(asked.get("answers") or []) >= 2:
+        return {"question": {"ask": _short(asked["ask"], 300), "why": _short(asked.get("why"), 400), "answers": [_short(a, 120) for a in asked["answers"]][:4]}}
+    parts = {k: _short(raw.get(k), 1500) for k in PARTS}
+    if not parts["outcome"]:
+        raise ValueError("no outcome")
+    all_of = {**{t["id"]: t for t in book["techniques"]}, **{m["id"]: {**m, "kind": "after"} for m in book["more"]},
+              **{s["id"]: {**s, "command": s["name"], "use": f"/{s['name']}", "kind": "line", "doc": ""} for s in book["skills"]}}
+    picked, led = [], False
+    for row in raw.get("techniques") or []:
+        one = all_of.get(str(row.get("id"))) if isinstance(row, dict) else None
+        if not one or any(p["id"] == one["id"] for p in picked) or len(picked) == 5:
+            continue
+        kind, text, on = one["kind"], _short(row.get("text"), 800), bool(row.get("on"))
+        lead = f"/{one['command']}" if one.get("command") else ""
+        if kind == "start":
+            text = _short(text[len(lead):] if lead and text.startswith(lead) else text, 300)
+            on, led = on and not led, led or on
+        elif kind in ("after", "stuck") and lead and not text.startswith("/"):
+            text = f"{lead} {text}".strip() if text else lead
+        elif kind == "line" and not text:
+            continue
+        picked.append({"id": one["id"], "name": one["name"], "use": one.get("use", ""), "command": one.get("command", ""), "kind": kind, "text": text, "why": _short(row.get("why"), 400), "on": on,
+                       "what": one.get("what", ""), "never": one.get("never", ""), "doc": one.get("doc", ""), "new": bool(one.get("new")), "used": one.get("used")})
+    lessons = raw.get("lessons") if isinstance(raw.get("lessons"), dict) else {}
+    lesson = lambda k: {f: _short((lessons.get(k) or {}).get(f), 500) for f in ("title", "why", "weaker")}
+    choice = lambda key, allowed, fallback: raw.get(key) if raw.get(key) in allowed else fallback
+    return {**parts, "model": choice("model", hub.MODELS, "opus"), "effort": choice("effort", hub.EFFORTS, "medium"), "mode": choice("mode", ("plan", "manual", "acceptEdits", "auto"), "plan"),
+            **{f"{k}_why": _short(raw.get(f"{k}_why"), 400) for k in ("model", "effort", "mode")}, "blanks": [b for b in (_short(x, 160) for x in raw.get("blanks") or []) if b][:2], "techniques": picked,
+            "left_out": [{"what": _short(x.get("what"), 160), "why": _short(x.get("why"), 240)} for x in raw.get("left_out") or [] if isinstance(x, dict) and _short(x.get("what"), 160)][:3], "lessons": {k: lesson(k) for k in PARTS}}
+
+
+SAID = (("not logged in", "Claude isn't signed in on this Mac. Open a session, sign in, then try again."), ("invalid api key", "Claude isn't signed in on this Mac. Open a session, sign in, then try again."),
+        ("usage limit", "You've reached your Claude usage limit. Try again when it resets."), ("rate limit", "Claude is busy right now. Try again in a minute."), ("overloaded", "Claude is busy right now. Try again in a minute."))
+
+
+def _failed(words: str) -> str:
+    low = words.lower()
+    return next((said for key, said in SAID if key in low), "Claude didn't give a brief this time. Your words are still here: try again.")
+
+
+def _work(bid: str, ask: str, book: dict, model: str):
+    job, started = _jobs[bid], time.time()
+    try:
+        process = subprocess.Popen(writer_args(model), cwd=_empty(), env=_env(), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
+        job["process"] = process
+        try:
+            out, err = process.communicate(ask, timeout=PATIENCE)
+        except subprocess.TimeoutExpired:
+            _end(process)
+            process.communicate()
+            raise ValueError("timed out")
+        try:
+            said = json.loads(out)
+        except ValueError:
+            said = {}
+        if not isinstance(said, dict):
+            said = {}
+        job["cost"] = said.get("total_cost_usd") if isinstance(said.get("total_cost_usd"), (int, float)) else None
+        if said.get("is_error") or not isinstance(said.get("structured_output"), dict):
+            raise ValueError(str(said.get("result") or said.get("errors") or err)[:2000])
+        job["brief"] = shape(said["structured_output"], book)
+        job.update(state="done", seconds=round(time.time() - started, 1))
+        if "question" not in job["brief"]:
+            _write(KEPT / f"{bid}.json", {k: job.get(k) for k in ("id", "project", "task", "answer", "at", "cost", "seconds", "brief")})
+            for old in sorted(KEPT.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)[KEEP:]:
+                old.unlink(missing_ok=True)
+    except (OSError, ValueError, TypeError, AttributeError) as error:
+        if job["state"] == "writing":
+            print(f"brief {bid}: {str(error)[:300]}", flush=True)
+            job.update(state="failed", error=_failed(str(error)))
+    finally:
+        job.pop("process", None)
+
+
+def _end(process):
+    try:
+        os.killpg(process.pid, signal.SIGTERM)
+    except OSError:
+        pass
+
+
+def write(body: dict) -> dict:
+    """Start one brief. One at a time: a second press while one is being written is refused."""
+    project, task = str(body.get("project") or ""), str(body.get("task") or "").strip()
+    if not task:
+        raise Refused("Write what you want first.")
+    if len(task) > LONGEST:
+        raise Refused(f"That is {len(task):,} characters, and {LONGEST:,} is the most. Put the long part in a file and point to it.")
+    if project == HUB_PROJECT:
+        raise Refused("Pick a project.")
+    notes = notes_of(project)
+    asked, answer = _short(body.get("question"), 300), _short(body.get("answer"), 600)
+    book = playbook(hub.repos_of(hub.store_of(project)))
+    model = str(settings.value("brief_model"))
+    with _lock:
+        if any(j["state"] == "writing" for j in _jobs.values()):
+            raise Refused("A brief is already being written.")
+        for old in list(_jobs)[:-10]:
+            _jobs.pop(old)
+        bid = secrets.token_hex(6)
+        _jobs[bid] = {"id": bid, "state": "writing", "project": project, "task": task, "answer": answer, "at": time.time()}
+    ask = "\n\n".join([_fence("project_notes", notes), _fence("playbook", _book_text(book)), _fence("what_i_want", task),
+                       *([_fence("your_question_and_my_answer", f"{asked}\n{answer}")] if answer else []), "Write the brief."])
+    threading.Thread(target=_work, args=(bid, ask, book, model), daemon=True).start()
+    return {"id": bid}
+
+
+def job(bid: str) -> dict:
+    found = _jobs.get(bid)
+    if found:
+        return {k: v for k, v in found.items() if k != "process"}
+    if not re.match(r"^[a-f0-9]{12}$", bid or ""):
+        raise Refused("That isn't a brief.")
+    kept = _read(KEPT / f"{bid}.json", {})
+    if not kept:
+        raise Refused("That brief isn't here any more.")
+    return {**kept, "state": "done"}
+
+
+def stop(body: dict) -> dict:
+    found = _jobs.get(str(body.get("id") or ""))
+    if found and found["state"] == "writing":
+        found.update(state="stopped")
+        if found.get("process"):
+            _end(found["process"])
+    return {"ok": True}
+
+
+def forget(body: dict) -> dict:
+    bid = str(body.get("id") or "")
+    if not re.match(r"^[a-f0-9]{12}$", bid):
+        raise Refused("That isn't a brief.")
+    (KEPT / f"{bid}.json").unlink(missing_ok=True)
+    _jobs.pop(bid, None)
+    return {"ok": True}
+
+
+def recent() -> list:
+    rows = []
+    for path in KEPT.glob("*.json"):
+        one = _read(path, {})
+        if one.get("id"):
+            rows.append({k: one.get(k) for k in ("id", "project", "task", "at", "cost")})
+    return sorted(rows, key=lambda r: r["at"] or 0, reverse=True)[:KEEP]
+
+
+def refresh(body: dict) -> dict:
+    look_soon(force=True)
+    return {"ok": True}
