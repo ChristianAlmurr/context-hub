@@ -97,14 +97,17 @@ each second instance its own `HUB_TMUX` and `HUB_STATE`, and end only your own s
 Home leads with what needs you, as a queue with three tabs, each with its count: **Needs you** (a session asking,
 a proposal to review, what dreams found, approved changes only you can apply), **Working** (sessions in a turn and
 dreams running) and **Done** (turns that finished, and sessions closed in the last day). The first tab with something
-in it is shown; a zero never leads. `1`, `2`, `3` switch tabs, `j`/`k` move, `↵` opens. A Done row is unread until you
+in it is shown; a zero never leads. Sessions that need you come in the order Sessions has them, each with how long it has
+waited; Working shows a running clock. One that asks has **Answer**, as on Sessions and a project's page (see the peek,
+under Where things are). Rows sit still while sessions work: one that joins fades in, one that changes place glides, and
+with reduced motion neither does. `1`, `2`, `3` switch tabs, `j`/`k` move, `↵` opens, space peeks. A Done row is unread until you
 open its session or press `e` (**Mark read**, and again to mark it unread). Read is kept on the server
 (`reads.json` in the hub's state folder, `POST /api/reads`, `reads` in `/api/state`), so reading a finish on the phone
 clears it at the desk. A mark is keyed to what the session last said, so its next finished turn is unread again. Marks
 a browser kept before (`hub.read` in `localStorage`) move to the server once.
 
 Below the queue, a card per project says one thing: how many sessions are open, else that setup isn't finished,
-else when it dreams. The repo line is left out when it only repeats the project's name. Activity folds the rows one
+else when it dreams. Its mark is the one its sidebar row has. The repo line is left out when it only repeats the project's name. Activity folds the rows one
 dream wrote into one line, which opens.
 
 **The tour.** The first time a Mac's hub is opened, Home walks through it in six steps: what Context Hub is, projects
@@ -132,7 +135,7 @@ swaps places. Esc cancels. The drag is pointer events, mouse or trackpad; a touc
 button does the same from the keyboard (Split right…, Split down…, Move…, Close pane), and **Split**, the sidebar's split
 button or ⌘-click add a session where the old grid would have. The hash says the layout: `#/s/a,b` is side by side (and
 `a,b,c`, `a,b,c,d` the old grid, so older links open as they did); any other shape is written out, `h(a,v(b,c))` for a
-beside b over c (`h` side by side, `v` stacked). Drag the gutters, or focus one and use the arrow keys, to size the panes;
+beside b over c (`h` side by side, `v` stacked). An address with more sessions than fit says how many it left out, once. Drag the gutters, or focus one and use the arrow keys, to size the panes;
 Enter or a double-click evens them out. Sizes are kept per layout in this browser (`layoutSizes`). The right panel follows
 the pane you last clicked; that pane's head is lit, with a 2px bar of the accent across its top, while the others' heads
 sink to the ground's colour and their names go quiet. The session tab in front (`aria-current="page"`) is the page's
@@ -185,7 +188,17 @@ target it is on with the turn's elapsed time (from `activity` and `turn` in `/ap
 the question it asks, or what it said last. A finished turn you haven't read keeps its orb's top lit; once read it goes
 faint. A project row, and a folder that is shut, show one orb for what is under them: needs you, then a finish you
 haven't read, then working, then dreaming. The tab's title leads with the counts, `(1 waiting, 3 done, 2 working)`,
-and its icon gains a rose diamond, a blue check or a jade square.
+and its icon gains a rose diamond, a blue check or a jade square. The status bar ends with the same numbers as buttons:
+`3 need you` goes to the next of them, `2 working` opens Home's Working tab. These count sessions, one stopped by an error
+included; Home's badge and tab count everything that waits on you, proposals and dream questions too.
+
+**The peek.** Space on a session's row, or Answer, opens what it asks or said last with a reply box, at the row it was
+opened from: under a row on Home, Sessions or a project's page (above it when there is more room there), beside the
+sidebar's rows, its rail marks and its On screen rows, and as a sheet on a phone. Esc gives the focus back to what opened
+it. While other sessions ask, **Next · 2 more** (`n`) swaps it to the next one in the same place. It never goes on by
+itself: answered, it says so and puts the focus on Next. Right after a swap, number keys and clicks on a choice do nothing
+for a moment, so a press meant for the last question can't answer the next. `tests/queue_check.py` checks the queue, the
+peek and the counts.
 
 **Keys.** `?` docks a searchable sheet of every key at the left, and the app stays usable beside it. j and k walk the
 sidebar (on a page with its own list, they walk that list, and walk the sidebar once focus is in it); ↵ opens, space
@@ -195,7 +208,8 @@ sidebar row with focus, or the pane you're in): Open, Peek, Rename, Close, Resum
 session, in attention order before you type (needs you, finished and unread, working, the rest), with what it is doing
 or asking. Every word typed must match, across its name, project, folder, branch, the tool it is on, what it asks and
 what it said last; Needs you, Working and Done filter it (or type `is:needs`, `is:working`, `is:done`). Closed sessions
-follow a line, with Resume (⌘↵); the projects, boards and commands come last.
+follow a line, with Resume (⌘↵); then the projects, boards and commands. The last row is always **New session** with the
+words you typed as its task: it opens New session with them in the box, and starts nothing.
 
 **The prefix.** ⌃` (the `prefix_key` setting) works from anywhere, inside a terminal too: it leaves the terminal, as
 it always did, and the status line lists what one more key does. `n` opens the next session that needs you, then the
@@ -423,7 +437,7 @@ and hover, focus and scroll stay put.
 
 **Notices.** `notify_needs` (default `system`) and `notify_done` (default `off`) each take `system`, `banner` or `off`.
 `system` is the browser's notification while the hub isn't in front, and a card in the hub while it is (for needs, the
-sidebar's card already says it); `banner` is only ever the card in the hub. A state is told only once it has held for two
+sidebar's card already says it, or the question itself, when it lies over its terminal in a pane you can see); `banner` is only ever the card in the hub. A state is told only once it has held for two
 polls, so a permission auto mode approves at once never rings. A newer notice replaces the same session's older one,
 and a notice goes when the wait ends or the finish is read. Nothing is told for the session you are looking at, or for
 a project in `muted_projects` (a project's `⋯` menu mutes it). Closing a session and the Dream Catcher follow
@@ -946,7 +960,7 @@ turn ends on, Error with its sentence and Clear, and Done (Idle once you've seen
 **Review N files**, the uncommitted changes in its folder. It keeps its height, so the terminal never resizes as turns
 start and end, and the dot stands down while it shows. Mode, model, the scratch terminal, Rename and the phone are in
 `⋯`. In a split only the pane you're in, or point at, shows its controls. Below 560px the pill leads the second row and
-splitting moves into `⋯`; below 420px so does filling; below 360px so does Chat | Terminal. A session on its own, with the tabs hidden, has no bar above its head.
+splitting moves into `⋯`; below 420px so does filling, and the chat's message box takes the whole width with its buttons under it; below 360px so does Chat | Terminal. A session on its own, with the tabs hidden, has no bar above its head.
 
 **Answering from the head.** In Terminal view at a desk, what Claude asks lies over the top of the terminal with up to
 five choices as buttons; **More…** opens the whole panel (descriptions, several questions, your own words). It lies over
