@@ -309,6 +309,12 @@ Nothing to compare.
     # the summary the sidebar polls
     s = catcher.summary()
     check("the sidebar's summary names the latest run and what waits", s["run"] == run and s["phase"] == "settled" and isinstance(s["waiting"], int), str(s))
+    listed = catcher.RUNS / run / "manifest.json"
+    manifest = json.loads(listed.read_text())
+    under = ['why: it holds · evidence: none', 'replaces: "- the line as it was"']
+    listed.write_text(json.dumps({**manifest, "items": [{**manifest["items"][0], "details": under}, *manifest["items"][1:]]}))
+    check("the page gets each item with the lines under it, which say what a change replaces", catcher.page()["run"]["items"][0]["details"] == under, str(catcher.page()["run"]["items"][0]))
+    listed.write_text(json.dumps(manifest))
 finally:
     catcher.scope, catcher.auto, hub.apply_dream, catcher.own_store, hub.kit.dreamer = real["scope"], real["auto"], real["apply"], real["own"], real["dreamer"]
     hub.start_fix, hub.waiting_session, hub.dismiss_dream = real["fix"], real["session"], real["dismiss"]
