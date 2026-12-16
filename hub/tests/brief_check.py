@@ -279,7 +279,6 @@ try:
     READ = """[...document.querySelectorAll('.br-sheet .br-p:not(.idle)')].map((p) => { const head = p.querySelector('.br-head'), ask = p.querySelector('.br-askfor'), said = p.querySelector('textarea').value;
       return ask ? ask.textContent + '\\n' + said : [head && head.textContent, said].filter(Boolean).join(' '); }).join('\\n\\n')"""
     read = lambda: c.js(READ)
-    c.js("window.clip = []")
     def copied():
         c.js("window.clip = null; navigator.clipboard.writeText = async (t) => { window.clip = t; }"); click("[data-key=brief-copy]")
         return c.js("window.clip")
@@ -425,11 +424,11 @@ try:
     thumbs("the brief")
     check("the reasons wait until you ask", not seen(".br-why") and read() == whole, read())
     c.shot("6-phone")
-    click(".br-p[data-row=done] .br-head")
+    c.js("document.querySelector('.br-p[data-row=done] .br-head').focus()"); click(".br-p[data-row=done] .br-head")
     check("tapping a passage's name opens its reason from below", seen(".br-drawer") and "Stronger" in text(".br-why") and "Done when" in text(".br-why"), text(".br-why"))
     c.shot("7-phone-why")
     click(".br-shut")
-    check("and Close puts it away, back where you were", not seen(".br-drawer") and c.js("document.activeElement.className") == "br-head" or not seen(".br-drawer") and c.js("document.activeElement !== null"))
+    check("and Close puts it away, back where you were", not seen(".br-drawer") and c.js("document.activeElement.className") == "br-head", c.js("document.activeElement.className"))
     c.js("location.hash = '#/brief/playbook'"); time.sleep(0.8)
     thumbs("the Playbook")
     click(".br-try button")

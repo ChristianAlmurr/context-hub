@@ -3849,10 +3849,12 @@ a.k:hover { color: var(--ink); }
 .br-drawer .br-why { max-height: none; overflow: visible; }
 .br-shut { float: inline-end; width: 36px; height: 36px; margin: -8px -8px 0 8px; }
 @media (prefers-reduced-motion: no-preference) { .br-drawer { animation: br-up .18s var(--out); } @keyframes br-up { from { transform: translateY(16px); opacity: 0; } } }
+/* the menu of a choice says why this one was picked, in whole sentences */
+.popup.menu:is([aria-label^="Model:"], [aria-label^="Effort:"], [aria-label^="Mode:"]) .menu-group { white-space: normal; overflow: visible; max-width: 60ch; }
 
 /* the playbook */
 .br-fresh { margin: 6px 0 16px; color: var(--soft); }
-.br-fresh .br-link { display: inline; min-height: 24px; }
+.br-fresh .br-link { display: inline; }
 .brief #br-book > .br-in { min-height: 44px; font-size: calc(16 * var(--tp)); flex: none; }
 .br-pb { display: grid; grid-template-columns: 192px minmax(0, 1fr) 304px; gap: 32px; margin-top: 24px; align-items: start; }
 .br-pb nav { position: sticky; top: 24px; }
@@ -3902,6 +3904,7 @@ a.k:hover { color: var(--ink); }
   .br-wrong .callout { flex-wrap: wrap; }
   .br-old .icon, .br-shut { width: 44px; height: 44px; }
   .br-old { padding-inline-end: 0; }
+  .br-old a { min-height: 44px; align-content: center; }
   .br-wait { grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; }
   .br-wait .btn { grid-column: 1 / -1; justify-content: center; margin-top: 12px; }
   .br-waiting { padding: 16px; }
