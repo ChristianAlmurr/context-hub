@@ -293,8 +293,10 @@ try:
 
     # ── a card for what needs you names its project ──
     c.js("location.hash = '#/settings/terminal'"); time.sleep(1.5)
+    c.js(f"document.querySelector('.side-row[data-sid=\"{A}\"]') && document.querySelector('[data-key=\"chev:{NAME}\"]').click()"); time.sleep(0.6)
     card = c.js(f"(() => {{ const a = document.querySelector('#alerts [data-key=\"alert:{A}\"]'); return a && a.querySelector('.alert-proj') ? a.querySelector('.alert-proj').textContent.trim() : null; }})()")
-    check("the card for a session that needs you names its project", card == f"{disp} ·", card)
+    check("with its project folded, the card for a session that needs you names its project", card == f"{disp} ·", card)
+    c.js(f"document.querySelector('[data-key=\"chev:{NAME}\"]').click()"); time.sleep(0.4)
 
     # ── Settings ──
     rows = c.js("[...document.querySelectorAll('.set-row')].map(r => r.dataset.setting)")

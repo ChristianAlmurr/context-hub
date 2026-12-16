@@ -162,8 +162,14 @@ try:
     c.js(f"document.querySelector('.side-row[data-sid=\"{asks}\"]') || document.querySelector('[data-key=\"chev:{NAME}\"]')?.click()")
     drawn(f"!!document.querySelector('.side-row[data-sid=\"{asks}\"]')", 5)
     check("the sidebar row of a finished turn that asks carries the quiet tag", drawn(f"!!document.querySelector('.side-row[data-sid=\"{asks}\"] .asks-tag')", 5))
-    tip = c.js(f"(document.querySelector('.side-row[data-sid=\"{asks}\"]') || {{}}).title") or ""
-    check("its tooltip says Done · asks you, and why", "Done · asks you: Shall I write the tests next?" in tip and "Why: hook: Stop at" in tip and "reply ends in ?" in tip, tip)
+    at = c.js(f"(() => {{ const e = document.querySelector('.side-row[data-sid=\"{asks}\"]'); e.scrollIntoView({{ block: 'center' }}); const r = e.getBoundingClientRect(); return [r.left + 60, r.top + 10]; }})()")
+    for x, y in ((900, 800), at):
+        c.call("Input.dispatchMouseEvent", type="mouseMoved", x=x, y=y, pointerType="mouse"); time.sleep(0.3)
+    drawn("!document.querySelector('#tip').hidden", 4)
+    tip = c.js("document.querySelector('#tip').hidden ? '' : document.querySelector('#tip').innerText") or ""
+    check("its hover card says Done · asks you, the question, and has Answer", "Done · asks you" in tip and "Shall I write the tests next?" in tip and "Answer" in tip, tip)
+    check("and the row has no tooltip of the browser's beside it", c.js(f"document.querySelector('.side-row[data-sid=\"{asks}\"]').title") == "")
+    c.call("Input.dispatchMouseEvent", type="mouseMoved", x=900, y=800, pointerType="mouse"); time.sleep(0.4)
     c.js("document.querySelector('[data-key=\"tab:done\"]').click()")
     check("Home's Done tab shows the tag and the question", drawn(f"(document.querySelector('.qrow[data-nav=\"{asks}\"] .q-line') || {{}}).textContent === 'asks youShall I write the tests next?'", 5), c.js(f"(document.querySelector('.qrow[data-nav=\"{asks}\"] .q-line') || {{}}).textContent"))
     c.js("window.scrollTo(0, 0)")
