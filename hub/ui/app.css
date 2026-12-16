@@ -3793,3 +3793,25 @@ a.k:hover { color: var(--ink); }
   .br-why.open { display: block; }
   .br-shut { display: inline-flex; float: inline-end; min-width: 44px; min-height: 44px; margin: -8px -8px 0 8px; }
 }
+
+/* ── Revamp: shared (docs/design/2026-12-revamp.md) ──
+   A page is open paper with hairlines, and one raised sheet for what matters most. Pages use these as they are. */
+.rv-page { width: 100%; max-width: 1180px; margin: 0 auto; padding: 24px 32px 72px; container: rv / inline-size; }
+.rv-page [hidden] { display: none; }
+.rv-line { margin: 0; color: var(--ink); font-size: calc(28 * var(--tp)); line-height: calc(32 * var(--tp)); font-weight: 600; letter-spacing: -.015em; text-wrap: balance; }
+.rv-two { display: grid; grid-template-columns: minmax(0, 1.75fr) minmax(256px, 1fr); gap: 32px 40px; align-items: start; }
+.rv-sec { margin-top: 32px; }
+.rv-sec > header { display: flex; align-items: baseline; gap: 8px; margin-bottom: 8px; }
+.rv-sec > header h2 { color: var(--ink); font-size: calc(15 * var(--tp)); line-height: calc(20 * var(--tp)); font-weight: 600; }
+.rv-sec > header .n { color: var(--faint); font: calc(12 * var(--tp)) var(--mono); }
+.rv-sec > header > :last-child:not(h2, .n) { margin-inline-start: auto; }
+.rv-sheet { background: var(--raise); box-shadow: 0 0 0 1px var(--line2), 0 8px 24px var(--shadow); }
+.rv-row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 44px; padding: 8px; color: var(--ink); text-align: start; box-shadow: inset 0 1px 0 var(--line); transition: background-color .1s; }
+.rv-link { color: var(--accent-ink); text-decoration: none; }
+@media (hover: hover) { .rv-row:hover { background: var(--field); } .rv-link:hover { text-decoration: underline; text-underline-offset: 3px; } }
+@container rv (max-width: 720px) { .rv-two { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 760px), (pointer: coarse) and (max-height: 500px) {
+  .rv-page { padding: 16px 16px 48px; }
+  .rv-line { font-size: calc(24 * var(--tp)); line-height: calc(28 * var(--tp)); }
+  .rv-link { display: inline-flex; align-items: center; min-height: 44px; }
+}
