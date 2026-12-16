@@ -532,8 +532,16 @@ body.rail .side-end { align-items: stretch; }
 @container pane (max-width: 560px) { .pane-top .pill, .pane-top .connect { display: none; } }
 @container pane (max-width: 240px) { .pane-top .mark, .pane-top a.icon { display: none; } }
 .term { flex: 1; min-height: 0; overflow: clip; position: relative; touch-action: none; }
-.term .xterm { height: 100%; padding: 8px 0 4px 16px; }
+.term { background: var(--term); }
+.term .xterm { height: 100%; padding: calc(var(--term-pad, 16px) / 2) 0 calc(var(--term-pad, 16px) / 4) var(--term-pad, 16px); }
 .term .xterm-viewport { background: var(--term) !important; overflow: hidden !important; }
+/* Over the terminal's text: links underlined, and the pictures it names in the empty space beside them. */
+.term-over { position: absolute; inset: 0; z-index: 4; pointer-events: none; overflow: clip; }
+.term-over > * { position: absolute; }
+.term-mark { box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--accent-ink) 70%, transparent); }
+.term-pic { pointer-events: auto; cursor: pointer; padding: 0; background: var(--raise); box-shadow: 0 0 0 1px var(--line2); }
+.term-pic img { display: block; width: 100%; height: 100%; object-fit: contain; }
+@media (hover: hover) { .term-pic:hover { box-shadow: 0 0 0 2px var(--accent-ink); } }
 .keys { display: none; gap: 4px; padding: 8px 8px max(8px, env(safe-area-inset-bottom)); overflow-x: auto; flex: none; scrollbar-width: none; }
 .keys button { box-shadow: inset 0 0 0 1px var(--line2); padding: 8px 12px; font: 13px var(--mono); white-space: nowrap; }  /* keys, like the keyboard's and the terminal, keep their size at any text size */
 .keys .read-toggle { min-width: 72px; color: var(--ink); }
@@ -4480,3 +4488,22 @@ body.rail .rail-item.tipped { background: var(--raise); color: var(--ink); }
   .rv-line { font-size: calc(24 * var(--tp)); line-height: calc(28 * var(--tp)); }
   .rv-link { display: inline-flex; align-items: center; min-height: 44px; }
 }
+
+/* ── Settings › Terminal ── */
+.term-sample { position: sticky; top: 8px; z-index: 5; height: 212px; display: flex; box-shadow: 0 0 0 1px var(--line2); }
+.term-sample .term { min-width: 0; }
+.term-acts { margin: 16px 0 0; }
+.set-terminal .set-sub { margin-top: 28px; }
+.font-field { display: flex; flex-direction: column; gap: 8px; width: 100%; }
+.font-list, .scheme-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(152px, 1fr)); gap: 8px; width: 100%; }
+.font-list button { min-height: 36px; padding: 0 12px; text-align: start; font-size: calc(13 * var(--tp)); color: var(--soft); box-shadow: inset 0 0 0 1px var(--line2); }
+.font-list button.on { color: var(--accent-ink); background: var(--accent-wash); box-shadow: inset 0 0 0 1px var(--accent-ink); }
+.scheme { display: flex; flex-direction: column; justify-content: space-between; gap: 8px; min-height: 60px; padding: 10px 12px; background: var(--bg); color: var(--fg); text-align: start; font-size: calc(13 * var(--tp)); box-shadow: inset 0 0 0 1px var(--line2); }
+.scheme.on { box-shadow: 0 0 0 2px var(--ground), 0 0 0 4px var(--accent-ink); }
+.scheme-dots { display: flex; gap: 4px; }
+.scheme-dots i { width: 10px; height: 10px; }
+@media (hover: hover) { .font-list button:hover { color: var(--ink); background: var(--field); } .font-list button.on:hover { background: var(--accent-wash); } }
+.tint { display: flex; align-items: center; gap: 12px; }
+.swatch.on-tint { background: var(--sw); box-shadow: inset 0 0 0 1px var(--line2); }
+@media (max-width: 760px), (pointer: coarse) and (max-height: 500px) { .font-list, .scheme-list { grid-template-columns: repeat(2, minmax(0, 1fr)); } .font-list button { min-height: 44px; } .term-sample { height: 172px; } .swatch.on-tint { width: 44px; height: 44px; } }
+.set-terminal .set-row, .set-terminal .set-control button, .set-terminal input { scroll-margin-top: 240px; }  /* clear of the sample when focus moves up */

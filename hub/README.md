@@ -1023,6 +1023,19 @@ behind, starts over from a whole state. A phone suspends the page in the backgro
 from in 15 seconds is opened again and a poll fills the gap at once. With no page open, the loop does nothing.
 `/api/state` answers from the loop's state while it is fresh, and never from one older than the last write.
 
+**The terminal's look.** Settings › Terminal holds font, size, weight, line and letter spacing, a colour scheme, your own
+background, text and cursor colours, how far faint text is lifted, the cursor and the margin. `termLook()` reads them,
+`termOptions()` turns them into xterm options and `dressTerm()` gives them to every open terminal and to the sample on the
+page. The sample is a real terminal, so a slider shows there before it is saved. Settings are shared by all devices, fonts
+aren't: a font a device lacks falls back to JetBrains Mono. On a light background the 256 colours are turned round for it.
+
+**Links and pictures over the text.** `termOver()` reads the rows on screen after each write, at most ten times a second,
+underlines links and draws the picture files they name. tmux can draw the screen again at any moment, so nothing is put in
+the terminal itself. A picture only ever covers empty cells: at its size, else smaller, else one row high after its name,
+else not at all. Only files the session can open are drawn; a picture on the web is never fetched because it was printed.
+Sixel and iTerm pictures aren't drawn: their decoder needs WebAssembly, which the page's policy refuses. xterm forgets the
+link under a resting pointer when the screen is drawn again, so `catchLinkClicks()` looks such a click up once more.
+
 **Terminals.** A terminal draws with xterm.js's WebGL renderer (`ui/vendor/addon-webgl.js`, the release that matches
 the vendored xterm.js 5.5), and falls back to the DOM renderer where there is no WebGL 2 or when the browser takes the
 context back; the setting `term_renderer` set to `"dom"` keeps it there. Output is handed to the terminal once a frame,
@@ -1529,6 +1542,7 @@ cost usage and also appear on the phone while they run).
     /usr/bin/python3 tests/preview_proxy_check.py
     /usr/bin/python3 tests/preview_browser_check.py <folder-for-screenshots>
     /usr/bin/python3 tests/terminal_check.py <folder-for-screenshots>
+    /usr/bin/python3 tests/terminal_look_check.py <folder-for-screenshots>
     /usr/bin/python3 tests/chattabs_check.py <folder-for-screenshots>
 
 They run only against a second instance: all six variables, with `HUB_JOBS` a throwaway folder and a port, state

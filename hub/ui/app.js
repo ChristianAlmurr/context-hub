@@ -4216,6 +4216,10 @@ function sharedTimeline(items, images, onOpen) {
 // Finds links and file paths on screen, including ones Claude's text wrapping split across two rows.
 const URL_RE = /https?:\/\/[^\s<>"'`)\]}]+/g;
 const PATH_RE = /(?:~\/|\/|\.{1,2}\/|[\w.-]+\/)[\w./@%+-]*\.(?:png|jpe?g|gif|webp|avif|svg|mp3|m4a|wav|ogg|flac|aac|mp4|mov|webm|pdf|md|txt|json|csv|log|py|js|ts|tsx|swift|sh|html|css|ya?ml|toml)\b/gi;
+// A server's address as a dev server prints it, with no http:// in front, and www. addresses.
+const BARE_RE = /(?<![\w./@:-])(?:(?:localhost|127\.0\.0\.1|\[::1\]):\d{2,5}(?![\d])(?:\/[^\s<>"'`)\]}]*)?|www\.[\w-]+(?:\.[\w-]+)+(?:\/[^\s<>"'`)\]}]*)?)/gi;
+// A picture, recording or document whose name has spaces, as a screenshot's does: in quotes, or with each space escaped.
+const SPACED_RE = /(["'`])((?:~\/|\/)[^"'`]{1,300}?\.(?:png|jpe?g|gif|webp|avif|svg|mp3|m4a|wav|mp4|mov|webm|pdf|md|txt))\1|(?:~\/|\/)(?:[^\s"'`\\]|\\ )*\\ (?:[^\s"'`\\]|\\ )*\.(?:png|jpe?g|gif|webp|avif|svg|mp3|m4a|wav|mp4|mov|webm|pdf|md|txt)\b/gi;
 function linkProvider(term, sid, { rows = 3, open = (e, target) => activateTarget(target, sid) } = {}) {
   const rowText = (y) => { const line = term.buffer.active.getLine(y); return line ? line.translateToString(true, 0, term.cols) : ""; };
   const continues = (a, b) => {
@@ -4252,6 +4256,14 @@ function linkProvider(term, sid, { rows = 3, open = (e, target) => activateTarge
       };
       collect(URL_RE, (v) => v.replace(/[.,;:!?*_]+$/, ""));
       const urls = [...text.matchAll(URL_RE)].map((m) => [m.index, m.index + m[0].length]);
+      const add = (from, length, target) => {
+        if (urls.some(([a, b]) => from < b && from + length > a)) return;
+        urls.push([from, from + length]);
+        const start = cells[from], end = cells[from + length - 1];
+        if (start && end && start.y <= lineNumber && end.y >= lineNumber) links.push({ range: { start, end }, text: target, activate: (e) => open(e, target), hover: (e) => showHover(e, target, sid), leave: hideHover });
+      };
+      for (const m of text.matchAll(BARE_RE)) { const v = m[0].replace(/[.,;:!?*_]+$/, ""); add(m.index, v.length, `http${v.startsWith("www.") ? "s" : ""}://${v}`); }
+      for (const m of text.matchAll(SPACED_RE)) { if (m[2] && !m[2].includes(" ")) continue; add(m.index + (m[2] ? 1 : 0), (m[2] || m[0]).length, (m[2] || m[0]).replace(/\\ /g, " ")); }
       for (const match of text.matchAll(PATH_RE)) {
         if (urls.some(([a, b]) => match.index >= a && match.index < b)) continue;
         const start = cells[match.index], end = cells[match.index + match[0].length - 1];
@@ -4283,6 +4295,7 @@ const TERM_LIGHT = { background: "#fdfcfa", foreground: "#131928", cursor: "#234
 // from the night. Black lands on the paper, white on the ink, and a dim band becomes a faint tint of its own hue.
 // The curve (power 1.6) keeps bands faint and words dark, and a band keeps less of its colour than a word does. Dark keeps xterm's own 256 colours.
 const termLight256 = (() => {
+  const made = new Map();  // by its background and text: a scheme's are worked out once
   const lin = (v) => (v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
   const gam = (v) => 255 * (v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055);
   const lab = (c) => {
@@ -4300,14 +4313,15 @@ const termLight256 = (() => {
     const k = n - 16, step = (i) => (i ? 55 + 40 * i : 0);
     return [step(Math.floor(k / 36)), step(Math.floor(k / 6) % 6), step(k % 6)];
   };
-  const paper = lab(of(TERM_LIGHT.background)), ink = lab(of(TERM_LIGHT.foreground)), night = lab(of(THEME.background))[0];
-  return Array.from({ length: 240 }, (_, i) => {
+  const night = lab(of(THEME.background))[0];
+  const turn = (background, foreground) => { const paper = lab(of(background)), ink = lab(of(foreground)); return Array.from({ length: 240 }, (_, i) => {
     const [L, a, b] = lab(xterm(i + 16)), t = Math.max(0, (L - night) / (1 - night)) ** 1.6;
     const to = [paper[0] + (ink[0] - paper[0]) * t, paper[1] + (ink[1] - paper[1]) * t, paper[2] + (ink[2] - paper[2]) * t];
     let c = rgb(to);
     for (let k = 0.45 + 0.6 * t; k >= 0; k -= 0.05) { c = rgb([to[0], to[1] + a * k, to[2] + b * k]); if (c.every((v) => v >= 0 && v <= 1)) break; }
     return "#" + c.map((v) => Math.round(gam(Math.max(0, Math.min(1, v)))).toString(16).padStart(2, "0")).join("");
-  });
+  }); };
+  return (background, foreground) => { const key = background + foreground; if (!made.has(key)) { if (made.size > 40) made.clear(); made.set(key, turn(background, foreground)); } return made.get(key); };
 })();
 const liveTerms = new Set();  // every terminal open on the page, so a change reaches them at once
 let appearanceKnown = false, appearanceNow = { theme: "dark" };
@@ -4317,22 +4331,82 @@ const appearancePrefs = () => {
   return { theme: want("theme", "dark"), accent: want("accent", ""), density: want("density", "comfortable"), reduce_motion: want("reduce_motion", "system"), term_font_size: want("term_font_size", TERM_FONT) };
 };
 const termFont = () => { const n = Number(appearancePrefs().term_font_size); return Number.isFinite(n) && n >= 8 && n <= 32 ? n : TERM_FONT; };
-const termTheme = () => {
-  const light = appearanceNow.theme === "light", css = getComputedStyle(document.documentElement);
-  const base = light ? { ...TERM_LIGHT, extendedAnsi: termLight256 } : THEME;
-  if (!appearanceNow.accent) return { ...base };
-  return { ...base, cursor: css.getPropertyValue("--accent-ink").trim(), selectionBackground: css.getPropertyValue("--accent-sel").trim() };
+// ── The terminal's look (Settings › Terminal): font, spacing, colours, cursor and margin ──
+// A scheme is a background, a text colour and the 16 terminal colours in their order. "hub" is the theme's own pair.
+const scheme16 = (background, foreground, cursor, selectionBackground, colours) => {
+  const names = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white", "brightBlack", "brightRed", "brightGreen", "brightYellow", "brightBlue", "brightMagenta", "brightCyan", "brightWhite"];
+  return { background, foreground, cursor, cursorAccent: background, selectionBackground, ...Object.fromEntries(colours.split(" ").map((c, i) => [names[i], `#${c}`])) };
 };
+const TERM_SCHEMES = {
+  paper: TERM_LIGHT,
+  contrast: scheme16("#000000", "#ffffff", "#ffd400", "#264f9c", "3a3a3a ff6b6b 5dff8f ffe45c 7ab8ff ff9cf5 5cf2ff ffffff 9a9a9a ff9a9a 9dffbb fff09a aed4ff ffc4fa a6f8ff ffffff"),
+  dracula: scheme16("#282a36", "#f8f8f2", "#f8f8f2", "#44475a", "21222c ff5555 50fa7b f1fa8c bd93f9 ff79c6 8be9fd f8f8f2 6272a4 ff6e6e 69ff94 ffffa5 d6acff ff92df a4ffff ffffff"),
+  nord: scheme16("#2e3440", "#d8dee9", "#d8dee9", "#434c5e", "3b4252 bf616a a3be8c ebcb8b 81a1c1 b48ead 88c0d0 e5e9f0 4c566a bf616a a3be8c ebcb8b 81a1c1 b48ead 8fbcbb eceff4"),
+  tokyo: scheme16("#1a1b26", "#c0caf5", "#c0caf5", "#283457", "15161e f7768e 9ece6a e0af68 7aa2f7 bb9af7 7dcfff a9b1d6 414868 f7768e 9ece6a e0af68 7aa2f7 bb9af7 7dcfff c0caf5"),
+  catppuccin: scheme16("#1e1e2e", "#cdd6f4", "#f5e0dc", "#45475a", "45475a f38ba8 a6e3a1 f9e2af 89b4fa f5c2e7 94e2d5 bac2de 585b70 f38ba8 a6e3a1 f9e2af 89b4fa f5c2e7 94e2d5 a6adc8"),
+  gruvbox: scheme16("#282828", "#ebdbb2", "#ebdbb2", "#504945", "282828 cc241d 98971a d79921 458588 b16286 689d6a a89984 928374 fb4934 b8bb26 fabd2f 83a598 d3869b 8ec07c ebdbb2"),
+  onedark: scheme16("#282c34", "#abb2bf", "#528bff", "#3e4451", "282c34 e06c75 98c379 e5c07b 61afef c678dd 56b6c2 abb2bf 5c6370 e06c75 98c379 e5c07b 61afef c678dd 56b6c2 ffffff"),
+  solarized: scheme16("#002b36", "#93a1a1", "#93a1a1", "#0a4a5a", "073642 dc322f 859900 b58900 268bd2 d33682 2aa198 eee8d5 586e75 cb4b16 859900 b58900 268bd2 6c71c4 2aa198 fdf6e3"),
+  "solarized-light": scheme16("#fdf6e3", "#586e75", "#586e75", "#d9d2bd", "073642 dc322f 859900 b58900 268bd2 d33682 2aa198 93a1a1 586e75 cb4b16 859900 b58900 268bd2 6c71c4 2aa198 002b36"),
+};
+const TERM_LOOK = { term_font: "", term_weight: "400", term_line_height: 1.15, term_letter_spacing: 0, term_scheme: "hub", term_background: "", term_foreground: "", term_cursor_colour: "", term_contrast: "auto", term_cursor: "block", term_cursor_blink: true, term_padding: 16 };
+// The last look this browser saw stands in until the server's settings have come, so a terminal opens as it will stay.
+const termLook = () => {
+  const before = appearanceKnown ? {} : saved.get("hub.termLook", {}) || {};
+  const look = Object.fromEntries(Object.entries(TERM_LOOK).map(([k, v]) => [k, pref(k, before[k] !== undefined ? before[k] : v)]));
+  if (appearanceKnown) saved.set("hub.termLook", look);
+  return look;
+};
+const isLight = (css) => { const [r, g, b] = [1, 3, 5].map((i) => parseInt(css.slice(i, i + 2), 16)); return 0.299 * r + 0.587 * g + 0.114 * b > 140; };
+const termFamily = (name) => `${name ? `"${name}", ` : ""}"JetBrains Mono", Menlo, monospace`;
+const termTheme = (look = termLook()) => {
+  const css = getComputedStyle(document.documentElement), own = look.term_scheme === "hub" || !TERM_SCHEMES[look.term_scheme];
+  const base = { ...(own ? (appearanceNow.theme === "light" ? TERM_LIGHT : THEME) : TERM_SCHEMES[look.term_scheme]) };
+  if (own && appearanceNow.accent) { base.cursor = css.getPropertyValue("--accent-ink").trim(); base.selectionBackground = css.getPropertyValue("--accent-sel").trim(); }
+  if (look.term_background) {
+    const turned = isLight(look.term_background) !== isLight(base.background);
+    base.background = look.term_background;
+    if (turned) Object.assign(base, isLight(base.background) ? { ...TERM_LIGHT, background: base.background } : { ...THEME, background: base.background });  // the words turn with it
+    if (base.cursorAccent) base.cursorAccent = base.background;
+  }
+  if (look.term_foreground) base.foreground = look.term_foreground;
+  if (look.term_cursor_colour) base.cursor = look.term_cursor_colour;
+  if (isLight(base.background)) base.extendedAnsi = termLight256(base.background, base.foreground);
+  return base;
+};
+const termOptions = () => {
+  const look = termLook(), theme = termTheme(look), tinted = look.term_background || look.term_foreground;
+  return { theme, fontFamily: termFamily(look.term_font), fontSize: termFont(), fontWeight: look.term_weight, fontWeightBold: look.term_weight === "600" ? "800" : "700", lineHeight: look.term_line_height, letterSpacing: look.term_letter_spacing,
+    cursorStyle: look.term_cursor, cursorBlink: look.term_cursor_blink && !appearanceNow.still,
+    minimumContrastRatio: look.term_contrast === "off" ? 1 : look.term_contrast === "auto" ? (isLight(theme.background) || tinted ? 4.5 : 1) : Number(look.term_contrast) };
+};
+const TERM_SIZING = ["fontFamily", "fontSize", "fontWeight", "lineHeight", "letterSpacing"];
+// One terminal takes the look: only what changed is set, and it is fitted again when a cell's size did.
+const dressTerm = (t, options = termOptions()) => {
+  const o = t.term.options, pad = `${termLook().term_padding}px`;
+  let sized = t.host.style.getPropertyValue("--term-pad") !== pad;
+  t.host.style.setProperty("--term-pad", pad);
+  t.host.style.setProperty("--term", options.theme.background);
+  for (const [k, v] of Object.entries(options)) if (k === "theme") o.theme = v; else if (o[k] !== v) { o[k] = v; if (TERM_SIZING.includes(k)) sized = true; }
+  if (sized) t.refit();
+  if (t.over) t.over.soon();
+};
+// A web font is drawn only once it has loaded: measured before that, every cell has the stand-in's width.
+let termFontAsked = "";
+const termFontReady = (options, then) => {
+  const want = `${options.fontWeight} ${options.fontSize}px ${options.fontFamily}`;
+  if (want === termFontAsked || !document.fonts) return;
+  termFontAsked = want;
+  Promise.all([document.fonts.load(want), document.fonts.load(want.replace(/^\d+/, options.fontWeightBold))]).then((faces) => { if (faces.flat().length) then(); }, () => {});
+};
+const remeasure = (t) => { const o = t.term.options, size = o.fontSize; o.fontSize = size + 1; o.fontSize = size; if (t.term.clearTextureAtlas) t.term.clearTextureAtlas(); t.refit(); };
+let termSample = null;  // the preview in Settings › Terminal
 function applyAppearance() {
   const prefs = appearancePrefs();
   if (window.hubAppearance) appearanceNow = window.hubAppearance.apply(prefs);
-  const theme = termTheme(), size = termFont(), contrast = appearanceNow.theme === "light" ? 4.5 : 1;
-  for (const t of liveTerms) {
-    const o = t.term.options;
-    o.theme = theme;
-    if (o.minimumContrastRatio !== contrast) o.minimumContrastRatio = contrast;
-    if (o.fontSize !== size) { o.fontSize = size; t.refit(); }
-  }
+  const options = termOptions(), all = () => [...liveTerms, ...(termSample ? [termSample] : [])];
+  all().forEach((t) => dressTerm(t, options));
+  termFontReady(options, () => all().forEach(remeasure));
 }
 window.addEventListener("hub:settings", () => { appearanceKnown = true; applyAppearance(); });
 if (window.hubAppearance) window.hubAppearance.onSystem(applyAppearance);  // "system" turned light or dark, or motion changed
@@ -4390,8 +4464,8 @@ document.addEventListener("visibilitychange", () => {
 });
 function openTerminal(s) {
   const host = h("div", { class: "term" });
-  const term = new Terminal({ fontFamily: '"JetBrains Mono", Menlo, monospace', fontSize: termFont(), lineHeight: 1.15, cursorBlink: true, theme: termTheme(), minimumContrastRatio: appearanceNow.theme === "light" ? 4.5 : 1, macOptionIsMeta: true, scrollback: 0,
-    linkHandler: { allowNonHttpProtocols: true, activate: (_, text) => activateTarget(text, s.id), hover: (e, text) => showHover(e, text, s.id), leave: hideHover } });
+  const term = new Terminal({ ...termOptions(), macOptionIsMeta: true, scrollback: 0,
+    linkHandler: { allowNonHttpProtocols: true, activate: (e, text) => { if (linkMeant(e)) activateTarget(text, s.id); }, hover: (e, text) => showHover(e, text, s.id), leave: hideHover } });
   const fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
   term.registerLinkProvider(termLinks(term, s.id));
@@ -4406,6 +4480,9 @@ function openTerminal(s) {
   const state = { session: s, host, term, ws: null, quiet: false, closed: false, retry: 0, timer: null, observer: null, link: "connecting", nextAt: 0, onlink: null };
   liveTerms.add(state);
   termExtras(state, copied);
+  state.over = termOver({ term, host, live: () => state.opened && !state.closed && !state.quiet, links: (y, done) => termLinks(term, s.id).provideLinks(y, done),
+    facts: (path) => factsOf(s.id, path), src: (path) => thumbUrl(s.id, { path }), open: (path) => openPreview({ sid: s.id, path }) });
+  catchLinkClicks(term, host, (y, done) => termLinks(term, s.id).provideLinks(y, done));
   const send = (message) => { if (state.ws && state.ws.readyState === 1) state.ws.send(JSON.stringify(message)); };
   // The connection, drawn over the terminal so its size never changes. Bytes typed while it's down aren't kept: a late Enter into a live agent is worse than a lost one, so the bar says so.
   const linkSay = h("span", { class: "sr-only", role: "status" });
@@ -4520,7 +4597,7 @@ function openTerminal(s) {
     }, { passive: true, capture: true });
   };
   // Only a terminal that is open and not yet disposed can be fitted: a pane rebuilt or held back on a phone has none to measure.
-  state.refit = () => { if (state.opened && !state.closed && host.clientWidth && host.clientHeight) fit.fit(); };
+  state.refit = () => { if (state.opened && !state.closed && host.clientWidth && host.clientHeight) { fit.fit(); state.over.soon(); } };
   // Prepared: the terminal is drawn into its place and sized, with no socket yet. A phone's chat prepares the one behind
   // it once the conversation is drawn, so a first switch to the terminal only has to connect.
   state.prepare = () => {
@@ -4530,6 +4607,7 @@ function openTerminal(s) {
     state.renderer = termRenderer(term);
     host.append(linkSay, bar, copied.el);
     touchScroll();
+    dressTerm(state);
     fit.fit();
     let wait;
     state.observer = new ResizeObserver(() => { clearTimeout(wait); wait = state.wait = setTimeout(() => { if (!document.body.classList.contains("resizing")) state.refit(); }, 100); });
@@ -4553,7 +4631,7 @@ function openTerminal(s) {
   state.dispose = () => {
     if (state.closed) return;
     state.closed = true; clearTimeout(state.timer); clearTimeout(state.wait); clearInterval(state.ticker); state.observer && state.observer.disconnect(); state.ws && state.ws.close();
-    output.drop(); copied.drop(); liveTerms.delete(state);
+    output.drop(); copied.drop(); state.over.drop(); liveTerms.delete(state);
     requestAnimationFrame(() => requestAnimationFrame(() => term.dispose()));
   };
   return state;
@@ -4608,7 +4686,108 @@ const linkOpen = (sid) => (event, text) => {
 const WRAPPED_ROWS = 30;
 const termLinks = (term, sid) => {
   const plain = linkProvider(term, sid), whole = linkProvider(term, sid, { rows: WRAPPED_ROWS, open: linkOpen(sid) });
-  return { provideLinks: (y, done) => (feature("wrapped_links") ? whole : plain).provideLinks(y, done) };
+  const asked = (links) => links && links.map((l) => ({ ...l, activate: (e, text) => { linkHeard = e; if (linkMeant(e)) l.activate(e, text); } }));
+  return { provideLinks: (y, done) => (feature("wrapped_links") ? whole : plain).provideLinks(y, (links) => done(asked(links))) };
+};
+// xterm forgets the link under a resting pointer when the screen is drawn again, until the pointer moves to another
+// cell; with Claude drawing all the time, a click there did nothing. So a click xterm gave to no link is looked up once more.
+let linkHeard = null;
+const catchLinkClicks = (term, host, links) => {
+  let down = null, up = null;
+  host.addEventListener("mousedown", (e) => { down = e.button === 0 ? e : null; linkHeard = null; }, true);
+  host.addEventListener("mouseup", (e) => { up = e; }, true);
+  host.addEventListener("click", (e) => {
+    const screen = term.element && term.element.querySelector(".xterm-screen");
+    if (!down || !up || e.detail > 1 || linkHeard === up || !screen || !screen.contains(e.target) || e.target.closest(".term-pic") || Math.abs(up.clientX - down.clientX) + Math.abs(up.clientY - down.clientY) > 4) return;
+    const r = screen.getBoundingClientRect(), x = Math.floor((e.clientX - r.left) / (r.width / term.cols)) + 1, y = Math.floor((e.clientY - r.top) / (r.height / term.rows)) + 1 + term.buffer.active.viewportY;
+    links(y, (found) => {
+      const at = (y - 1) * term.cols + x, l = (found || []).find(({ range: { start, end } }) => at >= (start.y - 1) * term.cols + start.x && at <= (end.y - 1) * term.cols + end.x);
+      if (l) l.activate(e, l.text);
+    });
+  });
+};
+// Whether a click on a link means to open it (term_link_click): with "mod" a bare click only places you in the terminal.
+const linkMeant = (e) => pref("term_link_click", "click") !== "mod" || touchFirst() || !!(e && (e.metaKey || e.ctrlKey));
+
+// ── What is laid over a terminal's text: the links underlined, and the pictures it names (term_link_marks, term_images) ──
+// tmux draws the screen again at any moment, so nothing is kept in the terminal itself. After each write the rows on
+// screen are read, links and picture paths found as a hover finds them, and marks and pictures placed on top. A picture
+// goes only where its rows are empty, at the right edge beside its path: at its size, else smaller, else one row high
+// right after the path, else not at all (pointing at the path still shows it). Only files on this Mac are drawn: a picture
+// on the web would be fetched by merely being printed.
+const TERM_PICTURE_ROWS = { small: 4, medium: 7, large: 12 };
+const termOver = ({ term, host, live, links, facts, src, open }) => {
+  const el = h("div", { class: "term-over" }), kept = new Map();  // path → { facts, node }
+  let timer = 0, last = 0, gone = false;
+  const pictureOf = (path) => {
+    let p = kept.get(path);
+    if (!p || (p.facts === null && Date.now() - p.at > 30000)) {
+      p = { facts: undefined, at: Date.now(), node: null };
+      kept.set(path, p);
+      facts(path).then((f) => { p.facts = f && f.size !== undefined ? f : null; p.at = Date.now(); soon(); }, () => { p.facts = null; });
+    }
+    return p;
+  };
+  const nodeOf = (path, p) => {
+    if (p.node) return p.node;
+    const name = path.split("/").pop(), img = h("img", { src: src(path), alt: "", draggable: false, onerror: () => { p.facts = null; p.at = Date.now(); p.node = null; soon(); } });
+    p.node = h("button", { type: "button", class: "term-pic", tabIndex: -1, title: name, "aria-label": `Open ${name}`, onclick: (e) => { e.stopPropagation(); hideHover(); open(path); } }, img);
+    ["mousedown", "mouseup", "dblclick"].forEach((n) => p.node.addEventListener(n, (e) => { e.stopPropagation(); e.preventDefault(); }));  // the terminal keeps its focus, and tmux hears no click
+    return p.node;
+  };
+  const draw = () => {
+    timer = 0; last = performance.now();
+    const screen = term.element && term.element.querySelector(".xterm-screen");
+    if (gone || !screen || !live()) return;
+    const size = TERM_PICTURE_ROWS[pref("term_images", "medium")] || 0, marks = pref("term_link_marks", "links");
+    if (el.parentNode !== screen) screen.append(el);
+    if (!size && marks === "hover") { el.replaceChildren(); kept.clear(); return; }
+    const buffer = term.buffer.active, top = buffer.viewportY, { cols, rows } = term, cw = screen.clientWidth / cols, ch = screen.clientHeight / rows;
+    if (!cw || !ch) return;
+    const text = Array.from({ length: rows }, (_, y) => { const line = buffer.getLine(top + y); return line ? line.translateToString(true) : ""; });
+    const seen = new Map();
+    for (let y = 0; y < rows; y++) if (/[/:.]/.test(text[y])) links(top + y + 1, (found) => (found || []).forEach((l) => seen.set(`${l.range.start.y}:${l.range.start.x}`, l)));
+    const nodes = [], box = (node, x, y, w, tall) => { node.style.cssText = `left:${(x * cw).toFixed(1)}px;top:${(y * ch).toFixed(1)}px;width:${w.toFixed(1)}px;height:${tall.toFixed(1)}px`; nodes.push(node); };
+    for (const l of marks === "hover" ? [] : seen.values()) {
+      if (marks === "links" && !/^https?:/i.test(l.text)) continue;
+      for (let y = Math.max(l.range.start.y, top + 1); y <= Math.min(l.range.end.y, top + rows); y++) {
+        const row = text[y - top - 1], from = y === l.range.start.y ? l.range.start.x - 1 : row.length - row.trimStart().length, to = y === l.range.end.y ? l.range.end.x : row.length;
+        if (to > from) box(h("i", { class: "term-mark" }), from, y - top - 1, (to - from) * cw, ch);
+      }
+    }
+    const used = text.map((t) => t.length), edge = text.map(() => cols);  // where each row's text ends, and where its pictures begin
+    used[buffer.cursorY] = cols;  // never over the line you type on
+    const paths = new Map();
+    if (size) for (const l of seen.values()) if (!/^https?:/i.test(l.text) && kindOf(l.text) === "image") paths.set(l.text, l);  // named twice, it shows by the last
+    for (const [path, l] of [...paths].slice(-12)) {
+      const p = pictureOf(path);
+      if (!p.facts) continue;
+      const ratio = p.facts.width && p.facts.height ? p.facts.width / p.facts.height : 1.4, at = l.range.end.y - top - 1;
+      if (at < 0 || at >= rows) continue;
+      let placed = false;
+      for (let tall = size; tall >= 2 && !placed; tall--) {
+        const gap = 4, w = Math.min(tall * ch * ratio, cols * cw * 0.4), need = Math.ceil((w + gap * 2) / cw), high = Math.min(tall * ch - gap, w / ratio);
+        for (const start of [at, ...Array.from({ length: tall - 1 }, (_, i) => at - i - 1)]) {
+          if (start < 0 || start + tall > rows) continue;
+          const right = Math.min(...edge.slice(start, start + tall));
+          if (used.slice(start, start + tall).some((n) => n + need + 1 > right)) continue;
+          box(nodeOf(path, p), right - (w + gap) / cw, start + gap / 2 / ch, w, high);
+          for (let y = start; y < start + tall; y++) edge[y] = right - need;
+          placed = true;
+          break;
+        }
+      }
+      const w = Math.min(ch * ratio, 6 * cw);
+      if (!placed && used[at] <= l.range.end.x && l.range.end.x + 1 + Math.ceil(w / cw) <= edge[at]) { box(nodeOf(path, p), l.range.end.x + 1, at, w, ch); used[at] = cols; }
+    }
+    if (kept.size > 80) for (const path of kept.keys()) if (!paths.has(path)) kept.delete(path);
+    const same = nodes.length === el.childNodes.length && nodes.every((n, i) => n === el.childNodes[i] || (n.className === "term-mark" && el.childNodes[i].className === "term-mark" && n.style.cssText === el.childNodes[i].style.cssText));
+    if (!same) el.replaceChildren(...nodes);
+  };
+  // At most ten times a second, and always once more after the last write.
+  const soon = () => { if (!timer && !gone) timer = setTimeout(draw, Math.max(16, 100 - (performance.now() - last))); };
+  term.onWriteParsed(soon); term.onResize(soon);
+  return { el, soon, drop() { gone = true; clearTimeout(timer); kept.clear(); el.remove(); } };
 };
 // What a selection does (copy_on_select): "clipboard" copies it when you let go, as tmux always has; "manual" holds it
 // until ⌘C (Ctrl+Shift+C elsewhere) or a tap on the note that says so; "off" never copies it. tmux hands a selection over
@@ -9411,6 +9590,26 @@ function syncSection() {
   };
 }
 
+// ── Settings › Terminal: its groups, and a sample drawn by a real terminal in the look as it is being chosen ──
+const TERM_GROUPS = [["Text", ["term_font", "term_font_size", "term_weight", "term_line_height", "term_letter_spacing"]], ["Colours", ["term_scheme", "term_background", "term_foreground", "term_cursor_colour", "term_contrast"]],
+  ["Cursor and margin", ["term_cursor", "term_cursor_blink", "term_padding"]], ["Links and pictures", ["term_link_marks", "term_link_click", "term_images"]], ["Copying, alerts and drawing", ["copy_on_select", "term_triggers", "term_renderer", "term_park_after"]]];
+const TERM_SAMPLE = ["\x1b[32m~/shop\x1b[0m \x1b[34mmain\x1b[0m $ npm test", "\x1b[32m✓\x1b[0m cart adds an item      \x1b[90m12 ms\x1b[0m", "\x1b[31m✗\x1b[0m \x1b[1mcheckout totals\x1b[0m       \x1b[33m1 warning\x1b[0m", "  \x1b[31m- 18.00\x1b[0m  \x1b[32m+ 19.50\x1b[0m  \x1b[36mEUR\x1b[0m \x1b[35mtax\x1b[0m", "  http://localhost:5173/cart", "  shots/cart.png", "", "\x1b[32m~/shop\x1b[0m $ "].join("\r\n");
+const TERM_SAMPLE_PICTURE = "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 100"><rect width="160" height="100" fill="#eef1fb"/><rect x="12" y="12" width="60" height="76" fill="#2f62f5"/><rect x="84" y="16" width="64" height="10" fill="#202635"/><rect x="84" y="34" width="48" height="7" fill="#9aa3b8"/><rect x="84" y="70" width="64" height="18" fill="#1f9d6b"/></svg>');
+const dropTermSample = () => { if (!termSample) return; const { term, over } = termSample; termSample = null; over.drop(); requestAnimationFrame(() => requestAnimationFrame(() => term.dispose())); };
+const termSampleBox = () => {
+  if (termSample) return termSample.box;
+  const host = h("div", { class: "term" }), box = h("div", { class: "term-sample", role: "img", "aria-label": "A sample of the terminal in this look" }, host);
+  box.inert = true;
+  const term = new Terminal({ ...termOptions(), scrollback: 0, disableStdin: true, cursorInactiveStyle: "block" }), fit = new FitAddon.FitAddon();
+  term.loadAddon(fit);
+  const provider = linkProvider(term, "");
+  const t = { box, host, term, refit: () => { if (host.clientWidth) { fit.fit(); term.reset(); term.write(TERM_SAMPLE); t.over.soon(); } } };
+  t.over = termOver({ term, host, live: () => true, links: (y, done) => provider.provideLinks(y, done), facts: async () => ({ size: 1, width: 160, height: 100 }), src: () => TERM_SAMPLE_PICTURE, open: () => {} });
+  termSample = t;
+  requestAnimationFrame(() => { if (termSample !== t || !host.isConnected) return; term.open(host); dressTerm(t); t.refit(); new ResizeObserver(() => { if (termSample === t) t.refit(); }).observe(host); });
+  return box;
+};
+
 function pageSettings() {
   const root = h("div", { class: "page settings" });
   const nav = h("nav", { class: "set-nav", "aria-label": "Settings" });
@@ -9419,6 +9618,7 @@ function pageSettings() {
   view.append(root);
   bind([["esc", "back"]], { Escape: () => go(phone.matches && !listOnly() ? "#/settings" : "#/") });
   const said = {};  // a row's last word: "Saved", or why not
+  let termBefore = null;
   let shownTab = "", snapshot = null, health = null, about = null, healthAt = 0, sig = "";
   const syncPart = syncSection();
   const tabNow = () => { const t = route().tab; return SETTING_PAGES().some((s) => s.id === t) ? t : "appearance"; };
@@ -9471,7 +9671,7 @@ function pageSettings() {
       return h("button", { type: "button", class: `switch ${now ? "on" : ""}`, role: "switch", "aria-checked": now ? "true" : "false", "aria-labelledby": `${id}-label`, "data-key": id, onclick: flip });
     }
     if (item.kind === "number") {
-      const shown = (v) => item.unit === "%" ? `${Math.round(v * 100)}%` : `${v}${item.unit || ""}`;
+      const shown = (v) => item.unit === "%" ? `${Math.round(v * 100)}%` : `${Math.round(v * 100) / 100}${item.unit || ""}`;
       const out = h("output", { class: "set-value", for: id, textContent: shown(now) });
       const live = item.section === "appearance" || item.section === "terminal" || name === "sound_volume";
       const range = h("input", { type: "range", id, min: item.min, max: item.max, step: item.step, value: now, "aria-labelledby": `${id}-label`, "aria-valuetext": shown(now), "data-key": id,
@@ -9550,7 +9750,7 @@ function pageSettings() {
 
   const row = (item) => {
     const id = `set-${item.name}`, s = said[item.name], many = (item.choices || []).length > 4 || item.kind === "model";
-    const wide = ["models", "projects", "worktree", "triggers"].includes(item.kind) || many;
+    const wide = ["models", "projects", "worktree", "triggers", "font"].includes(item.kind) || many;
     const playable = (name) => name !== "off" && (!Array.isArray(window.hubSounds) || window.hubSounds.includes(name));
     const play = item.sound && typeof window.hubPlaySound === "function" ? h("button", { type: "button", class: "btn play", disabled: !playable(value(item.name)), "data-key": `${id}:play`, title: "Play this sound", onclick: () => window.hubPlaySound(value(item.name), value("sound_volume")) }, "Play") : null;
     return h("div", { class: `set-row ${wide ? "wide" : ""} ${item.kind === "switch" ? "inline" : ""} ${many ? "many" : ""}`, "data-setting": item.name },
@@ -9583,7 +9783,18 @@ function pageSettings() {
         await api("/api/settings/forget-starts", {}); await tick(); toast("Every project starts from the defaults"); draw(true);
       }) })))],
     sidebar: () => schemaRows("sidebar"),
-    terminal: () => schemaRows("terminal"),
+    terminal: () => {
+      const schema = settingsData.schema.filter((i) => i.section === "terminal" && !i.hidden), placed = TERM_GROUPS.flatMap(([, names]) => names);
+      const look = [...Object.keys(TERM_LOOK), "term_font_size"], now = Object.fromEntries(look.map((n) => [n, value(n)]));
+      if (!termBefore) termBefore = now;
+      const changed = look.some((n) => value(n) !== schema.find((i) => i.name === n).default), moved = JSON.stringify(now) !== JSON.stringify(termBefore);
+      return [termSampleBox(),
+        h("div", { class: "set-acts term-acts" },
+          h("button", { type: "button", class: "btn", "data-key": "term-undo", disabled: !moved, textContent: "Undo these changes", onclick: async () => { if (await save(termBefore, "term_font")) say("The look from before is back"); } }),
+          h("button", { type: "button", class: "btn", "data-key": "term-reset", disabled: !changed, textContent: "Back to the hub's look", onclick: async () => { if (await save(Object.fromEntries(look.map((n) => [n, schema.find((i) => i.name === n).default])), "term_font")) say("The hub's own look is back"); } })),
+        TERM_GROUPS.map(([word, names]) => [h("h3", { class: "set-sub", textContent: word }), names.map((n) => schema.find((i) => i.name === n)).filter(Boolean).map(row)]).flat(2),
+        schema.filter((i) => !placed.includes(i.name)).map(row)];
+    },
     features: () => schemaRows("features"),
     catcher: () => [schemaRows("catcher"), h("p", { class: "set-note" }, "The switch on the Dream Catcher's page is the same one. ", h("a", { class: "in-link", href: "#/catcher", textContent: "Open the Dream Catcher" }))],
     keyboard: () => [schemaRows("keyboard"), ...KEYS.map(([group, keys]) => h("section", { class: "set-keys" }, h("h3", { textContent: group }), h("div", { class: "keysheet" }, keys.flatMap(([keys_, what]) => [keyCaps(keys_), h("span", { textContent: what })]))))],
@@ -9638,6 +9849,7 @@ function pageSettings() {
     sig = now;
     if (tab !== shownTab) {
       if (shownTab === "appearance") snapshot = null;
+      if (shownTab === "terminal") { termBefore = null; dropTermSample(); }
       shownTab = tab;
       saved.set("hub.settingsSeen", { ...saved.get("hub.settingsSeen", {}), [tab]: true });
       if (tab === "health" && (!health || Date.now() - healthAt > 60000)) api("/api/settings/health").then((d) => { health = d; healthAt = Date.now(); draw(true); }, (e) => { health = { config: [{ level: "error", text: e.message, fix: "" }], parts: [] }; draw(true); });
@@ -9658,7 +9870,7 @@ function pageSettings() {
   window.addEventListener("hub:settings", follow);
   const onPhone = () => { topSig = ""; draw(true); };
   phone.addEventListener("change", onPhone);
-  page.leave = () => { window.removeEventListener("hub:settings", follow); phone.removeEventListener("change", onPhone); unpreviewSettings(); syncPart.stop(); };
+  page.leave = () => { window.removeEventListener("hub:settings", follow); phone.removeEventListener("change", onPhone); unpreviewSettings(); dropTermSample(); syncPart.stop(); };
   page.update = () => { if (route().tab !== shownTab) { body.scrollTop = 0; view.scrollTop = 0; } draw(false); };
   if (!settingsData) loadSettings().then(() => draw(true)); else { loadSettings(); draw(true); }
 }
@@ -11790,7 +12002,49 @@ function openNoticeLog() {
 function renamed(answer) { if (answer && answer.pending) toast("Renamed. Claude gets the new name once its input is empty."); }
 
 // ── Where worktrees go (worktree_path): a field with the placeholders, and a live preview of where one would go ──
+// The fonts offered by name. Whether this device has one is seen by its width against two stand-ins: no list of
+// installed fonts is ever read.
+const TERM_FONTS = [["", "JetBrains Mono"], ["SF Mono", "SF Mono"], ["Menlo", "Menlo"], ["Monaco", "Monaco"], ["Fira Code", "Fira Code"], ["Cascadia Code", "Cascadia Code"], ["IBM Plex Mono", "IBM Plex Mono"], ["Source Code Pro", "Source Code Pro"], ["Hack", "Hack"], ["Consolas", "Consolas"], ["Courier New", "Courier New"]];
+const hasFont = (name) => {
+  if (!name || name === "JetBrains Mono") return true;
+  const c = document.createElement("canvas").getContext("2d"), wide = (stack) => { c.font = `72px ${stack}`; return c.measureText("mmmmWWiil10@#").width; };
+  return ["serif", "sans-serif"].some((g) => wide(`"${name}", ${g}`) !== wide(g));
+};
+const chosenKeys = (e) => {
+  const by = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+  if (!by) return;
+  e.preventDefault();
+  const all = [...e.currentTarget.parentNode.querySelectorAll("[role=radio]")], next = all[(all.indexOf(e.currentTarget) + by + all.length) % all.length];
+  next.focus(); next.click();
+};
 var SETTING_CONTROLS = {
+  font: (item, { save, sayIn, value }) => {
+    const name = item.name, now = value(name) || "", id = `set-${name}`, offered = TERM_FONTS.filter(([v]) => hasFont(v) || v === now), own = !TERM_FONTS.some(([v]) => v === now);
+    const note = h("span", { class: "faint", role: "status" });
+    const tell = (text) => { note.textContent = !text ? "" : hasFont(text) ? "Found on this device." : "Not on this device, so JetBrains Mono shows here."; };
+    const input = h("input", { type: "text", class: "wt-input", value: own ? now : "", placeholder: "Another installed font, by name", spellcheck: false, autocomplete: "off", maxLength: 60, "aria-label": "Another installed font, by name", "data-key": `${id}:own` });
+    const keep = () => { const text = input.value.trim(); if (text && text !== now) save({ [name]: text }); else if (!text && own) save({ [name]: "" }); };
+    input.addEventListener("input", () => { const text = input.value.trim(); tell(text); if (text && /^[\p{L}\p{N}_ .-]+$/u.test(text) && hasFont(text)) previewSetting(name, text); });
+    input.addEventListener("change", keep);
+    input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); keep(); } if (e.key === "Escape") { e.stopPropagation(); input.value = own ? now : ""; tell(input.value); unpreviewSettings(); } });
+    if (own) tell(now);
+    return h("div", { class: "font-field" }, h("div", { class: "font-list", role: "radiogroup", "aria-labelledby": `${id}-label` }, offered.map(([v, label], i) => h("button", { type: "button", role: "radio", class: now === v ? "on" : "", "aria-checked": now === v ? "true" : "false", tabIndex: now === v || (own && !i) ? 0 : -1, "data-key": `${id}:${v}`,
+      style: `font-family:${termFamily(v).replace(/"/g, "'")}`, onkeydown: chosenKeys, onclick: () => { if (now !== v) save({ [name]: v }); } }, label))), input, note);
+  },
+  scheme: (item, { save, value }) => {
+    const name = item.name, now = value(name), id = `set-${name}`;
+    return h("div", { class: "scheme-list", role: "radiogroup", "aria-labelledby": `${id}-label` }, item.choices.map(([v, label]) => {
+      const c = TERM_SCHEMES[v] || (appearanceNow.theme === "light" ? TERM_LIGHT : THEME), dots = [c.red || "#cc0000", c.green || "#4e9a06", c.yellow || "#c4a000", c.blue || "#3465a4", c.magenta || "#75507b", c.cyan || "#06989a"];
+      return h("button", { type: "button", role: "radio", class: `scheme ${now === v ? "on" : ""}`, "aria-checked": now === v ? "true" : "false", tabIndex: now === v ? 0 : -1, "data-key": `${id}:${v}`, style: `--bg:${c.background};--fg:${c.foreground}`, onkeydown: chosenKeys, onclick: () => { if (now !== v) save({ [name]: v }); } },
+        h("span", { class: "scheme-name" }, label), h("span", { class: "scheme-dots", "aria-hidden": "true" }, dots.map((d) => h("i", { style: `background:${d}` }))));
+    }));
+  },
+  tint: (item, { save, value }) => {
+    const name = item.name, now = value(name) || "", id = `set-${name}`, theme = termTheme(), from = { term_background: theme.background, term_foreground: theme.foreground, term_cursor_colour: theme.cursor }[name] || "#000000";
+    const shown = now || (/^#[0-9a-f]{6}$/i.test(from) ? from : "#8fb0ff");
+    return h("div", { class: "tint" }, now ? h("button", { type: "button", class: "quiet", "data-key": `${id}:clear`, textContent: "Clear", onclick: () => save({ [name]: "" }) }) : h("span", { class: "faint", textContent: "From the scheme" }),
+      h("label", { class: "swatch own on-tint", style: `--sw:${shown}` }, h("input", { type: "color", id, value: shown, "aria-labelledby": `${id}-label`, "data-key": id, oninput: (e) => { e.target.parentNode.style.setProperty("--sw", e.target.value); previewSetting(name, e.target.value); }, onchange: (e) => save({ [name]: e.target.value }) })));
+  },
   worktree: (item, { save, sayIn, value }) => {
     const now = value(item.name) || "";
     const shown = h("div", { class: "wt-preview", role: "status", "aria-live": "polite" });
