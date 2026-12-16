@@ -4261,6 +4261,10 @@ s.dr-word { font-weight: inherit; text-decoration: line-through; background: col
   .mem-why { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 }
 /* Code map and Artifacts, on the same edges. */
+@media (max-width: 760px), (pointer: coarse) and (max-height: 500px) {
+  .art-page .art-tools { padding: 16px 16px 8px; }
+  .art-page .art-search, .art-page .art-chip { min-height: 44px; }
+}
 .code-map > .map-find { margin-bottom: 0; }
 @media (max-width: 360px) { .map-find { flex-wrap: wrap; } .map-find .search { flex-basis: 100%; } }  /* the hint is read whole */
 .code-map .rv-sec { min-width: 0; }
@@ -4270,12 +4274,13 @@ s.dr-word { font-weight: inherit; text-decoration: line-through; background: col
 .code-map .map-head b { font-size: calc(15 * var(--tp)); line-height: calc(20 * var(--tp)); }
 @media (min-width: 761px) and (min-height: 501px), (min-width: 761px) and (pointer: fine), (min-width: 761px) and (pointer: none) {
   .art-page { padding-inline-start: max(0px, calc((100% - 1188px) / 2)); }  /* the list starts under the project's name; the viewer runs to the edge */
+  .art-page .art-side { background: none; }  /* open on the page: a shade of its own would stop short of the sidebar */
   .art-page .art-tools { padding: 16px 16px 8px 32px; }
   .art-page .art-list { padding: 0 8px 16px 24px; }
   .art-page .art.empty .art-list { padding: 24px 32px; }
   /* One left edge on every page that isn't a session: the bar's title, a notice under it and the page itself start where
      .rv-page does, 32px in and centred past 1180px. Older pages keep their own width from there. */
-  #content:has(> #view > :is(.rv-page, .page)) > #top:not(:has(.ptabs)) { padding-inline: max(32px, calc((100% - 1188px) / 2 + 32px)) max(40px, calc((100% - 1188px) / 2 + 40px)); }
+  #content:has(> #view > :is(.rv-page, .page, .art-page)) > #top:not(:has(.ptabs), .with-tabs) { padding-inline: max(32px, calc((100% - 1188px) / 2 + 32px)) max(40px, calc((100% - 1188px) / 2 + 40px)); }
   #content:has(> #view > :is(.rv-page, .page, .art-page)) > .banner { padding-inline: max(32px, calc((100% - 1188px) / 2 + 32px)) max(40px, calc((100% - 1188px) / 2 + 40px)); }
   #view > .page { margin-inline: max(0px, calc((100% - 1180px) / 2)) 0; padding-inline: 32px; }
   #view > .page.narrow { max-width: 784px; }
