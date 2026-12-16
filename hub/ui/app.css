@@ -3843,6 +3843,7 @@ a.k:hover { color: var(--ink); }
 .br-dock .btn { min-width: 0; }
 .br-dock .btn.primary span { overflow: hidden; text-overflow: ellipsis; max-width: 30ch; }
 .br-long { flex: 1 0 100%; margin: 0; color: var(--trouble); }
+@media (prefers-reduced-motion: reduce) { .brief *, .br-drawer * { transition: none; } }
 /* the sheet from below, where there is no room beside */
 .br-drawer { position: fixed; bottom: 24px; z-index: 30; max-height: min(64dvh, 560px); overflow-y: auto; overscroll-behavior: contain; padding: 20px 24px 24px; background: var(--raise); box-shadow: 0 -1px 0 var(--line2), 0 -12px 32px var(--shadow); }
 .br-drawer[hidden] { display: none; }
@@ -3915,7 +3916,7 @@ a.k:hover { color: var(--ink); }
   .br-p { padding-block: 4px 8px; }
   /* a name is a thumb tall without pushing the words apart: the space around it is its own */
   .br-tag { min-height: 44px; display: flex; align-items: flex-end; padding-bottom: 2px; margin-top: -12px; text-decoration: underline dotted var(--mark); text-underline-offset: 4px; }
-  .br-head { min-height: 44px; top: -9px; text-decoration: underline dotted var(--mark); text-underline-offset: 4px; }
+  .br-head { min-height: 44px; top: calc((25 * var(--tp) - 44px) / 2); text-decoration: underline dotted var(--mark); text-underline-offset: 4px; }
   .br-p:has(> .br-text > .br-head:not(.cmd)) { padding-top: 12px; }
   .br-p.ask.idle .br-tag { margin-top: -8px; }
   .br-p.ask textarea { min-height: 32px; }
