@@ -225,6 +225,18 @@ def used() -> dict:
     return counts
 
 
+def worth_trying(rows: list, history: bool) -> dict:
+    """Three techniques to try next. The order is written by hand ("try" in playbook.json), only for commands this Mac
+    has, and what its prompt history holds already is left out. Without a history to read there is nothing to leave out,
+    and the page has to say so: `history` is False then."""
+    order = sorted((t for t in rows if t.get("try") and t["command"] and not t["gone"] and not (history and t["used"])), key=lambda t: t["try"])
+    first = []
+    for t in order:  # one of each situation first, so the three are different kinds of help
+        if t["group"] not in {f["group"] for f in first}:
+            first.append(t)
+    return {"ids": [t["id"] for t in (first + [t for t in order if t not in first])[:3]], "history": history}
+
+
 def playbook(repos=()) -> dict:
     """Everything there is to pick from: the techniques with advice, then commands that only have their official line,
     then skills of your own."""
@@ -247,7 +259,7 @@ def playbook(repos=()) -> dict:
         if info or name in seen:  # a built-in the docs don't list is plumbing, unless it only just came
             more.append({"id": f"cmd:{name}", "name": f"/{name}", "command": name, "use": f"/{name} {info.get('args', '')}".strip(), "what": info.get("what") or "Claude Code added this. It isn't in the documentation yet.",
                          "doc": DOCS_URL[:-3], "new": name in seen, "used": counts.get(name, 0)})
-    return {"techniques": rows, "more": more, "skills": [{**s, "id": f"skill:{s['name']}", "used": counts.get(s["name"], 0)} for s in skills],
+    return {"techniques": rows, "more": more, "worth": worth_trying(rows, bool(counts)), "skills": [{**s, "id": f"skill:{s['name']}", "used": counts.get(s["name"], 0)} for s in skills],
             "checked": {"version": mine.get("version", ""), "at": mine.get("at"), "docs": docs.get("good"), "looking": _looking, "updates": SETTINGS.get("updates", True) is not False,
                         "docs_failed": bool(docs.get("failed")), "installed_failed": bool(mine.get("failed"))}}
 
@@ -436,6 +448,9 @@ def write(body: dict) -> dict:
     notes = notes_of(project)
     asked, answer = _short(body.get("question"), 300), _short(body.get("answer"), 600)
     book = playbook(hub.repos_of(hub.store_of(project)))
+    wish = next((t for t in [*book["techniques"], *book["more"], *book["skills"]] if t["id"] == body.get("technique")), None)
+    if body.get("technique") and not wish:
+        raise Refused("That way of working isn't in the playbook any more. Pick another.")
     model = str(settings.value("brief_model"))
     with _lock:
         if any(j["state"] == "writing" for j in _jobs.values()):
@@ -445,7 +460,8 @@ def write(body: dict) -> dict:
         bid = secrets.token_hex(6)
         _jobs[bid] = {"id": bid, "state": "writing", "project": project, "task": task, "answer": answer, "at": time.time()}
     ask = "\n\n".join([_fence("project_notes", notes), _fence("playbook", _book_text(book)), _fence("what_i_want", task),
-                       *([_fence("your_question_and_my_answer", f"{asked}\n{answer}")] if answer else []), "Write the brief."])
+                       *([_fence("your_question_and_my_answer", f"{asked}\n{answer}")] if answer else []),
+                       *([_fence("the_technique_i_picked", f"{wish['id']}: {wish['name']}") + "\nInclude it, switched on. If it truly can't work for this job, leave it out and say why in `left_out`."] if wish else []), "Write the brief."])
     threading.Thread(target=_work, args=(bid, ask, book, model), daemon=True).start()
     return {"id": bid}
 

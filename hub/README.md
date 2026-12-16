@@ -562,10 +562,26 @@ not the whole home folder. The kit doesn't archive or dream on it, because it ra
 ## Brief
 
 **Brief**, right under Home, takes what you want in your own words and gives you the best way to ask Claude for it in the
-project you pick: the outcome, what proves it's done, the limits and the report, with the model, effort and mode to start
-with. Every part can be edited, and the panel beside it says why it is asked that way. Techniques that fit (a goal, an
-interview, a failing test, a workflow, a review afterwards and more) can be ticked, and each opens to its full prompt to
-copy. **Start** opens a session with the prompt; **Copy prompt** takes it elsewhere. A vague request gets one question first.
+project you pick. A vague request gets one question first.
+
+**The prompt is the page.** What comes back is one document you can change anywhere: the outcome, what proves it's done, the
+limits and the report. What stands there is what **Copy prompt** and **Start** send, character for character; only the small
+grey labels are notes. `rowsOf` in `ui/brief.js` makes the rows, and both the page and the prompt come from it. Pointing at
+a passage says why it is asked that way, beside it, or in a sheet from below where the page is under 820 px wide. What only
+you know is asked inside the text and sent once you answer it. Techniques that fit (a goal, an interview, a failing test, a
+review afterwards and more) are ticked below it: a passage joins the text, a command leads it (one at a time), a later
+message waits under **Send afterwards**. **See it alone** shows the prompt with only that one, and Copy and Start use it
+while it shows. Your changes to the last brief you had open stay in this browser. Each brief has its own address,
+`#/brief/<id>`.
+
+**From another page.** `hubBrief.carry({ project, task, write })` opens Brief with these words and this project in its box.
+Nothing is sent until you press **Write my brief**; `write: true` starts at once, for a button that says so.
+
+**The Playbook** (`#/brief/playbook`) lists every way of working by situation. Each technique has a small line drawing of
+how the work flows (`DRAW` in `ui/brief.js`, named by `draw` in `playbook.json`). The search reads `words` there too, the
+problem in plain speech, so "it stops too early" finds Goal. **Worth trying next** shows three commands from the hand-picked
+order in `try` that this Mac's prompt history doesn't hold (`hub_brief.worth_trying`); without a history it says "Good ones
+to start with" instead. **Use it in a brief** takes one to the box, and the writer is told you picked it.
 
 **What it costs.** One request on your own Claude sign-in, only when you press. Measured on 2026-12-16 at API prices:
 3 to 5 cents and 10 to 24 seconds with Sonnet (the default), 6 to 9 cents with Opus (Settings › Sessions, `brief_model`).
@@ -583,7 +599,8 @@ hooks or saved session and starts in an empty folder, so it can change nothing. 
   writer may suggest it. If the page can't be read, the last good list stays.
 - *The advice* (when it helps, when it doesn't) is written by hand in `playbook.json`, and comes with updates of the hub.
 
-**Not tried yet** comes from the command names in Claude Code's own prompt history, counted on this Mac.
+**Used 12×** counts the command's name in Claude Code's own prompt history on this Mac. What you never typed has no mark: a
+technique without a command can't be counted, so the page doesn't guess.
 
 `tests/brief_check.py` covers all of it with a stand-in `claude`, so it costs nothing.
 
