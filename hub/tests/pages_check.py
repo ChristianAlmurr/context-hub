@@ -249,11 +249,11 @@ try:
     check("and Check for updates brings it back", c.js("(() => { paintUpdate(" + json.dumps(more) + ", true); return !document.querySelector('.banner.update').hidden; })()"))
     c.js("paintUpdate({ state: 'current' })"); c.js(f"location.hash = '#/p/{NAME}'"); time.sleep(1)
     check("a project's first tab is its Overview", c.js("document.querySelector('#top .ptab[data-key=\"tab:home\"]').firstChild.textContent") == "Overview")
-    order = c.js("(() => { const top = (s) => { const e = document.querySelector(s); return e ? e.getBoundingClientRect().top : null; }; return [top('.needs-here'), top('.compose-panel'), top('.board')]; })()")
-    check("it leads with what needs you, then the prompt, then what runs", order and None not in order and order[0] < order[1] < order[2], order)
-    needs = c.js("[...document.querySelectorAll('.needs-here .qrow .q-t')].map(e => e.textContent)")
-    check("what needs you holds its asking session and its dream questions, each as a row", needs == ["Pane A", Q1, Q2], needs)
-    check("the asking session isn't listed twice", not c.js(f"!!document.querySelector('.board [data-nav=\"{A}\"]')"))
+    order = c.js("(() => { const top = (s) => { const e = document.querySelector(s); return e ? e.getBoundingClientRect().top : null; }; return [top('.compose-panel'), top('.needs-here'), top('.board-box .qrow')]; })()")
+    check("it leads with the prompt, then what needs you, then what runs", order and None not in order and order[0] < order[1] < order[2], order)
+    needs = c.js("[...document.querySelectorAll('.needs-here [data-nav] .q-t')].map(e => e.textContent)")
+    check("what needs you holds its asking session, open, and its dream questions, each as a row", needs == ["Pane A", Q1, Q2] and c.js(f"document.querySelector('.needs-here .hm-ask').dataset.nav") == A, needs)
+    check("the asking session isn't listed twice", not c.js(f"!!document.querySelector('.board-box [data-nav=\"{A}\"]')"))
     c.shot("01-overview")
 
     # ── the sidebar ──
@@ -271,7 +271,7 @@ try:
     # ── nothing running: one line, no empty panel ──
     c.fake({sid: {"state": "ended", "alive": False} for sid in ids})
     time.sleep(1.2)
-    quiet = c.js("(() => { const q = document.querySelector('.board-quiet .empty-line'); return [q ? q.textContent : null, !!document.querySelector('.board'), [...document.querySelectorAll('.dash.overview .panel')].filter(p => p.children.length <= (p.querySelector(':scope > header') ? 1 : 0)).length]; })()")
+    quiet = c.js("(() => { const q = document.querySelector('.board-quiet .empty-line'); return [q ? q.textContent : null, !!document.querySelector('.board-box .qrow'), [...document.querySelectorAll('.overview :is(.rv-sec, .hm-fact)')].filter(p => p.offsetParent && (p.children.length < 2 || !p.innerText.trim())).length]; })()")
     check("with nothing running the Overview says so in one line, and no panel is empty", quiet == ["Nothing is running.", False, 0], quiet)
     c.fake(STATES); time.sleep(0.8)
 

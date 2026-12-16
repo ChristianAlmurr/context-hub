@@ -58,7 +58,7 @@ try:
           C: {**base, "short": "Checkout form restyle", "state": "needs", "orb": "waiting", "asking": "Keep the old red?", "changedAt": now - 1200},
           D: {**base, "short": "Push opens the wrong tab", "state": "error", "error": "API error 529: overloaded.", "changedAt": now - 3600},
           E: {**base, "short": "Stall map flicker", "state": "working", "orb": "using", "activity": {"tool": "Edit", "target": "map.js", "since": now - 9}, "turn": {"since": now - 65}}}
-    ASK = {sid: {"kind": "question", "question": ST[sid]["asking"], "multi": False, "steps": [], "options": [{"n": 1, "label": f"Yes to {sid}"}, {"n": 2, "label": "No"}]} for sid in (A, B, C)}
+    ASK = {sid: {"kind": "question", "sign": f"q-{sid}", "question": ST[sid]["asking"], "multi": False, "steps": [], "options": [{"n": 1, "label": f"Yes to {sid}"}, {"n": 2, "label": "No"}]} for sid in (A, B, C)}
 
     profile = tempfile.mkdtemp(prefix="hub-chrome.")
     chrome = subprocess.Popen(["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "--headless=new", "--disable-gpu", f"--user-data-dir={profile}", f"--remote-debugging-port={PORT}", "--window-size=1440,900", "about:blank"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -133,25 +133,30 @@ try:
         check(f"{name}: a session changing its tool fades no row in", c.js("window.played") == [], c.js("window.played"))
         state(E, state="needs", orb="waiting", asking="Use a canvas?", changedAt=time.time())
         check(f"{name}: a session that starts asking fades in, alone", c.js("window.played") == ([E] if name == "Home" else []), c.js("window.played"))
+        places = "[...document.querySelectorAll('.hm-needs > [data-nav]')].slice(0, 4).map((e) => [e.dataset.nav, Math.round(e.getBoundingClientRect().top)])"
+        tops = c.js(places)
         gliding = c.js(f"(() => {{ Object.assign(window.fakeState['{E}'], {{ state: 'working', orb: 'reasoning', asking: '' }}); return tick().then(() => [...document.querySelectorAll('#view .qrow')].filter((e) => e.getAnimations().length).length); }})()")
-        check(f"{name}: the rows under it glide to their place", gliding >= 3, gliding)
+        if name == "Home":  # it had joined below them, so leaving moves nothing above it
+            check("Home: the rows you were reading stay where they were", tops and tops == c.js(places), [tops, c.js(places)])
+        else:
+            check(f"{name}: the rows under it glide to their place", gliding >= 3, gliding)
         time.sleep(0.5)
     go("#/"); c.js("window.played = []")
     key("2"); key("1")
-    check("a tab you choose comes up still", c.js("window.played") == [], c.js("window.played"))
-    order = c.js("[...document.querySelectorAll('#qpanel .qrow')].map((e) => e.dataset.nav)")[:4]
+    check("going to a part by its number moves nothing", c.js("window.played") == [], c.js("window.played"))
+    order = c.js("[...document.querySelectorAll('#view .hm-needs > [data-nav]')].map((e) => e.dataset.nav)")[:4]
     sessions = (go("#/sessions"), c.js("[...document.querySelectorAll('#view .sess-row')].map((e) => e.dataset.nav)"))[1][:4]
     check("Home and Sessions list them in one order", order == sessions and set(order) == {A, B, C, D}, [order, sessions])
     go("#/")
-    check("each says how long it has waited", all(c.js(f"[...document.querySelectorAll('#qpanel .qrow')].slice(0, 4).map((e) => (e.querySelector('time') || {{}}).textContent)")), c.js("document.querySelector('#qpanel').innerText"))
+    check("each says how long it has waited", all(c.js(f"[...document.querySelectorAll('#view .hm-needs > [data-nav]')].slice(0, 4).map((e) => (e.querySelector('time') || {{}}).textContent)")), c.js("document.querySelector('.hm-needs').innerText"))
 
     # ── Counts ──
     tally = lambda: c.js("(document.querySelector('#status .need') || {}).textContent")
     check("the status bar, the tab and Sessions count the same sessions", tally() == "4 need you" and "(4 waiting" in c.js("document.title") and c.js("attentionCounts().needs") == 4, [tally(), c.js("document.title")])
-    card = c.js(f"(() => {{ const e = document.querySelector('.card[data-nav=\"p:{project}\"] .row-orb'); return e && e.className; }})()")
-    check("the project's card is marked", "s-needs" in (card or ""), card)
+    card = c.js(f"(() => {{ const e = document.querySelector('.hm-project[data-nav=\"p:{project}\"] .q-line.is-needs'); return e && e.firstChild.textContent; }})()")
+    check("the project's row says so", card == "Needs you", card)
     c.js("document.querySelector('#status .work').click()"); time.sleep(0.4)
-    check("working opens Home's Working tab", c.js("document.querySelector('.qtab.on').id") == "qt-working")
+    check("working goes to Working on Home", c.js("document.querySelector('.hm-working .qrow.sel')?.dataset.nav") == E, c.js("navKey"))
     first = c.js("forYou()[0].id")
     c.js("document.querySelector('#status .need').click()"); time.sleep(1)
     check("need you goes to the first of them", c.js("location.hash") == f"#/s/{first}", c.js("location.hash"))
@@ -163,26 +168,24 @@ try:
         state(sid, state="needs")
 
     # ── The peek opens at its row ──
-    go("#/"); c.js("document.activeElement.blur()")
+    go("#/sessions"); c.js("document.activeElement.blur()")
     key("j"); key("j"); picked = c.js("navKey")
     key(" ", 0.8)
     row, b = box(home_row(picked)), peek("[r.left, r.top, r.right, r.bottom].map(Math.round)")
-    check("space on Home opens the peek under the selected row", peeked() == picked and b and b[1] == row[3] + 4 and b[2] == row[2], [picked, peeked(), row, b])
+    check("space on Sessions opens the peek under the selected row", peeked() == picked and b and b[1] == row[3] + 4 and b[2] == row[2], [picked, peeked(), row, b])
     key("Escape")
     check("Esc gives the keys back to the list, not the sidebar", not peeked() and not c.js("!!document.activeElement.closest('#side')") and c.js("navKey") == picked)
     key("j"); key(" ", 0.6)
     check("so j and space go on to the next row", peeked() and peeked() == c.js("navKey") and peeked() != picked, [peeked(), c.js("navKey")])
     key("Escape")
-    for where, name in (("#/", "Home"), (f"#/p/{project}", "the project's page"), ("#/sessions", "Sessions")):
-        go(where)
-        button = f'#view [data-key="answer:{B}"]'
-        c.js(f"(() => {{ const b = document.querySelector('{button}'); b.focus(); b.click(); }})()"); time.sleep(0.7)
-        row, b = box(home_row(B)), peek("[r.left, r.top, r.right, r.bottom].map(Math.round)")
-        near = b and (b[1] == row[3] + 4 or b[3] == row[1] - 4) and b[2] == row[2]
-        key("Escape")
-        check(f"Answer on {name} opens it at that row, and Esc goes back to the button", near and c.js("document.activeElement.dataset.key") == f"answer:{B}", [row, b, c.js("document.activeElement.outerHTML")][:3])
+    go("#/sessions")
+    c.js(f"(() => {{ const b = document.querySelector('#view [data-key=\"answer:{B}\"]'); b.focus(); b.click(); }})()"); time.sleep(0.7)
+    row, b = box(home_row(B)), peek("[r.left, r.top, r.right, r.bottom].map(Math.round)")
+    near = b and (b[1] == row[3] + 4 or b[3] == row[1] - 4) and b[2] == row[2]
+    key("Escape")
+    check("Answer on Sessions opens it at that row, and Esc goes back to the button", near and c.js("document.activeElement.dataset.key") == f"answer:{B}", [row, b, c.js("document.activeElement.outerHTML")][:3])
     check("an error has no Answer", not c.js(f"!!document.querySelector('[data-key=\"answer:{D}\"]')"))
-    c.call("Emulation.setDeviceMetricsOverride", width=1440, height=420, deviceScaleFactor=1, mobile=False); go("#/")
+    c.call("Emulation.setDeviceMetricsOverride", width=1440, height=420, deviceScaleFactor=1, mobile=False); go("#/sessions")
     c.js(f"document.querySelector('#view').scrollTop = 0; document.querySelector('[data-key=\"answer:{C}\"]').click()"); time.sleep(0.7)
     b = peek("[r.top, r.bottom].map(Math.round)")
     check("with no room under the row it stays in the window", b and b[0] >= 8 and b[1] <= 420, b)
@@ -202,7 +205,7 @@ try:
     check("from On screen too", b and abs(b[0] - row[2] - 8) <= 8 and abs(b[1] - row[1] + 8) <= 40 and c.js("document.activeElement.dataset.screen") == B, [row, b, c.js("document.activeElement.outerHTML")])
 
     # ── Next ──
-    go("#/")
+    go("#/sessions")
     one, two, three = c.js("forYou().filter((s) => s.state === 'needs').map((s) => s.id)")  # the order the page has them in by now
     c.js(f"window.sent = []; document.querySelector('[data-key=\"answer:{one}\"]').click()"); time.sleep(0.7)
     label = lambda: c.js("(document.querySelector('.peek-next:not([hidden])') || {}).textContent")
@@ -212,11 +215,11 @@ try:
     key("1", 0.05); key("n", 0.05)
     check("Next goes to the one after it, in the same place", peeked() == two and peek("[r.left, r.top].map(Math.round)") == at, [peeked(), at, peek("[r.left, r.top].map(Math.round)")])
     key("1", 0.05); key("1", 1.4)
-    check("an answer on its way goes to the session it was given for, and a key held over answers nothing", c.js("window.sent") == [[one, {"choice": 1}]], c.js("window.sent"))
+    check("an answer on its way goes to the session it was given for, and a key held over answers nothing", c.js("window.sent") == [[one, {"choice": 1, "seen": f"q-{one}"}]], c.js("window.sent"))
     c.js("window.slow = {}"); answered(one)
     check("an answer elsewhere doesn't move the peek", peeked() == two, peeked())
     time.sleep(0.4); key("2", 0.4)
-    check("the next answer is the next session's", c.js("window.sent.at(-1)") == [two, {"choice": 2}], c.js("window.sent"))
+    check("the next answer is the next session's", c.js("window.sent.at(-1)") == [two, {"choice": 2, "seen": f"q-{two}"}], c.js("window.sent"))
     answered(two); time.sleep(1.2)
     check("answered, the peek stays, says so, and puts the focus on Next", peeked() == two and peek("b.querySelector('.peek-answered').textContent") == "Answered" and c.js("document.activeElement.className").find("peek-next") >= 0, [peeked(), peek("b.innerText"), c.js("document.activeElement.className")])
     key("Enter", 0.8)
@@ -224,6 +227,43 @@ try:
     key("Escape")
     for sid in (one, two):
         state(sid, state="needs", orb="waiting", asking=ST[sid]["asking"]); c.js(f"window.asks['{sid}'] = {json.dumps(ASK[sid])}")
+
+    # ── Home and a project's page: the question is answered where it is read ──
+    sheet = lambda: c.js("(() => { const e = document.querySelector('#view .hm-ask'); return e && { nav: e.dataset.nav, q: e.querySelector('.qa-q').textContent, options: [...e.querySelectorAll('.qa-label')].map((x) => x.textContent), inside: e.contains(document.activeElement), open: !!e.querySelector('a.btn[href^=\"#/s/\"]') }; })()")
+    for where, name in (("#/", "Home"), (f"#/p/{project}", "the project's page")):
+        go(where); time.sleep(0.6); c.js("window.sent = []; document.activeElement.blur()")
+        s1 = sheet(); on = s1 and s1["nav"]
+        check(f"{name}: the first question is open, with its real choices and the way to its session", on in (A, B, C, D) and (on == D or (s1["q"] == ST[on]["asking"] and s1["options"] == [f"Yes to {on}", "No"])) and s1["open"], s1)
+        c.js(f"document.querySelector('#view [data-key=\"answer:{B}\"]')?.click()"); time.sleep(0.9)
+        s1 = sheet()
+        check(f"{name}: pressing another opens it in its place, with the keys in it and no peek", s1["nav"] == B and s1["inside"] and not peeked(), [s1, peeked()])
+        key("Escape")
+        check(f"{name}: Esc steps back to the list", not sheet()["inside"] and c.js("navKey") == B and c.js("location.hash") == where, [sheet(), c.js("location.hash")])
+        key("2")
+        check(f"{name}: outside the question a number answers nothing", c.js("window.sent") == [], c.js("window.sent"))
+        c.js(f"navKey = '{B}'; markNav()"); key(" ", 0.3); key("2", 0.4)
+        check(f"{name}: inside it, a number answers it, naming the question it was for", c.js("window.sent") == [[B, {"choice": 2, "seen": f"q-{B}"}]], c.js("window.sent"))
+        c.js(f"delete window.asks['{B}']; Object.assign(window.fakeState['{B}'], {{ state: 'working', orb: 'reasoning', asking: '' }}); tick()")
+        waited(f"document.querySelector('#view .hm-ask')?.dataset.nav !== '{B}'"); key("1", 0.05)
+        check(f"{name}: a press meant for the last question can't answer the next", len(c.js("window.sent")) == 1, c.js("window.sent"))
+        time.sleep(0.6); s1 = sheet()
+        check(f"{name}: it says what you answered, and the next is open with the keys in it", c.js("document.querySelector('.hm-answered').innerText").startswith("Answered: No") and s1["nav"] != B and s1["inside"], [c.js("(document.querySelector('.hm-answered') || {}).innerText"), s1])
+        state(B, state="needs", orb="waiting", asking=ST[B]["asking"]); c.js(f"window.asks['{B}'] = {json.dumps(ASK[B])}")
+    go("#/"); c.js(f"document.querySelector('#view [data-key=\"answer:{C}\"]')?.click()"); time.sleep(0.9)
+    c.js(f"window.asks['{C}'].options.push({{ n: 3, label: 'Type something', text: 'type' }})"); time.sleep(3.6)
+    c.js("document.querySelector('.hm-ask .qa-words input').focus()"); c.call("Input.insertText", text="Keep it, ")
+    c.js("window.kept = document.activeElement"); state(E, state="needs", orb="waiting", asking="Use a canvas?"); time.sleep(3.4); c.call("Input.insertText", text="but darker")
+    check("Home: what you type in a question stays through polls and new arrivals, in the same field", c.js("document.activeElement === window.kept && window.kept.value") == "Keep it, but darker", c.js("document.activeElement.outerHTML.slice(0, 200)"))
+    state(E, state="working", orb="reasoning", asking="")
+    c.js(f"window.sent = []; document.activeElement.value = ''; document.activeElement.dispatchEvent(new Event('input')); window.asks['{C}'] = {{ ...window.asks['{C}'], sign: 'changed', question: 'Drop the table?' }}")
+    waited("document.querySelector('.hm-ask .qa-q').textContent === 'Drop the table?'"); c.js("document.querySelector('.hm-ask .qa-opt').click()")
+    check("Home: a question that changed under you takes no click for a moment", c.js("window.sent") == [], c.js("window.sent"))
+    time.sleep(0.5); c.js("document.querySelector('.hm-ask .qa-opt').click()"); time.sleep(0.3)
+    check("Home: and then it is answered as the one you see", c.js("window.sent") == [[C, {"choice": 1, "seen": "changed"}]], c.js("window.sent"))
+    c.js(f"window.asks['{C}'] = {json.dumps(ASK[C])}")
+    go("#/"); time.sleep(0.5); gone_ = sheet()["nav"]; state(gone_, state="working", orb="reasoning", asking="", error=""); time.sleep(0.4)
+    check("Home: answered somewhere else, it says it no longer waits, not that you answered", c.js("(document.querySelector('.hm-answered') || {}).innerText || ''").startswith("No longer waiting"), c.js("(document.querySelector('.hm-answered') || {}).innerText"))
+    state(gone_, **{k: v for k, v in ST[gone_].items() if k in ("state", "orb", "asking", "error")})
 
     # ── Names, menus, narrow panes, what a split leaves out ──
     go(f"#/s/{A}", 2)
@@ -270,7 +310,7 @@ try:
     c.js("Object.keys(localStorage).filter((k) => k.includes('draft')).forEach((k) => localStorage.removeItem(k))")
 
     # ── A phone ──
-    size(390, 844, True); go("#/")
+    size(390, 844, True); go("#/sessions")
     c.js(f"document.querySelector('[data-key=\"answer:{A}\"]').click()"); time.sleep(0.8)
     sheet = peek("[b.classList.contains('sheet'), Math.round(r.left), Math.round(r.right), Math.round(innerHeight - r.bottom), b.querySelector('.peek-next').offsetHeight]")
     check("on a phone the peek is a sheet, with Next in thumb's reach", sheet and sheet[:4] == [True, 0, 390, 0] and sheet[4] >= 44, sheet)

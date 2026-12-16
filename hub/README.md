@@ -95,21 +95,37 @@ each second instance its own `HUB_TMUX` and `HUB_STATE`, and end only your own s
 
 ## Home
 
-Home leads with what needs you, as a queue with three tabs, each with its count: **Needs you** (a session asking,
-a proposal to review, what dreams found, approved changes only you can apply), **Working** (sessions in a turn and
-dreams running) and **Done** (turns that finished, and sessions closed in the last day). The first tab with something
-in it is shown; a zero never leads. Sessions that need you come in the order Sessions has them, each with how long it has
-waited; Working shows a running clock. One that asks has **Answer**, as on Sessions and a project's page (see the peek,
-under Where things are). Rows sit still while sessions work: one that joins fades in, one that changes place glides, and
-with reduced motion neither does. `1`, `2`, `3` switch tabs, `j`/`k` move, `↵` opens, space peeks. A Done row is unread until you
+Home opens with one line: "3 things need you", or "Nothing needs you. 1 finished, 2 are working." Under it is **what needs
+you** (a session asking or stopped by an error, a proposal to review, what dreams found, approved changes only you can
+apply), with the first one open: the question, what Claude said before it, its real choices, a field for your own words
+and **Open session**. The others are rows; pressing one opens it in its place. After an answer Home says what you answered,
+right there, and opens the next. If it was answered somewhere else, it says it is no longer waiting. New ones join below,
+so what you are reading doesn't move.
+
+An answer goes only to the question you saw. `/peek` gives each question a `sign`, the page sends it back as `seen` with
+`/answer`, and the server refuses when another question is on Claude's screen. For a moment after a question appears
+(0.4 s) its choices take no click and no key, so a press meant for the last one can't land on it.
+
+Below: **Working** (the tool in use, its target and a running clock, and dreams running), **Finished** (turns that
+finished, and sessions closed in the last day; the ones you have read fold away) and **What happened**, by day: commits,
+what agents learned, dreams and closed sessions. The rows one dream wrote fold into one line, which opens.
+
+At the side: a box to start a session in any project (its words go along when you change the project, and **Improve it
+first** takes both to Brief), one offer at a time, boards, and **Projects**. A project's row says what it is doing or when
+it was last worked on, with its last two weeks of commits and memory writes as a small drawing (`projects` in
+`/api/home`). With more than nine projects the ones in use show, up to eight, and **Show all** has the rest, in their
+folders. On a narrow window and a phone the side follows the main part, with the start box right after what needs you.
+
+`1`, `2`, `3` go to Needs you, Working and Finished, `j`/`k` move, `↵` opens, `i` goes to the start box. Space goes into
+the question you are on, where `1`–`9` choose and Esc steps out; on any other row it peeks. A finished row is unread until you
 open its session or press `e` (**Mark read**, and again to mark it unread). Read is kept on the server
 (`reads.json` in the hub's state folder, `POST /api/reads`, `reads` in `/api/state`), so reading a finish on the phone
 clears it at the desk. A mark is keyed to what the session last said, so its next finished turn is unread again. Marks
 a browser kept before (`hub.read` in `localStorage`) move to the server once.
 
-Below the queue, a card per project says one thing: how many sessions are open, else that setup isn't finished,
-else when it dreams. Its mark is the one its sidebar row has. The repo line is left out when it only repeats the project's name. Activity folds the rows one
-dream wrote into one line, which opens.
+**A project's Overview** starts with the start box and what the hub suggests (sort out uncommitted files, summarise a
+branch, or a first session), then the same list for this project, its sessions and its story by day. At the side are the
+facts, each with its one action: setup, code, memory, dreams, agents, worktrees, the code map and the tools used.
 
 **The tour.** The first time a Mac's hub is opened, Home walks through it in six steps: what Context Hub is, projects
 and New project, sessions, memory and dreams, Settings, and Sync. Each step lights a real element and says one or two
@@ -160,7 +176,7 @@ first. A click opens one; its + ticks several, up to the four panes a split hold
 one here, **Add one in another project** asks where. Start sends one request per project and opens what started as a
 split. A project that refuses keeps its tasks in the draft, still under its own name.
 
-**Where things are.** The sidebar starts with its places: Go to (⌘K), Home (its count is Home's Needs you tab's),
+**Where things are.** The sidebar starts with its places: Go to (⌘K), Home (its count is what needs you there),
 Sessions and the Dream Catcher. The Projects header holds the list's own
 controls: sort by what needs you, new folder and new project. Settings is the row at the foot. Every page's top bar names
 where you are (a session says its project and itself), with at most one primary action and a ⋯ for the rest; a project's
@@ -190,8 +206,8 @@ the question it asks, or what it said last. A finished turn you haven't read kee
 faint. A project row, and a folder that is shut, show one orb for what is under them: needs you, then a finish you
 haven't read, then working, then dreaming. The tab's title leads with the counts, `(1 waiting, 3 done, 2 working)`,
 and its icon gains a rose diamond, a blue check or a jade square. The status bar ends with the same numbers as buttons:
-`3 need you` goes to the next of them, `2 working` opens Home's Working tab. These count sessions, one stopped by an error
-included; Home's badge and tab count everything that waits on you, proposals and dream questions too.
+`3 need you` goes to the next of them, `2 working` goes to Working on Home. These count sessions, one stopped by an error
+included; Home's badge and its first line count everything that waits on you, proposals and dream questions too.
 
 **The peek.** Space on a session's row, or Answer, opens what it asks or said last with a reply box, at the row it was
 opened from: under a row on Home, Sessions or a project's page (above it when there is more room there), beside the
@@ -465,7 +481,7 @@ the bottom, and notices come in under the top bar, clear of the buttons under yo
 
 ## Folders of projects
 
-Projects can be sorted into folders, in the sidebar and in Home's Projects panel. The folder button beside "Projects"
+Projects can be sorted into folders, in the sidebar and in Home's Projects. The folder button beside "Projects"
 in the sidebar makes one; a project's `⋯` menu (or right-click) moves it into a folder, out of one, or into a new one,
 and on a computer a project row can be dragged onto a folder, or onto "Projects" to take it out. A folder's own `⋯`
 renames it, moves it up or down, or deletes it, which puts its projects back at the top level. A folder only sorts:
@@ -1227,7 +1243,7 @@ A dev app's own sign-in cookies may not stick in that frame either; with the map
 one page, a section at a time, in three groups: You (Appearance, Notifications & sound, Keyboard), Sessions (New
 sessions, Sidebar & navigation, Dream Catcher, Features) and System (Health, Access, About). A count on the row says how
 many problems Health found. On a phone `#/settings` is the list, and each section a page under it with Settings to go
-back. Notifications are switched on for a device in Notifications & sound; Home asks once, under its queue, while a
+back. Notifications are switched on for a device in Notifications & sound; Home asks once, at its side, while a
 browser has never been asked.
 
 What is set there is the same on every device: it is kept in `config.json` under `"settings"`, and only there. Each

@@ -18,7 +18,7 @@ and none needs Claude; read marks, and everything else, go to the real server.
 Runs against a second instance (the six HUB_* variables, see tests/instance.py), at the origin its config gives.
 Run: /usr/bin/python3 tests/attention_check.py <folder-for-screenshots>
 """
-import base64, http.client, json, os, socket, struct, subprocess, sys, tempfile, time, urllib.request
+import base64, http.client, json, os, re, socket, struct, subprocess, sys, tempfile, time, urllib.request
 from pathlib import Path
 
 from instance import CFG, NAME, WRITE, launchd_jobs, quiet_alert, remove_project, sweep
@@ -240,7 +240,7 @@ try:
     phone.shot("attention-phone-counts")
     phone.click("#top .menu-btn"); time.sleep(0.4)
     phone.click('#side a[href="#/"]')
-    check("the menu's Home opens Home, on what needs you", waited(lambda: phone.js("(document.querySelector('.qtab.on') || {}).textContent || ''").startswith("Needs you"), 10), phone.js("(document.querySelector('.qtab.on') || {}).textContent"))
+    check("the menu's Home opens Home, on what needs you", waited(lambda: re.match(r"\d+ things? needs? you$", phone.js("(document.querySelector('.home .rv-line') || {}).textContent || ''")) and phone.js("!!document.querySelector('.hm-needs > .hm-ask')"), 10), phone.js("(document.querySelector('.home .rv-line') || {}).textContent"))
     check("Home has no mark on the menu: it has its tabs", not phone.js("!!document.querySelector('#top .menu-hot')"))
 
     # ── Sorted by what needs you ──
