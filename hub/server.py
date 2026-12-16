@@ -231,6 +231,8 @@ def route(method, parts, query, body):
                 return hub.home_of(name)
             if what == "memory":
                 return hub.memory_files(name)
+            if what == "lessons":
+                return hub.lessons_of(name)
             if what == "file":
                 return hub.read_memory(name, one("path"))
             if what == "search":
