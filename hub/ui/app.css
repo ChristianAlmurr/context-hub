@@ -2248,7 +2248,7 @@ dialog.notice-log .empty-line { padding: 24px 20px; color: var(--soft); }
 .art.empty { grid-template-columns: minmax(0, 1fr); }
 .art.empty .art-view, .art.empty .art-tools { display: none; }
 .art.empty .art-side { box-shadow: none; background: none; }
-.art.empty .art-none { max-width: 44ch; margin: 48px auto; text-align: center; }
+.art.empty .art-list { padding: 16px; }
 .art.narrow { grid-template-columns: minmax(0, 1fr); }
 .art.narrow .art-side { box-shadow: none; }
 .art.narrow .art-view { display: none; }
@@ -3387,11 +3387,6 @@ dialog.pick-sheet[open] { display: flex; flex-direction: column; }
 .start-here p { margin: 0; color: var(--soft); max-width: 72ch; }
 /* The Code map tab: a line that says how the map is, the look-up, and two lists. */
 .code-map [hidden] { display: none !important; }
-.map-start { max-width: 60ch; padding: 16px 0; }
-.map-start h2 { font-size: calc(16 * var(--tp)); font-weight: 500; }
-.map-start p, .map-start ul { color: var(--soft); }
-.map-start ul { margin: 12px 0 20px; padding-inline-start: 18px; }
-.map-start li { padding: 2px 0; }
 .map-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px 16px; margin-bottom: 16px; }
 .map-head > div:first-child { flex: 1 1 260px; min-width: 0; }
 .map-head b { display: block; font-weight: 500; }
@@ -4189,11 +4184,14 @@ s.dr-word { font-weight: inherit; text-decoration: line-through; background: col
 .mem-more pre { margin: 0; font: calc(12 * var(--tp))/calc(20 * var(--tp)) var(--mono); white-space: pre-wrap; }
 .mem-all, .mem-files { display: inline-flex; align-items: center; min-height: 36px; padding: 0 8px; }
 .mem-list > .mem-files { margin-top: 16px; }
-.mem-ask { display: flex; align-items: center; justify-content: space-between; gap: 12px 24px; padding: 16px 8px; box-shadow: inset 0 1px 0 var(--line); }
-.mem-ask > div { min-width: 0; }
-.mem-ask .btn { flex: none; }
-.mem-ask h3 { font-size: calc(14 * var(--tp)); line-height: calc(20 * var(--tp)); font-weight: 500; }
-.mem-ask p, .mem-none { margin: 0; max-width: 64ch; color: var(--soft); font-size: calc(14 * var(--tp)); line-height: calc(20 * var(--tp)); text-wrap: pretty; }
+/* A place with nothing in it yet: on the page's own left edge, its title, its sentence and one thing to do. */
+.empty-state { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.empty-state h2 { color: var(--ink); font-size: calc(15 * var(--tp)); line-height: calc(20 * var(--tp)); font-weight: 600; }
+.empty-state p { margin: 0; max-width: 64ch; color: var(--soft); font-size: calc(14 * var(--tp)); line-height: calc(20 * var(--tp)); text-wrap: pretty; }
+.empty-state .btn { margin-top: 8px; }
+.mem-sec .empty-state { padding: 16px 0; }
+.mem-sec .empty-state:first-child { padding-top: 0; }
+.mem-sec .empty-state + .empty-state, .mem-item + .empty-state { box-shadow: inset 0 1px 0 var(--line); }
 .mem-fresh { position: sticky; bottom: 16px; display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 16px; padding: 12px 16px; }
 .memory .split { margin-top: 24px; gap: 40px; }
 @media (prefers-reduced-motion: reduce) { .mem-more { animation: none; } }
@@ -4215,8 +4213,6 @@ s.dr-word { font-weight: inherit; text-decoration: line-through; background: col
   .mem-more { padding-inline-start: 30px; }
   .mem-more dl > div { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .mem-more dt { line-height: calc(18 * var(--tp)); }
-  .mem-ask { flex-direction: column; align-items: stretch; }
-  .mem-ask .btn { justify-content: center; }
   .mem-fresh { flex-wrap: wrap; }
 }
 @media (max-width: 760px), (pointer: coarse) and (max-height: 500px) {
@@ -4226,17 +4222,25 @@ s.dr-word { font-weight: inherit; text-decoration: line-through; background: col
 }
 /* Code map and Artifacts, on the same edges. */
 .code-map > .map-find { margin-bottom: 0; }
+@media (max-width: 360px) { .map-find { flex-wrap: wrap; } .map-find .search { flex-basis: 100%; } }  /* the hint is read whole */
 .code-map .rv-sec { min-width: 0; }
 .code-map .map-lists { gap: 0 40px; }
 .code-map .map-item, .code-map .map-hit { width: 100%; margin-inline: 0; padding-inline: 8px; box-shadow: inset 0 1px 0 var(--line); }
 .code-map .g-top { margin-top: 24px; }
-.code-map .map-start { padding: 0; }
-.code-map .map-start h2 { font-size: calc(20 * var(--tp)); line-height: calc(26 * var(--tp)); }
 .code-map .map-head b { font-size: calc(15 * var(--tp)); line-height: calc(20 * var(--tp)); }
 @media (min-width: 761px) and (min-height: 501px), (min-width: 761px) and (pointer: fine), (min-width: 761px) and (pointer: none) {
   .art-page { padding-inline-start: max(0px, calc((100% - 1188px) / 2)); }  /* the list starts under the project's name; the viewer runs to the edge */
   .art-page .art-tools { padding: 16px 16px 8px 32px; }
   .art-page .art-list { padding: 0 8px 16px 24px; }
+  .art-page .art.empty .art-list { padding: 24px 32px; }
+  /* One left edge on every page that isn't a session: the bar's title, a notice under it and the page itself start where
+     .rv-page does, 32px in and centred past 1180px. Older pages keep their own width from there. */
+  #content:has(> #view > :is(.rv-page, .page)) > #top:not(:has(.ptabs)) { padding-inline: max(32px, calc((100% - 1188px) / 2 + 32px)) max(40px, calc((100% - 1188px) / 2 + 40px)); }
+  #content:has(> #view > :is(.rv-page, .page, .art-page)) > .banner { padding-inline: max(32px, calc((100% - 1188px) / 2 + 32px)) max(40px, calc((100% - 1188px) / 2 + 40px)); }
+  #view > .page { margin-inline: max(0px, calc((100% - 1180px) / 2)) 0; padding-inline: 32px; }
+  #view > .page.narrow { max-width: 784px; }
+  #view > .page.narrow.form { max-width: 624px; }
+  #view > .page.settings { max-width: 1056px; }
 }
 
 /* ── Side panel and hover cards (docs/design/2026-12-revamp.md, 1 and 2) ──

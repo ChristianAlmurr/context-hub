@@ -17,7 +17,7 @@ terminals are doing is laid over /api/state in the page, so no Claude runs.
 Runs against a second instance (the six HUB_* variables, see tests/instance.py).
 Run: /usr/bin/python3 tests/pages_check.py <folder-for-screenshots>
 """
-import base64, http.client, json, os, shutil, socket, struct, subprocess, sys, tempfile, time, urllib.request
+import base64, http.client, json, os, re, shutil, socket, struct, subprocess, sys, tempfile, time, urllib.request
 from pathlib import Path
 
 from instance import CFG, NAME, WRITE, hub, launchd_jobs, quiet_alert, remove_project, sweep
@@ -338,11 +338,14 @@ try:
     c.open(f"#/p/{NAME}/memory", 0)
     waited(lambda: c.js("document.querySelectorAll('.mem-row').length > 5"), 10)
     kinds = c.js("[...document.querySelectorAll('.mem-sec')].map(s => [s.querySelector('h2').textContent, s.querySelectorAll('.mem-row').length, (s.querySelector('.mem-all') || {}).textContent || ''])")
-    check("Memory opens as lessons by kind, five of each with the rest one click away", kinds == [["Your rules", 0, ""], ["Decisions", 1, ""], ["Traps", 5, "Show all 9"], ["Other notes", 1, ""]] or kinds == [["Your rules", 0, ""], ["Decisions", 1, ""], ["Traps", 5, "Show all 10"]], kinds)
+    check("Memory opens as lessons by kind, five of each with the rest one click away", kinds == [["Tell Claude what this project is", 0, ""], ["Decisions", 1, ""], ["Traps", 5, "Show all 9"], ["Other notes", 1, ""]] or kinds == [["Tell Claude what this project is", 0, ""], ["Decisions", 1, ""], ["Traps", 5, "Show all 10"]], kinds)
     check("rules still to write are offered as that, with no lesson made of the kit's placeholders", "<" not in c.js("document.querySelector('.mem-sec[data-kind=rule]').textContent") and c.js("!!document.querySelector('[data-key=\"write-ORG.md\"]')"))
     start = c.js("document.querySelector('.mem-start').textContent")
     real = api("GET", f"/api/p/{NAME}/lessons")["start"]
-    check("what a session starts with is the kit's own count", real and f"{real['wanted']:,} of {real['limit']:,} characters" in start and real["wanted"] == real["used"], [start, real])
+    exact = c.js("document.querySelector('.mem-size').title")
+    check("what a session starts with is the kit's own count", real and exact == f"{real['wanted']:,} of {real['limit']:,} characters" and real["wanted"] == real["used"], [exact, real])
+    said = c.js("[0, .13, .2, .25, .34, .5, .66, .75, .9, 1].map(roomWords)")
+    check("and is said in plain words", start.endswith(c.js(f"roomWords({real['wanted'] / real['limit']})") + " of the room is used.") and said == ["Very little", "About a tenth", "About a fifth", "About a quarter", "About a third", "About half", "About two thirds", "About three quarters", "Most", "Nearly all"], [start, said])
     first = c.js("(() => { const r = document.querySelector('.mem-sec[data-kind=trap] .mem-row'); return [r.querySelector('.mem-t').textContent, !!r.querySelector('.pin-mark'), r.getAttribute('aria-expanded')]; })()")
     check("pinned first, and a lesson's markup is text", first == ['<img src=x onerror="window.hurt=1"> breaks the page', True, "false"] and c.js("!document.querySelector('.mem img') && !window.hurt"), first)
     c.js("document.querySelectorAll('.mem-sec[data-kind=trap] .mem-row')[1].focus()"); c.press("Enter", text="\r"); time.sleep(0.4)
@@ -367,10 +370,42 @@ try:
     check("a search that finds nothing says so, and clears", "no such words" in c.js("document.querySelector('.results-none').textContent") and c.js("(() => { document.querySelector('.results-none button').click(); return document.querySelectorAll('.mem-row').length; })()") > 5)
     c.js("document.querySelector('[data-key=\"write-ORG.md\"]').click()"); waited(lambda: c.js("!!document.querySelector('textarea.edit')"), 8)
     check("Write your rules opens your file's own editor, with the keyboard in it", c.hash() == f"#/p/{NAME}/memory/ORG.md" and c.js("document.activeElement.matches('textarea.edit')"), c.hash())
+    own = "document.querySelector('.doc').textContent"
+    for n, words in enumerate(("The shop is open on Sundays.", "And on Mondays.")):  # the second edit opens a file that already has a history
+        if n:
+            c.js("document.querySelector('[data-key=edit]').click()"); waited(lambda: c.js("!!document.querySelector('textarea.edit')"), 8)
+        c.js("(() => { const a = document.querySelector('textarea.edit'); a.value += '\\n- " + words + "\\n'; a.dispatchEvent(new Event('input', { bubbles: true })); [...document.querySelectorAll('.edit-acts button')].find(b => b.textContent === 'Save').click(); })()")
+        waited(lambda: c.js(f"!document.querySelector('textarea.edit') && {own}.includes({json.dumps(words)})"), 10)
+    rows = c.js("[...document.querySelectorAll('.history .h-row time')].map(t => t.textContent)")
+    check("a file of yours with a history opens, takes an edit and shows each save with its day", len(rows) >= 2 and all(re.fullmatch(r"\d{1,2} \w{3} \d\d:\d\d", r) for r in rows) and "on Sundays" in c.js(own) and "on Mondays" in c.js(own), rows)
+    c.js("document.querySelector('[data-key=memory-lessons]').click()"); waited(lambda: c.js("!!document.querySelector('.mem-edit')"), 8)
+    c.js("document.querySelector('.mem-edit').click()")
+    check("and Edit rules opens it again, ready to type in", bool(waited(lambda: c.js("(document.querySelector('textarea.edit') || { value: '' }).value.includes('on Mondays') && document.activeElement.matches('textarea.edit')"), 8)))
     c.js("[...document.querySelectorAll('.edit-acts button')].find(b => b.textContent === 'Cancel').click()"); time.sleep(0.4)
     c.js("document.querySelector('.list a[data-nav=\"project/gotchas.md\"]').click()"); time.sleep(0.8)
     check("a lesson's file has no Edit: only an agent or a dream writes it", c.js("!document.querySelector('[data-key=edit]') && document.querySelector('.doc').textContent.includes('Symptom number 3')"))
     c.shot("02b-memory")
+
+    # ── one left edge ──
+    edge = """(() => { const bar = [...document.querySelectorAll('#top .crumbs > *')].find(e => e.offsetParent && e.getBoundingClientRect().width > 4 && !e.classList.contains('sr-only'));
+      const v = document.querySelector('#view > *'), px = parseFloat;
+      const at = document.querySelector('.art-page .empty-state') || v;
+      return [bar.getBoundingClientRect().left, at.getBoundingClientRect().left + (at === v ? px(getComputedStyle(v).paddingLeft) : 0)].map(Math.round); })()"""
+    for wide in (900, 1440, 1920):
+        c.call("Emulation.setDeviceMetricsOverride", width=wide, height=900, deviceScaleFactor=1, mobile=False)
+        for rail in ("false", "true"):
+            c.js(f"setRail({rail})"); edges = {}
+            for page in ("#/", f"#/p/{NAME}", f"#/p/{NAME}/memory", f"#/p/{NAME}/dreams", f"#/p/{NAME}/map", f"#/p/{NAME}/artifacts", f"#/p/{NAME}/new", "#/brief", "#/catcher", "#/settings", "#/new"):
+                c.js(f"location.hash = '{page}'"); time.sleep(0.7)
+                edges[page] = c.js(edge)
+            check(f"every page's bar and content start at one left edge, {wide} wide with the sidebar {'folded' if rail == 'true' else 'open'}", len({x for pair in edges.values() for x in pair}) == 1, edges)
+    c.js("setRail(false)")
+    c.call("Emulation.setDeviceMetricsOverride", width=1440, height=900, deviceScaleFactor=1, mobile=False)
+    blank = []
+    for page in ("map", "artifacts"):
+        c.js(f"location.hash = '#/p/{NAME}/{page}'"); waited(lambda: c.js("!!document.querySelector('#view .empty-state, #view .map-head')"), 8)
+        blank.append(c.js("(() => { const e = document.querySelector('#view .empty-state'); return e ? [e.querySelectorAll('h2').length, e.querySelectorAll('p').length, e.querySelectorAll('button').length, getComputedStyle(e).textAlign] : null; })()"))
+    check("with nothing in it, the Code map and Artifacts say so the same way: a title, a sentence, one thing to do", blank == [[1, 1, 1, "start"]] * 2, blank)
 
     # ── a phone ──
     c.call("Emulation.setDeviceMetricsOverride", width=390, height=844, deviceScaleFactor=2, mobile=True)
@@ -378,6 +413,8 @@ try:
     c.open(f"#/p/{NAME}/artifacts", 0); time.sleep(0.8)
     strip = c.js("(() => { const s = document.querySelector('.ptabs'), on = s.querySelector('.on').getBoundingClientRect(); return [s.classList.contains('more-left') || s.scrollWidth <= s.clientWidth, on.right <= innerWidth, on.height]; })()")
     check("on a phone the tab you're on is in sight, 44px tall, and the strip fades where there is more", strip[0] and strip[1] and strip[2] >= 44, strip)
+    c.js("(() => { const p = project(route().project); p.lessons = 12345; p.needs = 120; projectTop(p, 'artifacts', []); })()"); time.sleep(0.3)
+    check("and it stays in sight when a count before it grows", c.js("document.querySelector('.ptabs .on').getBoundingClientRect().right <= innerWidth"))
     c.open(f"#/p/{NAME}/memory", 0); waited(lambda: c.js("!!document.querySelector('.mem-row')"), 10)
     small = c.js("[...document.querySelectorAll('.memory button, .memory a, .memory input')].filter(e => e.offsetParent && e.getBoundingClientRect().height < 43.5 && !e.closest('.mem-more')).map(e => e.textContent)")
     check("Memory's lessons have 44px targets there, and nothing scrolls sideways", small == [] and c.js("document.documentElement.scrollWidth <= innerWidth && document.querySelector('#view').scrollWidth <= document.querySelector('#view').clientWidth"), small)
