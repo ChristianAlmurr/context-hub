@@ -146,7 +146,7 @@ server hears. Take it again from Settings › About or Go to. `tests/tour_check.
 
 A project's pages share one head, the same on every tab, so nothing moves when you change: its mark and name, one line on
 how it stands (what needs you, what runs, what finished, or when the last session closed, then a dream running or
-waiting for you), its ⋯ menu, and the tabs: Overview with how many sessions are open, Memory with how many lessons,
+waiting for you), its ⋯ menu, and the tabs: Overview with how many sessions need you, Memory with how many lessons,
 Dreams with how many things there wait for you, Code map and Artifacts. In a window under 640px tall the line moves up
 beside the name. On a phone it is the name and the tabs, which scroll sideways and fade at the edge that has more.
 `m` and `d` still jump to Memory and Dreams.

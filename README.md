@@ -6,7 +6,7 @@
 
 <p align="center">
   One memory for every agent on a project, written through one checked command and approved by you.<br/>
-  Shared memory &middot; Daily dreams &middot; Proposals you tick &middot; Browser terminals &middot; Session archive.<br/>
+  Shared memory &middot; Daily dreams &middot; Proposals you decide &middot; Browser terminals &middot; Session archive.<br/>
   <strong>100% local and completely free. No cloud service, no telemetry, no paid tier. Your memory is markdown in your own git repo.</strong>
 </p>
 
@@ -19,7 +19,7 @@
   <a href="https://ko-fi.com/krisoalmurr"><img src="https://img.shields.io/badge/Ko--fi-support-ff5e5b?logo=ko-fi&logoColor=white" alt="Support on Ko-fi" /></a>
 </p>
 
-![A dream's proposal: tick the memory changes you agree with, then apply them](docs/screenshots/demo.gif)
+![A dream's proposal: say yes or no to one memory change at a time, then apply them](docs/screenshots/demo.gif)
 
 ---
 
@@ -45,7 +45,7 @@ One command writes memory. It refuses a line that looks like a credential or an 
 A dream collects the sessions since the last one (slimmed, credentials removed), has analyst subagents read them in parallel, checks memory against the code, and writes one proposal. A day with nothing due costs nothing.
 
 ### Proposals You Decide
-The proposal reads like a code review: changes grouped by file, each with why, how often it was seen, what it costs and its evidence. Tick what you agree with. Applying writes each ticked change as its own checked commit. Your principles are yours alone: no agent and no dream can change them.
+The proposal shows one change at a time: the old words and the new, why, how often it was seen, what it cost and its evidence. Say yes or no to each, or see them all as a list. Applying writes each yes as its own checked commit. Your principles are yours alone: no agent and no dream can change them.
 
 ![A dream's proposal](docs/screenshots/dreams.png)
 
@@ -95,7 +95,8 @@ Claude Code deletes transcripts after 30 days. The kit keeps a scrubbed copy of 
 |------|---------|
 | Home | ![Home](docs/screenshots/home.png) |
 | Project | ![Project](docs/screenshots/project.png) |
-| Memory | ![Memory](docs/screenshots/memory.png) |
+| Memory, as lessons | ![Memory](docs/screenshots/memory.png) |
+| Memory, as files | ![Memory's files](docs/screenshots/memory-files.png) |
 | Dream proposal | ![Dreams](docs/screenshots/dreams.png) |
 | Delete a session | ![Delete](docs/screenshots/delete.png) |
 | Update notice | ![Update](docs/screenshots/update.png) |

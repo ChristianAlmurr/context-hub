@@ -130,4 +130,4 @@ it last copied (`.git/context-hub-kit`) and reads which commit the hub started f
 The Memory page reads those files as lessons: your rules, then decisions, traps, what works and how it fits together,
 each opening to how it is known and its file. Its Files view has the files themselves:
 
-![Memory's Files view: ORG.md, Steering, pinned lines and each project file with its history](screenshots/memory.png)
+![Memory's Files view: ORG.md, Steering, pinned lines and each project file](screenshots/memory-files.png)

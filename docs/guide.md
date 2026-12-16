@@ -11,7 +11,7 @@ your Claude Code sessions in browser terminals and puts proposals, memory and "w
 By [Christian Almurr](https://github.com/ChristianAlmurr). An independent project, not affiliated with or endorsed by
 Anthropic.
 
-![The hub's home page: what needs you, the projects, recent memory writes](screenshots/home.png)
+![The hub's home page: what needs you, answered in place, what is working, and the projects](screenshots/home.png)
 
 It is one person's tool, made public: built for daily use on one Mac, and macOS-only today. It starts real Claude
 Code sessions (a dream is one), and those use your Claude plan or API credit like any other session.
@@ -111,7 +111,7 @@ a file holds, who calls a function and what a change reaches. Turning it off rem
 press Start. The session runs in a tmux terminal in your browser; it keeps running if you close the tab. It starts with
 `ORG.md`, Steering and the memory index already loaded, at most 9,500 characters.
 
-![A project's page: setup steps, sessions, agents, and the prompt at the foot](screenshots/project.png)
+![A project's page: the question that needs you, the box to start a session, and what happened](screenshots/project.png)
 
 **Record a lesson.** When an agent hits a trap and finds the fix, the protocol in `CLAUDE.md` tells it to write one
 line, with its evidence:
@@ -136,10 +136,10 @@ many sessions it reads. The daily check starts one only when one is due (by defa
 sessions, or 25 sessions, or 10 new memory lines, or 30 days with at least one session), and a day with nothing due
 costs nothing.
 
-**Tick a proposal.** The proposal reads like a code review: changes grouped by file, each with why, how often it was
-seen and what it cost, and its evidence behind a chevron. Tick what you agree with.
+**Decide a proposal.** The proposal shows one change at a time: the old words and the new, why, how often it was seen
+and what it cost. Say yes (`Y`) or no (`N`) to each; **See all** shows them as a list. A yes ticks the change.
 
-![A dream's proposal in the hub: changes grouped by file, each with its evidence](screenshots/dreams.png)
+![A dream's proposal in the hub: one change, with the words that go and the words that come](screenshots/dreams.png)
 
 **Apply.** Press Apply. A session runs `/dream apply`: the kit writes each ticked change as its own checked, committed
 write, and records what became of every item. Changes to `ORG.md` or Steering are left for you: the hub gives you the
