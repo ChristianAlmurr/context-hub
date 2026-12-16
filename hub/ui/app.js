@@ -2411,16 +2411,15 @@ phone.addEventListener("change", drawPhoneBar);
 // A dream writes one log row per item. Consecutive rows of one dream fold into one line of the story you can open.
 const DREAM_ROW = /^dream (\S+) item (\d+): ([\s\S]*)$/;
 const feedOpen = new Set();
-// A project's places, as tabs in the top bar. Each says its one fact: how many sessions are open, how many
+// A project's places, as tabs in the top bar. Each says its one fact: how many sessions need you, how many
 // lessons memory holds, and how many things in Dreams wait for you.
 const projectTabs = (p, at) => {
-  const open = sessionsOf(p.name).filter((s) => s.alive).length;
-  const asking = attentionCounts(sessionsOf(p.name)).needs > 0;
+  const asking = attentionCounts(sessionsOf(p.name)).needs;
   const dreamsWait = (p.needs || 0) + (openReview(p) ? 1 : 0) + ((p.waits && p.waits.you) || 0);
   const tab = (key, word, href, count, hot) => h("a", { class: `ptab ${key === at ? "on" : ""}`, href, "aria-current": key === at ? "page" : undefined, "data-key": `tab:${key}` },
     h("span", { textContent: word }), count ? h("b", { class: hot ? "hot" : "", textContent: String(count) }) : null);
   return h("nav", { class: "ptabs", "aria-label": p.display },
-    tab("home", "Overview", `#/p/${P(p.name)}`, open, asking),
+    tab("home", "Overview", `#/p/${P(p.name)}`, asking, true),
     tab("memory", "Memory", `#/p/${P(p.name)}/memory`, p.lessons),
     tab("dreams", "Dreams", `#/p/${P(p.name)}/dreams`, dreamsWait, true),
     tab("map", "Code map", `#/p/${P(p.name)}/map`),
