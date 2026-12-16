@@ -134,6 +134,45 @@ check("with the cursor on that row it is the same menu", (hub_status.menu_dialog
 check("Claude's own input box is no choice", read("start.txt") is None)
 check("a numbered list higher up, with Claude's input below it, isn't a choice", hub_status.dialog_in("❯ Review comments:\n  1. a.md:2\n  2. b.md:1\n\n⏺ done\n───\n❯ \n───") is None and hub_status.menu_dialog("❯ Review comments:\n  1. a.md:2\n\n───\n❯ \n───") is None)
 
+# ── which question this is: a page sends back the sign it was shown, and another question on screen is never answered ──
+import copy
+import hub_data
+sign, one = hub_status.sign_of, read("q1.txt")
+ticked = copy.deepcopy(one); ticked["cursor"] = 3; ticked["question"] = ticked["question"].replace(" ", "  ")
+for o in ticked["options"]:
+    o["checked"] = True
+opt(ticked, 4)["value"] = "Teal"
+check("ticks, typed words and the cursor leave it the same question", sign(ticked) == sign(one) and len(sign(one)) == 16)
+other, moved, command = copy.deepcopy(one), copy.deepcopy(one), copy.deepcopy(one)
+opt(other, 2)["label"] = "Teal"; moved["step"] = (moved.get("step") or 0) + 1; command["detail"] = "rm -rf build"
+check("another choice, another step or another command is another question", len({sign(d) for d in (one, other, moved, command)}) == 4)
+check("no question has no sign", sign(None) == "")
+kept, pressed = (hub_data.live_claude, hub_status._now, hub_status._keys, hub_status._goto), []
+try:
+    hub_data.live_claude = lambda sid: ({}, "t")
+    hub_status._keys = lambda target, *keys: pressed.append(keys)
+    hub_status._goto = lambda target, row: pressed.append(row)
+    hub_status._now = lambda target: other
+    for label, body in (("a choice", {"choice": 2}), ("words", {"text": "yes"}), ("ticks", {"picks": [1], "next": True}), ("a step", {"step": 1}), ("a row", {"row": 1})):
+        try:
+            hub_status.answer("s", {**body, "seen": sign(one)}); said = "sent"
+        except hub_status.Refused as error:
+            said = str(error)
+        check(f"{label} meant for a question that has gone is refused, and no key is pressed", said == hub_status.MOVED_ON and not pressed, f"{said} {pressed}")
+    try:
+        hub_status.answer("s", {"text": "go on", "seen": ""}); said = "sent"
+    except hub_status.Refused as error:
+        said = str(error)
+    check("a reply written when nothing was asked is never typed into a question", said == hub_status.MOVED_ON and not pressed, said)
+    hub_status._now = lambda target: ticked
+    try:
+        hub_status.answer("s", {"choice": 99, "seen": sign(one)}); said = "sent"
+    except hub_status.Refused as error:
+        said = str(error)
+    check("the same question goes on to be answered", said == "That isn't one of the options on screen.", said)
+finally:
+    hub_data.live_claude, hub_status._now, hub_status._keys, hub_status._goto = kept
+
 # ── the words a row shows are compared loosely: the terminal may wrap or cut them ──
 check("words are the same when the screen shows their start", hub_status._same_words("Medium, cut in 8", "Medium,  cut in 8") and not hub_status._same_words("Small", "Medium"))
 print(f"--- failures: {fails}")
