@@ -2382,6 +2382,8 @@ dialog.tabs-sheet[open] { display: flex; flex-direction: column; }
 .sp-for .name { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; unicode-bidi: plaintext; }
 .sp-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 12px 12px 24px; }
 .sp-body:focus { outline: none; }
+/* The browser and the device preview fill the panel edge to edge and scroll inside themselves. */
+.sp-body:has(> .bro), .sp-body:has(> .pv) { display: flex; flex-direction: column; padding: 0; overflow: hidden; }
 .sp-body > .empty-line { padding-inline: 0; }
 .sp-overview, .sp-shared { display: flex; flex-direction: column; gap: 24px; }
 .sp-section h2 { color: var(--faint); font-size: calc(13 * var(--tp)); margin-bottom: 8px; }

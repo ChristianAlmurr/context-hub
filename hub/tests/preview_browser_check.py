@@ -246,6 +246,25 @@ try:
     check("the browser panel works beside a session, narrow", wait("!!document.querySelector('#panel-test .bro.compact')") and c.js("document.querySelector('#panel-test .bro-field').getBoundingClientRect().width") > 300)
     c.js("PANELS.find(p => p.id === 'browser').leave(); document.getElementById('panel-test').remove()")
 
+    # In the real panel beside a session, not a stand-in: what it shows reaches the panel's foot and both its edges.
+    c.js(f"localStorage.setItem('hub.browser.last', JSON.stringify({{ '{sid}': '{url}' }}))")
+    fills = """(() => { const p = document.querySelector('.shared .sp-body'), f = p && p.querySelector('%s'); if (!f) return null;
+      const a = p.getBoundingClientRect(), b = f.getBoundingClientRect(); return [Math.round(a.bottom - b.bottom), Math.round(b.left - a.left), Math.round(a.right - b.right), Math.round(b.height), p.scrollHeight - p.clientHeight]; })()"""
+    full = lambda got: bool(got) and all(abs(v) <= 2 for v in got[:3]) and got[3] > 300 and got[4] <= 0
+    for w, h, phone, where in ((1440, 900, False, "a desk"), (1100, 640, False, "a low window"), (390, 844, True, "a phone")):
+        c.size(w, h, phone)
+        for tool, inside in (("browser", ".bro-stage > .bro-frame"), ("preview", ".pv-stage")):
+            c.js("location.hash = '#/'"); time.sleep(0.4)
+            c.js(f"localStorage.setItem('sidePanel', JSON.stringify('{tool}')); localStorage.setItem('panelBy', JSON.stringify({{ '{sid}': {{ on: true, w: 420 }} }}))")
+            c.js(f"location.hash = '#/s/{sid}'"); c.call("Page.reload"); wait("typeof S === 'object' && S.sessions.length > 0"); wait("!!document.querySelector('.pane')")
+            if phone:  # it starts shut there
+                c.js("document.activeElement.blur(); document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'p', bubbles: true }))")
+            wait(f"!!document.querySelector('.shared .sp-body {inside}')", 8); time.sleep(0.5)
+            got = c.js(fills % inside)
+            check(f"on {where} the {tool} fills the session's panel", full(got), got)
+            c.shot(f"panel-{tool}-{w}")
+    c.size(1440, 900)
+
     # ── Go to ──
     c.js("location.hash = '#/'")
     wait("!document.querySelector('.bro, .pv')")
