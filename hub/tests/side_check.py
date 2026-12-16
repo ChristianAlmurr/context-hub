@@ -416,7 +416,7 @@ try:
 
     # ── A project's card, and an icon's ──
     point(proj("s-alder"))
-    check("an open project's card counts what is in it and offers a new session", all(w in said() for w in ("s-alder", "1 needs you", "1 working", "1 done, not read", "New session")), said())
+    check("an open project's card counts what is in it and offers a new session", all(w in said() for w in ("s-alder", "1 needs you", "1 working", "1 finished, not read", "New session")), said())
     c.js("document.querySelector('[data-key=\"chev:s-cedar\"]').click()"); time.sleep(0.5); point(proj("s-cedar"))
     check("a folded one names its sessions", LONG[:20] in said() and "Weekly numbers" in said(), said())
     c.js("document.querySelector('[data-key=\"chev:s-cedar\"]').click()"); time.sleep(0.4)
@@ -485,19 +485,6 @@ try:
     check("on Home, with the panel a rail, no empty strip is under the header", c.js("document.querySelector('#alerts').offsetHeight") == 0)
     c.js("setRail(false)"); away()
 
-    # ── Updated, and the strip on a phone ──
-    c.js("paintUpdate({ state: 'current' }); paintNews({ news: [1] })")
-    news = lambda: c.js("(() => { const b = document.querySelector('.banner.news'); return b.hidden ? null : [b.offsetHeight, b.innerText.replace(/\\s+/g, ' ').trim()]; })()")
-    strip = lambda: c.js("document.querySelector('#alerts .alert-list').innerText")
-    size(390, 844, True)
-    check("on Home the update is one 44px line", news() == [44, "Updated. See what's new"], news())
-    c.js("location.hash = '#/p/s-alder'"); time.sleep(1)
-    check("and nowhere else", news() is None, news())
-    check("a project's Overview lists its own question, so the strip names only another project's", "Port for the preview" in strip() and "Stop the double charge" not in strip(), strip())
-    c.js("location.hash = '#/p/s-alder/memory'"); time.sleep(1)
-    check("on its other tabs the strip names it", "Stop the double charge" in strip(), strip())
-    c.js("location.hash = '#/settings/terminal'"); size(1440, 900); time.sleep(0.6)
-
     # ── Touch, and less motion ──
     c.call("Emulation.setEmulatedMedia", features=[{"name": "prefers-reduced-motion", "value": "reduce"}]); time.sleep(0.2)
     point(row(A1), 0.52)
@@ -510,6 +497,18 @@ try:
         check(f"and nothing in it runs off the side", c.js("(() => { const w = document.querySelector('#side').getBoundingClientRect(); return [...document.querySelectorAll('#side .side-list :is(a, button)')].filter((e) => e.offsetParent).every((e) => e.getBoundingClientRect().right <= w.right + 1) && document.documentElement.scrollWidth <= innerWidth; })()"))
         c.shot(f"side-phone-{w}")
         c.js("setSide(false)"); time.sleep(0.3)
+    # ── Updated, and the strip on a phone ──
+    c.js("paintUpdate({ state: 'current' }); paintNews({ news: [1] })")
+    news = lambda: c.js("(() => { const b = document.querySelector('.banner.news'); return b.hidden ? null : [b.offsetHeight, b.innerText.replace(/\\s+/g, ' ').trim()]; })()")
+    strip = lambda: c.js("document.querySelector('#alerts .alert-list').innerText")
+    size(390, 844, True)
+    check("on Home the update is one 44px line", news() == [44, "Updated. See what's new"], news())
+    c.js("location.hash = '#/p/s-alder'"); time.sleep(1)
+    check("and nowhere else", news() is None, news())
+    check("a project's Overview lists its own question, so the strip names only another project's", "Port for the preview" in strip() and "Stop the double charge" not in strip(), strip())
+    c.js("location.hash = '#/p/s-alder/memory'"); time.sleep(1)
+    check("on its other tabs the strip names it", "Stop the double charge" in strip(), strip())
+
     size(1440, 900)
     check("no script errors", not c.errors, c.errors[:5])
 except Exception as error:
