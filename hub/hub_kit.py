@@ -247,7 +247,8 @@ def dream_check_of(name: str):
         damaged(path, why)
         return {"problem": f"The kit can't read its record of this project's dream checks, so they aren't shown. Correct {str(path).replace(str(HOME), '~', 1)}, or move it away."}
     return {"verdict": data.get("verdict") or "", "checked": data.get("checked"), "reason": data.get("last_reason") or "", "dreamed": data.get("last_dream"),
-            "reminded": data.get("reminded"), "waiting_said": data.get("waiting_said")}
+            "reminded": data.get("reminded"), "waiting_said": data.get("waiting_said"),
+            "tries": [{"at": t["at"], "ended": t["ended"]} for t in data.get("tries") or []]}
 
 
 ARCHIVE_KEEP_DAYS = 180  # the kit's archive.KEEP_DAYS: a stored session that ended longer ago than this is removed
@@ -640,6 +641,36 @@ def log_rows(store: Path) -> list:
             return damaged(store / "CHANGELOG.md", error) or []
 
     return remembered(f"log:{store}", lambda: (stamp_of(store / "CHANGELOG.md"), stamp_of(KIT / "scripts" / "memwrite.py")), work)
+
+
+# ── what a session starts with ──
+START = """import json, sys
+sys.path.insert(0, sys.argv[1])
+import build_index, memory_context as start, store
+repo = sys.argv[2] or None
+found = start.parts({"hook_event_name": "SessionStart"}, repo, start.MEM)
+if found is None:
+    raise SystemExit("ORG.md or INDEX.md is missing")
+note, org, steer, index = found[1:]
+extra = start.code_map()
+total = start.wanted(note, org, steer, index) + (len(extra) + 2 if extra else 0)
+given = start.joined(note, org, steer, index, extra=extra)
+print(json.dumps({"limit": start.LIMIT, "wanted": total, "used": len(given), "rules": org, "steering": steer,
+                  "steering_file": start.STEERING if (start.MEM / start.STEERING).exists() else "", "titles": build_index.fitted(start.MEM)[1]}))
+"""
+
+
+def start_of(store: Path, repos: list):
+    """What a session in the project's first folder is given when it starts, built by the kit's own code (memory_context.py),
+    so the hub can't say something else than a session gets: {"limit", "wanted" (characters before anything gives way),
+    "used" (characters after), "rules" and "steering" (the person's text as it is loaded, empty while it is still the
+    kit's), "steering_file" (a store's own STEERING.md, which then counts instead of the folder's), "titles" (how many
+    lessons the index names)}. None when the kit can't say, and the page then says nothing about it."""
+    try:
+        result = run_kit(store, ["python3", "-c", START, str(KIT / "scripts"), str(repos[0]) if repos else ""])
+        return json.loads(result.stdout) if result.returncode == 0 else damaged(store / "ORG.md", said(result)[:300])
+    except (Silent, ValueError) as error:
+        return damaged(store / "ORG.md", error)
 
 
 # ── who is dreaming ──

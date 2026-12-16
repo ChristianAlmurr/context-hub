@@ -83,8 +83,8 @@ http://127.0.0.1:8491/?key=<your key>
 Your browser keeps the key in a cookie, and from then on `http://127.0.0.1:8491` is the hub. Then, once per repo:
 
 1. Start Claude there once and accept the trust dialog: `cd ~/code/my-app && claude`.
-2. On the project's Memory page in the hub, write your principles in `ORG.md` and say what matters in this project
-   under Steering (the editor lifts the file's lock and puts it back). Until you write them, sessions are told they
+2. On the project's Memory page in the hub, choose **Write your rules** for your principles (`ORG.md`) and **Write
+   Steering** for what matters in this project (the editor lifts the file's lock and puts it back). Until you write them, sessions are told they
    are missing instead of being given the placeholders.
 3. Decide whether the kit's files belong in the repo's history. On your own repo, commit `CLAUDE.md`, `scripts/` and
    `.claude/` (the hub's project page has a Commit button). On a shared repo, see [Known limits](#known-limits).
@@ -107,7 +107,7 @@ settings. The first time, the hub asks before it downloads Graphify (18 MB, 160 
 background, again when the code changes, and the project page says how it stands. Sessions are told how to look up what
 a file holds, who calls a function and what a change reaches. Turning it off removes the map.
 
-**Start a session.** Open the project in the hub, type a task in "What should Claude do?", pick a mode and a model,
+**Start a session.** Open the project in the hub, type a task in "What should Claude do in …?", pick a mode and a model,
 press Start. The session runs in a tmux terminal in your browser; it keeps running if you close the tab. It starts with
 `ORG.md`, Steering and the memory index already loaded, at most 9,500 characters.
 
@@ -293,7 +293,7 @@ of that is done.
 
 Once a day, when it starts, and when you press **Check for updates** in the `?` sheet, the hub asks the repository it
 was cloned from (`git ls-remote` on your clone's `origin`) whether its default branch has moved. If it has, the hub
-fetches that one branch to count the new commits and shows a quiet notice above the page: "Update available: N
+fetches that one branch to count the new commits and shows a quiet notice on Home and in Settings: "Update available: N
 changes", with each commit's subject and date, and on GitHub a link to the commits page. **Later** hides it until
 something newer arrives. The `?` sheet shows the commit and date you run.
 

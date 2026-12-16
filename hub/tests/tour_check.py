@@ -328,7 +328,7 @@ try:
     reset({"tour": "open"})
     c.fresh("#/")
     c.tour_shows()
-    c.js("document.head.append(Object.assign(document.createElement('style'), { id: 'no-cards', textContent: '.cards { display: none !important; }' }))")
+    c.js("document.head.append(Object.assign(document.createElement('style'), { id: 'no-cards', textContent: '.hm-projects { display: none !important; }' }))")
     for _ in range(3):
         c.press("ArrowRight"); time.sleep(0.25)
     t = c.tour()
@@ -399,6 +399,10 @@ try:
             t = c.tour()
             projects = c.js("(() => { const r = document.querySelector('[data-key=\"pb:projects\"]').getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; })()")
             check("on a phone Projects lights the bottom bar's Projects, and the card sits above it", t["step"] == "projects" and t["spot"] and abs(t["spot"][0] - (projects[0] - 4)) < 2 and t["pop"][4] <= t["spot"][1] + 4, [t, projects])
+            c.press("ArrowRight"); c.press("ArrowRight"); c.press("ArrowRight"); time.sleep(0.3)
+            t = c.tour()
+            menu = c.js("document.querySelector('#top .menu-btn').getBoundingClientRect().left")
+            check("on a phone Settings lights the menu button that leads to it", t["step"] == "settings" and t["spot"] and abs(t["spot"][0] - (menu - 4)) < 5, [t, menu])
         c.press("Escape"); time.sleep(0.4)
     check("no script errors", not c.errors, c.errors[:5])
 except Exception as error:

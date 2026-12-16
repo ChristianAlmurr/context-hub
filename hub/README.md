@@ -95,21 +95,42 @@ each second instance its own `HUB_TMUX` and `HUB_STATE`, and end only your own s
 
 ## Home
 
-Home leads with what needs you, as a queue with three tabs, each with its count: **Needs you** (a session asking,
-a proposal to review, what dreams found, approved changes only you can apply), **Working** (sessions in a turn and
-dreams running) and **Done** (turns that finished, and sessions closed in the last day). The first tab with something
-in it is shown; a zero never leads. Sessions that need you come in the order Sessions has them, each with how long it has
-waited; Working shows a running clock. One that asks has **Answer**, as on Sessions and a project's page (see the peek,
-under Where things are). Rows sit still while sessions work: one that joins fades in, one that changes place glides, and
-with reduced motion neither does. `1`, `2`, `3` switch tabs, `j`/`k` move, `↵` opens, space peeks. A Done row is unread until you
+Home opens with one line: "3 things need you", or "Nothing needs you. 1 finished, 2 are working." Under it is **what needs
+you** (a session asking or stopped by an error, a proposal to review, each dream question, approved changes only you can
+apply), with the first one open: the question, what Claude said before it, its real choices, a field for your own words
+and **Open session**. The others are rows; pressing one opens it in its place. After an answer Home says what you answered,
+right there, and opens the next. If it was answered somewhere else, it says it is no longer waiting. New ones join below,
+so what you are reading doesn't move. A dream question is decided right there (Approve fix, Done or Reject, as in Dreams).
+`needsCount()` is the one count behind Home's line, its sidebar row, and a project's Overview and tab; the status bar
+counts sessions only, and says "sessions".
+
+An answer goes only to the question you saw. `/peek` gives each question a `sign`, the page sends it back as `seen` with
+`/answer`, and the server refuses when another question is on Claude's screen. For a moment after a question appears
+(0.8 s) its choices take no click and no key, so a press meant for the last one can't land on it. A permission, a plan or
+a menu that opened by itself takes no number and no Enter at all until you turn to it with Space, an arrow or a click.
+When Claude said what a command is for, the permission leads with those words (`wants` in the dialog), then the command.
+
+Below: **Working** (the tool in use, its target and a running clock, and dreams running), **Finished** (turns that
+finished, and sessions closed in the last day; the ones you have read fold away) and **What happened**, by day: commits,
+what agents learned, dreams and closed sessions. The rows one dream wrote fold into one line, which opens.
+
+At the side: a box to start a session in any project (its words go along when you change the project, and **Improve it
+first** takes both to Brief), one offer at a time, boards, and **Projects**. A project's row says what it is doing or when
+it was last active, with its last two weeks of commits and memory writes as bars (`projects` in `/api/home`); press one to
+read that day in What happened (`/api/p/<name>/day?day=YYYY-MM-DD`). Until you pick a project the start box says **Choose a
+project**, and Start asks for one; only a pick of yours is kept. With more than nine projects the ones in use show, up to eight, and **Show all** has the rest, in their
+folders. On a narrow window and a phone the side follows the main part, with the start box right after what needs you.
+
+`1`, `2`, `3` go to Needs you, Working and Finished, `j`/`k` move, `↵` opens, `i` goes to the start box. Space goes into
+the question you are on, where `1`–`9` choose and Esc steps out; on any other row it peeks. A finished row is unread until you
 open its session or press `e` (**Mark read**, and again to mark it unread). Read is kept on the server
 (`reads.json` in the hub's state folder, `POST /api/reads`, `reads` in `/api/state`), so reading a finish on the phone
 clears it at the desk. A mark is keyed to what the session last said, so its next finished turn is unread again. Marks
 a browser kept before (`hub.read` in `localStorage`) move to the server once.
 
-Below the queue, a card per project says one thing: how many sessions are open, else that setup isn't finished,
-else when it dreams. Its mark is the one its sidebar row has. The repo line is left out when it only repeats the project's name. Activity folds the rows one
-dream wrote into one line, which opens.
+**A project's Overview** starts with what needs you there, if anything does, then the start box (with a first session to
+start, when there is code and none has run), its sessions and its story by day. At the side are the
+facts, each with its one action: setup, code, memory, dreams, agents, worktrees, the code map and the tools used.
 
 **The tour.** The first time a Mac's hub is opened, Home walks through it in six steps: what Context Hub is, projects
 and New project, sessions, memory and dreams, Settings, and Sync. Each step lights a real element and says one or two
@@ -123,8 +144,23 @@ tour (it had shown the welcome card, or kept a session or a read mark) gets a ca
 that is taken or dismissed. The browser keeps `hub.tour` too, only so a tour it ended never shows again before the
 server hears. Take it again from Settings › About or Go to. `tests/tour_check.py` checks all of it.
 
-A project's pages (its sessions, Memory, Dreams) share tabs in the top bar: Sessions with how many are open, Memory
-with how many lessons, Dreams with how many things there wait for you. `m` and `d` still jump to them.
+A project's pages share one head, the same on every tab, so nothing moves when you change: its mark and name, one line on
+how it stands (what needs you, what runs, what finished, or when the last session closed, then a dream running or
+waiting for you), its ⋯ menu, and the tabs: Overview with how many sessions are open, Memory with how many lessons,
+Dreams with how many things there wait for you, Code map and Artifacts. In a window under 640px tall the line moves up
+beside the name. On a phone it is the name and the tabs, which scroll sideways and fade at the edge that has more.
+`m` and `d` still jump to Memory and Dreams.
+
+**Memory** opens as lessons (`#/p/<name>/memory`): your rules, decisions, traps, what works, how it fits together and
+other notes, each with its own address (`memory/lessons/<kind>`, or `memory/lessons/<file>` for a topic file). Pinned
+lines come first, then the newest. A line opens to its reason or its fix, how it is known, its date and its file. The
+hub reads the kit's own line shapes (`lessons_in` in `hub_data.py`, `GET /api/p/<name>/lessons`); whatever isn't in one
+is shown as it is. The line at the top, with its meter, is what a session starts with and how much of the kit's limit
+that uses, in words ("About a third of the room is used", the exact count on hover), counted by the kit's own code
+(`start_of` in `hub_kit.py`); when the kit can't say, it isn't shown. Lessons
+are read only. **Files** is the second view: every file as it is, its history, and the editor for `ORG.md` and
+Steering, where **Edit rules** (`e`) and **Write your rules** lead too. Lines written while you read wait behind a
+notice at the foot of the page. `tests/guards_check.py` checks the reading, `tests/pages_check.py` the page.
 
 ## Projects and sessions
 
@@ -146,7 +182,7 @@ header) zooms one pane to fill the split; the others stay connected and keep the
 sessions above it to switch between them. The right panel starts shut there, whatever the desk chose; opening it on the phone lasts for that page.
 
 **Sessions** (`#/sessions`, `g a`, in the sidebar and a phone's bottom bar) lists every open session of every project: by
-status (pinned, needs you, done, working, idle) or by project, narrowed by the project chips or a search. A row that asks
+status, in Home's words and order (pinned, needs you, working, finished, also open), or by project, narrowed by the project chips or a search. A row that asks
 has Answer, which opens the peek. Select ticks several to pin, or to open together as one split. Closed sessions are
 folded below, with Resume. Keys: `x` selects, `v` changes the grouping, `n` starts one. A **pin** is the session's own
 (`POST /api/sessions/<id>/pin`, `{"on": true}`, kept in its file as `pinned`), so every device has it: pinned sessions
@@ -160,7 +196,7 @@ first. A click opens one; its + ticks several, up to the four panes a split hold
 one here, **Add one in another project** asks where. Start sends one request per project and opens what started as a
 split. A project that refuses keeps its tasks in the draft, still under its own name.
 
-**Where things are.** The sidebar starts with its places: Go to (⌘K), Home (its count is Home's Needs you tab's),
+**Where things are.** The sidebar starts with its places: Go to (⌘K), Home (its count is what needs you there),
 Sessions and the Dream Catcher. The Projects header holds the list's own
 controls: sort by what needs you, new folder and new project. Settings is the row at the foot. Every page's top bar names
 where you are (a session says its project and itself), with at most one primary action and a ⋯ for the rest; a project's
@@ -173,25 +209,40 @@ pane, and pointing at a row outlines it. The same map leads the pane's head. Wit
 the project's mark stands for its name.
 
 **The shell.** Drag the sidebar's right edge to make it 180 to 420px wide. Drag it past the narrow end, press ⌘B or use
-the button at its foot, and it folds to a 48px rail: each project's mark and an orb for every session still running
+the button at its foot, and it folds to a 56px rail: each project's mark and an orb for every session still running
 under it. The right panel of a session resizes the same way from its left edge (240 to 560px), and
 dragging it shut closes it. Each session keeps its own panel, open or shut and how wide; one you haven't opened yet takes
 the last choice you made. All of this is kept per browser (`localStorage`), so a phone and the Mac each keep their own.
 
-**Icons only.** In the rail a session is its orb and two letters from its title, never the same two twice in a project, and
-a project's sessions share one ground. Projects with nothing running fold into **+n** when there are more than three.
-Point at a mark, or reach it with the keyboard, and its name slides out of it as a pill: the title, the project and what
-it is doing. The pill is clickable, and follows you from row to row. Icons elsewhere name themselves the same way, with
-their key (`#tip` in `ui/app.js`); the browser's own title is held back while ours shows and put back after.
+**The list.** Projects with something open come first. Once more than eight projects sit in no folder, those with nothing
+open stand under **Quiet**, with how many; its row folds them away (kept per browser), all but the one you are in. A
+shorter list, and what is inside a folder, stays in your order. An open project's own mark only says what its sessions
+don't (a dream, a proposal); folded, it says what they roll up to and how many are open. While the pointer is over the
+list nothing in it changes height or half, so a row can't move from under a click; it settles when the pointer leaves.
 
-Every session row in the sidebar has its orb and, while it is live, a second line in its state's colour: the tool and
+**Icons only.** In the rail a session is its orb and one word of its title, never the same one twice in a project while
+its title has another, and a project's sessions share one ground. Projects with nothing running fold into **+n** when
+there are more than three. The rail itself never widens on hover: that would cover the terminal.
+
+**Hover cards** (`#tip` in `ui/app.js`). Pointing at a row opens one card, joined to it and outside the panel, so it
+never covers the list. A session's has the whole title, its project, its state and for how long, what it asks or does, and
+one action: Answer, Mark as read, Resume or Peek. A project's counts what is open in it, or names the sessions while it is
+folded, with New session. A folder's lists its projects, those that need you first. An icon's is a label, its name and its key: under the icon in
+the open panel, beside it in the rail. In the rail they come at once; in the open panel
+after a moment, so running down the list shows nothing. Then the card follows from row to row, and waits while the
+pointer is on its way to it. A click on it is a click on its row. Esc, a scroll, a key or a click puts it away, and after
+a click or Esc it stays away until you have pointed elsewhere. A poll updates it in place. Focus by keyboard brings it too. The
+browser's own title is held back while ours shows and put back after. `tests/side_check.py` checks the panel and the cards.
+
+Every session row in the sidebar has its orb and, while it has something to tell you, a second line: the tool and
 target it is on with the turn's elapsed time (from `activity` and `turn` in `/api/state`, when the server sends them),
-the question it asks, or what it said last. A finished turn you haven't read keeps its orb's top lit; once read it goes
+the question it asks, or what a finish you haven't read said. Read, idle and plain terminals are one line, and the rest is
+in the hover card; on a phone, which has none, the line stays. A finished turn you haven't read keeps its orb's top lit; once read it goes
 faint. A project row, and a folder that is shut, show one orb for what is under them: needs you, then a finish you
 haven't read, then working, then dreaming. The tab's title leads with the counts, `(1 waiting, 3 done, 2 working)`,
 and its icon gains a rose diamond, a blue check or a jade square. The status bar ends with the same numbers as buttons:
-`3 need you` goes to the next of them, `2 working` opens Home's Working tab. These count sessions, one stopped by an error
-included; Home's badge and tab count everything that waits on you, proposals and dream questions too.
+`3 need you` goes to the next of them, `2 working` goes to Working on Home. These count sessions, one stopped by an error
+included; Home's badge and its first line count everything that waits on you, proposals and dream questions too.
 
 **The peek.** Space on a session's row, or Answer, opens what it asks or said last with a reply box, at the row it was
 opened from: under a row on Home, Sessions or a project's page (above it when there is more room there), beside the
@@ -261,7 +312,7 @@ quotes those words sits higher up and can't pass for them. A picker you opened y
 change from working to finished is held until a later poll still sees it (`Settle`, at least 0.7 s), so the state
 doesn't blink between tool calls; a finish the Stop hook reports, with no spinner on screen, shows at once. Each
 session says why it is in its state (`why`: `hook: Stop at 14:02`, `screen: permission prompt`, `screen: spinner`,
-`status file: idle since the last hook`), in its row's tooltip and in Peek.
+`status file: idle since the last hook`), in Peek.
 
 While a Claude session runs, the poll stamps `alive_at` (in `alive.json` in the state folder, at most once a minute).
 A session whose stamp is older than the Mac's last start, or the tmux server's, was running when it went down: Home
@@ -436,6 +487,15 @@ name, and the projects under it. Rows glide to their new place when the order ch
 Between those changes a poll updates rows in place, so a working session's line changes without the list being redrawn,
 and hover, focus and scroll stay put.
 
+**The card at the foot.** A session that needs you has its row. Only while that row is out of sight (scrolled away, or in
+a folded project) does a card stand over the foot of the list: one at a time, with **+n** for the others. Home, Sessions
+and the list sorted by what needs you show them all, so there it stays away. In the rail and on a phone it is a bar
+under the top bar, gone when nothing waits; a project's Overview lists its own, so there the bar names only other
+projects'.
+
+**Updates.** After an update Home says so on one line, "Updated. See what's new", until you dismiss it. An update still to
+take shows on Home and in Settings; one that is running or stopped shows everywhere.
+
 **Notices.** `notify_needs` (default `system`) and `notify_done` (default `off`) each take `system`, `banner` or `off`.
 `system` is the browser's notification while the hub isn't in front, and a card in the hub while it is (for needs, the
 sidebar's card already says it, or the question itself, when it lies over its terminal in a pane you can see); `banner` is only ever the card in the hub. A state is told only once it has held for two
@@ -460,12 +520,12 @@ was due before that, the hub says so once.
 is doing, Chat | Terminal and ⋯. The name opens the other open sessions, and from there Go to; ⋯ is a sheet from the
 bottom with the mode, the model, files and links, pin, rename, the project, and opening another beside. `drawPhoneTop` moves the
 pane's head into the top bar, and back into the pane when the screen becomes a desk's. Every other page has a bottom bar:
-Home (with Home's count), Sessions, New, Projects (the drawer) and Settings, and Go to at its top. Menus are sheets from
+Home (with Home's count), Sessions, New, Projects (the drawer, with Settings at its foot) and Brief, and Go to at its top. Menus are sheets from
 the bottom, and notices come in under the top bar, clear of the buttons under your thumb.
 
 ## Folders of projects
 
-Projects can be sorted into folders, in the sidebar and in Home's Projects panel. The folder button beside "Projects"
+Projects can be sorted into folders, in the sidebar and in Home's Projects. The folder button beside "Projects"
 in the sidebar makes one; a project's `⋯` menu (or right-click) moves it into a folder, out of one, or into a new one,
 and on a computer a project row can be dragged onto a folder, or onto "Projects" to take it out. A folder's own `⋯`
 renames it, moves it up or down, or deletes it, which puts its projects back at the top level. A folder only sorts:
@@ -479,7 +539,8 @@ same ones; whether a folder is open is kept per browser (`foldersShut` in localS
   and Move down, which is how it's done on a phone. The order is one list of names, `project_order` in the settings, so
   every device agrees; a project it doesn't name yet comes after those it does. It orders the projects inside each folder
   and those in none, the rail, and what the prefix's `j` and `k` walk. Sorted by what needs you, the sessions keep their
-  attention order and the project list under them follows this one.
+  attention order and the project list under them follows this one. While the quiet projects stand apart, a move stays
+  among those with something open, or among the quiet ones.
 - **Hidden projects** (`feature_hide_projects`, `hidden_projects`). A project's `⋯` menu hides it, or Settings › Sidebar
   ticks it. It leaves the sidebar and the rail, and **Hidden (n)** at the foot of the list opens to show it; Go to still
   lists it, marked Hidden, with its sessions. It still tells you when it needs you, as every project does: the alert card,
@@ -546,10 +607,27 @@ not the whole home folder. The kit doesn't archive or dream on it, because it ra
 ## Brief
 
 **Brief**, right under Home, takes what you want in your own words and gives you the best way to ask Claude for it in the
-project you pick: the outcome, what proves it's done, the limits and the report, with the model, effort and mode to start
-with. Every part can be edited, and the panel beside it says why it is asked that way. Techniques that fit (a goal, an
-interview, a failing test, a workflow, a review afterwards and more) can be ticked, and each opens to its full prompt to
-copy. **Start** opens a session with the prompt; **Copy prompt** takes it elsewhere. A vague request gets one question first.
+project you pick. A vague request gets one question first.
+
+**The prompt is the page.** What comes back is one document you can change anywhere: the outcome, what proves it's done, the
+limits and the report. What stands there is what **Copy prompt** and **Start** send, character for character; only the small
+grey labels are notes. `rowsOf` in `ui/brief.js` makes the rows, and both the page and the prompt come from it. Pointing at
+a passage says why it is asked that way, beside it, or in a sheet from below where the page is under 820 px wide. What only
+you know is asked inside the text and sent once you answer it. Techniques that fit (a goal, an interview, a failing test, a
+review afterwards and more) are ticked below it: a passage joins the text, a command leads it (one at a time), a later
+message waits under **Send afterwards**. **See it alone** shows the prompt with only that one, and Copy and Start use it
+while it shows. Your changes to the last brief you had open stay in this browser. Each brief has its own address,
+`#/brief/<id>`.
+
+**From another page.** `hubBrief.carry({ project, task, write })` opens Brief with these words and this project in its box.
+Nothing is sent until you press **Write my brief**; `write: true` starts at once, for a button that says so. **Improve it
+first**, beside Start on Home, a project and New session, takes your words there the same way.
+
+**The Playbook** (`#/brief/playbook`) lists every way of working by situation. Each technique has a small line drawing of
+how the work flows (`DRAW` in `ui/brief.js`, named by `draw` in `playbook.json`). The search reads `words` there too, the
+problem in plain speech, so "it stops too early" finds Goal. **Worth trying next** shows three commands from the hand-picked
+order in `try` that this Mac's prompt history doesn't hold (`hub_brief.worth_trying`); without a history it says "Good ones
+to start with" instead. **Use it in a brief** takes one to the box, and the writer is told you picked it.
 
 **What it costs.** One request on your own Claude sign-in, only when you press. Measured on 2026-12-16 at API prices:
 3 to 5 cents and 10 to 24 seconds with Sonnet (the default), 6 to 9 cents with Opus (Settings › Sessions, `brief_model`).
@@ -567,7 +645,8 @@ hooks or saved session and starts in an empty folder, so it can change nothing. 
   writer may suggest it. If the page can't be read, the last good list stays.
 - *The advice* (when it helps, when it doesn't) is written by hand in `playbook.json`, and comes with updates of the hub.
 
-**Not tried yet** comes from the command names in Claude Code's own prompt history, counted on this Mac.
+**Used 12×** counts the command's name in Claude Code's own prompt history on this Mac. What you never typed has no mark: a
+technique without a command can't be counted, so the page doesn't guess.
 
 `tests/brief_check.py` covers all of it with a stand-in `claude`, so it costs nothing.
 
@@ -576,9 +655,11 @@ hooks or saved session and starts in an empty folder, so it can change nothing. 
 **Dream Catcher**, pinned under Home in the sidebar with its own mark, is a Claude session on call that works through
 everything dreams left waiting on you and finishes it: afterwards only what truly needs you waits (a credential to type,
 a login, a payment, a secret value). Its count is what its last run
-left for you; while it runs its orb works. Its page (`#/catcher`) has **Catch dreams now**, the switch for whether it acts,
-the last run's report, and what waits on you, project by project, each with the catcher's one-line reason, what it
-checked, and the same choices Dreams gives (Approve or Approve fix, Reject, Done for a need only you can put right).
+left for you; while it runs its orb works. Its page (`#/catcher`) says first how many wait for you, then lists them
+project by project. A proposed change reads as it does on Dreams (its kind, its headline, the line that goes and the
+one that comes), with the catcher's one-line reason, what it checked, and the choices Approve or Approve fix, Reject,
+and Done for a need only you can put right. These act at once, unlike the answers on Dreams. Beside the list are the
+switch for whether it acts and its last runs; **Catch dreams now** is in the top bar, the last report under the list.
 
 **What it looks at.** Every store in scope (`"dream_catcher_stores"` in the config, every store when unset): the open
 proposal's unticked items, needs that are open, stopped or fixed (a fixed one is checked and closed), the files in
@@ -788,8 +869,9 @@ dream when one is due and nobody has been at work in the project for a while; it
 The switch on a project's page and on Dreams puts the store on the scheduler (`schedule-dream.sh <repo>`, no hour) or
 takes it off (`--remove`), and reads "checked hourly, dreams when idle" from `~/.config/agent-memory/schedule.json`.
 A store still on an older daily job of its own (or one given `--hour` by hand) shows the hour of that daily check, as
-before. Under it, both pages say why the last dream ran and what the last check found, in the kit's own words,
-read from the kit's state file, `~/.local/state/agent-memory/<store>.json`: that a dream is running, with who and since
+before. Under it, both pages say where things stand in one plain sentence (`dreamSays` in app.js): the next dream waits
+for your decision, the last try failed and when it tries again, or not enough has happened yet. **Details** under it holds
+why the last dream ran and what the last check found, in the kit's own words, read from the kit's state file, `~/.local/state/agent-memory/<store>.json`: that a dream is running, with who and since
 when; that an open proposal holds a due dream back, with the day its person was last reminded; that the check is
 holding back after a try that wrote no proposal. Any key of the file may be missing or null (the last check is void
 once a dream finishes), and until the kit has written the file the pages say nothing. A file the kit itself would refuse gets one
@@ -819,7 +901,7 @@ in `dreams/` that the record doesn't know. A project has one open proposal at mo
 - **Dismiss** closes the open proposal without applying it (`dream_proposal.py dismiss <name>`). It asks first and says
   what it means: nothing is applied, every item goes to the next dream, none counts as declined. What the kit prints
   is shown.
-- Under the switch, Dreams says what closed proposals left, in three groups, sorted by the kit's own word for each
+- Dreams says what closed proposals left, in three groups, sorted by the kit's own word for each
   item (`waiting` in the record) and by nothing else:
   - **Approved, not yet done**, oldest first: you approved it and it waits for you (ORG.md, Steering) or for a session
     (a skill, a scratchpad, an inbox item). It stays through later proposals until it is done or you take it back.
@@ -831,29 +913,48 @@ in `dreams/` that the record doesn't know. A project has one open proposal at mo
   - **Declined**: passed over twice when a proposal was applied, so no dream proposes them again.
   An item is known by its proposal and its id, never by its number: scratchpad and inbox items have none. **May be proposed again** on a declined item
   runs `dream_proposal.py forget` for it and shows the kit's answer.
-- **Dream now** first asks the kit who is dreaming (`dream_owner.py`) and which proposal is open (`dream_proposal.py`).
+- **Dream now** (in the page: the sheet when there is nothing else on it, else under the switch; `r` by key, which asks)
+  first asks the kit who is dreaming (`dream_owner.py`) and which proposal is open (`dream_proposal.py`).
   If a dream is alive or a proposal is open, it shows that sentence and starts nothing. A dream that holds the project
   is also said on the Dreams page, with **Give it up** (`dream_owner.py release`), which asks first and shows what the
   kit discarded.
 - What the kit's `memcheck.py` finds wrong with the store is listed on Dreams: a record of proposals it can't read, a
   proposal no dream finished, writes around the protocol. The hub had no place for these before.
 
-A proposal reads as a code review. Its totals (proposed, ticked, facts carried) stay at the top while you scroll.
-Changes are grouped by the file they change, in the order the dream wrote them, each group with its ticks and
+**One change at a time.** The open proposal is a sheet that shows one change: its kind ("Add a trap", "Change a
+decision"), the lesson as a headline (a trap without its fix, a decision without its reason), the change itself, why, and
+in how many sessions it was seen. **Y** (or the button, which says what a yes does: "Remember it", "Remove it") ticks the
+item in the proposal and moves on; **N** leaves its box empty and moves on. Neither writes memory, and the page says so.
+The proposal can't tell a no from a change you haven't come to, so this browser keeps the noes (`hub.dreamNoes`, the last
+20 proposals); on another device they read as not answered. The steps over the change show each answer and take a click;
+`j` and `k` go on and back, `x` turns an answer round, a key held down answers once. After the last one comes the summary:
+what will be applied, what not, what has no answer (a no, if you apply), then Apply and Dismiss. It opens with the focus on
+its heading, so the key that gave the last answer can't apply. `a` goes to the summary, and from there asks first. A poll
+never redraws the change in front of you. An answer the hub refuses, because the proposal changed elsewhere, is taken back
+and asked again on the version read anew. The words of a proposed change can't be edited here.
+
+When there is no proposal the sheet says what is: what a dream is for, that one is running, that another session holds the
+project, or that the last try failed. **Earlier dreams** has one row per dream: how many sessions it read and how many
+changes you said yes to, or that you dismissed it. Tries that failed or found nothing are rows too, from the `tries` in
+the kit's state file. A row opens the closed proposal, to read.
+
+**See all** shows the same answers as a list, read as a code review. Its totals (proposed, ticked, facts carried)
+stay at the top while you scroll. Changes are grouped by the file they change, in the order the dream wrote them, each group with its ticks and
 **Viewed**: a viewed file folds, and viewed is kept in this browser for that proposal (`hub.viewed`). Under each
 change is one faint line (how often it was seen, what it costs, and once applied what became of it); the dream's why
 and its evidence are behind the chevron that starts the line. Apply and Dismiss stay docked at the bottom. What needs
-you sits above the proposals: three at a time, then "more", with its buttons at the row's edge.
+you sits under the sheet, with a link to it at the top of the page: three at a time, then "more", with its
+buttons at the row's edge.
 
-A proposal is read in the shape the kit's `/dream` writes it. Under each change:
+A proposal is read in the shape the kit's `/dream` writes it. In each change:
 
-- an **edit** shows the line it replaces, struck through, under the line that comes. The `replaces:` line is taken whole
+- an **edit** shows the line that goes and, under it, the line that comes, with the words that differ marked (never the
+  day, and nothing when the two share little). The `replaces:` line is taken whole
 - a **merge** shows the one line that stays and the opening words of the lines it stands for
 - a **split** shows each new file and the lines that move there
 - a decision, or an approach that worked, is an added line like any other
 
-- a **pin** (an edit whose two lines differ only by ` (pin)` at the end) shows the line once, with the pin mark and
-  "Pin" or "Unpin" in place of the struck-through line
+- a **pin** (an edit whose two lines differ only by ` (pin)` at the end) shows the line once, with the pin mark
 
 Two sections sit beside the memory changes. Ticks in **ORG.md and Steering** are text only you change: applying leaves
 them for you (see Yours to apply). **Claude's own notes** come from the notes Claude Code keeps by itself for a folder.
@@ -866,7 +967,7 @@ refused, left out. **Unchecked facts from Claude's own notes** are ordinary add 
 the check, and the hub never ticks one for you. Older proposals list the notes left behind as "Not carried over".
 
 **Needs you.** What a dream found that needs you and isn't memory (a bug, a README to fix, a question only you can
-answer) is kept by the kit in `dreams/needs.json` until you close it. Dreams lists each one at the top, with the
+answer) is kept by the kit in `dreams/needs.json` until you close it. Dreams lists each one, with the
 proposal that said it, the evidence and who can put it right: an agent, in which repository and what to change; only
 you, and why; or not sorted (said before dreams said who). The homepage counts the ones that wait for you per project.
 One an agent can fix, or one not sorted, has **Approve fix** and **Reject**; one that is yours has **Done** and
@@ -877,15 +978,15 @@ each is yours alone, like the rest of the person's tier. After that the row says
 and no dream says it again; a done one too, until a dream sees it again. **Run fixes now** starts the kit's
 `run-fix.sh` for what is approved, in a terminal of its own (`hub-fix-<project>`); the fixer is described in the kit's
 README. The hub never writes the file, and never puts a tick box on these. In a proposal, its "Needs you" section shows only what isn't
-listed at the top: lines closed since, and the ones a dream found put right.
+listed there: lines closed since, and the ones a dream found put right.
 
 **Read and not proposed.** Proposals written since 12 November 2026 have a file beside them, `<stem>-notes.md`, that
 the dream writes and the kit commits with the proposal: each of Claude's own notes with its counts, what was stale,
 what could not be checked, what was checked on this machine, what was turned away. It is shown, read only, at the
 end of the proposal. It is not a proposal and is never listed as one.
 
-**Pins.** A pinned entry is a line of `project/*.md` that ends ` (pin)`, at most 8 per store. Memory lists them under
-**Pinned**, by title (no date, no suffix), and marks them in the file. Only a dream's edit that you tick adds or
+**Pins.** A pinned entry is a line of `project/*.md` that ends ` (pin)`, at most 8 per store. Memory puts them
+first among its lessons, lists them in Files under **Pinned**, by title (no date, no suffix), and marks them in the file. Only a dream's edit that you tick adds or
 removes one: the hub's editor refuses an ORG.md save that would change a pin.
 
 While a folder of a project has such notes and Claude Code still keeps them, the project's page lists "Move Claude's own
@@ -1223,11 +1324,11 @@ A dev app's own sign-in cookies may not stick in that frame either; with the map
 
 ## Settings
 
-**Settings**, the labelled row at the foot of the sidebar (the bottom bar's Settings on a phone, `g ,`, ⌘, or Go to), opens
+**Settings**, the labelled row at the foot of the sidebar (of the drawer on a phone, `g ,`, ⌘, or Go to), opens
 one page, a section at a time, in three groups: You (Appearance, Notifications & sound, Keyboard), Sessions (New
 sessions, Sidebar & navigation, Dream Catcher, Features) and System (Health, Access, About). A count on the row says how
 many problems Health found. On a phone `#/settings` is the list, and each section a page under it with Settings to go
-back. Notifications are switched on for a device in Notifications & sound; Home asks once, under its queue, while a
+back. Notifications are switched on for a device in Notifications & sound; Home asks once, at its side, while a
 browser has never been asked.
 
 What is set there is the same on every device: it is kept in `config.json` under `"settings"`, and only there. Each
@@ -1381,7 +1482,7 @@ rather than overwritten.
 - Restart the server: `launchctl kickstart -k gui/$(id -u)/ai.agent-hub`.
 - Open tabs are told. Each poll carries the build the server runs; a page from an earlier build shows "Context Hub was
   updated" with **Reload**. Until it is reloaded it may show what the new server no longer accepts, and get a refusal.
-- Proposals from before the kit kept a record are not in the kit's record. They are listed on Dreams under **Earlier**, to read; nothing in them can be ticked or applied.
+- Proposals from before the kit kept a record are not in the kit's record. They are the last rows of Dreams' **Earlier dreams**, to read; nothing in them can be ticked or applied.
 - Deploy the kit first, or together: without the kit's `dream_proposal.py` and `own_notes.py` the hub says so in
   place of the proposals and leaves the "Claude's own notes" row out.
 
@@ -1418,6 +1519,7 @@ cost usage and also appear on the phone while they run).
     /usr/bin/python3 tests/settings_check.py <folder-for-screenshots>
     /usr/bin/python3 tests/navigation_check.py <folder-for-screenshots>
     /usr/bin/python3 tests/nav_check.py <folder-for-screenshots>
+    /usr/bin/python3 tests/side_check.py <folder-for-screenshots>
     /usr/bin/python3 tests/hubwide_check.py <folder-for-screenshots>
     /usr/bin/python3 tests/theme_check.py <folder-for-screenshots>
     /usr/bin/python3 tests/mobile_check.py <folder-for-screenshots>

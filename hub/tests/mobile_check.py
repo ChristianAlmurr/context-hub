@@ -353,6 +353,13 @@ try:
                 check(f"{tag}: the terminal keeps its own size", px_of(".xterm-rows") == terminal_px[label], [px_of(".xterm-rows"), terminal_px[label]])
                 keys = c.js("(() => { const row = document.querySelector('.keys'); return row ? [row.scrollWidth <= row.clientWidth + 1, parseFloat(getComputedStyle(row.querySelector('button')).fontSize)] : null; })()")
                 check(f"{tag}: the key row keeps its 13px keys and fits", keys == [True, 13], keys)
+            if name == "new" and label == "iphone" and root == 28:
+                # A notice above the page leaves it less room than two rows of choices: Start then waits at the end.
+                c.js("(() => { const b = document.createElement('div'); b.id = 'less-room'; b.style.cssText = 'flex: none; height: 300px'; document.querySelector('#view').before(b); })()"); time.sleep(0.4)
+                small = c.js(PAGE_TARGETS)
+                check(f"{tag}: with little room Start doesn't lie over the choices", not small and c.js("getComputedStyle(document.querySelector('.launch')).position") == "static", small)
+                c.js("document.querySelector('#less-room').remove()"); time.sleep(0.4)
+                check(f"{tag}: with room again Start is back at the foot", c.js("getComputedStyle(document.querySelector('.launch')).position") == "sticky")
             if name == "home":
                 check(f"{tag}: the page's text grows with it", abs(px_of("body") - 14 * grow) < 0.1, [px_of("body"), 14 * grow])
         c.go("#/", 1.0)
@@ -378,7 +385,11 @@ try:
             c.js(f"document.documentElement.style.fontSize = '{root}px'")
         c.go(f"#/p/{NAME}")
         desk = c.js(desk_sizes)
-        check(f"a desk keeps its 28px sidebar rows, 14px names, 40px top bar and 14px composer{' with the root at 24px' if root else ''}", desk == {"row": 28, "top": 40, "font": 14, "composer": 14}, desk)
+        check(f"a desk keeps its 28px sidebar rows, 14px names, 108px project head and 15px start box{' with the root at 24px' if root else ''}", desk == {"row": 28, "top": 108, "font": 14, "composer": 15}, desk)
+        c.go("#/settings")
+        bar = c.js("Math.round(document.querySelector('#top').getBoundingClientRect().height)")
+        check(f"and its 40px top bar on a page that isn't a project's{' with the root at 24px' if root else ''}", bar == 40, bar)
+        c.go(f"#/p/{NAME}")
         if not root:
             c.shot("desk-project")
     # A desk window made short is still a desk (a mouse), and an iPad on its side is a touch screen tall enough for it.

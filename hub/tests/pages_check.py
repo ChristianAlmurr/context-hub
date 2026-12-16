@@ -10,12 +10,14 @@ terminals are doing is laid over /api/state in the page, so no Claude runs.
 - The sidebar folds subagents and two or more idle terminals; the card for a session that needs you names its project.
 - Settings has a Terminal section; the leave-the-terminal key is under Keyboard; the custom accent is a quiet square.
 - One date format: under a day relative, then "21 Nov"; a dream's file stem as "21 Nov, 2nd".
+- The head of a project's pages is the same box on every tab. Memory opens as lessons by kind: what the store says as text,
+  each opening to how it is known and its file; a line written meanwhile moves nothing; rules go to their own editor.
 - A phone: Memory's files are one 44px picker in named groups, and the prompt's Start is 44px tall.
 
 Runs against a second instance (the six HUB_* variables, see tests/instance.py).
 Run: /usr/bin/python3 tests/pages_check.py <folder-for-screenshots>
 """
-import base64, http.client, json, os, shutil, socket, struct, subprocess, sys, tempfile, time, urllib.request
+import base64, http.client, json, os, re, shutil, socket, struct, subprocess, sys, tempfile, time, urllib.request
 from pathlib import Path
 
 from instance import CFG, NAME, WRITE, hub, launchd_jobs, quiet_alert, remove_project, sweep
@@ -237,8 +239,11 @@ try:
     c.js("(() => { window.drawn_.leave(); document.querySelector('#g-test').remove(); })()")
     show = lambda u: c.js("(() => { paintUpdate(" + json.dumps(u) + "); const b = document.querySelector('.banner.update'); return b.hidden ? null : { text: b.textContent, go: [...b.querySelectorAll('button')].filter(x => x.offsetParent).map(x => x.textContent) }; })()")
     old = {"commit": "aaaaaaa", "date": "2026-12-12"}
+    check("away from Home and Settings an update to take says nothing", show({"state": "restart", "remote": "b0", "version": old}) is None)
+    c.js("location.hash = '#/'"); time.sleep(1)
+    check("and on Home it shows", c.js("!document.querySelector('.banner.update').hidden"))
     said = show({"state": "restart", "remote": "b1", "version": old, "now": {"commit": "bbbbbbb", "date": "2026-12-15"}})
-    check("a hub older than its own files offers its restart", said and "still runs aaaaaaa" in said["text"] and "bbbbbbb" in said["text"] and "Restart the hub" in said["go"], said)
+    check("a hub older than its own files offers its restart", said and "Restart the hub to finish the update" in said["text"] and "Restart the hub" in said["go"], said)
     said = show({"state": "available", "remote": "b2", "behind": 1, "commits": [], "version": old, "run": {"state": "failed", "said": "it broke"}})
     check("an update that stopped says why, and can be tried again", said and "it broke" in said["text"] and "Try again" in said["go"], said)
     said = show({"state": "by hand", "remote": "b3", "version": old, "why": "It has commits of its own.", "fix": "git pull --rebase"})
@@ -249,11 +254,11 @@ try:
     check("and Check for updates brings it back", c.js("(() => { paintUpdate(" + json.dumps(more) + ", true); return !document.querySelector('.banner.update').hidden; })()"))
     c.js("paintUpdate({ state: 'current' })"); c.js(f"location.hash = '#/p/{NAME}'"); time.sleep(1)
     check("a project's first tab is its Overview", c.js("document.querySelector('#top .ptab[data-key=\"tab:home\"]').firstChild.textContent") == "Overview")
-    order = c.js("(() => { const top = (s) => { const e = document.querySelector(s); return e ? e.getBoundingClientRect().top : null; }; return [top('.needs-here'), top('.compose-panel'), top('.board')]; })()")
-    check("it leads with what needs you, then the prompt, then what runs", order and None not in order and order[0] < order[1] < order[2], order)
-    needs = c.js("[...document.querySelectorAll('.needs-here .qrow .q-t')].map(e => e.textContent)")
-    check("what needs you holds its asking session and its dream questions, each as a row", needs == ["Pane A", Q1, Q2], needs)
-    check("the asking session isn't listed twice", not c.js(f"!!document.querySelector('.board [data-nav=\"{A}\"]')"))
+    order = c.js("(() => { const top = (s) => { const e = document.querySelector(s); return e ? e.getBoundingClientRect().top : null; }; return [top('.compose-panel'), top('.needs-here'), top('.board-box .qrow')]; })()")
+    check("it leads with what needs you, then the prompt, then what runs", order and None not in order and order[1] < order[0] < order[2], order)
+    needs = c.js("[...document.querySelectorAll('.needs-here [data-nav] .q-t')].map(e => e.textContent)")
+    check("what needs you holds its asking session, open, and its dream questions, each as a row", needs == ["Pane A", Q1, Q2] and c.js(f"document.querySelector('.needs-here .hm-ask').dataset.nav") == A, needs)
+    check("the asking session isn't listed twice", not c.js(f"!!document.querySelector('.board-box [data-nav=\"{A}\"]')"))
     c.shot("01-overview")
 
     # ── the sidebar ──
@@ -271,18 +276,18 @@ try:
     # ── nothing running: one line, no empty panel ──
     c.fake({sid: {"state": "ended", "alive": False} for sid in ids})
     time.sleep(1.2)
-    quiet = c.js("(() => { const q = document.querySelector('.board-quiet .empty-line'); return [q ? q.textContent : null, !!document.querySelector('.board'), [...document.querySelectorAll('.dash.overview .panel')].filter(p => p.children.length <= (p.querySelector(':scope > header') ? 1 : 0)).length]; })()")
+    quiet = c.js("(() => { const q = document.querySelector('.board-quiet .empty-line'); return [q ? q.textContent : null, !!document.querySelector('.board-box .qrow'), [...document.querySelectorAll('.overview :is(.rv-sec, .hm-fact)')].filter(p => p.offsetParent && (p.children.length < 2 || !p.innerText.trim())).length]; })()")
     check("with nothing running the Overview says so in one line, and no panel is empty", quiet == ["Nothing is running.", False, 0], quiet)
     c.fake(STATES); time.sleep(0.8)
 
     # ── Home: the same row ──
     c.js("location.hash = '#/'"); time.sleep(1.5)
-    row = c.js(f"(() => {{ const r = document.querySelector('.qrow[data-nav=\"n:{NAME}\"]'); return r ? [r.querySelector('.q-t').textContent, r.querySelector('.q-line').textContent.trim(), !!r.querySelector('.q-line .mark')] : null; }})()")
-    check("Home's row is the question, with its project's mark and name, and how many more", row == [Q1, f"{disp} · Dream question · 1 more", True], row)
+    row = c.js(f"(() => {{ const r = document.querySelector('.qrow[data-nav^=\"n:{NAME}:\"]'); return r ? [r.querySelector('.q-t').textContent, r.querySelector('.q-line').textContent.trim(), !!r.querySelector('.q-line .mark')] : null; }})()")
+    check("Home's row is the question, with its project's mark and name, and how many more", row == [Q1, f"{disp}Dream question · 1 more", True], row)
 
     # ── Dreams ──
     c.js(f"location.hash = '#/p/{NAME}/dreams'"); time.sleep(2.5)
-    dr = c.js("(() => { const box = document.querySelector('.callout.needs'); return box ? [box.querySelector('h2').textContent, [...box.querySelectorAll('.qrow.ask-row p.q-t')].map(e => e.textContent), [...box.querySelectorAll('.need-acts button')].map(b => b.textContent)] : null; })()")
+    dr = c.js("(() => { const box = document.querySelector('.needs'); return box ? [box.querySelector('h2').textContent, [...box.querySelectorAll('.qrow.ask-row p.q-t')].map(e => e.textContent), [...box.querySelectorAll('.need-acts button')].map(b => b.textContent)] : null; })()")
     check("Dreams lists them in the same row, with their choices", dr == ["2 dream questions", [Q1, Q2], ["Approve fix", "Reject", "Done", "Reject"]], dr)
 
     # ── the Dream Catcher ──
@@ -293,8 +298,10 @@ try:
 
     # ── a card for what needs you names its project ──
     c.js("location.hash = '#/settings/terminal'"); time.sleep(1.5)
+    c.js(f"document.querySelector('.side-row[data-sid=\"{A}\"]') && document.querySelector('[data-key=\"chev:{NAME}\"]').click()"); time.sleep(0.6)
     card = c.js(f"(() => {{ const a = document.querySelector('#alerts [data-key=\"alert:{A}\"]'); return a && a.querySelector('.alert-proj') ? a.querySelector('.alert-proj').textContent.trim() : null; }})()")
-    check("the card for a session that needs you names its project", card == f"{disp} ·", card)
+    check("with its project folded, the card for a session that needs you names its project", card == f"{disp} ·", card)
+    c.js(f"document.querySelector('[data-key=\"chev:{NAME}\"]').click()"); time.sleep(0.4)
 
     # ── Settings ──
     rows = c.js("[...document.querySelectorAll('.set-row')].map(r => r.dataset.setting)")
@@ -312,10 +319,109 @@ try:
     want = ["21 Nov", "21 Nov, 2nd", "21 Nov, 3rd", "21 Nov, 11th"] if year == "2026" else ["21 Nov 2026", "21 Nov 2026, 2nd", "21 Nov 2026, 3rd", "21 Nov 2026, 11th"]
     check("one date format: relative under a day, then the day; a dream's stem as its day", dates == ["3h", *want], dates)
 
+    # ── the head of a project's pages ──
+    head = "(() => ['.proj-id > .mark', '.proj-name', '.proj-says', '.ptabs', '[data-key=project-more]'].map(s => { const r = document.querySelector('#top ' + s).getBoundingClientRect(); return [r.left, r.top, s === '.proj-name' ? 0 : r.width, r.height].map(Math.round); }).concat([document.querySelector('#top').offsetHeight]))()"
+    for wide, high in ((1440, 900), (1024, 768), (1440, 600)):
+        c.call("Emulation.setDeviceMetricsOverride", width=wide, height=high, deviceScaleFactor=1, mobile=False)
+        heads = {}
+        for tab in ("", "/memory", "/memory/ORG.md", "/dreams", "/map", "/artifacts"):
+            c.js(f"location.hash = '#/p/{NAME}{tab}'"); time.sleep(0.9)
+            heads[tab] = c.js(head)
+        steady = [{k: v[i] for k, v in heads.items()} for i in range(6) if i != 2]  # the line's own width gives way to Dream now
+        check(f"the head is the same on every tab at {wide} by {high}, so nothing moves", all(len({str(v) for v in part.values()}) == 1 for part in steady) and len({str(v[2][:2]) for v in heads.values()}) == 1, heads)
+    c.call("Emulation.setDeviceMetricsOverride", width=1440, height=900, deviceScaleFactor=1, mobile=False)
+    says = c.js("document.querySelector('.proj-says').textContent")
+    check("it says in one line how the project stands", says.startswith("1 session needs you, 1 working") and "2 dream questions to answer." in says, says)
+
+    # ── Memory as lessons ──
+    shelf = hub.store_of(NAME) / "project"
+    (shelf / "gotchas.md").write_text("# Gotchas\n\n" + "".join(f"- [2026-11-{i + 1:02d}] Symptom number {i} → cure number {i} (checked: ran it {i} times)\n" for i in range(8))
+                                      + "- [2026-10-01] <img src=x onerror=\"window.hurt=1\"> breaks the page → escape it (pin)\n\nA loose paragraph, in no list.\n")
+    (shelf / "decisions.md").write_text("# Decisions\n\n- [2026-12-01] Decision: one queue for payments. Why: refunds are matched on it. (by the person)\n")
+    c.open(f"#/p/{NAME}/memory", 0)
+    waited(lambda: c.js("document.querySelectorAll('.mem-row').length > 5"), 10)
+    kinds = c.js("[...document.querySelectorAll('.mem-sec')].map(s => [s.querySelector('h2').textContent, s.querySelectorAll('.mem-row').length, (s.querySelector('.mem-all') || {}).textContent || ''])")
+    check("Memory opens as lessons by kind, five of each with the rest one click away", kinds == [["Tell Claude what this project is", 0, ""], ["Decisions", 1, ""], ["Traps", 5, "Show all 9"], ["Other notes", 1, ""]] or kinds == [["Tell Claude what this project is", 0, ""], ["Decisions", 1, ""], ["Traps", 5, "Show all 10"]], kinds)
+    check("rules still to write are offered as that, with no lesson made of the kit's placeholders", "<" not in c.js("document.querySelector('.mem-sec[data-kind=rule]').textContent") and c.js("!!document.querySelector('[data-key=\"write-ORG.md\"]')"))
+    start = c.js("document.querySelector('.mem-start').textContent")
+    real = api("GET", f"/api/p/{NAME}/lessons")["start"]
+    exact = c.js("document.querySelector('.mem-size').title")
+    check("what a session starts with is the kit's own count", real and exact == f"{real['wanted']:,} of {real['limit']:,} characters" and real["wanted"] == real["used"], [exact, real])
+    said = c.js("[0, .13, .2, .25, .34, .5, .66, .75, .9, 1].map(roomWords)")
+    check("and is said in plain words", start.endswith(c.js(f"roomWords({real['wanted'] / real['limit']})") + " of the room is used.") and said == ["Very little", "About a tenth", "About a fifth", "About a quarter", "About a third", "About half", "About two thirds", "About three quarters", "Most", "Nearly all"], [start, said])
+    first = c.js("(() => { const r = document.querySelector('.mem-sec[data-kind=trap] .mem-row'); return [r.querySelector('.mem-t').textContent, !!r.querySelector('.pin-mark'), r.getAttribute('aria-expanded')]; })()")
+    check("pinned first, and a lesson's markup is text", first == ['<img src=x onerror="window.hurt=1"> breaks the page', True, "false"] and c.js("!document.querySelector('.mem img') && !window.hurt"), first)
+    c.js("document.querySelectorAll('.mem-sec[data-kind=trap] .mem-row')[1].focus()"); c.press("Enter", text="\r"); time.sleep(0.4)
+    whole = c.js("(() => { const i = document.querySelector('.mem-item.open'); return [i.querySelector('.mem-t').textContent, i.querySelector('.mem-more').innerText, i.querySelector('.mem-more a').getAttribute('href')]; })()")
+    check("a lesson opens to what to do, how it is known, its date and its file", whole[0] == "Symptom number 7" and all(w in whole[1] for w in ("Cure number 7", "Checked: ran it 7 times", "line 10", "8 Nov")) and whole[2] == f"#/p/{NAME}/memory/project/gotchas.md", whole)
+    c.js("window.was = document.querySelector('.mem-item.open'); document.querySelector('#view').scrollTop = 120; window.at = document.querySelector('#view').scrollTop")
+    with (shelf / "gotchas.md").open("a") as f:
+        f.write("- [2026-12-15] A line written while you read → see it when you ask (checked: here)\n")
+    grown = waited(lambda: c.js("tick(); !document.querySelector('.mem-fresh').hidden"), 15)
+    check("a line written while you read says so and moves nothing", grown and c.js("window.was.isConnected && document.querySelector('#view').scrollTop === window.at && document.activeElement.classList.contains('mem-row')"))
+    c.js("document.querySelector('.mem-fresh .btn').click()"); time.sleep(1)
+    check("and comes in when you ask, with what you had open still open", c.js("document.querySelector('.mem-fresh').hidden && document.querySelector('.mem-item.open .mem-t').textContent") == "Symptom number 7" and "A line written while you read" in c.js("document.querySelector('.mem-list').textContent"))
+    c.js("document.querySelector('[data-key=\"all:trap\"]').click()"); time.sleep(0.6)
+    check("a kind has its own address, with all of its lines", c.hash() == f"#/p/{NAME}/memory/lessons/trap" and c.js("document.querySelectorAll('.mem-row').length") == 10, c.hash())
+    c.js(f"location.hash = '#/p/{NAME}/memory'"); time.sleep(0.6)
+    c.press("/", "Slash"); c.call("Input.insertText", text="refunds"); time.sleep(0.4)
+    check("search looks through every part of a lesson and marks the words", c.js("[...document.querySelectorAll('.mem-row')].length === 1 && document.querySelector('.mem-row mark').textContent") == "Refunds")
+    c.js("document.querySelector('[data-key=search-files]').click()"); waited(lambda: c.js("document.querySelectorAll('a.hit').length > 0"), 8)
+    check("and goes on to every file with the same words", c.js("document.querySelectorAll('a.hit').length") > 0 and c.js("document.querySelector('input.search').value") == "refunds")
+    c.js("document.querySelector('[data-key=memory-lessons]').click()"); time.sleep(0.8)
+    c.js("(() => { const s = document.querySelector('input.search'); s.value = 'no such words'; s.dispatchEvent(new Event('input')); })()"); time.sleep(0.3)
+    check("a search that finds nothing says so, and clears", "no such words" in c.js("document.querySelector('.results-none').textContent") and c.js("(() => { document.querySelector('.results-none button').click(); return document.querySelectorAll('.mem-row').length; })()") > 5)
+    c.js("document.querySelector('[data-key=\"write-ORG.md\"]').click()"); waited(lambda: c.js("!!document.querySelector('textarea.edit')"), 8)
+    check("Write your rules opens your file's own editor, with the keyboard in it", c.hash() == f"#/p/{NAME}/memory/ORG.md" and c.js("document.activeElement.matches('textarea.edit')"), c.hash())
+    own = "document.querySelector('.doc').textContent"
+    for n, words in enumerate(("The shop is open on Sundays.", "And on Mondays.")):  # the second edit opens a file that already has a history
+        if n:
+            c.js("document.querySelector('[data-key=edit]').click()"); waited(lambda: c.js("!!document.querySelector('textarea.edit')"), 8)
+        c.js("(() => { const a = document.querySelector('textarea.edit'); a.value += '\\n- " + words + "\\n'; a.dispatchEvent(new Event('input', { bubbles: true })); [...document.querySelectorAll('.edit-acts button')].find(b => b.textContent === 'Save').click(); })()")
+        waited(lambda: c.js(f"!document.querySelector('textarea.edit') && {own}.includes({json.dumps(words)})"), 10)
+    rows = c.js("[...document.querySelectorAll('.history .h-row time')].map(t => t.textContent)")
+    check("a file of yours with a history opens, takes an edit and shows each save with its day", len(rows) >= 2 and all(re.fullmatch(r"\d{1,2} \w{3} \d\d:\d\d", r) for r in rows) and "on Sundays" in c.js(own) and "on Mondays" in c.js(own), rows)
+    c.js("document.querySelector('[data-key=memory-lessons]').click()"); waited(lambda: c.js("!!document.querySelector('.mem-edit')"), 8)
+    c.js("document.querySelector('.mem-edit').click()")
+    check("and Edit rules opens it again, ready to type in", bool(waited(lambda: c.js("(document.querySelector('textarea.edit') || { value: '' }).value.includes('on Mondays') && document.activeElement.matches('textarea.edit')"), 8)))
+    c.js("[...document.querySelectorAll('.edit-acts button')].find(b => b.textContent === 'Cancel').click()"); time.sleep(0.4)
+    c.js("document.querySelector('.list a[data-nav=\"project/gotchas.md\"]').click()"); time.sleep(0.8)
+    check("a lesson's file has no Edit: only an agent or a dream writes it", c.js("!document.querySelector('[data-key=edit]') && document.querySelector('.doc').textContent.includes('Symptom number 3')"))
+    c.shot("02b-memory")
+
+    # ── one left edge ──
+    edge = """(() => { const bar = [...document.querySelectorAll('#top .crumbs > *')].find(e => e.offsetParent && e.getBoundingClientRect().width > 4 && !e.classList.contains('sr-only'));
+      const v = document.querySelector('#view > *'), px = parseFloat;
+      const at = document.querySelector('.art-page .empty-state') || v;
+      return [bar.getBoundingClientRect().left, at.getBoundingClientRect().left + (at === v ? px(getComputedStyle(v).paddingLeft) : 0)].map(Math.round); })()"""
+    for wide in (900, 1440, 1920):
+        c.call("Emulation.setDeviceMetricsOverride", width=wide, height=900, deviceScaleFactor=1, mobile=False)
+        for rail in ("false", "true"):
+            c.js(f"setRail({rail})"); edges = {}
+            for page in ("#/", f"#/p/{NAME}", f"#/p/{NAME}/memory", f"#/p/{NAME}/dreams", f"#/p/{NAME}/map", f"#/p/{NAME}/artifacts", f"#/p/{NAME}/new", "#/brief", "#/catcher", "#/settings", "#/new"):
+                c.js(f"location.hash = '{page}'"); time.sleep(0.7)
+                edges[page] = c.js(edge)
+            check(f"every page's bar and content start at one left edge, {wide} wide with the sidebar {'folded' if rail == 'true' else 'open'}", len({x for pair in edges.values() for x in pair}) == 1, edges)
+    c.js("setRail(false)")
+    c.call("Emulation.setDeviceMetricsOverride", width=1440, height=900, deviceScaleFactor=1, mobile=False)
+    blank = []
+    for page in ("map", "artifacts"):
+        c.js(f"location.hash = '#/p/{NAME}/{page}'"); waited(lambda: c.js("!!document.querySelector('#view .empty-state, #view .map-head')"), 8)
+        blank.append(c.js("(() => { const e = document.querySelector('#view .empty-state'); return e ? [e.querySelectorAll('h2').length, e.querySelectorAll('p').length, e.querySelectorAll('button').length, getComputedStyle(e).textAlign] : null; })()"))
+    check("with nothing in it, the Code map and Artifacts say so the same way: a title, a sentence, one thing to do", blank == [[1, 1, 1, "start"]] * 2, blank)
+
     # ── a phone ──
     c.call("Emulation.setDeviceMetricsOverride", width=390, height=844, deviceScaleFactor=2, mobile=True)
     c.call("Emulation.setTouchEmulationEnabled", enabled=True)
-    c.open(f"#/p/{NAME}/memory", 0); time.sleep(1.5)
+    c.open(f"#/p/{NAME}/artifacts", 0); time.sleep(0.8)
+    strip = c.js("(() => { const s = document.querySelector('.ptabs'), on = s.querySelector('.on').getBoundingClientRect(); return [s.classList.contains('more-left') || s.scrollWidth <= s.clientWidth, on.right <= innerWidth, on.height]; })()")
+    check("on a phone the tab you're on is in sight, 44px tall, and the strip fades where there is more", strip[0] and strip[1] and strip[2] >= 44, strip)
+    c.js("(() => { const p = project(route().project); p.lessons = 12345; p.needs = 120; projectTop(p, 'artifacts', []); })()"); time.sleep(0.3)
+    check("and it stays in sight when a count before it grows", c.js("document.querySelector('.ptabs .on').getBoundingClientRect().right <= innerWidth"))
+    c.open(f"#/p/{NAME}/memory", 0); waited(lambda: c.js("!!document.querySelector('.mem-row')"), 10)
+    small = c.js("[...document.querySelectorAll('.memory button, .memory a, .memory input')].filter(e => e.offsetParent && e.getBoundingClientRect().height < 43.5 && !e.closest('.mem-more')).map(e => e.textContent)")
+    check("Memory's lessons have 44px targets there, and nothing scrolls sideways", small == [] and c.js("document.documentElement.scrollWidth <= innerWidth && document.querySelector('#view').scrollWidth <= document.querySelector('#view').clientWidth"), small)
+    c.open(f"#/p/{NAME}/memory/ORG.md", 0); time.sleep(1.5)
     pick = c.js("(() => { const p = document.querySelector('.picker'); if (!p) return null; const s = p.querySelector('select'); return [Math.round(p.getBoundingClientRect().height), [...s.querySelectorAll('optgroup')].map(g => g.label), s.value.endsWith('/memory/ORG.md'), document.querySelector('.split > .list').offsetParent === null]; })()")
     check("on a phone Memory's files are one 44px picker, in named groups, in place of a chip row", pick and pick[0] >= 44 and pick[1][:2] == ["Principles", "Project"] and pick[2] and pick[3], pick)
     c.shot("03-phone-memory")

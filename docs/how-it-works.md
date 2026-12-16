@@ -95,9 +95,10 @@ During the run `memwrite.py` refuses every write: a dream proposes, it never cha
 
 ## 5. You decide
 
-In the hub, the proposal reads like a code review. Tick the changes you agree with and press Apply (or tick in the
-file and run `/dream apply`). `dream_apply.py` applies each ticked item as its own checked write and records what
-became of it in `<date>-applied.json`: applied, already applied, refused (with why), yours, or needs a session.
+In the hub, the proposal shows one change at a time: say yes or no to each (or see them all as a list), check the
+summary, and press Apply. Nothing is written to memory before that. Or tick in the file and run `/dream apply`.
+`dream_apply.py` applies each ticked item as its own checked write and records what became of it in
+`<date>-applied.json`: applied, already applied, refused (with why), yours, or needs a session.
 
 - Items for `ORG.md` or Steering wait for you: lift the lock and run `python3 scripts/dream_apply.py --yours` in a
   terminal; it shows each change, asks, writes, and locks again however it ends.
@@ -126,4 +127,7 @@ fetch of that branch only when it has), in a background thread, and keeps the an
 `update.sh` also finishes an update that only half happened, such as a `git pull` by hand: it keeps which commit's kit
 it last copied (`.git/context-hub-kit`) and reads which commit the hub started from (`running.json`).
 
-![The Memory page: ORG.md, Steering, pinned lines and each project file with its history](screenshots/memory.png)
+The Memory page reads those files as lessons: your rules, then decisions, traps, what works and how it fits together,
+each opening to how it is known and its file. Its Files view has the files themselves:
+
+![Memory's Files view: ORG.md, Steering, pinned lines and each project file with its history](screenshots/memory.png)

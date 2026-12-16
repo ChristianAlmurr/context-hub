@@ -6,7 +6,7 @@ Everything here is cheap on the poll. Hook events are one small file. Transcript
 stopped. git and lsof run in the background and the poll takes the last answer they gave, so a slow folder never
 slows the page. What can't be known is left out (null), and never shown as working.
 """
-import calendar, json, os, re, signal, subprocess, threading, time
+import calendar, hashlib, json, os, re, signal, subprocess, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -510,6 +510,23 @@ def _detail_above(lines: list, top: int) -> str:
     return text[:4000]
 
 
+def _wants(lines: list, top: int):
+    """What a command is for, in Claude's own words: a Bash permission shows the line Claude gave with the command between
+    its heading and the dashes over the command. {"say", "run", "from"}, or None when Claude gave none: it is never made up."""
+    start = next((j for j in range(top - 1, -1, -1) if re.match(r"\s*Bash command\b", lines[j])), None)
+    if start is None:
+        return None
+    marks = [j for j in range(start + 1, top) if DASHES.match(lines[j])]
+    if len(marks) < 2:
+        return None
+    say = " ".join(line.strip() for line in lines[start + 1:marks[0]] if line.strip() and not line.strip().startswith("Tip:"))
+    body = lines[marks[0] + 1:marks[1]]
+    width = min((_indent(line) for line in body if line.strip()), default=0)
+    run = "\n".join(line[width:].rstrip() for line in body).strip("\n")
+    agent = re.search(r"·\s+(from the .+?)(?:\s{2,}|$)", lines[start])
+    return {"say": say, "run": run[:4000], "from": agent[1] if agent else ""} if say and run and len(say) <= 200 else None
+
+
 def _plan_text(text: str) -> str:
     """A plan as Markdown again: the lines the terminal wrapped joined back, without Claude Code's own heading."""
     out = []
@@ -747,6 +764,9 @@ def dialog_in(pane: str):
             detail = _plan_text(detail)
         if detail:
             dialog["detail"] = detail
+        wants = _wants(lines, top) if dialog["kind"] == "permission" else None
+        if wants:
+            dialog["wants"] = wants
     dialog["question"] = dialog["question"].strip(" │╭╮╰╯─")[:240]
     return dialog
 
@@ -820,6 +840,18 @@ def screen_of(target: str) -> str:
     return hub.tmux("capture-pane", "-p", "-e", "-t", target).stdout
 
 
+def sign_of(dialog) -> str:
+    """Which question this is, in one short word: what it asks, about what, and the choices it offers. Ticks, typed words
+    and the cursor are left out, since they change while it stays the same question."""
+    if not dialog:
+        return ""
+    plain = lambda text: " ".join(str(text or "").split())
+    said = [dialog.get("kind"), dialog.get("step"), plain(dialog.get("question")), plain(dialog.get("detail")),
+            [[o.get("n"), plain(o.get("label"))] for o in dialog.get("options") or [] if not o.get("text") and not o.get("value")],
+            [plain(r.get("label")) for r in dialog.get("rows") or []]]
+    return hashlib.sha256(json.dumps(said).encode()).hexdigest()[:16]
+
+
 def peek(sid: str, rows: list) -> dict:
     """`rows` are the sessions as the last poll saw them, so a peek costs no more than the poll did."""
     import hub_data as hub
@@ -835,6 +867,8 @@ def peek(sid: str, rows: list) -> dict:
     pane = "\n".join(_plain(screen)[1]) if screen else ""
     if out["state"] == "needs" and screen:
         out["dialog"] = dialog_in(screen) or menu_dialog(screen)
+        if out["dialog"]:
+            out["dialog"]["sign"] = sign_of(out["dialog"])
     if out["dialog"]:
         out["options"] = out["dialog"]["options"]
     elif out["state"] in ("needs", "finished"):
@@ -1113,6 +1147,7 @@ def press(sid: str, body: dict):
 
 # ── answering a choice on screen: the keys a person would press, each checked against the screen it leaves ──
 GONE_CHOICE = "That choice is no longer on screen."
+MOVED_ON = "The question changed before your answer arrived, so nothing was sent. Read it again."
 KEY_GAP, SETTLE = 0.05, 0.25
 
 
@@ -1264,6 +1299,9 @@ def answer(sid: str, body: dict):
         raise Refused("That reply is too long to send from here.")
     asked = any(key in body for key in ("choice", "picks", "step", "row", "next"))
     dialog = _now(target) if asked or text is not None else None
+    # `seen` is the sign of the question the person was looking at ("" for none): another one now on screen is never answered.
+    if "seen" in body and sign_of(dialog) != body["seen"]:
+        raise Refused(MOVED_ON)
     if asked and dialog:
         if "step" in body:
             step = body["step"]

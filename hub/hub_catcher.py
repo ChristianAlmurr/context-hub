@@ -769,7 +769,7 @@ def page() -> dict:
     for item in manifest["items"]:
         row = rows.get(item["key"], {})
         waits = row.get("result", "left") in WAITING
-        items.append({**{k: item.get(k) for k in ("key", "kind", "store", "proposal", "section", "section_kind", "n", "file", "action", "text", "quote", "who", "repo", "change", "why", "state", "held", "waiting", "from")},
+        items.append({**{k: item.get(k) for k in ("key", "kind", "store", "proposal", "section", "section_kind", "n", "file", "action", "text", "quote", "who", "repo", "change", "why", "state", "held", "waiting", "from", "details")},
                       "verdict": row.get("verdict"), "result": row.get("result"), "said": row.get("said", ""), "reason": row.get("reason", ""), "evidence": row.get("evidence", ""),
                       "by": row.get("by"), "open": item["key"] in still if now == "settled" else True, "waits": waits})
     settled = read_json(folder / "settled.json", {}) or {}
