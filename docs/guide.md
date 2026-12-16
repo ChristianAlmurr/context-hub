@@ -324,7 +324,8 @@ When **Update** stops halfway, the notice says what stopped it. The whole output
 `~/.local/state/agent-hub/update.log`.
 
 What the check sends: a normal git request to your clone's `origin`, which reveals your IP address and that this copy
-asked, as any `git fetch` does. Nothing about you or your projects. Turn it off with `"updates": false` in
+asked, as any `git fetch` does. Nothing about you or your projects. Brief reads Anthropic's
+public list of commands the same way, about once a day when you open it. Turn it off with `"updates": false` in
 `~/.config/agent-hub/config.json`. It also stays quiet when the hub doesn't run from a git clone, the clone has no
 `origin`, or the remote can't be reached. Unattended dreams never check for updates.
 

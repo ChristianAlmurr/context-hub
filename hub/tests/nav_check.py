@@ -220,8 +220,8 @@ try:
     # ── The sidebar ──
     c.open("#/", panes=0)
     c.js(ASK); c.js("sideKey = ''; render()"); time.sleep(0.4)
-    keys = c.js("[...document.querySelectorAll('#side .side-list [data-key]')].slice(0, 4).map(e => e.dataset.key)")
-    check("the sidebar opens with its places: Go to, Home, Sessions, the Dream Catcher", keys[:4] == ["goto", "home", "sessions", "catcher"], keys)
+    keys = c.js("[...document.querySelectorAll('#side .side-list [data-key]')].slice(0, 5).map(e => e.dataset.key)")
+    check("the sidebar opens with its places: Go to, Home, Brief, Sessions, the Dream Catcher", keys[:5] == ["goto", "home", "brief", "sessions", "catcher"], keys)
     check("Go to names its key", c.js("document.querySelector('#side [data-key=goto]').innerText").replace("\n", " ") == "Go to ⌘K", c.js("document.querySelector('#side [data-key=goto]').innerText"))
     acts = c.js("[...document.querySelectorAll('#side .side-title.with-act')].find(t => t.firstChild.textContent === 'Projects').querySelectorAll('[data-key]').length")
     check("the Projects header carries sort, new folder and new project", acts == 3 and c.js("!!document.querySelector('#side .side-title [data-key=side-order]') && !!document.querySelector('#side .side-title [data-key=new-project]')"), acts)

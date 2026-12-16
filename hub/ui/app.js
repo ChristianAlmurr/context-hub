@@ -75,6 +75,7 @@ const UI = {
   term: '<rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="m4.5 6 2 2-2 2M8.5 10.5h3"/>',
   chat: '<path d="M2.5 3.5h11v7.5H7l-3 2.5V11H2.5Z"/>',
   keyboard: '<rect x="1.5" y="4" width="13" height="8" rx="1"/><path d="M4 6.5h1M7.5 6.5h1M11 6.5h1M4 9.5h8"/>',
+  brief: '<path d="M9.5 2.5h-6v11h9v-5"/><path d="M6 10.5 6.4 8 12 2.4l1.8 1.8-5.6 5.6Z"/>',
   catcher: '<circle cx="8" cy="6" r="4.5"/><path d="M8 3.6 10.4 6 8 8.4 5.6 6Z"/><path d="M5 10.4v4M8 10.5v4.5M11 10.4v4"/>',
 };
 UI.edit = '<path d="M3 13l.7-3L11 2.7l2.3 2.3L6 12.3 3 13Z"/><path d="m9.5 4.2 2.3 2.3"/>';
@@ -611,6 +612,7 @@ const route = () => {
   if (parts[0] === "p" && parts[1]) return { name: "project", project: parts[1], tab: parts[2] || "home", rest: parts.slice(3).join("/") };
   if (parts[0] === "new") return { name: "new" };
   if (parts[0] === "sessions") return { name: "sessions" };
+  if (parts[0] === "brief") return { name: "brief", tab: parts[1] || "" };
   if (parts[0] === "catcher") return { name: "catcher" };
   if (parts[0] === "settings") return { name: "settings", tab: parts[1] || "" };
   // The built-in browser and the device preview (ui/browser.js), while their switches are on: #/browser[/<sid>[/<address>]].
@@ -920,6 +922,8 @@ const homeRow = (r) => {
   return h("a", { class: `nav ${r.name === "now" ? "on" : ""}`, href: "#/", onclick: closeSide, "aria-current": r.name === "now" ? "page" : undefined, "data-key": "home" },
     slot(uiIcon("home")), h("span", { class: "label", textContent: "Home" }), count ? h("span", { class: "count", textContent: count }) : null);
 };
+// Brief (ui/brief.js): say what you want, and get the best way to ask for it. Right under Home.
+const briefRow = (r) => h("a", { class: `nav ${r.name === "brief" ? "on" : ""}`, href: "#/brief", onclick: closeSide, "aria-current": r.name === "brief" ? "page" : undefined, "data-key": "brief" }, slot(uiIcon("brief")), h("span", { class: "label", textContent: "Brief" }));
 // Sessions: every project's, on one page. The count is what is open, in plain ink: what needs you is Home's count.
 const openSessions = () => S.sessions.filter((s) => !gone(s));
 const sessionsRow = (r) => {
@@ -927,7 +931,7 @@ const sessionsRow = (r) => {
   return h("a", { class: `nav sessions-nav ${on ? "on" : ""}`, href: "#/sessions", onclick: closeSide, "aria-current": on ? "page" : undefined, "data-key": "sessions", "aria-label": n ? `Sessions, ${n} open` : "Sessions" },
     slot(uiIcon("sessions")), h("span", { class: "label", textContent: "Sessions" }), n ? h("span", { class: "fold-n", "aria-hidden": "true", textContent: n }) : null);
 };
-const sidePlaces = (r, underHome = null) => [phone.matches ? null : goToRow(), homeRow(r), underHome, sessionsRow(r), catcherRow(r)];
+const sidePlaces = (r, underHome = null) => [phone.matches ? null : goToRow(), homeRow(r), underHome, briefRow(r), sessionsRow(r), catcherRow(r)];
 // A section of the list: its name, and the controls that act on it at its trailing edge.
 const sideSection = (word, attrs, ...acts) => h("div", { ...attrs, class: `side-title with-act ${(attrs && attrs.class) || ""}` }, h("span", { textContent: word }), h("span", { class: "side-acts" }, acts));
 const newProjectAct = () => h("a", { class: "side-title-act", href: "#/new", title: "New project", "aria-label": "New project", "data-key": "new-project", onclick: closeSide }, uiIcon("plus"));
@@ -1122,6 +1126,7 @@ function drawRail(r) {
     h("div", { class: "brand" }, slot(h("i")), h("span", { class: "sr-only", textContent: "Context Hub" })),
     h("button", { type: "button", class: "nav rail-item side-go", "data-label": "Go to (⌘K)", "aria-label": "Go to", "data-key": "goto", onclick: () => openPalette() }, slot(uiIcon("find"))),
     item({ href: "#/", class: r.name === "now" ? "on" : "", "aria-current": r.name === "now" ? "page" : undefined, "data-key": "home" }, count ? `Home, ${count} ${count === 1 ? "needs" : "need"} you` : "Home", uiIcon("home"), count ? h("span", { class: "rail-count", "aria-hidden": "true" }) : null),
+    item({ href: "#/brief", class: r.name === "brief" ? "on" : "", "aria-current": r.name === "brief" ? "page" : undefined, "data-key": "brief" }, "Brief", uiIcon("brief")),
     item({ href: "#/sessions", class: r.name === "sessions" ? "on" : "", "aria-current": r.name === "sessions" ? "page" : undefined, "data-key": "sessions" }, `Sessions, ${openSessions().length} open`, uiIcon("sessions")),
     item({ href: "#/catcher", class: r.name === "catcher" ? "on" : "", "aria-current": r.name === "catcher" ? "page" : undefined, "data-key": "catcher" }, catcherLabel(), uiIcon("catcher"), (S.catcher || {}).waiting ? h("span", { class: "rail-count", "aria-hidden": "true" }) : null),
     screenBox,
@@ -1655,7 +1660,7 @@ const titleNow = () => {
   const r = route(), p = r.project && project(r.project);
   const name = r.name === "session" ? (r.ids.length > 1 ? "Split" : nameOf(r.ids[0], "Not found"))
     : r.name === "sessions" ? "Sessions" : r.name === "new" ? "New project"
-    : r.name === "catcher" ? "Dream Catcher"
+    : r.name === "brief" ? (r.tab === "playbook" ? "Playbook" : "Brief") : r.name === "catcher" ? "Dream Catcher"
     : r.name === "settings" ? "Settings"
     : r.name === "artifacts" ? `Artifacts · ${nameOf(r.sid)}`
     : r.name === "browser" ? "Browser" : r.name === "preview" ? "Device preview"
@@ -1719,6 +1724,7 @@ const render = () => {
   queueTour();
   const r = route();
   if (r.name === "new") return show("new", pageNew);
+  if (r.name === "brief") return show("brief", window.hubBrief.page);
   if (r.name === "catcher") return show("catcher", pageCatcher);
   if (r.name === "sessions") return show("sessions", pageSessions);
   if (r.name === "settings") return show("settings", pageSettings);
@@ -8834,6 +8840,8 @@ function openPalette() {
       { text: "New session", where: p.display, mark: p, run: () => newSession(p.name) },
     ]),
     { text: "Home", keys: "g h", run: () => go("#/") },
+    { text: "Brief", where: "The best way to ask Claude", icon: "brief", run: () => go("#/brief") },
+    { text: "Playbook", where: "Every way to work with Claude", icon: "brief", run: () => go("#/brief/playbook") },
     { text: "Sessions", where: "Every project's", icon: "sessions", keys: "g a", run: () => go("#/sessions") },
     { text: "New project", run: () => go("#/new") },
     { text: "Keyboard shortcuts", keys: "?", run: openKeys },

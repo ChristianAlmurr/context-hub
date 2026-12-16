@@ -80,6 +80,8 @@ SCHEMA = [
     _s("default_mode", "sessions", "Mode", "choice", "", choices=[["", "Last used"], *MODE_CHOICES]),
     _s("default_model", "sessions", "Model", "model", "", help="One of the models below, or the last one used."),
     _s("default_effort", "sessions", "Effort", "choice", "", choices=[["", "Claude's default"], *EFFORT_CHOICES]),
+    _s("brief_model", "sessions", "Model that writes a brief", "choice", "sonnet", choices=[["sonnet", "Sonnet"], ["opus", "Opus"]],
+       help="Brief asks Claude once for each brief, on your own plan. Opus thinks further and costs more."),
     _s("default_worktree", "sessions", "Give each session its own worktree", "switch", False),
     _s("models", "sessions", "Models", "models", [], help="What the model picker offers. Empty means the built-in list."),
 
