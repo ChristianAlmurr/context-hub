@@ -113,7 +113,7 @@ input[type=checkbox]:checked { background: var(--accent); box-shadow: inset 0 0 
 #status { height: 24px; display: flex; align-items: center; gap: 16px; padding: 0 12px; background: var(--field); color: var(--faint); font-size: calc(12 * var(--tp)); white-space: nowrap; overflow: hidden; box-shadow: inset 0 1px 0 var(--line); }
 #status span { display: inline-flex; align-items: center; gap: 4px; }
 #status kbd { color: var(--ink); }
-#status .tally { margin-left: auto; font-family: var(--mono); gap: 12px; }
+#status .tally { margin-left: auto; font-family: var(--mono); gap: 12px; flex: none; position: sticky; inset-inline-end: -12px; margin-inline-end: -12px; padding-inline: 12px; background: inherit; box-shadow: inherit; }  /* the hints give way to it, never it to them */
 #status .tally button { height: 24px; color: inherit; font: inherit; }
 #status .tally button:focus-visible { outline-offset: -2px; }
 @media (hover: hover) { #status .tally button:hover { text-decoration: underline; text-underline-offset: 3px; } }
@@ -3388,9 +3388,6 @@ dialog.pick-sheet[open] { display: flex; flex-direction: column; }
 @media (prefers-reduced-motion: reduce) { .plan li.doing .plan-mark::before { animation: none; } }
 :root[data-motion-set=on] .plan li.doing .plan-mark::before { animation: none; }
 /* The project page before anything has run, and the code map's line there and in Project settings. */
-.start-here { display: flex; align-items: center; justify-content: space-between; gap: 8px 16px; flex-wrap: wrap; padding: 4px 0 8px; }
-.start-here > div { flex: 1 1 320px; min-width: 0; }
-.start-here .btn { margin-inline-start: auto; }
 .start-here h2 { font-weight: 500; }
 .start-here p { margin: 0; color: var(--soft); max-width: 72ch; }
 /* The Code map tab: a line that says how the map is, the look-up, and two lists. */
@@ -3478,8 +3475,6 @@ a.k:hover { color: var(--ink); }
   .form .actions .right .btn { flex: 1; justify-content: center; min-height: 44px; }
   .form .actions > span:empty { display: none; }
   .ideas:has(.start-here) { display: block; }  /* ideas are left out on a phone; a project's first step is not one of them */
-  .start-here > div { flex-basis: 100%; }
-  .start-here .btn { min-height: 44px; flex: 1; justify-content: center; }
   .catcher .retry { min-width: 44px; }  /* a short word (Copy) is still a thumb wide */
 }
 @media (max-width: 400px) { .pick-one { padding: 12px 10px; gap: 8px; } }
@@ -3761,34 +3756,44 @@ a.k:hover { color: var(--ink); }
 .rv-page .rv-row.sel { background: var(--field); box-shadow: inset 2px 0 0 var(--accent-ink), inset 0 1px 0 var(--line); }
 
 /* Rows: the mark, what it is and whose, the line under it, the time at the end */
-.hm-main .qrow { display: flex; align-items: flex-start; gap: 12px; padding: 10px 8px; min-height: 44px; cursor: pointer; }
-.hm-main .qrow > .row-orb { flex: none; width: 16px; margin-top: 2px; }
-.hm-main .q-main { flex: 1 1 auto; gap: 2px; }
+:is(.hm-main, .hm-needs) .qrow { display: flex; align-items: flex-start; gap: 12px; padding: 10px 8px; min-height: 44px; cursor: pointer; }
+:is(.hm-main, .hm-needs) .qrow > .row-orb { flex: none; width: 16px; margin-top: 2px; }
+:is(.hm-main, .hm-needs) .q-main { flex: 1 1 auto; gap: 2px; }
 .hm-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .hm-head > .q-t { min-width: 0; font-weight: 500; }
-.hm-main .q-line { font-size: calc(14 * var(--tp)); line-height: calc(20 * var(--tp)); }
-.hm-main .hm-crew { font-size: calc(13 * var(--tp)); color: var(--faint); }
+:is(.hm-main, .hm-needs) .q-line { font-size: calc(14 * var(--tp)); line-height: calc(20 * var(--tp)); }
+:is(.hm-main, .hm-needs) .hm-crew { font-size: calc(13 * var(--tp)); color: var(--faint); }
 .hm-whose { display: inline-flex; align-items: center; gap: 6px; flex: 0 0 auto; min-width: 0; max-width: 45%; color: var(--soft); font-size: calc(13 * var(--tp)); line-height: calc(20 * var(--tp)); }
 .hm-whose .mark { flex: none; }
 .hm-whose .q-p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; unicode-bidi: plaintext; }
-.hm-main .q-meta { flex: none; min-height: calc(20 * var(--tp)); }
-.hm-main time, .hm-main .q-meta .ticking { color: var(--faint); font: calc(12 * var(--tp))/calc(20 * var(--tp)) var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+:is(.hm-main, .hm-needs) .q-meta { flex: none; min-height: calc(20 * var(--tp)); }
+:is(.hm-main, .hm-needs) time, :is(.hm-main, .hm-needs) .q-meta .ticking { color: var(--faint); font: calc(12 * var(--tp))/calc(20 * var(--tp)) var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .hm-facts { flex: none; display: inline-flex; align-items: center; gap: 10px; color: var(--faint); font-size: calc(13 * var(--tp)); line-height: calc(20 * var(--tp)); white-space: nowrap; }
 .hm-facts .tree { display: inline-flex; }
 .hm-facts svg { width: 14px; height: 14px; }
-.hm-main .qrow > .icon { flex: none; margin-block: -4px; }
+:is(.hm-main, .hm-needs) .qrow > .icon { flex: none; margin-block: -4px; }
+.overview > .needs-here { margin: 0 0 24px; }
+.board-quiet .empty-line { padding-inline: 0; }
+.hm-more { display: inline-flex; align-items: center; padding: 0 8px; }
+.rv-line.settled::before { content: ""; display: inline-block; width: .5em; height: .28em; margin: 0 .42em .2em .08em; border: solid var(--go); border-width: 0 0 3px 3px; transform: rotate(-45deg); }
+@media (prefers-reduced-motion: no-preference) {
+  .rv-line.settled { animation: hm-settle .32s var(--out); }
+  .settling .hm-project > .mark, .settling .hm-working .row-orb { animation: hm-settle .32s var(--out) backwards; }
+  .settling .hm-project:nth-child(2) > .mark { animation-delay: 40ms; } .settling .hm-project:nth-child(3) > .mark { animation-delay: 80ms; } .settling .hm-project:nth-child(n+4) > .mark { animation-delay: 120ms; }
+}
+@keyframes hm-settle { from { opacity: .3; transform: translateY(-4px); } }
 .hm-fold { display: flex; align-items: center; gap: 4px; min-height: 36px; padding: 0 8px 0 4px; color: var(--soft); font-size: calc(14 * var(--tp)); }
 .hm-fold .chev { display: inline-flex; }
 .hm-rows > .hm-fold { width: 100%; box-shadow: inset 0 1px 0 var(--line); }
 @media (hover: hover) { .hm-fold:hover { color: var(--ink); } }
 
 /* Needs you: closed ones are rows, the open one is the page's raised sheet */
-.hm-main .hm-wait { align-items: flex-start; }
+:is(.hm-main, .hm-needs) .hm-wait { align-items: flex-start; }
 .hm-wait .q-t { text-align: start; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; font-weight: 500; }
 .hm-wait .q-line { display: flex; align-items: center; gap: 6px; }
 .hm-wait .hm-whose { max-width: 55%; }
 .hm-dot { width: 3px; height: 3px; flex: none; background: var(--faint); }
-.hm-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.hm-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hm-cue { flex: none; color: var(--accent-ink); font-size: calc(14 * var(--tp)); line-height: calc(20 * var(--tp)); }
 .hm-ask { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 4px 12px; margin: 0 0 8px; padding: 12px 16px 16px 8px; outline: none; }
 .hm-ask:not(:first-child) { margin-top: 8px; }
@@ -3819,7 +3824,7 @@ a.k:hover { color: var(--ink); }
 .hm-ask .qa.compact .qa-input { font-size: calc(15 * var(--tp)); }
 .hm-ask .qa.compact .qa-desc { font-size: calc(13 * var(--tp)); line-height: calc(18 * var(--tp)); }
 .hm-ask .qa-n, .hm-ask .qa-key { color: var(--faint); }
-.hm-ask:focus-within .qa-n { color: var(--accent-ink); }  /* from here a number is a choice */
+.hm-ask:focus-within:not([data-hold]) .qa-n { color: var(--accent-ink); }  /* from here a number is a choice */
 @media (hover: hover) { .hm-ask .qa-opt:not(.qa-words):hover { background: var(--field); } }
 .hm-own { display: flex; align-items: flex-end; gap: 8px; }
 .hm-reply { flex: 1; min-width: 0; min-height: 36px; resize: none; padding: 7px 12px; border: 0; background: var(--field); box-shadow: inset 0 0 0 1px var(--edge); font-size: calc(15 * var(--tp)); line-height: calc(22 * var(--tp)); }
@@ -3853,11 +3858,10 @@ a.k:hover { color: var(--ink); }
 .hm-side .hm-start .bar .btn { flex: 1 1 auto; justify-content: center; }
 .overview > .hm-start { margin-bottom: 32px; }
 .overview .ideas { margin: 8px 0 0; gap: 4px 20px; }
-.overview .idea { color: var(--accent-ink); font-size: calc(14 * var(--tp)); min-height: 28px; }
-.start-here { display: flex; align-items: center; justify-content: space-between; gap: 12px 24px; width: 100%; padding: 8px 0 0; }
+.start-here { display: block; padding: 8px 0 0; }
 .start-here h2 { font-size: calc(15 * var(--tp)); line-height: calc(20 * var(--tp)); font-weight: 600; }
 .start-here p { margin: 2px 0 0; color: var(--soft); max-width: 62ch; }
-.start-here .btn { flex: none; }
+.start-here .btn { margin: 12px 0 0; }
 
 /* At Home's side */
 .hm-offer { display: flex; flex-direction: column; gap: 4px; margin-bottom: 32px; padding: 12px 0; box-shadow: inset 0 1px 0 var(--line), inset 0 -1px 0 var(--line); }
@@ -3869,7 +3873,18 @@ a.k:hover { color: var(--ink); }
 .hm-project .q-line.is-needs { color: var(--trouble); }
 .hm-project .q-line:is(.is-working, .is-dreaming) { color: var(--go); }
 .hm-lessons { margin-inline-start: 8px; color: var(--faint); }
-.hm-pulse { flex: none; fill: var(--mark); }
+.hm-project { position: relative; }
+.hm-project a.q-t::after { content: ""; position: absolute; inset: 0; }  /* the whole row opens the project, but for its bars */
+.hm-pulse { position: relative; flex: none; display: inline-flex; align-items: center; justify-content: center; min-height: 36px; margin: -4px -4px -4px 0; padding: 0 4px; }
+.hm-pulse path { fill: var(--mark); }
+.hm-pulse path.on { fill: var(--accent-ink); }
+@media (hover: hover) { .hm-pulse:hover { background: var(--field); } }
+.hm-day { display: flex; align-items: center; gap: 4px 8px; flex-wrap: wrap; min-height: 36px; margin-bottom: 8px; padding-inline-start: 8px; outline: none; }
+.hm-day-t { color: var(--soft); font-size: calc(13 * var(--tp)); }
+.hm-day .grow { flex: 1; }
+.hm-day .rv-link { margin-inline-start: 4px; }
+.hm-day .icon[aria-disabled=true] { opacity: .35; }
+.hm-day + .hm-story > h3:first-child { display: none; }  /* the line above names the day */
 .hm-folder { display: flex; align-items: center; gap: 8px; margin: 0; padding: 16px 8px 6px; color: var(--soft); font-size: calc(13 * var(--tp)); font-weight: 400; }
 .hm-folder svg { width: 14px; height: 14px; color: var(--faint); }
 .hm-folder:first-child { padding-top: 4px; }
@@ -3919,8 +3934,8 @@ a.k:hover { color: var(--ink); }
   .hm-ask .qa[data-cols="3"] > .qa-list, .hm-ask .qa[data-cols="2"] > .qa-list { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 760px), (pointer: coarse) and (max-height: 500px) {
-  .hm-main .qrow, .hm-project { padding-inline: 4px; }
-  .hm-main .qrow { min-height: 52px; }
+  :is(.hm-main, .hm-needs) .qrow, .hm-project { padding-inline: 4px; }
+  :is(.hm-main, .hm-needs) .qrow { min-height: 52px; }
   .hm-ask { margin-inline: -8px; padding: 12px; grid-template-columns: 16px minmax(0, 1fr); }
   .hm-ask .hm-ask-body, .hm-ask-status { grid-column: 1 / -1; }
   .hm-ask .qa-words .qa-input, .hm-reply { font-size: calc(16 * var(--tp)); }
@@ -3929,13 +3944,13 @@ a.k:hover { color: var(--ink); }
   .hm-own .btn, .hm-acts .btn, .hm-start .btn, .hm-fold, .start-here .btn { min-height: 44px; }
   .hm-reply { min-height: 44px; padding-block: 11px; }
   .hm-acts .btn { flex: 1; justify-content: center; }
+  .hm-acts .hm-more, .hm-pulse, .hm-day .icon, .hm-day .rv-link { min-height: 44px; }
+  .hm-day .icon { min-width: 44px; }
   .hm-start .pill, .hm-start .bar .more { min-height: 44px; height: 44px; }
   .hm-start .bar .grow { flex: 1 0 100%; height: 0; }
   .hm-start .bar .btn { flex: 1; justify-content: center; }
   .hm-start .start kbd { display: none; }
   .overview .ideas { display: flex; }
-  .overview .idea { min-height: 44px; }
-  .start-here { flex-direction: column; align-items: stretch; }
   .hm-cue { display: none; }
   .hm-whose { max-width: 40%; }
   .hm-fact .notice { min-height: 44px; }

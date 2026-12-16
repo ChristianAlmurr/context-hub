@@ -252,7 +252,7 @@ try:
     c.js("paintUpdate({ state: 'current' })"); c.js(f"location.hash = '#/p/{NAME}'"); time.sleep(1)
     check("a project's first tab is its Overview", c.js("document.querySelector('#top .ptab[data-key=\"tab:home\"]').firstChild.textContent") == "Overview")
     order = c.js("(() => { const top = (s) => { const e = document.querySelector(s); return e ? e.getBoundingClientRect().top : null; }; return [top('.compose-panel'), top('.needs-here'), top('.board-box .qrow')]; })()")
-    check("it leads with the prompt, then what needs you, then what runs", order and None not in order and order[0] < order[1] < order[2], order)
+    check("it leads with what needs you, then the prompt, then what runs", order and None not in order and order[1] < order[0] < order[2], order)
     needs = c.js("[...document.querySelectorAll('.needs-here [data-nav] .q-t')].map(e => e.textContent)")
     check("what needs you holds its asking session, open, and its dream questions, each as a row", needs == ["Pane A", Q1, Q2] and c.js(f"document.querySelector('.needs-here .hm-ask').dataset.nav") == A, needs)
     check("the asking session isn't listed twice", not c.js(f"!!document.querySelector('.board-box [data-nav=\"{A}\"]')"))
@@ -279,8 +279,8 @@ try:
 
     # ── Home: the same row ──
     c.js("location.hash = '#/'"); time.sleep(1.5)
-    row = c.js(f"(() => {{ const r = document.querySelector('.qrow[data-nav=\"n:{NAME}\"]'); return r ? [r.querySelector('.q-t').textContent, r.querySelector('.q-line').textContent.trim(), !!r.querySelector('.q-line .mark')] : null; }})()")
-    check("Home's row is the question, with its project's mark and name, and how many more", row == [Q1, f"{disp} · Dream question · 1 more", True], row)
+    row = c.js(f"(() => {{ const r = document.querySelector('.qrow[data-nav^=\"n:{NAME}:\"]'); return r ? [r.querySelector('.q-t').textContent, r.querySelector('.q-line').textContent.trim(), !!r.querySelector('.q-line .mark')] : null; }})()")
+    check("Home's row is the question, with its project's mark and name, and how many more", row == [Q1, f"{disp}Dream question · 1 more", True], row)
 
     # ── Dreams ──
     c.js(f"location.hash = '#/p/{NAME}/dreams'"); time.sleep(2.5)

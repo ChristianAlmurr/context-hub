@@ -229,6 +229,8 @@ def route(method, parts, query, body):
             name, what = parts[2], parts[3]
             if what == "home":
                 return hub.home_of(name)
+            if what == "day":
+                return hub.day_of(name, one("day") or "")
             if what == "memory":
                 return hub.memory_files(name)
             if what == "lessons":

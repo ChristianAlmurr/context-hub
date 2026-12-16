@@ -152,7 +152,7 @@ try:
 
     # ── Counts ──
     tally = lambda: c.js("(document.querySelector('#status .need') || {}).textContent")
-    check("the status bar, the tab and Sessions count the same sessions", tally() == "4 need you" and "(4 waiting" in c.js("document.title") and c.js("attentionCounts().needs") == 4, [tally(), c.js("document.title")])
+    check("the status bar, the tab and Sessions count the same sessions", tally() == "4 sessions need you" and "(4 waiting" in c.js("document.title") and c.js("attentionCounts().needs") == 4, [tally(), c.js("document.title")])
     card = c.js(f"(() => {{ const e = document.querySelector('.hm-project[data-nav=\"p:{project}\"] .q-line.is-needs'); return e && e.firstChild.textContent; }})()")
     check("the project's row says so", card == "Needs you", card)
     c.js("document.querySelector('#status .work').click()"); time.sleep(0.4)
@@ -163,7 +163,7 @@ try:
     for sid in (A, B, C):
         state(sid, state="finished")
     go(f"#/p/{project}")
-    check("one stopped by an error still counts, on the bar and the project's tab", tally() == "1 needs you" and c.js("!!document.querySelector('.ptab[data-key=\"tab:home\"] b.hot')"), tally())
+    check("one stopped by an error still counts, on the bar and the project's tab", tally() == "1 session needs you" and c.js("!!document.querySelector('.ptab[data-key=\"tab:home\"] b.hot')"), tally())
     for sid in (A, B, C):
         state(sid, state="needs")
 
@@ -251,7 +251,7 @@ try:
         c.js(f"delete window.asks['{X}']; Object.assign(window.fakeState['{X}'], {{ state: 'working', orb: 'reasoning', asking: '' }}); tick()")
         waited(f"document.querySelector('#view .hm-ask')?.dataset.nav !== '{X}'"); key("1", 0.05)
         check(f"{name}: a press meant for the last question can't answer the next", len(c.js("window.sent")) == 1, c.js("window.sent"))
-        time.sleep(0.6); s1 = sheet()
+        time.sleep(0.9); s1 = sheet()
         check(f"{name}: it says what you answered, and the next is open with the keys in it", c.js("document.querySelector('.hm-answered').innerText").startswith("Answered: No") and s1["nav"] != X and s1["inside"], [c.js("(document.querySelector('.hm-answered') || {}).innerText"), s1])
         state(X, state="needs", orb="waiting", asking=ST[X]["asking"]); c.js(f"window.asks['{X}'] = {json.dumps(ASK[X])}")
     go("#/"); c.js(f"document.querySelector('#view [data-key=\"answer:{C}\"]')?.click()"); time.sleep(0.9)
@@ -263,12 +263,93 @@ try:
     c.js(f"window.sent = []; document.activeElement.value = ''; document.activeElement.dispatchEvent(new Event('input')); window.asks['{C}'] = {{ ...window.asks['{C}'], sign: 'changed', question: 'Drop the table?' }}")
     waited("document.querySelector('.hm-ask .qa-q').textContent === 'Drop the table?'"); c.js("document.querySelector('.hm-ask .qa-opt').click()")
     check("Home: a question that changed under you takes no click for a moment", c.js("window.sent") == [], c.js("window.sent"))
-    time.sleep(0.5); c.js("document.querySelector('.hm-ask .qa-opt').click()"); time.sleep(0.3)
+    time.sleep(0.9); c.js("document.querySelector('.hm-ask .qa-opt').click()"); time.sleep(0.3)
     check("Home: and then it is answered as the one you see", c.js("window.sent") == [[C, {"choice": 1, "seen": "changed"}]], c.js("window.sent"))
     c.js(f"window.asks['{C}'] = {json.dumps(ASK[C])}")
     go("#/"); time.sleep(0.5); gone_ = sheet()["nav"]; state(gone_, state="working", orb="reasoning", asking="", error=""); time.sleep(0.4)
     check("Home: answered somewhere else, it says it no longer waits, not that you answered", c.js("(document.querySelector('.hm-answered') || {}).innerText || ''").startswith("No longer waiting"), c.js("(document.querySelector('.hm-answered') || {}).innerText"))
     state(gone_, **{k: v for k, v in ST[gone_].items() if k in ("state", "orb", "asking", "error")})
+
+    # ── A permission that opens by itself takes no answer until you turn to it ──
+    ALLOW = {"kind": "permission", "sign": "allow", "question": "Do you want to proceed?", "detail": "Bash command\nEmpty the build folder\nrm -rf build", "wants": {"say": "Empty the build folder", "run": "rm -rf build", "from": ""},
+             "multi": False, "steps": [], "options": [{"n": 1, "label": "Yes"}, {"n": 2, "label": "No"}]}
+    go("#/"); first = c.js("document.querySelector('.hm-ask').dataset.nav")
+    if first == D:
+        c.js(f"document.querySelector('#view [data-key=\"answer:{A}\"]').click()"); time.sleep(1); first = A
+    rest = [sid for sid in (A, B, C) if sid != first]
+    for sid in rest:
+        c.js(f"window.asks['{sid}'] = {json.dumps(ALLOW)}")
+    state(D, state="working", orb="reasoning", error="")
+    held = lambda: c.js("(() => { const e = document.querySelector('.hm-ask'); return [e.dataset.nav, 'hold' in e.dataset, e.querySelector('.hm-ask-status').textContent]; })()")
+    c.js("window.sent = []; document.querySelector('.hm-ask').focus()"); key("1", 0.4)
+    c.js(f"delete window.asks['{first}']; Object.assign(window.fakeState['{first}'], {{ state: 'working', orb: 'reasoning', asking: '' }}); tick()")
+    waited(f"document.querySelector('.hm-ask .qa-opt') && document.querySelector('.hm-ask').dataset.nav !== '{first}'"); time.sleep(1.2)
+    second = held()[0]; key("1"); key("1"); key("Enter")
+    check("a permission that opened by itself takes no number and no Enter, however late, and says why", second in rest and len(c.js("window.sent")) == 1 and held()[1] and "press Space first" in held()[2], [held(), c.js("window.sent"), c.js("document.activeElement.className")])
+    check("it leads with what Claude says the command does, then the command", c.js("[document.querySelector('.hm-ask .qa-q').textContent, document.querySelector('.hm-ask .qa-detail').textContent]") == ["Empty the build folder?", "rm -rf build"], c.js("document.querySelector('.hm-ask').innerText"))
+    key(" ", 0.05); key(" ", 0.3)
+    check("Space turns to it, and a doubled Space chooses nothing", len(c.js("window.sent")) == 1 and not held()[1], [held(), c.js("window.sent")])
+    time.sleep(0.8); key("2", 0.4)
+    check("then a number answers it, as the one you see", c.js("window.sent")[1:] == [[second, {"choice": 2, "seen": "allow"}]], c.js("window.sent"))
+    for sid in (A, B, C, D):
+        state(sid, **{k: v for k, v in ST[sid].items() if k in ("state", "orb", "asking", "error")}); sid in ASK and c.js(f"window.asks['{sid}'] = {json.dumps(ASK[sid])}")
+
+    # ── The peek and the question over a terminal name the question too ──
+    go("#/sessions"); c.js(f"window.sent = []; navKey = '{A}'; markNav()"); key(" ", 1.2); key("2", 0.5)
+    check("an answer from the peek names the question it was for", c.js("window.sent") == [[A, {"choice": 2, "seen": f"q-{A}"}]], c.js("window.sent"))
+    key("Escape")
+
+    # ── Dream questions are decided on the sheet, and every count agrees ──
+    c.js("""(() => { const f = window.fetch; window.dreamt = [{ text: 'Should the old bucket go?', words: 'Should the old bucket go? · evidence: x.md', who: 'agent', state: 'open', repo: 'web', change: 'Delete it', why: '', result: null, at: 1 },
+        { text: 'Renew the payment key', words: 'Renew the payment key', who: 'you', state: 'open', repo: '', change: '', why: 'it needs your login', result: null, at: 1 }]; window.decided = [];
+      window.fetch = async (u, o) => { const url = String(u.url || u), m = url.match(/\\/dream\\/(approve|reject|done)$/), d = url.match(/\\/day\\?day=(.*)$/);
+        const json = (x) => new Response(JSON.stringify(x), { headers: { 'Content-Type': 'application/json' } });
+        if (m) { const words = JSON.parse(o.body).words; window.decided.push([m[1], words]); window.dreamt = window.dreamt.filter((a) => a.words !== words); return json({ said: 'ok' }); }
+        if (d) { window.asked = d[1]; return json({ day: d[1], more: 0, activity: [{ kind: 'memory', who: 'human', text: 'principles edited by hand', at: Date.parse(d[1] + 'T10:00') / 1000 }] }); }
+        const r = await f(u, o); if (!/\\/api\\/(state|home)$/.test(url)) return r;
+        const s = await r.json(); if (url.endsWith('/state')) { const p = s.projects.find((x) => x.name === '%s'); p.needs = window.dreamt.length; p.asks = window.dreamt; } else { const now = new Date(); s.projects['%s'] = { days: [...Array(11).fill(0), 2, 0, 1], until: now.toLocaleDateString('sv-SE'), last: now / 1000 }; }
+        return json(s); }; return tick(); })()""" % (project, project)); time.sleep(0.6)
+    counts = lambda: [c.js("document.querySelector('.rv-line').textContent"), c.js("(document.querySelector('#side [data-key=home] .count') || {}).textContent"), tally()]
+    go("#/sessions"); go("#/")
+    check("Home's line and its row count sessions and dream questions as one; the status bar counts sessions, and says so", counts() == ["6 things need you", "6", "4 sessions need you"], counts())
+    go(f"#/p/{project}")
+    both = c.js("[document.querySelector('.ptab[data-key=\"tab:home\"] b').textContent, document.querySelector('.needs-here .n').textContent]")
+    check("the project's tab and its Needs you say the same number", both == ["6", "6"], both)
+    check("a project's page leads with what needs you, before the start box", c.js("document.querySelector('.overview').firstElementChild.matches('.needs-here')"))
+    c.js("[...document.querySelectorAll('.needs-here .q-t')].find((e) => e.textContent.startsWith('Should the old')).click()"); time.sleep(1)
+    check("a dream question opens with what the fix does, and its decisions", c.js("[...document.querySelectorAll('.hm-ask .hm-acts > *')].map((e) => e.textContent)") == ["Approve fix", "Reject", "Open in Dreams"] and "An agent can fix it in web: Delete it" in c.js("document.querySelector('.hm-ask').innerText"), c.js("document.querySelector('.hm-ask').innerText"))
+    c.js("document.querySelector('.hm-ask .hm-acts .btn').click()"); time.sleep(0.2)
+    waited("!!document.querySelector('.hm-answered')"); c.js("document.querySelector('.hm-ask .hm-acts .btn')?.click()"); time.sleep(1.2)
+    check("decided there, once, it says so; a press meant for it decides nothing else", c.js("window.decided") == [["approve", "Should the old bucket go? · evidence: x.md"]] and c.js("document.querySelector('.hm-answered').innerText").startswith("Decided: Fix approved"), [c.js("window.decided"), c.js("(document.querySelector('.hm-answered') || {}).innerText")])
+
+    # ── A finish is said once, a day can be read, and the start box waits for your pick ──
+    go("#/"); c.js("window.dreamt = []")
+    for sid in (A, B, C, D):
+        c.js(f"Object.assign(window.fakeState['{sid}'], {{ state: 'working', orb: 'reasoning', asking: '', error: '' }})")
+    c.js("tick()"); time.sleep(0.8)
+    check("with the last one dealt with, Home says nothing needs you and marks it", c.js("document.querySelector('.rv-line').textContent").startswith("Nothing needs you.") and c.js("document.querySelector('.rv-line').classList.contains('settled')"), c.js("document.querySelector('.rv-line').outerHTML"))
+    waited("document.querySelector('.hm-pulse')"); c.js("document.querySelector('.hm-pulse').click()"); time.sleep(0.6)
+    told = c.js("document.querySelector('.hm-told').innerText")
+    check("a project's bars open its latest day in What happened, in plain words", c.js("window.asked === new Date().toLocaleDateString('sv-SE')") and "You edited your rules" in told and "by hand" not in told, told)
+    c.js("document.querySelector('[data-key=\"day:-1\"]').click()"); time.sleep(0.5)
+    check("and the day before it that had something", c.js("(() => { const d = new Date(); d.setDate(d.getDate() - 2); return window.asked === d.toLocaleDateString('sv-SE'); })()"), c.js("window.asked"))
+    c.js("document.querySelector('[data-key=\"day:all\"]').click()"); time.sleep(0.2)
+    check("Show all projects goes back", not c.js("!!document.querySelector('.hm-day')"))
+    status, real = api("GET", f"/api/p/{project}/day?day={time.strftime('%Y-%m-%d')}")
+    check("the hub reads one day of a project, and refuses what isn't a day", status == 200 and isinstance(real["activity"], list) and api("GET", f"/api/p/{project}/day?day=x")[0] >= 400, [status, real])
+    api("POST", "/api/projects", {"name": project + "-two"}); c.js("localStorage.removeItem('home.project'); tick()"); time.sleep(0.6)
+    go("#/sessions"); go("#/")
+    c.js("window.sent = []; document.querySelector('.hm-start textarea').focus()"); c.call("Input.insertText", text="Fix the footer")
+    pill = lambda: c.js("document.querySelector('.hm-start .pick-project').innerText.trim()")
+    check("with several projects and none picked, the start box names none and keeps none", pill() == "Choose a project" and not c.js("localStorage.getItem('home.project')"), [pill(), c.js("localStorage.getItem('home.project')")])
+    n = c.js("S.sessions.length"); c.js("document.querySelector('.hm-start .start').click()"); time.sleep(0.4)
+    check("Start asks which project, and starts nothing", c.js("!!document.querySelector('.popup.menu')") and c.js("S.sessions.length") == n)
+    c.js("[...document.querySelectorAll('.popup.menu button')][0].click()"); time.sleep(0.4)
+    check("picked, it is kept, with your words, and Start is next", pill() != "Choose a project" and c.js("!!localStorage.getItem('home.project') && document.querySelector('.hm-start textarea').value") == "Fix the footer" and c.js("document.activeElement.matches('.start')"), [pill(), c.js("document.activeElement.outerHTML.slice(0, 120)")])
+    size(320, 740, True); go("#/")
+    cut = c.js("[...document.querySelectorAll('#view .hm-name')].filter((e) => e.scrollWidth > e.clientWidth && getComputedStyle(e).textOverflow !== 'ellipsis').length")
+    check("at 320 wide a name too long for its line ends in an ellipsis, and the page doesn't scroll sideways", cut == 0 and c.js("document.documentElement.scrollWidth <= innerWidth"), cut)
+    size(1440, 900)
 
     # ── Names, menus, narrow panes, what a split leaves out ──
     go(f"#/s/{A}", 2)

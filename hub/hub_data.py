@@ -1089,7 +1089,8 @@ def asks_of(store: Path, most: int = 3) -> tuple:
     """How many dream questions the person has to decide (open, or stopped by the fixer), and the first few, oldest
     first, as one sentence each: what Home, a project's Overview and the Dream Catcher show before you open Dreams."""
     waiting = [e for e in needs_of(store)["open"] if e["state"] in ("open", "stopped")]
-    return len(waiting), [{"text": e["text"].split(" · evidence: ")[0][:240], "at": e["at"], "who": e["who"], "state": e["state"]} for e in waiting[:most]]
+    return len(waiting), [{"text": e["text"].split(" · evidence: ")[0][:240], "at": e["at"], "who": e["who"], "state": e["state"],
+                           "words": e["text"], "repo": e["repo"], "change": e["change"], "why": e["why"], "result": (e["result"] or {}).get("summary")} for e in waiting[:most]]
 
 
 def dreams_of(name: str) -> dict:
@@ -3113,13 +3114,35 @@ def pulse_of(repos: list, store: Path) -> dict:
     return days
 
 
+def memory_activity(store: Path) -> list:
+    """What was written to a project's memory, from the store's own log, as rows of What happened."""
+    return [{"kind": "memory", "text": row["why"], "was": row["was"], "now": row["now"], "who": row["agent"], "at": time.mktime(time.strptime(row["when"], "%Y-%m-%dT%H:%M:%S"))}
+            for row in kit.log_rows(store) if re.match(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$", row["when"])]
+
+
+def day_of(name: str, day: str) -> dict:
+    """One day of a project: its commits and memory writes, newest first. Home asks for it when you press that day's bar."""
+    store = store_of(name)
+    try:
+        start = time.mktime(time.strptime(day, "%Y-%m-%d"))
+    except (ValueError, OverflowError):
+        raise Refused("That isn't a day.")
+    on_day = lambda at: time.strftime("%Y-%m-%d", time.localtime(at)) == day
+    activity = [row for row in memory_activity(store) if on_day(row["at"])]
+    for repo in repos_of(store):
+        for row in run("git", "-C", repo, "log", f"--since={int(start) - 3600}", f"--until={int(start) + 90000}", "--format=%s%x1f%ct").stdout.splitlines():
+            text, _, at = row.rpartition("\x1f")
+            if at.isdigit() and on_day(int(at)):
+                activity.append({"kind": "commit", "text": text, "who": Path(repo).name, "at": int(at)})
+    activity.sort(key=lambda a: a["at"], reverse=True)
+    return {"day": day, "activity": activity[:200], "more": max(0, len(activity) - 200)}
+
+
 def home_of(name: str) -> dict:
     store = store_of(name)
     repos = [repo_overview(r) for r in repos_of(store)]
     activity = [{"kind": "commit", "text": c["text"], "who": r["name"], "at": c["at"]} for r in repos for c in r["commits"]]
-    for row in kit.log_rows(store):
-        if re.match(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$", row["when"]):
-            activity.append({"kind": "memory", "text": row["why"], "was": row["was"], "now": row["now"], "who": row["agent"], "at": time.mktime(time.strptime(row["when"], "%Y-%m-%dT%H:%M:%S"))})
+    activity += memory_activity(store)
     activity.sort(key=lambda a: a["at"], reverse=True)
     # Only the numbers: the Dreams page asks the kit who is dreaming and what its check finds, and a homepage that is
     # redrawn every few seconds for every project must not.
@@ -3133,7 +3156,7 @@ def platform() -> dict:
     activity, metrics, projects = [], {}, {}
     for store in stores():
         data = home_of(store.name)
-        projects[store.name] = {"days": [point["n"] for point in data["pulse"]], "last": data["activity"][0]["at"] if data["activity"] else None}
+        projects[store.name] = {"days": [point["n"] for point in data["pulse"]], "last": data["activity"][0]["at"] if data["activity"] else None, "until": data["pulse"][-1]["day"]}
         activity += [{**a, "project": store.name} for a in data["activity"]]
         if data["metrics"]:
             metrics[store.name] = data["metrics"][-1]

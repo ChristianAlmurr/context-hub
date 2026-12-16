@@ -455,7 +455,7 @@ function drawStatus() {
   const hints = chording() ? [["g", "then"], ["h", "home"], ["d", "dreams"], ["m", "memory"], ["n", "new session"], ["a", "all sessions"], ["s", "sidebar"], [",", "settings"]] : prefix.armed ? prefixHints() : typeof pageHints === "function" ? pageHints() : pageHints;
   fill(status_, hints.map(([keys, word]) => h("span", {}, h("kbd", { textContent: keys }), word)), inTerminal() || prefix.armed ? null : [hints.some(([keys]) => keys === "/") ? null : h("span", {}, h("kbd", { textContent: "/" }), "go to"), h("span", {}, h("kbd", { textContent: "?" }), "keys")],
     h("span", { class: "tally" }, working ? h("button", { type: "button", class: "work", "data-key": "tally-work", title: "Show what is working", textContent: `${working} working`, onclick: () => homeTab("working") }) : null,
-      needs ? h("button", { type: "button", class: "need", "data-key": "tally-need", title: "Next session that needs you", textContent: `${needs} ${needs === 1 ? "needs" : "need"} you`, onclick: () => nextForYou() }) : null));
+      needs ? h("button", { type: "button", class: "need", "data-key": "tally-need", title: "Next session that needs you", textContent: `${countOf(needs, "session")} ${needs === 1 ? "needs" : "need"} you`, onclick: () => nextForYou() }) : null));
 }
 const navItems = () => [...view.querySelectorAll("[data-nav]")].filter((el) => el.offsetParent);
 const markNav = () => view.querySelectorAll("[data-nav]").forEach((el) => el.classList.toggle("sel", el.dataset.nav === navKey && !!el.offsetParent));
@@ -953,8 +953,11 @@ const drawSide = () => {
 // ── The sidebar's parts (feat/nav): places at the top, the list with its own controls in its header, Settings at the foot ──
 // Places: Go to (a desk's way in to ⌘K; a phone has it in the top bar), Home and the Dream Catcher. Home's count is the
 // count on Home's own Needs you tab, so the two never disagree on one screen.
-const homeNeeds = () => S.sessions.filter((s) => s.state === "needs" || s.state === "error").length
-  + S.projects.filter((p) => openReview(p)).length + S.projects.filter((p) => p.needs).length + S.projects.filter((p) => p.waits && p.waits.you).length;
+// Everything that needs you, everywhere or in one project, as one number: each session that asks or stopped, each dream
+// proposal, each dream question and each approved change only you can apply. Home's line, its row and the Overview say it.
+const dreamsNeed = (p) => (openReview(p) ? 1 : 0) + (p.needs || 0) + ((p.waits && p.waits.you) || 0);
+const needsCount = (name) => attentionCounts(name ? sessionsOf(name) : S.sessions).needs + S.projects.filter((p) => !name || p.name === name).reduce((n, p) => n + dreamsNeed(p), 0);
+const homeNeeds = () => needsCount();
 const goToRow = () => h("button", { type: "button", class: "nav side-go", "data-key": "goto", onclick: () => { closeSide(); openPalette(); } },
   slot(uiIcon("find")), h("span", { class: "label", textContent: "Go to" }), h("kbd", { class: "side-kbd", "aria-hidden": "true", textContent: "⌘K" }));
 const homeRow = (r) => {
@@ -2598,17 +2601,15 @@ phone.addEventListener("change", drawPhoneBar);
 // A dream writes one log row per item. Consecutive rows of one dream fold into one line of the story you can open.
 const DREAM_ROW = /^dream (\S+) item (\d+): ([\s\S]*)$/;
 const feedOpen = new Set();
-// A project's places, as tabs in the top bar. Each says its one fact: how many sessions need you, how many
+// A project's places, as tabs in the top bar. Each says its one fact: how many things need you, how many
 // lessons memory holds, and how many things in Dreams wait for you.
 const projectTabs = (p, at) => {
-  const asking = attentionCounts(sessionsOf(p.name)).needs;
-  const dreamsWait = (p.needs || 0) + (openReview(p) ? 1 : 0) + ((p.waits && p.waits.you) || 0);
   const tab = (key, word, href, count, hot) => h("a", { class: `ptab ${key === at ? "on" : ""}`, href, "aria-current": key === at ? "page" : undefined, "data-key": `tab:${key}` },
     h("span", { textContent: word }), count ? h("b", { class: hot ? "hot" : "", textContent: String(count) }) : null);
   return h("nav", { class: "ptabs", "aria-label": p.display },
-    tab("home", "Overview", `#/p/${P(p.name)}`, asking, true),
+    tab("home", "Overview", `#/p/${P(p.name)}`, needsCount(p.name), true),
     tab("memory", "Memory", `#/p/${P(p.name)}/memory`, p.lessons),
-    tab("dreams", "Dreams", `#/p/${P(p.name)}/dreams`, dreamsWait, true),
+    tab("dreams", "Dreams", `#/p/${P(p.name)}/dreams`, dreamsNeed(p), true),
     tab("map", "Code map", `#/p/${P(p.name)}/map`),
     feature("artifacts") ? tab("artifacts", "Artifacts", `#/p/${P(p.name)}/artifacts`) : null);
 };
@@ -2623,7 +2624,7 @@ const projectSays = (p) => {
     const last = Math.max(0, ...mine.map((s) => s.closedAt || 0));
     add(open ? `${countOf(open, "session")} open, nothing running` : last ? `No session open, the last one closed ${agoWords(last)}` : "No session open");
   }
-  const dream = p.dreaming ? "A dream is running." : openReview(p) ? `${changesWord(p.latest.changes)} to review.` : p.needs ? `${questionsWord(p.needs)} to answer.` : "";
+  const dream = p.dreaming ? "A dream is running." : openReview(p) ? `${changesWord(p.latest.total)} to review.` : p.needs ? `${questionsWord(p.needs)} to answer.` : "";
   return [...out, [dream ? `. ${dream}` : "."]];
 };
 const tabsKey = (p) => [feature("artifacts"), projectSays(p), p.display, p.icon, iconStamp, p.lessons, p.needs, openReview(p), p.waits, sessionsOf(p.name).map((s) => [s.alive, s.state])];
@@ -2675,15 +2676,17 @@ const askRow = ({ nav, href, state = "needs", title, line, lineCls = "", p, extr
 // apply. Outside the project each row names it, and only its first question shows, with how many more.
 const dreamRows = (p, inProject) => {
   const href = `#/p/${P(p.name)}/dreams`, whose = (word) => inProject ? word : `${p.display} · ${word}`, rows = [];
-  if (openReview(p)) rows.push({ kind: "review", what: "Dream proposal", nav: `r:${p.name}`, href, title: `Review ${changesWord(p.latest.changes)}`, line: whose("Dream proposal"), lineP: inProject ? null : p, at: p.latest.written });
+  if (openReview(p)) rows.push({ say: "Dream proposal", kind: "review", what: "Dream proposal", nav: `r:${p.name}`, href, title: `Review ${changesWord(p.latest.total)}`, line: whose("Dream proposal"), lineP: inProject ? null : p, at: p.latest.written });
   if (p.needs) {
     const asks = (p.asks || []).slice(0, inProject ? 3 : 1);
-    if (!asks.length) rows.push({ kind: "asks", what: "Dream questions", nav: `n:${p.name}`, href, title: questionsWord(p.needs), line: whose("Open Dreams to answer"), lineP: inProject ? null : p });
-    asks.forEach((a, i) => rows.push({ kind: "ask", what: "Dream question", more: !inProject ? p.needs - 1 : 0, nav: i ? `n:${p.name}:${i}` : `n:${p.name}`, href, title: a.text, lineP: inProject ? null : p, at: a.at,
-      line: whose(["Dream question", a.state === "stopped" ? "the fixer stopped" : null, !inProject && p.needs > 1 ? `${p.needs - 1} more` : null].filter(Boolean).join(" · ")) }));
-    if (inProject && p.needs > asks.length) rows.push({ kind: "asks", what: "Dream questions", nav: `n:${p.name}:more`, href, title: `${p.needs - asks.length} more in Dreams`, line: "Dream questions", state: "needs" });
+    if (!asks.length) rows.push({ say: "Open Dreams to answer", kind: "asks", what: "Dream questions", nav: `n:${p.name}`, href, title: questionsWord(p.needs), line: whose("Open Dreams to answer"), lineP: inProject ? null : p });
+    const saysOf = (a) => ["Dream question", a.state === "stopped" ? "the fixer stopped" : null, !inProject && p.needs > 1 ? `${p.needs - 1} more` : null].filter(Boolean).join(" · ");
+    // Named by its words: decide one, and the next is another row, never this one with new words under your finger.
+    asks.forEach((a) => rows.push({ say: saysOf(a), kind: "ask", ask: a, store: p.name, what: "Dream question", more: !inProject ? p.needs - 1 : 0, nav: `n:${p.name}:${nameHash(a.text).toString(36)}`, href, title: a.text, lineP: inProject ? null : p, at: a.at,
+      line: whose(saysOf(a)) }));
+    if (inProject && p.needs > asks.length) rows.push({ say: "Dream questions", kind: "asks", what: "Dream questions", nav: `n:${p.name}:more`, href, title: `${p.needs - asks.length} more in Dreams`, line: "Dream questions", state: "needs" });
   }
-  if (p.waits && p.waits.you) rows.push({ kind: "waits", what: "Approved changes", nav: `w:${p.name}`, href, title: `${p.waits.you} approved ${p.waits.you === 1 ? "change waits" : "changes wait"} for you`, line: whose("ORG.md or Steering, which only you apply"), lineP: inProject ? null : p });
+  if (p.waits && p.waits.you) rows.push({ say: "ORG.md or Steering, which only you apply", kind: "waits", what: "Approved changes", nav: `w:${p.name}`, href, title: `${p.waits.you} approved ${p.waits.you === 1 ? "change waits" : "changes wait"} for you`, line: whose("ORG.md or Steering, which only you apply"), lineP: inProject ? null : p });
   return rows;
 };
 
@@ -2773,20 +2776,21 @@ const projectRow_ = (s) => ({ ...rowOf(s), hubwide: s.project === HUB, phone: s.
 // /peek, and answered through the same /answer, which is told which question you were looking at (`seen`): if another one
 // is on Claude's screen by then, nothing is sent. Around that the sheet adds two things of its own: it belongs to one
 // session for as long as it lives, and for a moment after a question appears no key or click on a choice counts, so a
-// press meant for the last one can't answer this one.
-const ASK_CALM = 400;
+// press meant for the last one can't answer this one. A permission, a plan or a menu lets Claude do something. One that
+// came up by itself takes no number until you turn to it: Space, an arrow, Tab or a click.
+const ASK_CALM = 800, ASK_OPENED = 400;  // ms: it came up by itself; you opened it
+const ASK_ACTS = (d) => d.kind !== "question" && d.kind !== "review";
 const needRow = (s) => ({ nav: s.id, sid: s.id, href: `#/s/${s.id}`, state: s.state, name: bareTitle(s), title: s.state === "error" ? oneLine(s.error) || "Stopped with an error" : oneLine(s.asking) || "Needs your input", p: ownerOf(s), at: changedAt(s), hubwide: s.project === HUB, turn: (s.turn || {}).since || 0 });
-const needRowsOf = (sessions) => byAttention(sessions.filter((s) => s.state === "needs" || s.state === "error")).map(needRow);
+const needRowsOf = (sessions) => byAttention(sessions.filter((s) => attentionKind(s) === "needs")).map(needRow);
 const DREAM_SAYS = {
   review: ["Review it", "A dream read the latest sessions and suggests this. Nothing changes until you tick it."],
-  ask: ["Answer in Dreams", "A dream wrote this down because only a person can decide it."],
   asks: ["Open Dreams", "A dream wrote these down because only a person can decide them."],
   waits: ["Open Dreams", "You approved it, and these files are locked to everyone but you."],
 };
-function askSheet(first, { inProject, changed }) {
-  let row = first, data = null, shown = "", calm = Infinity, replied = null, gone_ = false, sending = false, timer = 0, wantFocus = false, round = 0;
+function askSheet(first, { inProject, changed, auto = false }) {
+  let row = first, data = null, shown = "", calm = Infinity, replied = null, gone_ = false, sending = false, timer = 0, wantFocus = false, round = 0, armed = !auto, armedAt = 0;
   const id = row.sid, orb = h("span", { class: "hm-orb" }), head = h("div", { class: "hm-ask-head" }), body = h("div", { class: "hm-ask-body" }), status = h("p", { class: "hm-ask-status", role: "status", hidden: true });
-  const el = h("section", { class: "hm-ask rv-sheet", "data-nav": row.nav, "data-state": row.state, tabindex: "-1", "aria-label": `${row.name || "Dream"}: ${row.title}` }, orb, head, body, status);
+  const el = h("section", { class: "hm-ask rv-sheet", "data-nav": row.nav, "data-sid": id || undefined, "data-state": row.state, tabindex: "-1", "aria-label": `${row.name || "Dream"}: ${row.title}` }, orb, head, body, status);
   const inside = () => el.contains(document.activeElement);
   const tell = (text) => { status.textContent = text; status.hidden = !text; };
   const settling = (e) => e.timeStamp < calm;  // when it was pressed, not when a busy page got to it
@@ -2801,9 +2805,38 @@ function askSheet(first, { inProject, changed }) {
       row.at ? h("time", { title: "Waiting since", textContent: ago(row.at) }) : null);
   };
   if (!id) {
-    const draw = () => { drawHead(); const [go_, why] = DREAM_SAYS[row.kind] || DREAM_SAYS.ask; if (differs(body, row.title, row.more)) fill(body, h("p", { class: "qa-q", dir: "auto", textContent: row.title }), h("p", { class: "hm-said", textContent: [why, row.more ? `${row.more} more like it.` : ""].filter(Boolean).join(" ") }), h("div", { class: "hm-acts" }, h("a", { class: "btn", href: row.href, "data-key": `go:${row.nav}`, textContent: go_ }))); };
+    // A dream question is decided here, with the choices its Dreams page has. The kit finds it by its own words, so an
+    // answer can't land on another one.
+    let did = null, busy = false;
+    const act = (path, word, said) => h("button", { type: "button", class: "btn", "data-key": `need-${path}:${row.nav}`, textContent: word, onclick: async () => {
+      if (busy) return;
+      if (path === "reject" && !(await confirmStep({ title: "Reject this?", body: "It stays on record as rejected, and no dream says it again.", yes: "Reject", no: "Keep it" }))) return;
+      busy = true; el.setAttribute("aria-busy", "true"); tell("One moment…");
+      try { await api(`/api/p/${P(row.store)}/dream/${path}`, { words: row.ask.words || row.ask.text }); did = said; await tick(); changed(true); }
+      catch (error) { explain(error); }
+      finally { busy = false; el.removeAttribute("aria-busy"); tell(""); }
+    } });
+    const acts = () => {
+      const a = row.ask, link = (word) => h("a", { class: "btn", href: row.href, "data-key": `go:${row.nav}`, textContent: word });
+      if (!a) return [link(DREAM_SAYS[row.kind][0])];
+      const reject = act("reject", "Reject", "Rejected"), done = act("done", "Done", "Done");
+      return [...(a.who === "you" ? [done, reject] : a.state === "stopped" ? [act("approve", "Approve again", "Fix approved"), done, reject] : [act("approve", "Approve fix", "Fix approved"), reject]), h("a", { class: "rv-link hm-more", href: row.href, "data-key": `go:${row.nav}`, textContent: "Open in Dreams" })];
+    };
+    const why = () => {
+      const a = row.ask;
+      if (!a) return DREAM_SAYS[row.kind][1];
+      if (a.who === "you") return `Only you can do this${a.why ? `: ${a.why}` : "."}`;
+      const fix = a.who === "agent" && a.change ? `An agent can fix it${a.repo ? ` in ${a.repo}` : ""}: ${a.change}` : "If you approve, an agent works out where to fix it, or stops and says so.";
+      return a.state === "stopped" ? `The last try stopped${a.result ? `: ${a.result}` : "."} ${fix}` : fix;
+    };
+    const draw = () => { drawHead(); if (differs(body, row.title, row.ask, row.more)) fill(body, h("p", { class: "qa-q", dir: "auto", textContent: row.title }), h("p", { class: "hm-said", dir: "auto", textContent: why() }), row.more ? h("p", { class: "hm-said", textContent: `${row.more} more like it in this project.` }) : null, h("div", { class: "hm-acts" }, acts())); };
+    calm = performance.now() + (auto ? ASK_CALM : 0);
+    const early = (e) => { if ((settling(e) || e.repeat) && e.target.closest(".hm-acts") && (e.type === "click" || e.key === "Enter" || e.key === " ")) { e.preventDefault(); e.stopPropagation(); } };
+    el.addEventListener("click", early, true); el.addEventListener("keydown", early, true);
+    const first_ = () => { const b = body.querySelector(".hm-acts :is(button, a)"); if (b) b.focus({ preventScroll: true }); };
+    el.addEventListener("click", (e) => { if (e.detail === 0 && e.target === el && !settling(e)) first_(); });
     draw();
-    return { el, nav: row.nav, inside, update(next) { row = next; draw(); }, focus() { const a = body.querySelector("a"); if (a) a.focus({ preventScroll: true }); }, press: () => go(row.href), leave() {}, outcome: () => null, asks: () => false };
+    return { el, nav: row.nav, inside, update(next) { row = next; draw(); }, focus: first_, press: first_, leave() {}, outcome: () => did, asks: () => false, holds: () => false };
   }
   const openLink = () => h("a", { class: "btn", href: `#/s/${id}`, "data-key": `go:${id}`, textContent: "Open session" });
   const onSent = async (payload) => {
@@ -2843,16 +2876,21 @@ function askSheet(first, { inProject, changed }) {
     if (d) {
       const key = JSON.stringify([d.sign, d.kind, d.step, d.question, d.detail]);
       const swapped = key !== shown;
-      if (swapped) { shown = key; calm = performance.now() + ASK_CALM; tell(""); replied = null; }  // it asks something else: your last answer wasn't to this
+      if (swapped) {  // it asks something else: your last answer wasn't to this
+        calm = performance.now() + (shown || auto ? ASK_CALM : ASK_OPENED);
+        if (shown) armed = false;
+        shown = key; tell(""); replied = null;
+      }
       shape(d);
       panel.show(d, s.asking);
       arrange(body, panel.el, foot);
+      if (holds() && panel.el.contains(document.activeElement)) el.focus({ preventScroll: true });  // never left standing on its Yes
     } else {
       panel.clear();
       const options = data.options || [], text = (data.text || "").split("\n").filter((line) => !options.some((o) => new RegExp(`^\\s*${o.n}[.)]\\s`).test(line))).join("\n").trim();
       const key = JSON.stringify(["words", row.title, row.state, text, options, data.live]);
       if (key === shown) return;
-      if (!shown.startsWith('["words"')) calm = performance.now() + ASK_CALM;
+      if (!shown.startsWith('["words"')) calm = performance.now() + (shown || auto ? ASK_CALM : ASK_OPENED);
       shown = key; tell("");
       fill(words, h("p", { class: `qa-q ${row.state === "error" ? "err" : ""}`, dir: "auto", textContent: row.title }),
         text && !text.includes(row.title) ? h("div", { class: "hm-said" }, markdown(text, { sid: id })) : null,
@@ -2860,8 +2898,13 @@ function askSheet(first, { inProject, changed }) {
       arrange(body, words, data.live ? replyRow : null, foot);
     }
     arrange(foot, openLinkEl, row.state === "error" ? clear : null);
+    markHold();
     if (wantFocus) { wantFocus = false; into(); }
   };
+  const holds = () => !armed && !!data && !!data.dialog && ASK_ACTS(data.dialog);
+  const markHold = () => { if (("hold" in el.dataset) === holds()) return; if (holds()) el.dataset.hold = ""; else delete el.dataset.hold; drawStatus(); };
+  const arm = () => { if (!armed) { armed = true; armedAt = performance.now(); tell(""); markHold(); } };
+  const refuse = () => tell("This lets Claude do something, so press Space first. Then choose.");
   const openLinkEl = openLink(), foot = h("div", { class: "hm-acts" }, openLinkEl);
   const load = async () => {
     const mine = ++round;
@@ -2874,6 +2917,7 @@ function askSheet(first, { inProject, changed }) {
     paint();
   };
   const into = () => {
+    arm();
     if (!data) { wantFocus = true; el.focus({ preventScroll: true }); return; }
     if (data.dialog) panel.focus(); else { const first_ = words.querySelector("button"); (first_ || (data.live ? reply : openLinkEl)).focus({ preventScroll: true }); }
   };
@@ -2884,18 +2928,28 @@ function askSheet(first, { inProject, changed }) {
     const typing = isTyping(e.target);
     if ((settling(e) || e.repeat) && !typing && (/^[1-9]$/.test(e.key) || (["Enter", " "].includes(e.key) && e.target.closest(".qa, .hm-choices")))) { e.preventDefault(); e.stopPropagation(); return; }
     if (typing || !data) return;
+    if (holds()) {
+      if (e.key === "Tab") { arm(); return; }
+      const turns = e.key === " " || e.key.startsWith("Arrow");
+      if (!turns && !/^[1-9]$/.test(e.key) && e.key !== "Enter") return;
+      e.preventDefault(); e.stopPropagation();
+      if (settling(e) || e.repeat) return;
+      if (turns) into(); else refuse();
+      return;
+    }
+    if (["Enter", " "].includes(e.key) && e.timeStamp < armedAt + ASK_CALM && e.target.closest(".qa")) { e.preventDefault(); e.stopPropagation(); return; }  // the Space that turned to it, pressed twice
     if (data.dialog) { if (!panel.el.contains(e.target) && /^[1-9]$/.test(e.key) && panel.key(e)) { e.preventDefault(); e.stopPropagation(); } return; }
     const o = /^[1-9]$/.test(e.key) && (data.options || []).find((x) => x.n === Number(e.key));
     if (o) { e.preventDefault(); e.stopPropagation(); send({ choice: o.n }); }
   }, true);
-  el.addEventListener("click", (e) => { if (e.detail === 0 && e.target === el) into(); });  // ↵ on the selected sheet
+  el.addEventListener("click", (e) => { if (e.detail === 0 && e.target === el) { if (settling(e)) return; if (holds()) { el.focus({ preventScroll: true }); refuse(); } else into(); } else arm(); });  // ↵ on the selected sheet
   drawHead();
   fill(body, h("p", { class: "qa-q", dir: "auto", textContent: row.title }), h("div", { class: "hm-acts" }, openLinkEl));
   load();
   timer = setInterval(() => { if (!document.hidden) load(); }, 3000);
   return { el, nav: row.nav, inside, focus: into, press: into,
     update(next) { const moved = next.title !== row.title || next.state !== row.state || next.turn !== row.turn; row = next; drawHead(); if (moved) load(); },
-    asks: () => !!data && !!(data.dialog || (data.options || []).length),
+    holds, asks: () => !!data && !!(data.dialog || (data.options || []).length),
     outcome: () => replied === null ? null : oneLine(replied),
     leave() { gone_ = true; clearInterval(timer); } };
 }
@@ -2905,24 +2959,24 @@ const NEEDS_SHOWN = () => phone.matches ? 5 : 8;
 function needsList({ inProject = false, redraw }) {
   const el = h("div", { class: "hm-needs", role: "group", "aria-label": "Needs you" }), row_ = rowKeeper();
   let order = [], rows = [], open = null, closed = null, all = false;
-  const openAt = (nav, focus) => {
+  const openAt = (nav, focus, auto = false) => {
     const row = rows.find((r) => r.nav === nav);
     if (!row) return;
     if (!open || open.nav !== nav) {
       if (open) open.leave();
-      open = askSheet(row, { inProject, changed: redraw });
+      open = askSheet(row, { inProject, changed: redraw, auto });
       if (!stillMotion() && open.el.animate) open.el.animate([{ opacity: 0.4, transform: "translateY(-4px)" }, { opacity: 1, transform: "none" }], { duration: 160, easing: "cubic-bezier(.23, 1, .32, 1)" });
     }
     paint();
     if (focus) { navKey = nav; markNav(); open.focus(); open.el.scrollIntoView({ block: "nearest" }); }
   };
-  const waitRow = (row) => row_(row.nav, [row.title, row.name, row.line, row.state, row.at && ago(row.at), row.p && [row.p.display, row.p.icon], row.lineP && row.lineP.icon, row.hubwide], () => h("div", { class: "rv-row qrow hm-wait", "data-nav": row.nav, "data-drag-sid": row.sid || undefined, onclick: (e) => openAt(row.nav, e.detail === 0) },
+  const waitRow = (row) => row_(row.nav, [row.title, row.name, row.line, row.say, row.state, row.at && ago(row.at), row.p && [row.p.display, row.p.icon], row.lineP && row.lineP.icon, row.hubwide], () => h("div", { class: "rv-row qrow hm-wait", "data-nav": row.nav, "data-drag-sid": row.sid || undefined, onclick: (e) => openAt(row.nav, e.detail === 0) },
     rowOrb(row.state, ROW_ORB),
     h("span", { class: "q-main" }, h("button", { type: "button", class: "q-t", dir: "auto", "aria-expanded": "false", "data-key": `answer:${row.nav}`, title: row.title, textContent: row.title }),
       row.sid ? h("span", { class: "q-line", dir: "auto" }, !inProject && row.p ? [whose(row.p), h("i", { class: "hm-dot", "aria-hidden": "true" })] : null, row.hubwide && inProject ? "Hub-wide · " : null, h("span", { class: "hm-name", textContent: row.name }))
-        : h("span", { class: "q-line", dir: "auto" }, row.lineP ? [mark(row.lineP, 12), " "] : null, row.line)),
+        : h("span", { class: "q-line", dir: "auto" }, row.lineP ? [whose(row.lineP), h("i", { class: "hm-dot", "aria-hidden": "true" })] : null, h("span", { class: "hm-name", textContent: row.say }))),
     h("span", { class: "q-meta" }, row.at ? h("time", { textContent: ago(row.at) }) : null),
-    h("span", { class: "hm-cue", "aria-hidden": "true", textContent: row.state === "error" ? "Look" : row.sid ? "Answer" : "Read" })));
+    h("span", { class: "hm-cue", "aria-hidden": "true", textContent: row.state === "error" ? "Look" : row.sid ? "Answer" : row.kind === "ask" ? "Decide" : row.kind === "review" ? "Review" : "Open" })));
   const paint = () => {
     const most = NEEDS_SHOWN(), list = all || rows.length <= most + 1 ? rows : rows.filter((r, i) => i < most || (open && r.nav === open.nav));
     const nodes = list.map((r) => open && r.nav === open.nav ? open.el : waitRow(r));
@@ -2946,14 +3000,14 @@ function needsList({ inProject = false, redraw }) {
       let follow = null;
       if (was && !rows.some((r) => r.nav === was.nav)) {
         const said = was.outcome(), name = was.el.querySelector(".q-t").textContent, href = was.el.querySelector(".q-t").getAttribute("href");
-        const word = said === null ? "No longer waiting." : said ? "Answered:" : "Answered.";
+        const word = said === null ? "No longer waiting." : !was.el.dataset.sid ? "Decided:" : said ? "Answered:" : "Answered.";
         closed = { nav: was.nav, at: Math.max(0, place), el: h("div", { class: "hm-answered", role: "status" }, h("span", { class: "hm-tick", "aria-hidden": "true" }, said === null ? null : uiIcon("check")), h("span", { class: "hm-answered-t", dir: "auto" }, h("b", { textContent: word }), said ? ` ${said}` : ""), h("a", { href, dir: "auto", textContent: name, "data-key": `answered:${was.nav}` })) };
         was.leave(); open = null;
         follow = rows[place] || rows[0] || null;
       }
       const start = follow || (!open && rows[0]);
       if (start) {
-        openAt(start.nav);
+        openAt(start.nav, false, true);
         if (had) { navKey = start.nav; open.el.focus({ preventScroll: true }); open.el.scrollIntoView({ block: "nearest" }); }  // its choices wait for a key of their own
       } else if (open) open.update(rows.find((r) => r.nav === open.nav));
       paint();
@@ -2966,7 +3020,7 @@ function needsList({ inProject = false, redraw }) {
     leave() { if (open) open.leave(); },
   };
 }
-const askHints = (needs) => [...(needs.sheet().asks() ? [["1–9", "choose"], ["↑ ↓", "move"]] : []), ["esc", "back to the list"]];
+const askHints = (needs) => [...(needs.sheet().holds() ? [["space", "choose an answer"]] : needs.sheet().asks() ? [["1–9", "choose"], ["↑ ↓", "move"]] : []), ["esc", "back to the list"]];
 
 // ── What happened: commits, what agents learned, dreams and closed sessions, one story by day ──
 const dayWord = (at) => { const days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(at * 1000).setHours(0, 0, 0, 0)) / 86400000); return days <= 0 ? "Today" : days === 1 ? "Yesterday" : dayOf(at); };
@@ -2981,8 +3035,10 @@ const story = (rows, { showProject, name, most = 12, more } = {}) => {
     items.push(m ? { kind: "dream", at: first.at, project: first.project, who: first.who, stem: m[1], group: rows.slice(i, j) } : first);
     i = j;
   }
-  const meta = (a) => { const p = showProject && project(a.project); return [p ? p.display : "", a.kind === "commit" && a.who !== (a.project || name) ? a.who : a.kind === "memory" ? (a.who === "human" ? "by you" : `learned by ${a.who}`) : a.kind === "session" ? "closed" : ""].filter(Boolean).join(", "); };
-  const line = (a) => {
+  const meta = (a) => { const p = showProject && project(a.project); return [p ? p.display : "", a.kind === "commit" && a.who !== (a.project || name) ? a.who : a.mine ? "" : a.kind === "memory" ? (a.who === "human" ? "by you" : `learned by ${a.who}`) : a.kind === "session" ? "closed" : ""].filter(Boolean).join(", "); };
+  const line = (a_) => {
+    const own = a_.kind === "memory" && a_.who === "human" && a_.text.match(/^(principles|steering) edited by hand$/);  // the kit's own words for it, in its log
+    const a = own ? { ...a_, text: own[1] === "steering" ? "You edited Steering" : "You edited your rules", mine: true } : a_;
     const when = h("time", { textContent: clockOf(new Date(a.at * 1000)) }), dotted = h("i", { class: `st-mark is-${a.kind}`, role: "img", "aria-label": storySays[a.kind] });
     if (a.kind === "dream") {
       const key = `${a.project || ""}:${a.stem}:${a.who}`;
@@ -2997,10 +3053,18 @@ const story = (rows, { showProject, name, most = 12, more } = {}) => {
   return h("div", { class: "feed hm-story" }, days.map((d) => [h("h3", { textContent: d.word }), h("ol", {}, d.items.map(line))]),
     items.length > shown.length && more ? h("button", { type: "button", class: "hm-fold", "data-key": "story-more", onclick: more }, `Show ${items.length - shown.length} more`) : null);
 };
-// Two weeks as fourteen strokes: a quiet day is a dot on the line.
-const pulseMark = (days) => {
-  const top = Math.max(1, ...days), n = days.reduce((a, b) => a + b, 0);
-  return s_("svg", { class: "hm-pulse", viewBox: "0 0 68 20", width: 68, height: 20, role: "img", "aria-label": `${n} commits and memory writes in two weeks` }, s_("path", { d: days.map((d, i) => { const tall = d ? Math.max(3, Math.round(20 * d / top)) : 1; return `M${i * 5} 20v-${tall}h3v${tall}z`; }).join("") }));
+// Two weeks as fourteen strokes: a quiet day is a dot on the line. Press one to read that day in What happened; from the
+// keyboard, or between two strokes, it opens the nearest day with something in it.
+const pulseDays = (facts) => { const end = new Date(`${facts.until || new Date().toLocaleDateString("sv-SE")}T12:00`); return facts.days.map((n, i) => { const d = new Date(end); d.setDate(d.getDate() - (facts.days.length - 1 - i)); return { n, day: d.toLocaleDateString("sv-SE"), at: d.getTime() / 1000 }; }); };
+const pulseButton = (p, facts, open) => {
+  const list = pulseDays(facts), top = Math.max(1, ...facts.days), n = facts.days.reduce((a, b) => a + b, 0), words = `${countOf(n, "change")} in two weeks`;
+  const near = (at) => list.map((d, i) => [d, Math.abs(i - at)]).filter(([d]) => d.n).sort((a, b) => a[1] - b[1] || b[0].at - a[0].at)[0][0];
+  const svg_ = s_("svg", { viewBox: "0 0 68 20", width: 68, height: 20, "aria-hidden": "true" }, ...list.map((d, i) => { const tall = d.n ? Math.max(3, Math.round(20 * d.n / top)) : 1; return s_("path", { "data-day": d.day, d: `M${i * 5} 20v-${tall}h3v${tall}z` }); }));
+  const at = (e) => { const r = svg_.getBoundingClientRect(); return near(e.detail ? (e.clientX - r.left - 1.5) / 5 : list.length - 1); };
+  const light = (d) => svg_.querySelectorAll("path").forEach((path) => path.classList.toggle("on", !!d && path.dataset.day === d.day));
+  const button = h("button", { type: "button", class: "hm-pulse", "data-key": `pulse:${p.name}`, "aria-label": `${p.display}: ${words}. Show a day`, title: words, onclick: (e) => open(p.name, at(e).day),
+    onpointermove: (e) => { if (e.pointerType !== "mouse") return; const r = svg_.getBoundingClientRect(), d = near((e.clientX - r.left - 1.5) / 5); light(d); button.title = `${dayWord(d.at)}: ${countOf(d.n, "change")}`; }, onpointerleave: () => light(null) }, svg_);
+  return button;
 };
 
 let homeFacts = null;  // the last answer of /api/home, so coming back to Home shows it at once
@@ -3013,7 +3077,7 @@ function pageNow() {
   const firstRun = h("div", { class: "hm-first", hidden: true }, h("p", { textContent: "A project keeps its sessions together with what Claude learned in them. Start with a folder you already work in, or a new one." }), h("a", { class: "btn primary", href: "#/new", textContent: "Create a project" }));
   const foot = h("p", { class: "hm-foot" });
   const row_ = rowKeeper(), place_ = rowKeeper(), kept = new Set();  // kept: read here, so they stay where they were until you leave
-  let data = homeFacts, failed = false, readOpen = false, allWork = false, allDone = false, storyMost = 8, compose = null, at = "", order = null, left = false;
+  let data = homeFacts, oneDay = null, wasAsked = 0, failed = false, readOpen = false, allWork = false, allDone = false, storyMost = 8, compose = null, at = "", order = null, left = false;
   let rows = { needs: [], working: [], done: [] };
   const draw = calmly(() => drawNow());
   const needs = needsList({ redraw: (now) => draw(now) });
@@ -3028,13 +3092,15 @@ function pageNow() {
   const watch = new ResizeObserver(fold);
   watch.observe(root);
 
-  const startIn = (name, focus) => {
-    const words = compose ? compose.take() : "";
+  // The project is the one you picked here, and stays. With none picked the box says so, unless there is only one.
+  const startIn = (name, by) => {
+    const words = compose ? compose.take() : "", one = name || S.projects[0].name;
     at = name;
-    saved.set("home.project", name);
-    compose = composer({ name, pick: (to) => startIn(to, true) });
+    if (by) saved.set("home.project", name);
+    compose = composer({ name: one, unpicked: !name, pick: (to, then) => startIn(to, then || "pill") });
     fill(startBox, compose.el);
-    if (words) compose.fill(words); else if (focus) compose.focus();
+    if (words) compose.fill(words); else if (by) compose.focus();
+    if (words && by === "start") compose.ready();  // it was on its way: Start again starts it there, with that project's choices in sight
   };
   const jump = (key) => {
     const part = { needs: needs.el, working: work.el, done: done.el }[key], first = part.querySelector("[data-nav]");
@@ -3059,10 +3125,10 @@ function pageNow() {
     rows.needs = [...needRowsOf(S.sessions), ...S.projects.flatMap((p) => dreamRows(p, false)).map((row) => ({ ...row, state: "needs" }))];
     rows.working = [...S.sessions.filter((s) => s.state === "working" || s.state === "closing").sort((a, b) => b.created - a.created).map((s) => ({ ...rowOf(s), p: ownerOf(s) })),
       ...S.projects.filter((p) => p.dreaming).map((p) => ({ nav: `d:${p.name}`, href: `#/p/${P(p.name)}/dreams`, state: "dreaming", title: "Dreaming", line: p.batch ? `Reading ${countOf(p.batch, "session")}` : "Reading the latest sessions", p }))];
-    rows.done = S.sessions.filter(isDone).map((s) => { const row = { ...rowOf(s), p: ownerOf(s), read: isRead(s) }; row.onRead = () => toggleRead(row); return row; }).sort((a, b) => (b.at || 0) - (a.at || 0));
+    rows.done = S.sessions.filter((s) => isDone(s) && attentionKind(s) !== "needs").map((s) => { const row = { ...rowOf(s), p: ownerOf(s), read: isRead(s) }; row.onRead = () => toggleRead(row); return row; }).sort((a, b) => (b.at || 0) - (a.at || 0));
   };
   const lineOf = () => {
-    const n = rows.needs.length, going = rows.working.length, over = rows.done.filter((r) => !r.read).length, lost = lostNow().length;
+    const n = homeNeeds(), going = rows.working.length, over = rows.done.filter((r) => !r.read).length, lost = lostNow().length;
     if (n) return n === 1 ? "1 thing needs you" : `${n} things need you`;
     const rest = [lost ? `${lost} stopped when the Mac restarted` : "", over ? `${over} finished` : "", going ? `${going} ${going === 1 ? "is" : "are"} working` : ""].filter(Boolean);
     return `Nothing needs you${rest.length ? `. ${rest.join(", ")}.` : ""}`;
@@ -3074,19 +3140,39 @@ function pageNow() {
   const lastOf = (p) => Math.max(0, ((data && data.projects[p.name]) || {}).last || 0, ...sessionsOf(p.name).map((s) => s.closedAt || (s.turn && s.turn.since) || s.created || 0));
   const doing = (p) => {
     const own = sessionsOf(p.name), kind = rollupOf(own), open = own.filter((s) => s.alive).length, last = lastOf(p);
-    if (kind === "needs" || attention(p.name) || dreamRows(p, true).length) return { rank: 0, state: "needs", word: "Needs you" };
+    if (needsCount(p.name)) return { rank: 0, state: "needs", word: "Needs you" };
     if (kind === "working") return { rank: 1, state: "working", word: own.filter((s) => s.state === "working").length > 1 ? `${own.filter((s) => s.state === "working").length} working` : "Working" };
     if (p.dreaming) return { rank: 1, state: "dreaming", word: "Dreaming" };
     if (kind === "done") return { rank: 2, state: "finished", word: "Finished, not read yet" };
-    const when = last ? (Date.now() / 1000 - last < 86400 ? (ago(last) === "now" ? "Worked on just now" : `Worked on ${ago(last)} ago`) : `Last worked on ${dayOf(last)}`) : data || failed ? "Nothing here yet" : "";
+    const when = last ? (Date.now() / 1000 - last < 86400 ? (ago(last) === "now" ? "Active just now" : `Active ${ago(last)} ago`) : `Last active ${dayOf(last)}`) : data || failed ? "Nothing here yet" : "";
     return { rank: 3, state: "", word: [open ? `${open} open` : "", when].filter(Boolean).join(", ") };
   };
   const placeRow = (p) => {
     const now = doing(p), days = data && data.projects[p.name] && data.projects[p.name].days;
-    return place_(p.name, [p.display, p.icon, now, p.lessons, p.setup.length, days], () => h("a", { class: "rv-row hm-project", href: `#/p/${P(p.name)}`, "data-nav": `p:${p.name}` },
-      mark(p, 25), h("span", { class: "q-main" }, h("span", { class: "q-t", dir: "auto", title: p.display, textContent: p.display }), h("span", { class: `q-line is-${now.state || "still"}` }, now.word, p.setup.length ? h("span", { class: "hm-lessons", textContent: "Setup isn't finished" }) : p.lessons ? h("span", { class: "hm-lessons", textContent: countOf(p.lessons, "lesson") }) : null)),
-      days && days.some(Boolean) ? pulseMark(days) : null));
+    return place_(p.name, [p.display, p.icon, now, p.lessons, p.setup.length, days, days && data.projects[p.name].until], () => h("div", { class: "rv-row hm-project", "data-nav": `p:${p.name}`, onclick: (e) => { if (!e.target.closest("a, button")) go(`#/p/${P(p.name)}`); } },
+      mark(p, 25), h("span", { class: "q-main" }, h("a", { class: "q-t", href: `#/p/${P(p.name)}`, dir: "auto", title: p.display, textContent: p.display }), h("span", { class: `q-line is-${now.state || "still"}` }, now.word, p.setup.length ? h("span", { class: "hm-lessons", textContent: "Setup isn't finished" }) : p.lessons ? h("span", { class: "hm-lessons", textContent: countOf(p.lessons, "lesson") }) : null)),
+      days && days.some(Boolean) ? pulseButton(p, data.projects[p.name], showDay) : null));
   };
+  // One project's day, in place of everybody's latest, until you close it.
+  const showDay = async (name, day) => {
+    const mine = oneDay = { name, day, rows: oneDay && oneDay.name === name ? oneDay.rows : null, failed: false };
+    draw(true);
+    const bar = told.el.querySelector(".hm-day"); if (bar && !bar.contains(document.activeElement)) bar.focus({ preventScroll: true });
+    try { const got = await api(`/api/p/${P(name)}/day?day=${day}`); if (oneDay === mine) Object.assign(mine, { rows: got.activity, of: day, more: got.more }); } catch { if (oneDay === mine) mine.failed = true; }
+    if (left || oneDay !== mine) return;
+    draw(true);
+    // Its first lines come into sight, and no further: the bars stay in reach for the next press.
+    const box = told.el.getBoundingClientRect(), room = view.getBoundingClientRect(), by = box.top < room.top ? box.top - room.top - 16 : Math.max(0, Math.min(box.bottom, box.top + 280) - room.bottom + 16);
+    if (by) view.scrollBy({ top: by, behavior: stillMotion() ? "auto" : "smooth" });
+  };
+  const dayBar = () => {
+    const p = project(oneDay.name), facts = data && data.projects[oneDay.name], list = facts && facts.days ? pulseDays(facts).filter((d) => d.n || d.day === oneDay.day) : [], i = list.findIndex((d) => d.day === oneDay.day);
+    const to = (step, word, icon) => { const d = list[i + step]; return h("button", { type: "button", class: "icon", title: d ? `${word}, ${dayWord(d.at)}` : word, "aria-label": word, "data-key": `day:${step}`, "aria-disabled": d ? undefined : "true", onclick: () => d && showDay(oneDay.name, d.day) }, svg(icon)); };
+    return h("div", { class: "hm-day", tabindex: "-1", "data-key": "day", role: "group", "aria-label": `${p.display}, ${dayWord(Date.parse(`${oneDay.day}T12:00`) / 1000)}` }, whose(p), h("span", { class: "hm-day-t", textContent: dayWord(Date.parse(`${oneDay.day}T12:00`) / 1000) }),
+      h("span", { class: "grow" }), to(-1, "The active day before", PV.back), to(1, "The active day after", PV.on), h("button", { type: "button", class: "rv-link", "data-key": "day:all", textContent: "Show all projects", onclick: () => { oneDay = null; draw(true); } }));
+  };
+  const dayStory = () => [dayBar(), oneDay.failed ? retryLine("That day didn't load.", () => showDay(oneDay.name, oneDay.day)) : !oneDay.rows || oneDay.of !== oneDay.day ? h("p", { class: "hm-foot", role: "status", textContent: "Reading that day…" })
+    : oneDay.rows.length ? story(oneDay.rows, { name: oneDay.name, most: 999 }) : h("p", { class: "hm-foot", textContent: "Nothing is left of that day." }), oneDay.more ? h("p", { class: "hm-foot", textContent: `And ${oneDay.more} more.` }) : null];
   const PLACES = 8;
   const drawPlaces = () => {
     const list = S.projects, byName = new Map(list.map((p) => [p.name, p])), ranked = () => [...list].sort((a, b) => doing(a).rank - doing(b).rank || lastOf(b) - lastOf(a)).map((p) => p.name);
@@ -3117,9 +3203,13 @@ function pageNow() {
     firstRun.hidden = any;
     startBox.hidden = !any;
     if (!any) { line.textContent = "Nothing here yet"; compose = null; at = ""; fill(startBox); }
-    else if (!compose || !project(at)) { const want = saved.get("home.project", ""); startIn(project(want) ? want : projectForNew()); }
+    else if (!compose || (at && !project(at)) || (!at && S.projects.length === 1)) { const want = saved.get("home.project", ""); startIn(project(want) ? want : S.projects.length === 1 ? S.projects[0].name : ""); }
     gather();
     if (any) { const text = lineOf(); if (line.textContent !== text) line.textContent = text; }
+    // The last one is dealt with: the line says so with a tick, and the marks settle into place, once.
+    const asked = any ? homeNeeds() : 0, over = wasAsked > 0 && !asked;
+    if (asked || over) { line.classList.toggle("settled", over); root.classList.toggle("settling", over); }
+    wasAsked = asked;
     const settled = motions.map((before) => before());
     // On one column the start box sits under this list: while you write there, the list waits rather than push it down.
     if (!(startBox.parentNode === main && startBox.contains(document.activeElement))) needs.draw(rows.needs);
@@ -3129,7 +3219,9 @@ function pageNow() {
     done.set([...capped(unread, allDone, phone.matches ? 5 : 8, "done-more", () => { allDone = true; draw(true); }),
       read.length ? row_("read", [read.length, readOpen], () => foldButton("done-read", `${read.length} you have read`, readOpen, () => { readOpen = !readOpen; draw(true); })) : null, ...(readOpen ? read.map(keepRow) : [])], { n: rows.done.filter((r) => !r.read).length });
     const acts = data ? [...data.activity, ...closedStory(S.sessions.filter((s) => !isDone(s)))].sort((a, b) => b.at - a.at) : [];
-    if (differs(told.body, any, acts, failed, storyMost, dayWord(Date.now() / 1000), iconStamp)) told.set(!any ? [] : failed && !data ? retryLine("What happened didn't load. Retrying in 20 seconds.", load) : acts.length ? story(acts, { showProject: true, most: storyMost, more: () => { storyMost = 99; draw(true); } }) : []);
+    if (oneDay && !project(oneDay.name)) oneDay = null;
+    if (oneDay) { if (differs(told.body, oneDay, data && data.projects[oneDay.name], dayWord(Date.now() / 1000), iconStamp)) told.set(dayStory()); }
+    else if (differs(told.body, any, acts, failed, storyMost, dayWord(Date.now() / 1000), iconStamp)) told.set(!any ? [] : failed && !data ? retryLine("What happened didn't load. Retrying in 20 seconds.", load) : acts.length ? story(acts, { showProject: true, most: storyMost, more: () => { storyMost = 99; draw(true); } }) : []);
     // One offer at a time, beside the questions and never above them.
     if (differs(offers, notifyAsk(), welcomeKey(), tourKey(), any)) fill(offers, welcomeCard() || tourOffer() || (any && notifyPrompt()));
     if (differs(boardBox, S.boards, boards().map((b) => [boardState(b), boardSessions(b).map((s) => [bareTitle(s), s.project])]), phone.matches, orbsReady, iconStamp, prefixSpec().label)) fill(boardBox, boardsPanel());
@@ -3170,8 +3262,13 @@ function pageHome(name) {
   const needs = needsList({ inProject: true, redraw: (now) => draw(now) });
   main.append(needsPart.el, h("div", { class: "board-box" }, work.el, done.el, idle.el, quiet), hubBox, told.el);
   aside.append(setupBox, codeBox, memoryBox, dreamBox, agentBox, treesBox, mapBox, toolBox);
-  root.append(composeBox, h("div", { class: "rv-two" }, main, aside));
+  const two = h("div", { class: "rv-two" }, main, aside);
+  root.append(composeBox, two);
   view.append(root);
+  // What needs you comes before starting something new. One that arrives while you write in the start box waits under
+  // it, so the box stays where it is, and goes first once you are done there.
+  const placeNeeds = () => { if (needsPart.el.parentNode !== root && !needsPart.el.hidden && !composeBox.contains(document.activeElement) && !needs.inside()) root.prepend(needsPart.el); };
+  composeBox.addEventListener("focusout", () => setTimeout(() => { if (!left) draw(); }));
   const loadTrees = async () => { try { trees = await api(`/api/p/${P(name)}/worktrees`); } catch { /* the list waits for the next load */ } if (!left && !held()) drawTrees(); };
   const drawTrees = () => {
     // A session in a worktree that starts, closes or changes its checkout asks for the list again.
@@ -3204,15 +3301,11 @@ function pageHome(name) {
   };
   const ideaOf = (r) => r.dirty ? { text: `Sort out ${countOf(r.dirty, "uncommitted file")}${data.repos.length > 1 ? ` in ${r.name}` : ""}`, prompt: `Review the uncommitted changes in ${r.name}. Group them into sensible commits and tell me anything that looks wrong. Don't commit yet.`, mode: "plan" }
     : r.branch && !["main", "master", "detached", "HEAD"].includes(r.branch) ? { text: `Summarise ${r.branch}`, prompt: `Summarise what's on the ${r.branch} branch in ${r.name} compared with the main branch, and what's left before it can merge.`, mode: "plan" } : null;
-  const suggestions = () => data ? data.repos.map(ideaOf).filter(Boolean).slice(0, 2) : [];
   const write = (idea) => { compose.fill(idea.prompt, idea.mode); composeBox.scrollIntoView({ block: "nearest" }); };
 
-  // Nothing has run here yet: the first useful thing is a session. One over code you have starts by reading it.
-  const firstSession = () => data.code
-    ? h("div", { class: "start-here" }, h("div", {}, h("h2", { textContent: "Start the first session" }), h("p", { textContent: "Claude can read the code first and tell you how it's laid out, how to run it and how to test it. It changes nothing." })),
-      h("button", { type: "button", class: "btn", textContent: "Write that request", onclick: () => compose.fill("Read this codebase and tell me how it is laid out, how to run it and how to test it. Don't change anything.", "plan") }))
-    : h("div", { class: "start-here" }, h("div", {}, h("h2", { textContent: "Start the first session" }), h("p", { textContent: "The folder is empty and ready. Say what you want to build, and Claude starts there." })),
-      h("button", { type: "button", class: "btn", textContent: "Write the first task", onclick: () => compose.focus() }));
+  // Nothing has run here yet, and there is code: the first session can start by reading it. An empty folder needs only the box.
+  const firstSession = () => h("div", { class: "start-here" }, h("h2", { textContent: "Start the first session" }), h("p", { textContent: "Claude can read the code first and tell you how it's laid out, how to run it and how to test it. It changes nothing." }),
+    h("button", { type: "button", class: "btn", textContent: "Write that request", onclick: () => compose.fill("Read this codebase and tell me how it is laid out, how to run it and how to test it. Don't change anything.", "plan") }));
   const newAgent = () => { compose.fill("Create a new subagent in .claude/agents for this project. It should: ", "acceptEdits"); composeBox.scrollIntoView({ block: "nearest" }); };
   const fact = (title, action, cls, ...body) => h("section", { class: `hm-fact ${cls}` }, h("header", {}, h("h2", { textContent: title }), action), body);
 
@@ -3242,10 +3335,11 @@ function pageHome(name) {
     // The home project's Overview holds the hub-wide sessions too (README, "Hub sessions"), in a part of their own.
     const hubwide = isHubHome(p) ? S.sessions.filter((s) => s.project === HUB) : [], sessions = S.sessions.filter((s) => s.project === name);
     if (differs(top_, "project", tabsKey(p))) projectTop(p, "home", []);
-    const asking = (s) => !gone(s) && (s.state === "needs" || s.state === "error"), live = sessions.filter((s) => !gone(s) && !asking(s));
+    const asking = (s) => attentionKind(s) === "needs", live = sessions.filter((s) => !gone(s) && !asking(s));
     const needRows = [...needRowsOf([...sessions, ...hubwide].filter(asking)), ...dreamRows(p, true).map((row) => ({ ...row, state: "needs" }))];
     needs.draw(needRows);
-    needsPart.set(needs.el.childElementCount ? [needs.el] : [], { n: needRows.filter((r) => !r.nav.endsWith(":more")).length });
+    needsPart.set(needs.el.childElementCount ? [needs.el] : [], { n: needsCount(name) });
+    placeNeeds();
     const busy = live.filter((s) => s.state === "working" || s.state === "closing").sort((a, b) => b.created - a.created);
     const over = live.filter((s) => s.state === "finished" && (!isRead(s) || kept.has(s.id))), rest = live.filter((s) => !busy.includes(s) && !over.includes(s)).sort((a, b) => b.created - a.created);
     const ended = sessions.filter(gone).sort((a, b) => (b.closedAt || b.created) - (a.closedAt || a.created)), endedWord = ended.every((s) => s.state === "ended") ? "ended" : "closed";
@@ -3261,8 +3355,7 @@ function pageHome(name) {
     const acts = data ? [...data.activity, ...closedStory(sessions)].sort((a, b) => b.at - a.at) : [];
     if (differs(told.body, acts, failed, storyMost, dayWord(Date.now() / 1000))) told.set(failed && !data ? retryLine("This project's details didn't load. Retrying in 20 seconds.", load) : acts.length ? story(acts, { name, most: storyMost, more: () => { storyMost = 99; draw(true); } }) : []);
     const starting = !!data && !sessions.length && !hubwide.length && !p.latest;
-    if (starting) { if (differs(ideasBox, "first", data.code)) fill(ideasBox, firstSession()); }
-    else if (differs(ideasBox, suggestions())) fill(ideasBox, suggestions().map((idea) => h("button", { type: "button", class: "idea rv-link", title: "Writes the request in the box. Nothing starts.", onclick: () => write(idea) }, h("span", { textContent: idea.text }))));
+    if (differs(ideasBox, starting && data.code)) fill(ideasBox, starting && data.code ? firstSession() : null);
     drawFacts(p, sessions);
     markNav();
   };
@@ -3383,13 +3476,14 @@ const pill = (text, title, run) => h("button", { type: "button", class: "pill", 
 let carried = null;
 const READS_LIKE_A_QUESTION = /^(plan|how|why|what|review|audit|investigate|explain|compare|should|research|look into)\b/i;
 // `pick` puts the project among its choices (Home): choosing another hands it the words.
-function composer({ name, full, splitWith, pick }) {
+// `unpicked`: nobody chose a project yet, so it names none, and Start asks for one first.
+function composer({ name, full, splitWith, pick, unpicked = false }) {
   const prefs = { ...startPrefs(name), agent: "" };  // the project's own last choice, else the hub's defaults (Settings)
   const keep = () => keepStart(name, prefs);
   const p = project(name);
   let agents = [], shell = false, touched = false, isolate = false, skipHint = false, repo = p.repos[0], startError = "";
   // What you've typed stays with the project until it's started. The dock shows the first task and holds on to the rest.
-  const draftKey = `draft:${name}`, later = [];
+  const draftKey = `draft:${unpicked ? "" : name}`, later = [];
   let offered = "";  // the last idea placed in the box: replacing it loses nothing you typed
   const keepDraft = () => { const texts = [...boxes.map((b) => b.value), ...later]; saved.set(draftKey, texts.some((t) => t.trim()) ? texts : null); };
 
@@ -3419,7 +3513,7 @@ function composer({ name, full, splitWith, pick }) {
   const startBtn = h("button", { class: "btn primary start", onclick: () => start() }, h("span", { textContent: "Start" }), h("kbd", { textContent: "⌘↩" }));
   // Brief keeps its words and project in this browser (ui/brief.js): handing them over is writing them there. They stay
   // in this box too, so coming back loses nothing, and an earlier brief steps aside for the new words.
-  const improve = h("button", { type: "button", class: "btn improve", "data-key": "improve", title: "Brief turns your words into the best way to ask, and says why. Nothing starts.", textContent: "Improve it first", onclick: () => { const text = boxes[0].value.trim(); if (text) { saved.set("brief.task", text); saved.set("brief.now", null); } saved.set("brief.project", name); go("#/brief"); } });
+  const improve = h("button", { type: "button", class: "btn improve", "data-key": "improve", title: "Brief turns your words into the best way to ask, and says why. Nothing starts.", textContent: "Improve it first", onclick: () => { const text = boxes[0].value.trim(); if (text) { saved.set("brief.task", text); saved.set("brief.now", null); } saved.set("brief.project", unpicked ? null : name); go("#/brief"); } });
   const launch = full ? h("div", { class: "launch" }, preview, improve, startBtn) : null;
   const el = h("div", { class: `composer ${full ? "full" : ""}`, onkeydown: (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); start(); } } }, h("div", { class: "field-box" }, prompts, full ? null : toolbar), note, full ? choose : null, launch);
 
@@ -3433,7 +3527,8 @@ function composer({ name, full, splitWith, pick }) {
   const modeMenu = (anchor) => popover(anchor, MODES.map((m) => ({ ...m, on: prefs.mode === m.id, run: () => { prefs.mode = m.id; keep(); paint(); } })));
   const modelMenu = (anchor) => popover(anchor, MODELS.map((m) => ({ ...m, on: prefs.model === m.id, run: () => { prefs.model = m.id; keep(); paint(); } })));
   const agentMenu = (anchor) => popover(anchor, [{ name: "Claude", say: "The main agent, with no special role", on: !prefs.agent, run: () => { prefs.agent = ""; paint(); } }, ...agents.map((a) => ({ name: a.name, say: a.description, on: prefs.agent === a.name, run: () => { prefs.agent = a.name; paint(); } }))]);
-  const projectPill_ = () => pick ? h("button", { type: "button", class: "pill pick-project", title: "Project", "aria-label": `Project: ${p.display}`, "aria-haspopup": "menu", "data-key": "start-project", onclick: (e) => popover(e.currentTarget, [{ group: "Project" }, ...projectMenuItems("", pick).map((item) => ({ ...item, on: item.project.name === name }))]) }, mark(p, 15), h("span", { dir: "auto", textContent: p.display }), svg(UI.updown)) : null;
+  const pickFrom = (anchor, then) => popover(anchor, [{ group: "Project" }, ...projectMenuItems("", (to) => pick(to, then)).map((item) => ({ ...item, on: !unpicked && item.project.name === name }))]);
+  const projectPill_ = () => pick ? h("button", { type: "button", class: "pill pick-project", title: "Project", "aria-label": unpicked ? "Choose a project" : `Project: ${p.display}`, "aria-haspopup": "menu", "data-key": "start-project", onclick: (e) => pickFrom(e.currentTarget) }, unpicked ? uiIcon("folder") : mark(p, 15), h("span", { dir: "auto", textContent: unpicked ? "Choose a project" : p.display }), svg(UI.updown)) : null;
   const folderPill = () => p.repos.length > 1 ? pill(repoName(), "Folder", (anchor) => popover(anchor, p.repos.map((r) => ({ name: r.split("/").pop(), on: r === repo, run: () => { repo = r; paint(); } })))) : null;
 
   // Tiles and Effort are radio groups: one Tab stop, and arrows move the choice, as they do in any shell menu.
@@ -3456,6 +3551,10 @@ function composer({ name, full, splitWith, pick }) {
       startError ? h("span", { textContent: startError }) : !shell && working && !wantsTree() ? [h("span", { textContent: `${working} ${working === 1 ? "session is" : "sessions are"} already working in ${repoName()}.` }), h("button", { type: "button", textContent: "Give this one a worktree", onclick: () => { touched = true; isolate = true; paint(); } })]
       : !shell && !p.hub && !skipHint && prefs.mode !== "plan" && READS_LIKE_A_QUESTION.test(first) ? [h("span", { textContent: "This reads like a question. Plan keeps it read-only." }), h("button", { type: "button", textContent: "Use Plan", onclick: () => { prefs.mode = "plan"; keep(); paint(); } }), h("button", { type: "button", class: "dim", textContent: "Keep " + modeName(prefs.mode), onclick: () => { skipHint = true; paint(); } })]
       : null);
+    if (!full && unpicked) {  // how it runs belongs to a project: those choices come with it
+      fill(toolbar, projectPill_(), h("button", { type: "button", class: "more", textContent: "More options", onclick: () => { carried = { texts: [boxes[0].value].filter((t) => t.trim()), from: "" }; if (!carried.texts.length) carried.texts = null; boxes[0].value = ""; keepDraft(); newSession(); } }), h("span", { class: "grow" }), improve, startBtn);
+      return;
+    }
     if (!full) {
       fill(toolbar, projectPill_(), pill(modeName(prefs.mode), "Mode", modeMenu), pill(modelName(prefs.model), "Model", modelMenu), agents.length ? pill(prefs.agent || "Claude", "Run as", agentMenu) : null, folderPill(),
         wantsTree() ? h("span", { class: "tree", title: "Gets its own worktree" }, svg(UI.branch)) : null,
@@ -3482,7 +3581,7 @@ function composer({ name, full, splitWith, pick }) {
       ],
       p.hub ? null : h("div", { class: "choice extras end" }, h("button", { type: "button", class: "quiet", textContent: shell ? "Start a Claude session instead" : "Open a plain terminal instead", onclick: () => { shell = !shell; prompts.parentNode.style.display = shell ? "none" : ""; paint(); if (!shell) boxes[0].focus(); } })));
   }
-  const start = once("Starting…", async () => {
+  const startNow = once("Starting…", async () => {
     // One request for each project, in the order they were written; a project that refuses keeps its tasks here, and
     // what did start still opens.
     const jobs = [];
@@ -3528,6 +3627,7 @@ function composer({ name, full, splitWith, pick }) {
     goLayout(layout && layoutWithout(layout, "new"));
     if (extra.length) toast(`${extra.length} more in the sidebar`);
   }, startBtn);
+  const start = () => unpicked ? pickFrom(startBtn, "start") : startNow();
   if (full && carried) {
     if (carried.texts) saved.set(draftKey, [...carried.texts, ...(saved.get(draftKey, null) || [])]);
     if (carried.agent && carried.from === name) prefs.agent = carried.agent;
@@ -3550,6 +3650,7 @@ function composer({ name, full, splitWith, pick }) {
     take() { const text = boxes[0].value; boxes[0].value = ""; keepDraft(); return text.trim() ? text : ""; },
     useAgent(id) { prefs.agent = id; paint(); boxes[0].focus(); },
     focus() { boxes[0].focus(); size(boxes[0]); },
+    ready() { startBtn.focus({ preventScroll: true }); },
     handOver() { const texts = boxes.map((b) => b.value).filter((t) => t.trim()); carried = { texts: texts.length ? texts : null, isolate, touched }; saved.set(draftKey, null); },  // an agent belongs to its project, and an empty composer has nothing to carry
   };
 }
@@ -4649,12 +4750,15 @@ const counts = (c) => [h("span", { class: "n-add", textContent: `+${c.added}` })
 // a permission, a plan to approve, a picker or a menu. The screen stays the truth: what is ticked, typed and which
 // question is open are read back from it after each answer. Ticks and words wait here until they're sent, so the
 // screen refreshing never loses them.
+// Which question an answer is for, as /answer takes it: the sign of the one on screen, "" when there was none. Left out
+// while the hub hasn't read the screen, or can't tell one question from the next.
+const seenIn = (data) => !data ? {} : !data.dialog ? { seen: "" } : data.dialog.sign ? { seen: data.dialog.sign } : {};
 const qaDrafts = new Map();  // `${session}|${question}` → { picks: Set | null, words: { n: text } }
 // `about` (Home and Overview): what Claude said before it asked, drawn between the question and its choices. Those
 // pages say in place what was answered, so there it isn't said in a toast too.
 function questionPanel(id, { compact = false, onSent = () => {}, tools = null, about = null } = {}) {
   const el = h("div", { class: `qa${compact ? " compact" : ""}` });
-  let dialog = null, asking = "", shown = "", ident = "", busy = false, inflight = false, hold = 0;
+  let dialog = null, asking = "", shown = "", ident = "", busy = false, inflight = false, hold = 0, calm = 0;
   const qid = `qa-q-${id}-${compact ? "p" : "c"}`;
   const draft = () => { const key = `${id}|${ident}`; if (!qaDrafts.has(key)) qaDrafts.set(key, { picks: null, words: {} }); return qaDrafts.get(key); };
   const settle = () => { busy = false; clearTimeout(hold); el.removeAttribute("aria-busy"); };
@@ -4727,10 +4831,11 @@ function questionPanel(id, { compact = false, onSent = () => {}, tools = null, a
     })) : null;
     const count = d.kind === "review" ? null : asks.length > 1 && known && d.step < asks.length ? h("p", { class: "qa-count", textContent: `Question ${d.step + 1} of ${asks.length}` }) : null;
     // A chat already names what Claude asks in its pane's head, so only the compact peek repeats it above the details.
-    const lead = compact && d.kind === "permission" && asking && asking !== d.question ? h("p", { class: "qa-lead", dir: "auto", textContent: asking }) : null;
+    const wants = about && d.wants;  // Claude's own line on what the command does, when it gave one
+    const lead = wants ? h("p", { class: "qa-lead", dir: "auto", textContent: `Claude asks to run a command${wants.from ? `, ${wants.from}` : ""}` }) : compact && d.kind === "permission" && asking && asking !== d.question ? h("p", { class: "qa-lead", dir: "auto", textContent: asking }) : null;
     const detail = !d.detail ? null : d.kind === "plan" ? h("div", { class: "qa-detail qa-plan", tabindex: "0", "aria-label": "Claude's plan" }, markdown(d.detail))
-      : h("pre", { class: "qa-detail", tabindex: "0", "aria-label": d.kind === "permission" ? "What Claude asks to do" : "Details", dir: "auto", textContent: d.detail });
-    const question = d.question ? h("p", { class: "qa-q", id: qid, dir: "auto", textContent: d.question }) : null;
+      : h("pre", { class: "qa-detail", tabindex: "0", "aria-label": d.kind === "permission" ? "What Claude asks to do" : "Details", dir: "auto", textContent: wants ? wants.run : d.detail });
+    const question = d.question ? h("p", { class: "qa-q", id: qid, dir: "auto", textContent: wants ? `${wants.say.replace(/[.?!]$/, "")}?` : d.question }) : null;
     let body;
     if (d.kind === "review") {
       body = [
@@ -4771,7 +4876,7 @@ function questionPanel(id, { compact = false, onSent = () => {}, tools = null, a
       ];
     }
     el.dataset.kind = d.kind;
-    fill(el, nav, count, lead, detail, question, about ? about(d) : null, body);
+    fill(el, nav, count, lead, wants ? [question, detail] : [detail, question], about ? about(d) : null, body);
     // The host's own tools (a chat's keys) sit in the row you type in, or with the quiet choices at the end: one place
     // to type, and one send, while Claude asks.
     const kit = tools ? tools().filter(Boolean) : [];
@@ -4808,6 +4913,7 @@ function questionPanel(id, { compact = false, onSent = () => {}, tools = null, a
       if (e.key === "Escape" && e.target.value === "") { e.target.blur(); el.focus?.(); return false; }
       return false;
     }
+    if (e.timeStamp < calm && (/^[1-9]$/.test(e.key) || e.key === "Enter" || e.key === " ")) return true;  // meant for the question before
     if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && dialog.steps && dialog.steps.length > 1 && dialog.step != null) { step(dialog.step + (e.key === "ArrowRight" ? 1 : -1)); return true; }
     if (/^[1-9]$/.test(e.key)) {
       const o = dialog.options.find((x) => x.n === Number(e.key));
@@ -4832,7 +4938,9 @@ function questionPanel(id, { compact = false, onSent = () => {}, tools = null, a
       if (sign === shown) return false;
       shown = sign; dialog = next_; asking = asking_;
       const fixed = next_.options.filter((o) => o.text !== "type" && !o.value).map((o) => o.label);
+      const had = ident;
       ident = JSON.stringify([next_.kind, next_.step, next_.question, fixed]);
+      if (had && had !== ident && ASK_ACTS(next_)) calm = performance.now() + ASK_CALM;
       const dr = draft();
       if (next_.multi && !dr.picks) dr.picks = new Set(next_.options.filter((o) => o.checked && !o.text && !o.apart).map((o) => o.n));
       if (!inflight) settle();
@@ -4954,7 +5062,7 @@ const openPeek = (id, origin, was) => {
     sending = true; box.setAttribute("aria-busy", "true");
     try {
       const asked = (session(id) || s0).state === "needs";
-      await api(`/api/sessions/${id}/answer`, payload);
+      await api(`/api/sessions/${id}/answer`, { ...payload, ...seenIn(data) });
       toast(label);
       replied = replied || asked;
       input.value = ""; fit();
@@ -5664,7 +5772,7 @@ function pageSession(startLayout) {
       log.dataset.stuck = "1";
       log.scrollTop = log.scrollHeight;
       try {
-        await api(`/api/sessions/${id}/answer`, { text });
+        await api(`/api/sessions/${id}/answer`, { text, ...seenIn(data) });
         keepDraft();
         files_.forEach((a) => attached.splice(attached.indexOf(a), 1));
         setTimeout(() => files_.forEach((a) => a.url && URL.revokeObjectURL(a.url)), 15000);  // the sent bubble shows them until the conversation has the message
@@ -5692,7 +5800,7 @@ function pageSession(startLayout) {
       if (sending) return;
       sending = true;
       ask.setAttribute("aria-busy", "true");
-      try { await api(`/api/sessions/${id}/answer`, { choice: o.n }); toast(`Chose ${o.label}`); shownAsk = ""; data = null; drawAsk(); tick(); setTimeout(loadPeek, 500); setTimeout(loadRecord, 900); }
+      try { await api(`/api/sessions/${id}/answer`, { choice: o.n, ...seenIn(data) }); toast(`Chose ${o.label}`); shownAsk = ""; data = null; drawAsk(); tick(); setTimeout(loadPeek, 500); setTimeout(loadRecord, 900); }
       catch (error) { say_(error.known ? error.message : NO_ANSWER); setTimeout(loadPeek, 300); }
       finally { sending = false; ask.removeAttribute("aria-busy"); paintSend(); }
     };
@@ -6005,10 +6113,10 @@ function pageSession(startLayout) {
     let shown = "", busy = false, open = false;
     const hide = () => { const now = session(id); if (now) entry.askHid = askKey(now); drawAskOver(entry, now); if (entry.terminal) entry.terminal.term.focus(); };
     const panel = questionPanel(id, { compact: true, onSent: () => { shown = ""; open = false; tick(); setTimeout(load, 700); } });
-    const choose = async (o) => {
+    const choose = async (o, d) => {
       if (busy) return;
       busy = true; over.setAttribute("aria-busy", "true");
-      try { await api(`/api/sessions/${id}/answer`, { choice: o.n }); toast(`Chose ${o.label}`); shown = ""; await tick(); } catch (error) { explain(error); } finally { busy = false; over.removeAttribute("aria-busy"); load(); }
+      try { await api(`/api/sessions/${id}/answer`, { choice: o.n, ...seenIn({ dialog: d }) }); toast(`Chose ${o.label}`); shown = ""; await tick(); } catch (error) { explain(error); } finally { busy = false; over.removeAttribute("aria-busy"); load(); }
     };
     const load = async () => {
       if (entry.askOver !== over || busy || document.hidden) return;
@@ -6030,7 +6138,7 @@ function pageSession(startLayout) {
       if (open) { panel.show(d, ""); fill(over, h("div", { class: "ask-top" }, h("span", { class: "strip-fill" }), close), panel.el); return; }
       const other = h("button", { type: "button", class: "btn ask-more", onclick: () => { open = true; shown = ""; load().then(() => panel.focus()); } }, simple ? "More…" : "Answer…");
       fill(over, h("div", { class: "ask-top" }, h("p", { class: "ask-q", dir: "auto", textContent: words }), close),
-        h("div", { class: "ask-opts" }, simple ? main.map((o) => h("button", { type: "button", class: "btn", title: o.description ? `${o.label}\n${o.description}` : o.label, onclick: () => choose(o) }, h("span", { dir: "auto", textContent: o.label }))) : null,
+        h("div", { class: "ask-opts" }, simple ? main.map((o) => h("button", { type: "button", class: "btn", title: o.description ? `${o.label}\n${o.description}` : o.label, onclick: () => choose(o, d) }, h("span", { dir: "auto", textContent: o.label }))) : null,
           !simple || main.length < (d.options || []).length || main.some((o) => o.description) ? other : null));
     };
     entry.askOver = over;

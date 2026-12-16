@@ -96,15 +96,19 @@ each second instance its own `HUB_TMUX` and `HUB_STATE`, and end only your own s
 ## Home
 
 Home opens with one line: "3 things need you", or "Nothing needs you. 1 finished, 2 are working." Under it is **what needs
-you** (a session asking or stopped by an error, a proposal to review, what dreams found, approved changes only you can
+you** (a session asking or stopped by an error, a proposal to review, each dream question, approved changes only you can
 apply), with the first one open: the question, what Claude said before it, its real choices, a field for your own words
 and **Open session**. The others are rows; pressing one opens it in its place. After an answer Home says what you answered,
 right there, and opens the next. If it was answered somewhere else, it says it is no longer waiting. New ones join below,
-so what you are reading doesn't move.
+so what you are reading doesn't move. A dream question is decided right there (Approve fix, Done or Reject, as in Dreams).
+`needsCount()` is the one count behind Home's line, its sidebar row, and a project's Overview and tab; the status bar
+counts sessions only, and says "sessions".
 
 An answer goes only to the question you saw. `/peek` gives each question a `sign`, the page sends it back as `seen` with
 `/answer`, and the server refuses when another question is on Claude's screen. For a moment after a question appears
-(0.4 s) its choices take no click and no key, so a press meant for the last one can't land on it.
+(0.8 s) its choices take no click and no key, so a press meant for the last one can't land on it. A permission, a plan or
+a menu that opened by itself takes no number and no Enter at all until you turn to it with Space, an arrow or a click.
+When Claude said what a command is for, the permission leads with those words (`wants` in the dialog), then the command.
 
 Below: **Working** (the tool in use, its target and a running clock, and dreams running), **Finished** (turns that
 finished, and sessions closed in the last day; the ones you have read fold away) and **What happened**, by day: commits,
@@ -112,8 +116,9 @@ what agents learned, dreams and closed sessions. The rows one dream wrote fold i
 
 At the side: a box to start a session in any project (its words go along when you change the project, and **Improve it
 first** takes both to Brief), one offer at a time, boards, and **Projects**. A project's row says what it is doing or when
-it was last worked on, with its last two weeks of commits and memory writes as a small drawing (`projects` in
-`/api/home`). With more than nine projects the ones in use show, up to eight, and **Show all** has the rest, in their
+it was last active, with its last two weeks of commits and memory writes as bars (`projects` in `/api/home`); press one to
+read that day in What happened (`/api/p/<name>/day?day=YYYY-MM-DD`). Until you pick a project the start box says **Choose a
+project**, and Start asks for one; only a pick of yours is kept. With more than nine projects the ones in use show, up to eight, and **Show all** has the rest, in their
 folders. On a narrow window and a phone the side follows the main part, with the start box right after what needs you.
 
 `1`, `2`, `3` go to Needs you, Working and Finished, `j`/`k` move, `↵` opens, `i` goes to the start box. Space goes into
@@ -123,8 +128,8 @@ open its session or press `e` (**Mark read**, and again to mark it unread). Read
 clears it at the desk. A mark is keyed to what the session last said, so its next finished turn is unread again. Marks
 a browser kept before (`hub.read` in `localStorage`) move to the server once.
 
-**A project's Overview** starts with the start box and what the hub suggests (sort out uncommitted files, summarise a
-branch, or a first session), then the same list for this project, its sessions and its story by day. At the side are the
+**A project's Overview** starts with what needs you there, if anything does, then the start box (with a first session to
+start, when there is code and none has run), its sessions and its story by day. At the side are the
 facts, each with its one action: setup, code, memory, dreams, agents, worktrees, the code map and the tools used.
 
 **The tour.** The first time a Mac's hub is opened, Home walks through it in six steps: what Context Hub is, projects
