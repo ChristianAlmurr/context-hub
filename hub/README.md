@@ -162,11 +162,23 @@ controls: sort by what needs you, new folder and new project. Settings is the ro
 where you are (a session says its project and itself), with at most one primary action and a ⋯ for the rest; a project's
 ⋯ is the same menu as its sidebar row, with Project settings in it.
 
+**On screen.** With two panes or more, the sidebar lists them above the projects, in their order: a small map of the
+split with that pane's place filled in, the title, the project and the orb. The band stays put while the list scrolls. The
+pane in focus has the bar, and its row in the list does too; the other panes' rows are only lit. A click goes to the
+pane, and pointing at a row outlines it. The same map leads the pane's head. With five or six panes a row is one line and
+the project's mark stands for its name.
+
 **The shell.** Drag the sidebar's right edge to make it 180 to 420px wide. Drag it past the narrow end, press ⌘B or use
 the button at its foot, and it folds to a 48px rail: each project's mark and an orb for every session still running
-under it, each named on hover. The right panel of a session resizes the same way from its left edge (240 to 560px), and
+under it. The right panel of a session resizes the same way from its left edge (240 to 560px), and
 dragging it shut closes it. Each session keeps its own panel, open or shut and how wide; one you haven't opened yet takes
 the last choice you made. All of this is kept per browser (`localStorage`), so a phone and the Mac each keep their own.
+
+**Icons only.** In the rail a session is its orb and two letters from its title, never the same two twice in a project, and
+a project's sessions share one ground. Projects with nothing running fold into **+n** when there are more than three.
+Point at a mark, or reach it with the keyboard, and its name slides out of it as a pill: the title, the project and what
+it is doing. The pill is clickable, and follows you from row to row. Icons elsewhere name themselves the same way, with
+their key (`#tip` in `ui/app.js`); the browser's own title is held back while ours shows and put back after.
 
 Every session row in the sidebar has its orb and, while it is live, a second line in its state's colour: the tool and
 target it is on with the turn's elapsed time (from `activity` and `turn` in `/api/state`, when the server sends them),
@@ -927,13 +939,14 @@ above it; `tests/screens/` holds captures from 2.1.330, and of questions from 2.
 steps after "Ask" ("Ask  Layout ✔   Parts   Submit"), without boxes, and its key hints in lower case. Both are read.
 
 **A pane's head.** Two rows. The first says what the session is for: its title and its project as a pill, with Chat |
-Terminal, split and `⋯` at the end. The second, the strip, says what it does now: the orb, what it's doing to which file,
+Terminal and `⋯` for the session, then, after a rule, what moves the pane: add or arrange, fill the split (or show every
+pane again), and close. The second, the strip, says what it does now: the orb, what it's doing to which file,
 the turn's time and `esc` Stop (sends Esc). It says Needs you with the question, Asks you with the question a finished
 turn ends on, Error with its sentence and Clear, and Done (Idle once you've seen it) with the last thing Claude said and
 **Review N files**, the uncommitted changes in its folder. It keeps its height, so the terminal never resizes as turns
 start and end, and the dot stands down while it shows. Mode, model, the scratch terminal, Rename and the phone are in
 `⋯`. In a split only the pane you're in, or point at, shows its controls. Below 560px the pill leads the second row and
-splitting moves into `⋯`; below 360px so does Chat | Terminal. A session on its own, with the tabs hidden, has no bar above its head.
+splitting moves into `⋯`; below 420px so does filling; below 360px so does Chat | Terminal. A session on its own, with the tabs hidden, has no bar above its head.
 
 **Answering from the head.** In Terminal view at a desk, what Claude asks lies over the top of the terminal with up to
 five choices as buttons; **More…** opens the whole panel (descriptions, several questions, your own words). It lies over

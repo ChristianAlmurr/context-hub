@@ -145,6 +145,22 @@ body.dragging, body.dragging * { cursor: col-resize !important; user-select: non
 .side-row > button:last-child { margin-inline-end: 4px; }
 .side-row.on { background: var(--raise); box-shadow: inset 2px 0 0 var(--accent-ink); }
 .side-row.on > .nav { color: var(--ink); }
+/* In a split, every pane's row is lit and the one in focus carries the bar. */
+.side-row.on:not(.focus, .project) { background: var(--field); box-shadow: none; }
+.pane-map { flex: none; display: inline-flex; align-items: center; color: var(--faint); }
+.pane-map > svg { width: 15px; height: 15px; }
+.side-row .pane-map { align-self: center; }
+.side-row.focus .pane-map, .screen-row.on .pane-map, .pane.active > .pane-top .pane-map { color: var(--accent-ink); }
+/* On screen: the panes in view, held at the top while the list scrolls under them. */
+.side-screen { position: sticky; top: 0; z-index: 3; flex: none; display: flex; flex-direction: column; gap: 1px; background: var(--ground); padding-bottom: 8px; box-shadow: inset 0 -1px 0 var(--line); }
+.side-screen[hidden] { display: none; }
+.screen-row { width: 100%; padding-block: 4px; text-align: left; font-size: calc(13 * var(--tp)); padding-inline-end: 8px; }
+.screen-row .label { flex: none; }
+.screen-row .state { display: inline-flex; flex: none; }
+.screen-row.behind > * { opacity: .55; }
+.screen-proj { display: inline-flex; align-items: center; gap: 5px; flex: 0 1 auto; min-width: 12px; overflow: hidden; color: var(--faint); font-size: calc(12 * var(--tp)); white-space: nowrap; }
+.screen-proj > span { overflow: hidden; text-overflow: ellipsis; }
+:is(.screen-proj, #tip .proj) > .mark { flex: none; transform: scale(.8); margin-inline: -1.5px; }
 /* A live session reads in two lines: its name, then what it is doing now, in its state's colour. */
 .side-row.two { align-items: flex-start; }
 .side-row.two > .nav { min-height: var(--row2); align-items: flex-start; padding-block: 5px; }
@@ -257,12 +273,30 @@ button.nav { width: 100%; text-align: left; }
 .side-fold .fold-n { margin-inline-start: auto; padding-inline-end: 8px; font: calc(12 * var(--tp)) var(--mono); color: var(--faint); }
 .alert-open .slot { height: 18px; }
 /* The rail: marks only, each still named for a pointer and a screen reader. */
-body.rail #side { padding-inline: 8px; }
+body.rail #side { padding-inline: 6px; }
 body.rail .side-title, body.rail .side-none { display: none; }
 body.rail .rail-group { margin-top: 8px; }
-body.rail .rail-item { justify-content: flex-start; }
+body.rail .rail-item { justify-content: flex-start; padding-inline: 10px; }
 body.rail .side-end { align-items: stretch; }
-body.rail .side-toggle { width: 32px; height: var(--row); }
+body.rail .side-toggle { width: 36px; height: var(--row); }
+/* Icons only: an orb and two letters, so one session can be told from the next; a project's sessions share its ground. */
+.mono-name { font: 500 calc(11 * var(--tp))/1 var(--mono); color: var(--soft); flex: none; letter-spacing: -.02em; }
+body.rail .rail-item:has(> .mono-name) { padding-inline: 2px 0; gap: 3px; }
+body.rail .rail-group.holds { background: var(--panel); }
+body.rail :is(.side-row.on, .screen-row.on) .mono-name { color: var(--ink); }
+body.rail .rail-rest { margin-top: 8px; justify-content: center; }
+body.rail .rail-rest .mono-name { color: var(--faint); margin-inline: auto; }
+body.rail .rail-item.tipped { background: var(--raise); color: var(--ink); }
+/* The name pill. Out of the collapsed sidebar it continues its icon's row; beside a header's icon it is a small label. */
+#tip { position: fixed; z-index: 60; max-width: min(360px, 60vw); padding: 4px 8px; background: var(--raise); color: var(--ink); font-size: calc(12 * var(--tp)); line-height: calc(16 * var(--tp)); box-shadow: 0 0 0 1px var(--line2), 0 4px 12px var(--shadow); pointer-events: none; }
+#tip[hidden] { display: none; }
+#tip .tip-name { display: flex; align-items: center; gap: 8px; }
+#tip .tip-name > span:first-child, #tip.from-rail > .tip-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+#tip kbd, #tip .tip-n { font: calc(11 * var(--tp))/calc(16 * var(--tp)) var(--mono); color: var(--faint); flex: none; }
+#tip.from-rail { pointer-events: auto; cursor: pointer; min-height: var(--row); display: flex; flex-direction: column; justify-content: center; padding: 4px 12px 4px 4px; font-size: calc(13 * var(--tp)); line-height: calc(18 * var(--tp)); white-space: nowrap; box-shadow: 4px 4px 12px var(--shadow), inset -1px 0 0 var(--line2), inset 0 1px 0 var(--line2), inset 0 -1px 0 var(--line2); border-radius: 0 14px 14px 0; }
+#tip.from-rail.leftward { padding: 4px 4px 4px 12px; border-radius: 14px 0 0 14px; }
+#tip .sub { max-width: 320px; align-items: center; font-family: var(--sans); }
+.pane.pointed::before { content: ""; position: absolute; inset: 0; z-index: 7; box-shadow: inset 0 0 0 2px var(--accent-ink); pointer-events: none; }
 .rail-count { position: absolute; top: 1px; right: -3px; width: 6px; height: 6px; background: var(--trouble); transform: rotate(45deg); box-shadow: 0 0 0 2px var(--ground); }
 .nav.on .rail-count { box-shadow: 0 0 0 2px var(--raise); }
 
@@ -525,7 +559,12 @@ body.rail .side-toggle { width: 32px; height: var(--row); }
 .pane-top[data-now=needs], .panes.multi .pane:not(.active) .pane-top[data-now=needs] { background: linear-gradient(var(--del-wash), var(--del-wash)), var(--panel); }
 .pane-top[data-now=error], .panes.multi .pane:not(.active) .pane-top[data-now=error] { background: linear-gradient(var(--del-wash), var(--del-wash)), var(--panel); }
 /* In a split, a pane you aren't in shows its controls when you point at it or reach it with the keyboard; the title has the room till then. */
-@media (hover: hover) and (pointer: fine) { .panes.multi .pane:not(.active) .pane-top:not(:hover, :focus-within) .head-row > :is(.view-seg, .pane-split, .pane-more, [data-key=close]) { display: none; } }
+@media (hover: hover) and (pointer: fine) { .panes.multi .pane:not(.active) .pane-top:not(:hover, :focus-within) .head-row > :is(.view-seg, .pane-split, .pane-fill, .head-rule, .pane-more, [data-key=close]) { display: none; } }
+/* what acts on the session, then, after the rule, what acts on its place in the window */
+.head-rule { width: 1px; height: 16px; flex: none; background: var(--line2); }
+.head-row > .icon + .icon { margin-inline-start: -8px; }
+.head-row > .icon { transition: background-color .12s var(--out), color .12s var(--out); }
+@container pane (max-width: 420px) { .head-row > :is(.pane-fill, .head-rule) { display: none; } }
 /* the project, as a pill: its mark and name on a wash of its colour */
 .proj-pill { --wash: var(--field); display: inline-flex; align-items: center; gap: 6px; height: 20px; padding: 0 8px 0 6px; border-radius: 10px; flex: 0 1 auto; min-width: 28px; max-width: 168px; overflow: hidden; background: var(--wash); color: var(--soft); font-size: calc(12 * var(--tp)); line-height: 20px; white-space: nowrap; }
 @supports (background: color-mix(in srgb, red 10%, blue)) { .proj-pill { --wash: color-mix(in srgb, var(--c) 16%, var(--panel)); } }
@@ -1330,7 +1369,7 @@ time.tick.long { color: var(--faint); }
 @container pane (max-width: 480px) { .pane-strip .strip-act kbd { display: none; } }
 @container pane (max-width: 560px) { .head-row > :is(.proj-pill, .pane-split) { display: none; } .head-now, .head-now:not(:has(> :not([hidden], .low))) { display: flex; } .head-now > .proj-pill.low { display: inline-flex; flex-shrink: 0; max-width: 45%; } }
 @container pane (max-width: 360px) { .pane-top .view-seg { display: none; } }  /* it's in the ⋯ menu */
-@container pane (max-width: 300px) { .pane-top { padding-left: 8px; } .head-now > .proj-pill.low { max-width: none; flex: 0 1 auto; } .pane-strip { flex: 0 0 auto; } .pane-strip :is(.strip-time, .strip-word, .strip-target, .strip-act) { display: none; } }
+@container pane (max-width: 300px) { .pane-top { padding-left: 8px; } .head-row > .pane-map { display: none; } .head-now > .proj-pill.low { max-width: none; flex: 0 1 auto; } .pane-strip { flex: 0 0 auto; } .pane-strip :is(.strip-time, .strip-word, .strip-target, .strip-act) { display: none; } }
 
 /* the right panel's status rail */
 .rail { display: flex; flex-direction: column; }

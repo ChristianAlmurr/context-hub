@@ -78,6 +78,12 @@ const UI = {
   catcher: '<circle cx="8" cy="6" r="4.5"/><path d="M8 3.6 10.4 6 8 8.4 5.6 6Z"/><path d="M5 10.4v4M8 10.5v4.5M11 10.4v4"/>',
 };
 UI.edit = '<path d="M3 13l.7-3L11 2.7l2.3 2.3L6 12.3 3 13Z"/><path d="m9.5 4.2 2.3 2.3"/>';
+// Header actions: a pane gains another beside it, fills the split, and goes back. Mode and model each have their own mark.
+UI.splitAdd = '<rect x="2" y="2.5" width="6" height="11" rx="1"/><path d="M12 5.5v5M9.5 8h5"/>';
+UI.fill = '<path d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5l-4 4M2.5 13.5l4-4"/>';
+UI.unfill = '<path d="M13.5 6.5h-4v-4M2.5 9.5h4v4M9.5 6.5l4-4M6.5 9.5l-4 4"/>';
+UI.mode = '<path d="M8 2 13 4v4c0 3-2.2 5-5 6-2.8-1-5-3-5-6V4Z"/>';
+UI.model = '<rect x="4" y="4" width="8" height="8" rx="1"/><path d="M6.5 2v2M9.5 2v2M6.5 12v2M9.5 12v2M2 6.5h2M2 9.5h2M12 6.5h2M12 9.5h2"/>';
 UI.crew = '<circle cx="4" cy="3.5" r="1.5"/><circle cx="12" cy="8" r="1.5"/><circle cx="12" cy="13" r="1.5"/><path d="M4 5v6.5a1.5 1.5 0 0 0 1.5 1.5h5M4 8h6.5"/>';
 const pinMark = () => h("span", { class: "pin-mark", role: "img", "aria-label": "Pinned", title: "Pinned" }, svg(UI.pin));
 const uiIcon = (name) => svg(UI[name]);
@@ -561,6 +567,18 @@ const withSizes = (n) => {
   };
   return put(n);
 };
+// A split drawn small, with one pane's place filled in. The same mark leads that pane's head, its row under On screen
+// and its row in the list, so the three read as one thing.
+const paneMap = (n, id) => {
+  const cells = [], walk = (node, x, y, w, hgt) => {
+    if (!isSplit(node)) { cells.push(`<rect x="${x.toFixed(2)}" y="${y.toFixed(2)}" width="${w.toFixed(2)}" height="${hgt.toFixed(2)}" fill="currentColor" stroke="none" fill-opacity="${node === id ? 1 : .26}"/>`); return; }
+    const across = node.d === "h", gap = 1, room = (across ? w : hgt) - gap * (node.k.length - 1);
+    let at = across ? x : y;
+    node.k.forEach((kid) => { const size = room / node.k.length; if (across) walk(kid, at, y, size, hgt); else walk(kid, x, at, w, size); at += size + gap; });
+  };
+  walk(n, 1, 2.5, 14, 11);
+  return svg(cells.join(""));
+};
 const readLayout = (text) => {
   let tree;
   try { tree = text.includes("(") ? parseTree(text) : legacyLayout([...new Set(text.split(",").filter(Boolean))].slice(0, MAX_PANES)); }
@@ -705,6 +723,7 @@ const keepShell = () => saved.set("shell", { w: shell.w, rail: !!shell.rail });
 function setRail(on) {
   if (!!shell.rail === on) return;
   const inside = side.contains(document.activeElement);
+  hideTip();
   shell.rail = on;
   keepShell();
   applyShell();
@@ -865,6 +884,7 @@ const drawSide = () => {
   const live = sideNow();
   if (key === sideKey) { if (live !== sideLive) { sideLive = live; patchSide(); } return; }
   sideKey = key; sideLive = live;
+  drawScreen(r);
   const before = order === "attention" ? rowsAt() : new Map();
   sideList.classList.toggle("by-attention", order === "attention");
   if (order === "rail") drawRail(r); else if (order === "attention") drawByAttention(r); else drawTree(r);
@@ -903,12 +923,61 @@ const newProjectAct = () => h("a", { class: "side-title-act", href: "#/new", tit
 const settingsProblems = () => (settingsData ? (settingsData.problems || []).filter((p) => p.level !== "info").length : 0) + (syncNeedsYou ? 1 : 0);
 const settingsRow = (r) => {
   const on = r.name === "settings", n = settingsProblems(), label = n ? `Settings, ${n} ${n === 1 ? "problem" : "problems"}` : "Settings";
-  return h("a", { class: `nav side-settings ${railed() ? "rail-item" : ""} ${on ? "on" : ""}`, href: "#/settings", onclick: closeSide, "aria-current": on ? "page" : undefined, "data-key": "settings", title: railed() ? `${label} (⌘,)` : undefined, "aria-label": label },
+  return h("a", { class: `nav side-settings ${railed() ? "rail-item" : ""} ${on ? "on" : ""}`, href: "#/settings", onclick: closeSide, "aria-current": on ? "page" : undefined, "data-key": "settings", "data-label": railed() ? `${label} (⌘,)` : undefined, "aria-label": label },
     slot(uiIcon("gear"), railed() && n ? h("span", { class: "rail-count", "aria-hidden": "true" }) : null), railed() ? null : h("span", { class: "label", textContent: "Settings" }), !railed() && n ? h("span", { class: "count", "aria-hidden": "true", textContent: n }) : null,
     !railed() && !n && !phone.matches ? h("kbd", { class: "side-kbd", "aria-hidden": "true", textContent: "⌘," }) : null);
 };
 const drawSideFoot = (r) => fill(sideEnd, h("div", { class: `side-row foot-row ${railed() ? "rail-foot" : ""}` }, settingsRow(r), phone.matches ? null : sideToggle()));
 const sideToggle =() => h("button", { class: "icon side-toggle", type: "button", title: railed() ? "Expand the sidebar (⌘B)" : "Collapse the sidebar (⌘B)", "aria-label": railed() ? "Expand the sidebar" : "Collapse the sidebar", "aria-expanded": railed() ? "false" : "true", "aria-controls": "side", "data-key": "side-toggle", onclick: () => setRail(!railed()) }, uiIcon("sidebar"));
+// ── On screen: the panes of the split you are looking at, in their order, pinned above the list ──
+// The list can be long and a pane's own row far down it; these rows never scroll away. Each names its project, the one
+// in focus is marked, and pointing at a row outlines its pane.
+let activePane = null;
+const inFocus = (r) => r.name !== "session" ? null : r.ids.includes(activePane) ? activePane : r.ids[0];
+const onScreen = (r) => !phone.matches && r.name === "session" && r.ids.length > 1 ? r.ids.map(session).filter(Boolean) : [];
+const screenBox = h("section", { class: "side-screen", "aria-label": "On screen", hidden: true });
+const drawScreen = (r) => {
+  const list = onScreen(r), focus = inFocus(r), rail = railed(), short = list.length > 4;  // five or six rows take one line each: the mark alone says whose
+  screenBox.hidden = !list.length;
+  if (!differs(screenBox, rail, list.length && layoutText(r.layout), r.zoom, focus, iconStamp, !!window.hubOrb, list.map((s) => { const p = ownerOf(s); return [s.id, bareTitle(s), orbState(s), p && p.display, p && p.icon]; }))) return;
+  const held = screenBox.contains(document.activeElement) ? document.activeElement.dataset.key : null;
+  fill(screenBox, rail || !list.length ? null : h("div", { class: "side-title", "aria-hidden": "true" }, "On screen"), list.map((s) => {
+    const p = ownerOf(s), on = s.id === focus, state = DOT_WORDS[orbState(s)] || s.state;
+    const run = () => { closeSide(); openPane(s.id); };
+    const whose = h("span", { class: "screen-proj", "aria-hidden": "true" }, p ? mark(p, 12) : null, short ? null : h("span", { dir: "auto", textContent: p ? p.display : s.project }));
+    const name = `${bareTitle(s)}, ${p ? p.display : s.project}, ${state}${on ? ", in focus" : ""}`;
+    return h("button", { type: "button", class: `nav screen-row ${rail ? "rail-item" : ""} ${on ? "on" : ""} ${r.zoom && r.zoom !== s.id ? "behind" : ""}`, "data-screen": s.id, "data-key": `o:${s.id}`, "aria-label": name, "aria-current": on ? "true" : undefined, onclick: run, oncontextmenu: (e) => { e.preventDefault(); sessionMenu(e.currentTarget, s); } },
+      h("span", { class: "slot pane-map", "aria-hidden": "true" }, paneMap(r.layout, s.id)),
+      rail ? h("span", { class: "mono-name", "aria-hidden": "true", textContent: initials(s) }) : [h("span", { class: "lines" }, h("span", { class: "label", dir: "auto", textContent: bareTitle(s) }), short ? null : whose), short ? whose : null, h("span", { class: "state" }, orbOf(`o:${s.id}`, orbState(s)))]);
+  }));
+  sideList.style.scrollPaddingBlockStart = list.length ? `${screenBox.offsetHeight}px` : "";  // a row brought into view stops under the band, not behind it
+  if (held) { const again = screenBox.querySelector(`[data-key="${CSS.escape(held)}"]`); if (again) again.focus({ preventScroll: true }); }
+};
+const openPane = (id) => { const r = route(); if (r.zoom && r.zoom !== id) go(zoomHash(r.layout, id)); else if (pageKeys.jump) pageKeys.jump(r.ids.indexOf(id)); };
+// The page says which pane has the focus; its rows follow at once, without a rebuild.
+const markFocus = (id) => {
+  activePane = id;
+  const r = route(), focus = inFocus(r);
+  drawScreen(r);
+  sideList.querySelectorAll(".side-row[data-sid]").forEach((row) => row.classList.toggle("focus", row.dataset.sid === focus && row.classList.contains("on")));
+};
+// Two letters that tell one session from the next when the sidebar shows icons only: from its title's first words, and
+// from a later word when a neighbour has taken them.
+const SMALL_WORDS = new Set(["the", "a", "an", "to", "of", "for", "and", "in", "on", "with", "is", "my"]);
+const initialsOf = (title) => {
+  const all = title.split(/[^\p{L}\p{N}]+/u).filter(Boolean), words = all.filter((w) => !SMALL_WORDS.has(w.toLowerCase())), list = words.length ? words : all;
+  const first = [...(list[0] || "?")], out = list.slice(1).map((w) => first[0] + [...w][0]);
+  return [...out, first.slice(0, 2).join(""), first[0] + (first[2] || first[0])].map((x) => x.toLocaleUpperCase());
+};
+const initials = (s) => {
+  const taken = new Set();
+  for (const other of sessionsOf(ownerName(s)).filter((x) => !gone(x)).sort((a, b) => a.created - b.created || (a.id < b.id ? -1 : 1))) {
+    const tries = initialsOf(bareTitle(other)), mine = tries.find((x) => !taken.has(x)) || tries[0];
+    if (other.id === s.id) return mine;
+    taken.add(mine);
+  }
+  return initialsOf(bareTitle(s))[0];
+};
 const IDLE_TERMINAL = 1800;  // seconds before an untouched terminal counts as idle in the sidebar
 // A session's row, the same one wherever the sidebar lists it. A click opens it, ⌘-click opens it beside.
 const sideRow = (s, r, withProject) => {
@@ -917,11 +986,11 @@ const sideRow = (s, r, withProject) => {
   const addable = r.name === "session" && s.alive && !shown;
   const beside = () => { closeSide(); if (r.ids.length < MAX_PANES) goLayout(layoutAdd(r.layout, s.id)); else toast("Close a pane first"); };
   const line = gone(s) ? "" : rowLine(s), from = turnSince(s);
-  return h("div", { class: `side-row ${shown ? "on" : ""} ${line || from || withProject ? "two" : ""}`, title: rowTip(s), "data-sid": s.id },
+  return h("div", { class: `side-row ${shown ? "on" : ""} ${shown && inFocus(r) === s.id ? "focus" : ""} ${line || from || withProject ? "two" : ""}`, title: rowTip(s), "data-sid": s.id },
     h("a", { class: "nav session", href: `#/s/${s.id}`, "aria-current": shown ? "page" : undefined, "data-key": `s:${s.id}`, "data-drag-sid": s.id,
       oncontextmenu: (e) => { e.preventDefault(); sessionMenu(e.currentTarget, s); },
       onclick: (e) => { if ((e.metaKey || e.ctrlKey || e.shiftKey) && addable) { e.preventDefault(); beside(); } else if (shown && r.ids.length > 1 && !e.metaKey && !e.ctrlKey && !e.shiftKey) { e.preventDefault(); closeSide(); pageKeys.jump(r.ids.indexOf(s.id)); } else closeSide(); } },
-      slot(orbOf(`s:${s.id}`, orbState(s))), sideLines(s, withProject)),
+      slot(orbOf(`s:${s.id}`, orbState(s))), sideLines(s, withProject), shown && r.ids.length > 1 ? h("span", { class: "pane-map", "aria-hidden": "true" }, paneMap(r.layout, s.id)) : null),
     addable && !phone.matches && r.ids.length < MAX_PANES ? h("button", { class: "hover-add", title: `Open ${s.title} beside`, "data-key": `beside:${s.id}`, onclick: beside }, uiIcon("split")) : null,
     h("button", { class: "hover-add more", title: `Actions for ${s.title}`, "aria-haspopup": "menu", "data-key": `more:${s.id}`, onclick: (e) => sessionMenu(e.currentTarget, s) }, uiIcon("dots")));
 };
@@ -1004,6 +1073,7 @@ function drawTree(r) {
   fill(sideList,
     h("div", { class: "brand" }, slot(h("i")), h("span", { class: "label", textContent: "Context Hub" })),
     sidePlaces(r, hubHome() ? null : projectTree(hubProject(), true)),
+    screenBox,
     pinnedBand(r),
     sideSection("Projects", { ondragover: (e) => { if ([...e.dataTransfer.types].includes("text/x-hub-project")) { e.preventDefault(); e.currentTarget.classList.add("drop-on"); } }, ondragleave: (e) => e.currentTarget.classList.remove("drop-on"), ondrop: looseDrop },
       sideOrderToggle(), h("button", { class: "side-title-act", type: "button", title: "New folder", "aria-label": "New folder", "data-key": "new-folder", onclick: () => newFolder() }, uiIcon("folderPlus")), newProjectAct()),
@@ -1016,27 +1086,37 @@ function drawTree(r) {
 // The rail keeps what you supervise: each project's mark and an orb for every session still running under it.
 function drawRail(r) {
   const count = homeNeeds();
-  const item = (attrs, label, ...kids) => h("a", { ...attrs, class: `nav rail-item ${attrs.class || ""}`, title: label, "aria-label": label, onclick: closeSide }, slot(...kids));
+  const item = (attrs, label, ...kids) => h("a", { ...attrs, class: `nav rail-item ${attrs.class || ""}`, "aria-label": label, onclick: closeSide }, slot(...kids));
   const railSession = (s) => {
     const shown = r.name === "session" && r.ids.includes(s.id);
-    const line = rowLine(s);
-    return h("div", { class: `side-row ${shown ? "on" : ""}`, "data-sid": s.id },
-      item({ href: `#/s/${s.id}`, class: "session", "aria-current": shown ? "page" : undefined, "data-key": `s:${s.id}` }, `${s.title}, ${DOT_WORDS[shownState(s)] || s.state}${line ? `: ${line}` : ""}`, orbOf(`s:${s.id}`, orbState(s))));
+    const link = item({ href: `#/s/${s.id}`, class: "session", "aria-current": shown ? "page" : undefined, "data-key": `s:${s.id}`, "data-drag-sid": s.id, oncontextmenu: (e) => { e.preventDefault(); sessionMenu(e.currentTarget, s); } }, railLabel(s), orbOf(`s:${s.id}`, orbState(s)));
+    link.append(h("span", { class: "mono-name", "aria-hidden": "true", textContent: initials(s) }));
+    return h("div", { class: `side-row ${shown ? "on" : ""} ${shown && inFocus(r) === s.id ? "focus" : ""}`, "data-sid": s.id }, link);
   };
+  // Projects with something running come first in view; the quiet ones wait behind one button, so marks you don't need
+  // today don't bury the ones you do.
+  const all = [...groups().flatMap((f) => sideProjects().filter((p) => groupOf(p.name) === f.id)), ...sideProjects().filter((p) => !groupOf(p.name))];
+  const liveOf = (p) => sessionsOf(p.name).filter((s) => !gone(s));
+  const busy = (p) => liveOf(p).length || attention(p.name) || p.dreaming || r.project === p.name;
+  const quiet = all.filter((p) => !busy(p)), folds = quiet.length > 3 && quiet.length < all.length, openQuiet = !folds || !!saved.get("railAll", false);
+  const railProject = (p) => {
+    const live = liveOf(p), activeHome = r.name === "project" && r.project === p.name;
+    return h("div", { class: `side-group rail-group ${live.length ? "holds" : ""}` },
+      item({ href: `#/p/${P(p.name)}`, class: activeHome ? "on" : "", "aria-current": activeHome && r.tab === "home" ? "page" : undefined, "data-key": `p:${p.name}`, "data-count": live.length || undefined, oncontextmenu: p.hub ? undefined : (e) => { e.preventDefault(); projectMenu(e.currentTarget, p); } }, p.display, p.hub ? uiIcon("hub") : mark(p, 15), attention(p.name) ? h("span", { class: "rail-count", "aria-hidden": "true" }) : null),
+      live.map(railSession));
+  };
+  const foldQuiet = () => { saved.set("railAll", !openQuiet); sideKey = ""; drawSide(); const again = sideList.querySelector('[data-key="rail-all"]'); if (again) again.focus({ preventScroll: true }); };
   fill(sideList,
     h("div", { class: "brand" }, slot(h("i")), h("span", { class: "sr-only", textContent: "Context Hub" })),
-    h("button", { type: "button", class: "nav rail-item side-go", title: "Go to (⌘K)", "aria-label": "Go to", "data-key": "goto", onclick: () => openPalette() }, slot(uiIcon("find"))),
+    h("button", { type: "button", class: "nav rail-item side-go", "data-label": "Go to (⌘K)", "aria-label": "Go to", "data-key": "goto", onclick: () => openPalette() }, slot(uiIcon("find"))),
     item({ href: "#/", class: r.name === "now" ? "on" : "", "aria-current": r.name === "now" ? "page" : undefined, "data-key": "home" }, count ? `Home, ${count} ${count === 1 ? "needs" : "need"} you` : "Home", uiIcon("home"), count ? h("span", { class: "rail-count", "aria-hidden": "true" }) : null),
     item({ href: "#/sessions", class: r.name === "sessions" ? "on" : "", "aria-current": r.name === "sessions" ? "page" : undefined, "data-key": "sessions" }, `Sessions, ${openSessions().length} open`, uiIcon("sessions")),
     item({ href: "#/catcher", class: r.name === "catcher" ? "on" : "", "aria-current": r.name === "catcher" ? "page" : undefined, "data-key": "catcher" }, catcherLabel(), uiIcon("catcher"), (S.catcher || {}).waiting ? h("span", { class: "rail-count", "aria-hidden": "true" }) : null),
+    screenBox,
     hubLoose().filter((s) => !gone(s)).map((s) => railSession(s)),
-    [...groups().flatMap((f) => sideProjects().filter((p) => groupOf(p.name) === f.id)), ...sideProjects().filter((p) => !groupOf(p.name))].map((p) => {
-      const live = sessionsOf(p.name).filter((s) => !gone(s));
-      const activeHome = r.name === "project" && r.project === p.name;
-      return h("div", { class: "side-group rail-group" },
-        item({ href: `#/p/${P(p.name)}`, class: activeHome ? "on" : "", "aria-current": activeHome && r.tab === "home" ? "page" : undefined, "data-key": `p:${p.name}` }, p.display, p.hub ? uiIcon("hub") : mark(p, 15), attention(p.name) ? h("span", { class: "rail-count", "aria-hidden": "true" }) : null),
-        live.map(railSession));
-    }));
+    all.filter((p) => !folds || busy(p)).map(railProject),
+    folds ? h("button", { type: "button", class: "nav rail-item rail-rest", "data-key": "rail-all", "aria-expanded": openQuiet ? "true" : "false", "aria-label": openQuiet ? "Hide the quiet projects" : `${quiet.length} more projects, nothing running`, onclick: foldQuiet }, openQuiet ? slot(svg(UI.chev)) : h("span", { class: "mono-name", "aria-hidden": "true", textContent: `+${quiet.length}` })) : null,
+    folds && openQuiet ? quiet.map(railProject) : null);
   drawSideFoot(r);
 }
 
@@ -1576,7 +1656,7 @@ const drawFavicon = (state) => {
   faviconShown = state;
   faviconEl.href = `data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%230b1020'/%3E%3Crect x='${state ? 7 : 12}' y='7' width='8' height='18' fill='%232f62f5'/%3E${FAVICON[state]}%3C/svg%3E`;
 };
-const refreshTips = () => side.querySelectorAll("[data-sid]").forEach((row) => { const s = session(row.dataset.sid); if (s) row.title = rowTip(s); });
+const refreshTips = () => railed() || side.querySelectorAll("[data-sid]").forEach((row) => { const s = session(row.dataset.sid); if (s) row.title = rowTip(s); });
 document.getElementById("scrim").addEventListener("click", () => { closeSide(); drawPhoneBar(); });
 document.querySelector(".skip-link").addEventListener("click", (e) => { e.preventDefault(); view.focus(); });
 phone.addEventListener("change", () => { syncSide(); drawAlerts(); });
@@ -1585,6 +1665,7 @@ window.addEventListener("resize", drawAlerts);
 const revealRow = () => {
   if (!hub.ready || location.hash === sideHash) return;
   sideHash = location.hash;
+  if (!screenBox.hidden) return;  // a split's panes are listed at the top already, so the list stays where you left it
   const row = sideList.querySelector(".side-row.on");
   if (row && !phone.matches) row.scrollIntoView({ block: "nearest" });
 };
@@ -1930,6 +2011,90 @@ const sideOrderToggle = () => {
     onclick: () => { saveSetting("sidebar_order", by ? "project" : "attention"); sideKey = ""; drawSide(); const again = sideList.querySelector('[data-key="side-order"]'); if (again) again.focus({ preventScroll: true }); } }, svg(ORDER_ICON));
 };
 
+// ── Names on pointing: one pill, for every mark without a word ──
+// In the icons-only sidebar it slides out of the icon itself, the height of its row, and can be clicked like it. Beside a
+// header's icon it is a small label with its key. The first waits a moment; while one is up the next comes at once, and
+// glides between rows. Keyboard focus shows it too. The browser's own tooltip is held back while ours is on.
+const tipBox = h("div", { id: "tip", hidden: true, "aria-hidden": "true" });
+document.body.append(tipBox);
+const TIPPED = ".rail-item, .icon[title], .view-seg button[title], .side-title-act[title], .strip-act[title]";
+let tipFor = null, tipTimer = 0, tipLeft = 0, tipOff = 0;
+const tipWords = (el) => { const all = el.dataset.label || el.getAttribute("aria-label") || "", m = all.match(/^(.*\S)\s*\(([^()]{1,10})\)$/s); return m ? [m[1], m[2]] : [all, ""]; };
+const tipBody = (el) => {
+  const key = el.dataset.key || "", s = /^[so]:/.test(key) && el.matches(".rail-item") ? session(key.slice(2)) : null;
+  if (s) {
+    const p = ownerOf(s), line = gone(s) ? "" : rowLine(s), state = shownState(s);
+    return [h("span", { class: "tip-name", dir: "auto", textContent: bareTitle(s) }), h("span", { class: `sub st-${state}` }, h("span", { class: "proj" }, p ? mark(p, 12) : null, h("span", { dir: "auto", textContent: p ? p.display : s.project })), h("span", { class: "what", dir: "auto", textContent: line || DOT_WORDS[state] || s.state }))];
+  }
+  const [words, kbd] = tipWords(el), n = Number(el.dataset.count || 0);
+  return [h("span", { class: "tip-name", dir: "auto" }, h("span", { textContent: words }), kbd ? h("kbd", { textContent: kbd }) : null, n ? h("span", { class: "tip-n", textContent: `${n} open` }) : null)];
+};
+const giveTitle = (el) => { if (el && el.dataset.held !== undefined) { if (!el.title) el.title = el.dataset.held; delete el.dataset.held; delete el.dataset.label; } };
+const takeTitle = (el) => { if (!el.title) return; if (!el.getAttribute("aria-label") && !el.textContent.trim()) el.setAttribute("aria-label", el.title); el.dataset.held = el.dataset.label = el.title; el.removeAttribute("title"); };
+const hideTip = () => {
+  clearTimeout(tipTimer); clearTimeout(tipOff);
+  if (tipFor) { tipFor.classList.remove("tipped"); giveTitle(tipFor); if (!tipBox.hidden) tipLeft = performance.now(); }
+  tipFor = null; tipBox.hidden = true;
+};
+const showTip = (el) => {
+  const from = tipBox.hidden ? null : tipBox.getBoundingClientRect(), wasRail = tipBox.classList.contains("from-rail");
+  if (tipFor && tipFor !== el) { tipFor.classList.remove("tipped"); giveTitle(tipFor); }
+  if (!el.isConnected || !el.offsetParent) { hideTip(); return; }
+  tipFor = el;
+  const rail = !!el.closest("#side") && railed(), right = rail && sidebarAt() === "right";
+  tipBox.className = rail ? `from-rail ${right ? "leftward" : ""}` : "";
+  fill(tipBox, ...tipBody(el));
+  tipBox.hidden = false;
+  el.classList.toggle("tipped", rail);
+  const a = el.getBoundingClientRect(), b = tipBox.getBoundingClientRect(), W = window.innerWidth, H = window.innerHeight;
+  const left = rail ? (right ? a.left - b.width : a.right) : Math.min(W - b.width - 8, Math.max(8, a.left + a.width / 2 - b.width / 2));
+  const top = rail ? Math.min(H - b.height - 4, Math.max(4, a.top + a.height / 2 - b.height / 2)) : a.bottom + 6 + b.height > H ? a.top - b.height - 6 : a.bottom + 6;
+  tipBox.style.left = `${Math.round(left)}px`; tipBox.style.top = `${Math.round(top)}px`;
+  if (stillMotion() || !tipBox.animate) return;
+  tipBox.getAnimations().forEach((x) => x.cancel());
+  const ease = "cubic-bezier(.23, 1, .32, 1)";
+  if (rail && from && wasRail) tipBox.animate([{ transform: `translateY(${from.top - top}px)` }, { transform: "none" }], { duration: 120, easing: ease });
+  else if (rail) tipBox.animate([{ clipPath: right ? "inset(0 0 0 100%)" : "inset(0 100% 0 0)" }, { clipPath: "inset(0 0 0 0)" }], { duration: 160, easing: ease });
+  else if (!from) tipBox.animate([{ opacity: 0, transform: "translateY(-2px)" }, { opacity: 1, transform: "none" }], { duration: 100, easing: ease });
+};
+const wantTip = (el, wait) => {
+  clearTimeout(tipTimer); clearTimeout(tipOff);
+  if (tipFor === el) return;
+  takeTitle(el);
+  const soon = !tipBox.hidden || performance.now() - tipLeft < 300;
+  if (soon) showTip(el); else tipTimer = setTimeout(() => showTip(el), wait);
+};
+const dropTip = (el) => { clearTimeout(tipTimer); if (tipFor !== el) giveTitle(el); clearTimeout(tipOff); tipOff = setTimeout(hideTip, 60); };
+document.addEventListener("pointerover", (e) => {
+  if (e.pointerType === "touch" || e.buttons || phone.matches || !e.target.closest) return;
+  if (tipBox.contains(e.target)) { clearTimeout(tipOff); return; }
+  const el = e.target.closest(TIPPED);
+  if (el && !document.querySelector(".popup.menu")) wantTip(el, el.matches(".rail-item") ? 60 : 350);
+});
+document.addEventListener("pointerout", (e) => {
+  const el = e.target.closest && (tipBox.contains(e.target) ? tipFor : e.target.closest(TIPPED)), to = e.relatedTarget;
+  if (el && !(to && (el.contains(to) || tipBox.contains(to)))) dropTip(el);
+});
+document.addEventListener("focusin", (e) => { const el = e.target.closest && e.target.closest(TIPPED); if (el && el.matches(":focus-visible") && !phone.matches) wantTip(el, 60); else if (!tipBox.hidden) hideTip(); });
+document.addEventListener("focusout", (e) => { if (tipFor && tipFor === e.target) dropTip(tipFor); });
+document.addEventListener("pointerdown", (e) => { if (!tipBox.contains(e.target)) hideTip(); }, true);
+document.addEventListener("keydown", hideTip, true);
+["hashchange", "blur", "resize"].forEach((name) => window.addEventListener(name, hideTip));
+sideList.addEventListener("scroll", hideTip, { passive: true });
+// The pill is the icon, drawn wider: a click on it, with whatever is held down, goes to the icon.
+tipBox.addEventListener("click", (e) => { const el = tipFor; hideTip(); if (el) el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, metaKey: e.metaKey, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey })); });
+// A poll can redraw the icon under the pointer: the pill moves to the new one, or goes.
+setInterval(() => { if (!tipFor || tipBox.hidden) return; if (tipFor.isConnected && !tipFor.matches(":hover, :focus-visible") && !tipBox.matches(":hover")) { hideTip(); return; } if (tipFor.isConnected) { if (tipFor.closest("#side")) fill(tipBox, ...tipBody(tipFor)); return; } const again = tipFor.dataset.key && side.querySelector(`[data-key="${CSS.escape(tipFor.dataset.key)}"]`); if (again && railed()) { tipFor = again; again.classList.add("tipped"); } else hideTip(); }, 500);
+// Pointing at a session in the sidebar outlines its pane.
+const pointPane = (e) => {
+  const row = e && e.target.closest("[data-screen], .side-row.on[data-sid]"), id = row && (row.dataset.screen || row.dataset.sid);
+  document.querySelectorAll(".pane.pointed").forEach((el) => { if (el.dataset.sid !== id) el.classList.remove("pointed"); });
+  const pane = id && !phone.matches && document.querySelector(`.panes.multi .pane[data-sid="${CSS.escape(id)}"]`);
+  if (pane) pane.classList.add("pointed");
+};
+sideList.addEventListener("pointerover", pointPane);
+sideList.addEventListener("pointerleave", () => pointPane(null));
+
 // ── The sidebar between rebuilds ──
 // A rebuild happens when what is listed or its order changes. A poll that only changed what sessions are doing, or
 // which are read, updates those rows where they are: no flicker, and hover, focus and scroll stay put.
@@ -1955,7 +2120,7 @@ const patchSide = () => {
     if (!s || !nav) return;
     const withProject = sorted || !!row.closest(".band-pinned");
     const tip = rowTip(s);
-    if (row.title !== tip) row.title = tip;
+    if (!railed() && row.title !== tip) row.title = tip;
     const holder = nav.querySelector(":scope > .slot"), orb = orbOf(`s:${s.id}`, orbState(s));
     if (holder && holder.firstChild !== orb) holder.replaceChildren(orb);
     const kind = attentionKind(s);
@@ -1967,7 +2132,7 @@ const patchSide = () => {
       lines.replaceWith(next);
       row.classList.toggle("two", !!next.querySelector(".sub"));
     }
-    if (nav.classList.contains("rail-item")) { const label = railLabel(s); if (nav.title !== label) { nav.title = label; nav.setAttribute("aria-label", label); } }
+    if (nav.classList.contains("rail-item")) { const label = railLabel(s); if (nav.getAttribute("aria-label") !== label) nav.setAttribute("aria-label", label); const short = nav.querySelector(".mono-name"), letters = initials(s); if (short && short.textContent !== letters) short.textContent = letters; }
   });
   sideList.querySelectorAll(".side-group[data-project]").forEach((group) => {
     const p = project(group.dataset.project), spot = group.querySelector(":scope > .side-row.project .state");
@@ -1994,6 +2159,7 @@ const patchSide = () => {
     else if (count && had) { if (had.textContent !== String(count)) had.textContent = count; }
     else if (count) home.append(h("span", { class: "count", textContent: count }));
   }
+  drawScreen(route());
   pruneOrbs();
 };
 // Rows that move glide to their new place (each from where it was), and a new row fades in. Reduced motion: they jump.
@@ -2025,6 +2191,7 @@ function drawByAttention(r) {
   fill(sideList,
     h("div", { class: "brand" }, slot(h("i")), h("span", { class: "label", textContent: "Context Hub" })),
     sidePlaces(r),
+    screenBox,
     pinnedBand(r),
     sideSection("Open", {}, sideOrderToggle()),
     bands.length ? bands.map(([kind, word, list]) => h("section", { class: `side-band band-${kind}`, "aria-label": `${word}, ${list.length}` },
@@ -2620,7 +2787,7 @@ function popover(anchor, items) {
   const close = (refocus = true) => { popup.remove(); document.removeEventListener("mousedown", away, true); window.removeEventListener("hashchange", left); if (refocus) { if (anchor.isConnected) anchor.focus(); else returnTo(home, anchorSpot); } if (row) row.classList.remove("menu-open"); };
   const left = () => close(false);  // a page left by a back swipe or a link takes its menu with it; the new page keeps its focus
   const away = (e) => { if (!popup.contains(e.target)) close(); };
-  const popup = h("div", { class: "popup menu", role: "menu", "aria-label": anchor.title || anchor.textContent, style: `${above ? `bottom:${window.innerHeight - rect.top + 6}px` : `top:${rect.bottom + 6}px`};left:${Math.max(8, Math.min(rect.left, window.innerWidth - 320))}px`,
+  const popup = h("div", { class: "popup menu", role: "menu", "aria-label": anchor.title || anchor.getAttribute("aria-label") || anchor.textContent, style: `${above ? `bottom:${window.innerHeight - rect.top + 6}px` : `top:${rect.bottom + 6}px`};left:${Math.max(8, Math.min(rect.left, window.innerWidth - 320))}px`,
     onkeydown: (e) => {
       const rows = [...popup.querySelectorAll("button")];
       const at = rows.indexOf(document.activeElement);
@@ -4279,6 +4446,7 @@ function pageSession(startLayout) {
     if (id === activeId) return;
     activeId = id;
     noteVisit(id);
+    markFocus(id);
     entries.forEach((entry, key) => entry.pane.classList.toggle("active", key === id));
     showOnPhone();
     imagesSeen = null;
@@ -5055,7 +5223,7 @@ function pageSession(startLayout) {
     const tip = down ? "Not connected" : statusLine(s);
     const shown = down ? "offline" : shownState(s);
     const headDot = () => entry.head.querySelector(".dot");
-    if (!differs(entry.head, s.state, s.title, s.mode, s.model, s.kind, s.alive, s.connected, s.phone, s.repo, s.isolate, s.tree, s.project, entry.full, entry.pending, down, ids.length, ids.indexOf(entry.id), !!entry.chat, phone.matches, (project(s.project) || {}).icon, feature("scratch"), scratchLive.has(s.id), scratch.sid === s.id, s.named, (ownerOf(s) || {}).display, soloHead(), panelOn())) { if (headDot()) headDot().title = tip; return; }
+    if (!differs(entry.head, s.state, s.title, s.mode, s.model, s.kind, s.alive, s.connected, s.phone, s.repo, s.isolate, s.tree, s.project, entry.full, entry.pending, down, ids.length, ids.indexOf(entry.id), !!entry.chat, phone.matches, (project(s.project) || {}).icon, feature("scratch"), scratchLive.has(s.id), scratch.sid === s.id, s.named, (ownerOf(s) || {}).display, soloHead(), panelOn(), layoutText(layout), zoomed)) { if (headDot()) headDot().title = tip; return; }
     entry.pane.setAttribute("aria-label", s.title);
     // Switching can take seconds: the control says so, and a second choice waits for the first.
     const pendingWhile = (what, work) => guard(async () => {
@@ -5100,16 +5268,16 @@ function pageSession(startLayout) {
     const menuAnchor = () => entry.head.querySelector('[data-key="more"]') || entry.head;
     const moreItems = () => [
       ...(!phone.matches ? [
-        live && s.project !== HUB ? { name: entry.pending === "mode" ? "Switching mode…" : `Mode: ${modeName(s.mode) || "Not known"}`, icon: "gear", run: () => { if (!entry.pending) popover(menuAnchor(), [{ group: "Mode" }, ...modeItems]); } } : null,
-        live ? { name: entry.pending === "model" ? "Switching model…" : `Model: ${modelName(s.model) || "Not known"}`, icon: "hub", run: () => { if (!entry.pending) popover(menuAnchor(), [{ group: "Model" }, ...modelItems]); } } : null,
+        live && s.project !== HUB ? { name: entry.pending === "mode" ? "Switching mode…" : `Mode: ${modeName(s.mode) || "Not known"}`, icon: "mode", run: () => { if (!entry.pending) popover(menuAnchor(), [{ group: "Mode" }, ...modeItems]); } } : null,
+        live ? { name: entry.pending === "model" ? "Switching model…" : `Model: ${modelName(s.model) || "Not known"}`, icon: "model", run: () => { if (!entry.pending) popover(menuAnchor(), [{ group: "Model" }, ...modelItems]); } } : null,
         feature("scratch") && s.alive ? { name: "Scratch terminal", icon: "scratch", run: () => showScratch(s, stage) } : null,
         entry.pane.clientWidth <= 560 ? { name: "Split and arrange…", icon: "split", run: () => paneMenu(menuAnchor(), s.id) } : null,
       ].filter(Boolean) : []),
       viewSeg && !phone.matches && entry.pane.clientWidth <= 360 ? { name: entry.chat ? "Show the terminal" : "Show as a chat", icon: entry.chat ? "term" : "chat", run: viewTo(!entry.chat) } : null,
       canConnect ? { name: "Connect phone", icon: "phone", run: connect } : null,
       ...(phone.matches ? [
-        live && s.project !== HUB ? { name: entry.pending === "mode" ? "Switching mode…" : `Mode: ${modeName(s.mode) || "Not known"}`, icon: "gear", run: () => { if (!entry.pending) popover(menuAnchor(), [{ group: "Mode" }, ...modeItems]); } } : null,
-        live ? { name: entry.pending === "model" ? "Switching model…" : `Model: ${modelName(s.model) || "Not known"}`, icon: "hub", run: () => { if (!entry.pending) popover(menuAnchor(), [{ group: "Model" }, ...modelItems]); } } : null,
+        live && s.project !== HUB ? { name: entry.pending === "mode" ? "Switching mode…" : `Mode: ${modeName(s.mode) || "Not known"}`, icon: "mode", run: () => { if (!entry.pending) popover(menuAnchor(), [{ group: "Mode" }, ...modeItems]); } } : null,
+        live ? { name: entry.pending === "model" ? "Switching model…" : `Model: ${modelName(s.model) || "Not known"}`, icon: "model", run: () => { if (!entry.pending) popover(menuAnchor(), [{ group: "Model" }, ...modelItems]); } } : null,
         { name: "Files, links and changes", icon: "panel", run: togglePanel },
         feature("scratch") && s.alive ? { name: "Scratch terminal", icon: "scratch", run: () => showScratch(s, stage) } : null,
         s.state === "error" ? { name: "Clear the error", icon: "check", run: guard(async () => { await api(`/api/sessions/${s.id}/clear`, {}); await tick(); }) } : null,
@@ -5135,18 +5303,21 @@ function pageSession(startLayout) {
       entry.pending ? h("span", { class: "connect-word", role: "status", textContent: entry.pending === "phone" ? "Connecting…" : `Switching ${entry.pending}…` }) : null,
       s.state === "closing" ? h("span", { class: "connect-word closing-word", role: "status", textContent: "Closing…" }) : null].filter(Boolean);
     fill(entry.head, h("div", { class: "head-row" },
-      dot(shown, tip), ids.length > 2 ? h("span", { class: "pane-n", textContent: `${ids.indexOf(entry.id) + 1}/${ids.length}` }) : null,
+      dot(shown, tip), ids.length > 1 && !phone.matches ? h("span", { class: "pane-map", "aria-hidden": "true" }, paneMap(layout, s.id)) : null, ids.length > 2 ? h("span", { class: "pane-n", textContent: `${ids.indexOf(entry.id) + 1}/${ids.length}` }) : null,
       h("button", { class: `name ${entry.full ? "full" : ""}`, type: "button", dir: "auto", textContent: bareTitle(s), title: s.title, "data-key": "name",
         onpointerenter: (e) => markName(e.currentTarget), onfocus: (e) => markName(e.currentTarget),
         onclick: (e) => { if (entry.full || cut(e.currentTarget)) { entry.full = !entry.full; drawHead(entry); } else if (entry.terminal && e.detail) entry.terminal.term.focus(); } }),
       ownerOf(s) ? projectPill(ownerOf(s)) : null, h("span", { class: "strip-fill" }),
       viewSeg ? keyed(viewSeg, "view-seg") : null,
       phone.matches || !scratchLive.has(s.id) ? null : scratchButton(s, () => showScratch(s, stage)),
-      phone.matches ? null : keyed(h("button", { class: "icon pane-split", type: "button", title: ids.length > 1 ? "Split, move or close this pane" : "Split this pane", "aria-haspopup": "menu", onclick: (e) => paneMenu(e.currentTarget, s.id) }, uiIcon("split")), "pane-split"),
-      live || closable || phone.matches ? keyed(h("button", { class: "icon pane-more", title: "More: mode, model, rename, close", "aria-label": "More for this session", "aria-haspopup": "menu", onclick: (e) => popover(e.currentTarget, moreItems()) }, uiIcon("dots")), "more") : null,
+      live || closable || phone.matches ? keyed(h("button", { class: "icon pane-more", title: "Mode, model, rename, close session", "aria-label": "More for this session", "aria-haspopup": "menu", onclick: (e) => popover(e.currentTarget, moreItems()) }, uiIcon("dots")), "more") : null,
+      // After the rule: this pane in the window. Beside it, filling the split, and out of view.
+      phone.matches ? null : h("span", { class: "head-rule", "aria-hidden": "true" }),
+      phone.matches ? null : keyed(h("button", { class: "icon pane-split", type: "button", title: ids.length > 1 ? "Add, move or arrange panes" : "Open another beside", "aria-haspopup": "menu", onclick: (e) => paneMenu(e.currentTarget, s.id) }, uiIcon("splitAdd")), "pane-split"),
+      phone.matches || ids.length < 2 ? null : keyed(h("button", { class: `icon pane-fill ${zoomed === s.id ? "on" : ""}`, type: "button", "aria-pressed": zoomed === s.id ? "true" : "false", "aria-label": "Fill the split with this pane", title: `${zoomed === s.id ? "Show every pane" : "Fill the split"} (${prefixSpec().label} z)`, onclick: () => toggleZoom(s.id) }, uiIcon(zoomed === s.id ? "unfill" : "fill")), "pane-fill"),
       soloHead() ? h("button", { class: `icon ${panelOn() ? "on" : ""}`, title: feature("side_panel") ? "Side panel (p)" : "Agents, images and links", "aria-pressed": panelOn() ? "true" : "false", "data-key": "panel", onclick: togglePanel }, uiIcon("panel")) : null,
       phone.matches ? null : ids.length > 1
-        ? h("button", { class: "icon", title: s.alive ? "Close pane. The session keeps running." : "Close pane", "data-key": "close", onclick: () => goLayout(layoutWithout(layout, s.id)) }, uiIcon("close"))
+        ? h("button", { class: "icon", title: s.alive ? "Close pane. The session keeps running" : "Close pane", "data-key": "close", onclick: () => goLayout(layoutWithout(layout, s.id)) }, uiIcon("close"))
         : s.alive && s.kind !== "claude" ? h("button", { class: "icon", title: "Stop terminal…", "data-key": "stop", onclick: () => stopTerminal(s) }, uiIcon("stop")) : null),
       // In a narrow pane the pill leads the second row, so the title and the project both keep their words.
       h("div", { class: "head-now" }, ownerOf(s) ? projectPill(ownerOf(s), true, true) : null, entry.strip || null, now));
