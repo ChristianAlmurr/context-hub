@@ -2805,9 +2805,9 @@ function sheet(dialog) {
 }
 
 // ── Small menus: mode, model, agent ──
+const MENU_MOST = 560;  // px, as .popup.menu's max-height says
 function popover(anchor, items) {
   const rect = anchor.getBoundingClientRect();
-  const above = window.innerHeight - rect.bottom < 280;
   const home = anchor.closest("[data-sid], #top, #side, #view") || document.body;
   const anchorSpot = spotIn(home) || { key: anchor.dataset.key, kind: tagKind(anchor), index: [...home.querySelectorAll(SPOTS)].filter((el) => tagKind(el) === tagKind(anchor)).indexOf(anchor) };
   const row = anchor.closest(".side-row");
@@ -2815,7 +2815,7 @@ function popover(anchor, items) {
   const close = (refocus = true) => { popup.remove(); document.removeEventListener("mousedown", away, true); window.removeEventListener("hashchange", left); if (refocus) { if (anchor.isConnected) anchor.focus(); else returnTo(home, anchorSpot); } if (row) row.classList.remove("menu-open"); };
   const left = () => close(false);  // a page left by a back swipe or a link takes its menu with it; the new page keeps its focus
   const away = (e) => { if (!popup.contains(e.target)) close(); };
-  const popup = h("div", { class: "popup menu", role: "menu", "aria-label": anchor.title || anchor.getAttribute("aria-label") || anchor.textContent, style: `${above ? `bottom:${window.innerHeight - rect.top + 6}px` : `top:${rect.bottom + 6}px`};left:${Math.max(8, Math.min(rect.left, window.innerWidth - 320))}px`,
+  const popup = h("div", { class: "popup menu", role: "menu", "aria-label": anchor.title || anchor.getAttribute("aria-label") || anchor.textContent, style: `left:${Math.max(8, Math.min(rect.left, window.innerWidth - 320))}px`,
     onkeydown: (e) => {
       const rows = [...popup.querySelectorAll("button")];
       const at = rows.indexOf(document.activeElement);
@@ -2830,6 +2830,10 @@ function popover(anchor, items) {
       item.dot ? dot(item.dot) : item.project ? mark(item.project, 15) : item.icon ? uiIcon(item.icon) : null,
       h("span", { class: "menu-text" }, h("b", { dir: "auto", textContent: item.name }), item.say ? h("small", { textContent: item.say }) : null), item.on ? svg(UI.check) : null)));
   (anchor.closest("dialog") || document.body).append(popup);
+  // Under what opened it when the whole menu fits there, else on the side with more room, and as tall as that room allows.
+  const under = window.innerHeight - rect.bottom - 14, over = rect.top - 14, above = under < Math.min(popup.scrollHeight, MENU_MOST) && over > under;
+  popup.style.setProperty("--menu-room", `${Math.round(Math.max(120, above ? over : under))}px`);
+  if (above) popup.style.bottom = `${window.innerHeight - rect.top + 6}px`; else popup.style.top = `${rect.bottom + 6}px`;
   document.addEventListener("mousedown", away, true);
   window.addEventListener("hashchange", left);
   const firstRow = popup.querySelector("button.on") || popup.querySelector("button");

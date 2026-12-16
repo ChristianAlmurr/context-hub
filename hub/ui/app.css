@@ -903,7 +903,7 @@ details.not-proposed > summary { color: var(--soft); font-size: calc(13 * var(--
 @media (hover: hover) { .popup button:hover { background: var(--accent); color: var(--on-accent); } }
 .popup button:focus-visible small, .popup button:focus-visible svg { color: var(--on-accent); }
 @media (hover: hover) { .popup button:hover small, .popup button:hover svg { color: var(--on-accent); } }
-.popup.menu { width: max-content; min-width: 180px; max-width: min(320px, calc(100vw - 16px)); max-height: 340px; overflow-y: auto; overscroll-behavior: contain; }
+.popup.menu { width: max-content; min-width: 180px; max-width: min(320px, calc(100vw - 16px)); max-height: min(560px, var(--menu-room, 340px)); overflow-y: auto; overscroll-behavior: contain; }
 .menu-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .menu-text b { font-weight: 500; }
 .menu-text small { color: var(--soft); font-size: calc(12.5 * var(--tp)); line-height: calc(17 * var(--tp)); }
