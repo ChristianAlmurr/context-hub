@@ -293,7 +293,7 @@ of that is done.
 
 Once a day, when it starts, and when you press **Check for updates** in the `?` sheet, the hub asks the repository it
 was cloned from (`git ls-remote` on your clone's `origin`) whether its default branch has moved. If it has, the hub
-fetches that one branch to count the new commits and shows a quiet notice above the page: "Update available: N
+fetches that one branch to count the new commits and shows a quiet notice on Home and in Settings: "Update available: N
 changes", with each commit's subject and date, and on GitHub a link to the commits page. **Later** hides it until
 something newer arrives. The `?` sheet shows the commit and date you run.
 
