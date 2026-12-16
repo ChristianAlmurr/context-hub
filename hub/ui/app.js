@@ -450,10 +450,11 @@ const status_ = document.getElementById("status");
 const bind = (hints, actions = {}) => { pageHints = hints; pageKeys = actions; drawStatus(); };
 const inTerminal = () => !!(document.activeElement && document.activeElement.closest && document.activeElement.closest(".xterm"));
 function drawStatus() {
-  const working = S.sessions.filter((s) => s.state === "working").length, waiting = attention();
+  const { needs, working } = attentionCounts();  // the sessions' own numbers, the same as the browser tab's and Sessions'
   const hints = chording() ? [["g", "then"], ["h", "home"], ["d", "dreams"], ["m", "memory"], ["n", "new session"], ["a", "all sessions"], ["s", "sidebar"], [",", "settings"]] : prefix.armed ? prefixHints() : typeof pageHints === "function" ? pageHints() : pageHints;
   fill(status_, hints.map(([keys, word]) => h("span", {}, h("kbd", { textContent: keys }), word)), inTerminal() || prefix.armed ? null : [hints.some(([keys]) => keys === "/") ? null : h("span", {}, h("kbd", { textContent: "/" }), "go to"), h("span", {}, h("kbd", { textContent: "?" }), "keys")],
-    h("span", { class: "tally" }, working ? h("b", { class: "work", textContent: `${working} working` }) : null, waiting ? h("b", { class: "need", textContent: `${waiting} waiting` }) : null));
+    h("span", { class: "tally" }, working ? h("button", { type: "button", class: "work", "data-key": "tally-work", title: "Show what is working", textContent: `${working} working`, onclick: () => homeTab("working") }) : null,
+      needs ? h("button", { type: "button", class: "need", "data-key": "tally-need", title: "Next session that needs you", textContent: `${needs} ${needs === 1 ? "needs" : "need"} you`, onclick: () => nextForYou() }) : null));
 }
 const navItems = () => [...view.querySelectorAll("[data-nav]")].filter((el) => el.offsetParent);
 const markNav = () => view.querySelectorAll("[data-nav]").forEach((el) => el.classList.toggle("sel", el.dataset.nav === navKey && !!el.offsetParent));
@@ -2366,6 +2367,7 @@ window.hubSounds = Object.keys(SOUNDS);
 
 // ── The phone's counts: "2 need you · 3 done · 5 working", each opening that tab on Home ──
 let homeTabWanted = null;
+const homeTab = (key) => { if (route().name === "now" && pageKeys.tab) { pageKeys.tab(key); return; } homeTabWanted = key; go("#/"); };
 // On a phone's session page, where the chat owns the foot and the bottom bar steps aside, the menu button carries what
 // needs you: a 6px mark (rose when a session needs you, the accent when one finished unread) and the counts in its
 // name. The drawer it opens leads with Home and its count. It was a row of its own; folded here (polish-session), the
@@ -2440,7 +2442,7 @@ const feedLegend = () => h("span", { class: "legend" }, h("span", {}, h("i", { c
 // lessons memory holds, and how many things in Dreams wait for you.
 const projectTabs = (p, at) => {
   const open = sessionsOf(p.name).filter((s) => s.alive).length;
-  const asking = sessionsOf(p.name).some((s) => s.state === "needs");
+  const asking = attentionCounts(sessionsOf(p.name)).needs > 0;
   const dreamsWait = (p.needs || 0) + (openReview(p) ? 1 : 0) + ((p.waits && p.waits.you) || 0);
   const tab = (key, word, href, count, hot) => h("a", { class: `ptab ${key === at ? "on" : ""}`, href, "aria-current": key === at ? "page" : undefined, "data-key": `tab:${key}` },
     h("span", { textContent: word }), count ? h("b", { class: hot ? "hot" : "", textContent: String(count) }) : null);
@@ -2497,7 +2499,7 @@ function pageNow() {
   const selected = () => { const el = navItems().find((e) => e.classList.contains("sel")); return el && rows[shown].find((r) => r.nav === el.dataset.nav); };
   const toggleRead = (row) => { if (!row || !row.sid) return; setRead([row.sid], !row.read); toast(row.read ? "Marked unread" : "Marked read"); last = ""; draw(); };
   bind(() => [["1 2 3", "queue"], ["j k", "move"], ["↵", "open"], ["space", "peek"], ...(shown === "done" ? [["e", "read"]] : []), ["n", "new session"]], {
-    n: () => newSession(), N: () => go("#/new"), 1: () => pick("needs"), 2: () => pick("working"), 3: () => pick("done"),
+    n: () => newSession(), N: () => go("#/new"), tab: pick, 1: () => pick("needs"), 2: () => pick("working"), 3: () => pick("done"),
     e: () => { if (shown === "done") toggleRead(selected()); },
     " ": () => { const row = selected(); if (row && row.sid && window.hubPeek) window.hubPeek(row.sid); },
   });
@@ -2511,7 +2513,7 @@ function pageNow() {
     const fact = open ? `${open} open` : !p.schedule ? null  // setting up is said on the project's page, not on every card
       : p.schedule.hourly ? "Dreams when idle"
       : weekly(p.schedule) ? `Dreams ${WEEKDAYS[p.schedule.weekday % 7].slice(0, 3)} ${clockHour(p.schedule.hour)}` : `Dreams daily ${clockHour(p.schedule.hour)}`;
-    const state = attention(p.name) ? "needs" : sessionsOf(p.name).some((s) => s.state === "working") ? "working" : p.dreaming ? "dreaming" : null;
+    const kind = attention(p.name) ? "needs" : rollupOf(sessionsOf(p.name)), state = kind ? ROLLUP_ORB[kind] : p.dreaming ? "dreaming" : null;  // the mark its row has in the sidebar
     return h("a", { class: "card", href: `#/p/${P(p.name)}`, "data-nav": `p:${p.name}` },
       h("div", { class: "card-top" }, mark(p, 30), h("div", { class: "card-name" }, h("b", { dir: "auto", textContent: p.display }), repos.length ? h("span", { textContent: repos.join("  ") }) : null), state ? rowOrb(state) : null),
       h("div", { class: "card-line" }, h("span", { textContent: fact || "" }), h("span", { textContent: `${p.lessons} lessons` })));

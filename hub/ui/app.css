@@ -116,7 +116,9 @@ input[type=checkbox]:checked { background: var(--accent); box-shadow: inset 0 0 
 #status span { display: inline-flex; align-items: center; gap: 4px; }
 #status kbd { color: var(--ink); }
 #status .tally { margin-left: auto; font-family: var(--mono); gap: 12px; }
-#status .tally b { font-weight: 400; }
+#status .tally button { height: 24px; color: inherit; font: inherit; }
+#status .tally button:focus-visible { outline-offset: -2px; }
+@media (hover: hover) { #status .tally button:hover { text-decoration: underline; text-underline-offset: 3px; } }
 #status .tally .work { color: var(--go); }
 #status .tally .need { color: var(--trouble); }
 /* The sidebar's edge: a hairline you can take hold of. Its hit area straddles the line, wider than it looks. */
