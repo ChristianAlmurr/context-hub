@@ -4,6 +4,7 @@ runs in itself on a spare loopback port.
 
 - The hub never runs git or jj in a repo listed in hub_base.NO_VCS, or anywhere inside one.
 - A Steering save writes every repo of a store or none of them, and refuses when their blocks differ.
+- Memory read as lessons loses no word of a file, and passes on what it can't read as it is.
 - Deleting a session moves only that session's own files, from the folders they belong in, to the Trash, ends only its
   own tmux session, and refuses anything else. The home folder, its Trash and the kit's state are a temporary folder
   here, so nothing real is moved.
@@ -12,7 +13,7 @@ runs in itself on a spare loopback port.
   with nothing approved. The store is a throwaway one in the temporary home; no fixer and no Claude is started.
 Run: /usr/bin/python3 tests/guards_check.py (with the six HUB_* variables of a second instance, as for the other tests)
 """
-import asyncio, http.client, json, os, shutil, stat, sys, tempfile, threading, time
+import asyncio, http.client, json, os, re, shutil, stat, sys, tempfile, threading, time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -92,6 +93,44 @@ try:
         locked.chmod(stat.S_IRWXU)
 finally:
     shutil.rmtree(place, ignore_errors=True)
+
+# ── memory as lessons: every line of a file is in an entry, in its parts or as it is ──
+PAGE = """# Gotchas
+
+<!-- format: - [YYYY-MM-DD] symptom → fix (checked: how) -->
+- [2026-11-02] the port is taken → use 3100 (checked: lsof (twice)) (pin)
+- no arrow, no date, no evidence
+- [2026-11-03] Decision: one queue. Why: refunds match on it. (by the person)
+## Runs
+- [2026-11-04] Rule: run it twice. Because the first one warms up. (checked: 4 runs)
+  - a line under it
+    ```
+- not an entry, this is in a fence
+    ```
+* [2026-11-05] Decision: no reason given
+- [2026-11-5] a date that isn't one → stays in the text
+A paragraph in no list,
+over two lines.
+
+| a | b |
+<!-- a hint
+- over lines --> after it
+"""
+read = hub.lessons_in(PAGE, "project/gotchas.md")
+parts = [(o["kind"], o["date"], o["text"], o["why"], o["how"], o["pinned"], o["line"]) for o in read]
+check("a trap, a decision and a rule are read in their parts, by what the line itself says", parts[:4] == [
+    ("trap", "2026-11-02", "the port is taken", "use 3100", "checked: lsof (twice)", True, 4),
+    ("trap", "", "no arrow, no date, no evidence", "", "", False, 5),
+    ("decision", "2026-11-03", "one queue", "refunds match on it.", "by the person", False, 6),
+    ("works", "2026-11-04", "run it twice", "the first one warms up.", "checked: 4 runs", False, 8)], parts[:4])
+check("what stands under a lesson stays with it, with the heading it is under", "a line under it" in read[3]["more"] and "not an entry" in read[3]["more"] and read[3]["under"] == "Runs", read[3])
+check("a shape cut short, or a date that isn't one, is shown and not guessed at", parts[4][:5] == ("decision", "2026-11-05", "no reason given", "", "") and parts[5][1] == "" and parts[5][2].startswith("[2026-11-5] a date"), parts[4:6])
+check("a paragraph and a table are passed on as they are", [o["text"] for o in read if o.get("as_is")][:2] == ["A paragraph in no list,\nover two lines.", "| a | b |\nafter it"], [o["text"] for o in read if o.get("as_is")])
+whole = " ".join(f"{o['text']} {o['why']} {o['how']} {o['more']}" for o in read)
+lost = [w for line in PAGE.splitlines() if line.strip() and not line.startswith(("#", "<!--", "- over")) for w in re.findall(r"\w+", re.sub(r"^[-*] (\[[\d-]+\] )?(Decision:|Rule:)?|Why:|Because|\(pin\)$", "", line)) if w not in whole]
+check("no word of a line is lost", not lost and "after it" in whole, lost)
+check("the same Rule line in architecture.md is how it fits together", hub.lesson_of("- Rule: a. Because b.", [], "project/architecture.md")["kind"] == "fits")
+check("the kit's own placeholders are nobody's rules", "<" not in hub.unfilled((hub.kit.KIT / "memory-template" / "ORG.md").read_text()), hub.unfilled((hub.kit.KIT / "memory-template" / "ORG.md").read_text()))
 
 # ── deleting a session: through the hub's own request handler, with a temporary home, Trash and kit state ──
 import server  # noqa: E402  (reads this instance's config; serves nothing until asked below)

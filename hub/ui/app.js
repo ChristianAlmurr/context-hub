@@ -2426,13 +2426,50 @@ const projectTabs = (p, at) => {
     tab("map", "Code map", `#/p/${P(p.name)}/map`),
     feature("artifacts") ? tab("artifacts", "Artifacts", `#/p/${P(p.name)}/artifacts`) : null);
 };
-const tabsKey = (p) => [feature("artifacts"), p.display, p.icon, iconStamp, p.lessons, p.needs, openReview(p), p.waits, sessionsOf(p.name).map((s) => [s.alive, s.state])];
-// The top bar of a project's pages: its mark and name, then the tabs. On a phone the name gives way to the tabs.
+// How a project stands, in one line of facts the hub has, as [words, whether they ask for you]: its sessions, then its dreams.
+const projectSays = (p) => {
+  const mine = sessionsOf(p.name), open = mine.filter((s) => s.alive).length, c = attentionCounts(mine), out = [];
+  const add = (words, hot) => { if (out.length) out.push([", "]); out.push([words, hot]); };
+  if (c.needs) add(`${countOf(c.needs, "session")} ${c.needs === 1 ? "needs" : "need"} you`, true);
+  if (c.working) add(c.needs ? `${c.working} working` : `${countOf(c.working, "session")} working`);
+  if (c.done) add(c.needs || c.working ? `${c.done} finished` : `${countOf(c.done, "session")} finished, for you to read`);
+  if (!out.length) {
+    const last = Math.max(0, ...mine.map((s) => s.closedAt || 0));
+    add(open ? `${countOf(open, "session")} open, nothing running` : last ? `No session open, the last one closed ${agoWords(last)}` : "No session open");
+  }
+  const dream = p.dreaming ? "A dream is running." : openReview(p) ? `${changesWord(p.latest.changes)} to review.` : p.needs ? `${questionsWord(p.needs)} to answer.` : "";
+  return [...out, [dream ? `. ${dream}` : "."]];
+};
+const tabsKey = (p) => [feature("artifacts"), projectSays(p), p.display, p.icon, iconStamp, p.lessons, p.needs, openReview(p), p.waits, sessionsOf(p.name).map((s) => [s.alive, s.state])];
+// A row that scrolls sideways when it doesn't fit: its edges fade while there is more that way. Call the answer after a redraw.
+const edgeCue = (row) => {
+  const mark = () => { row.classList.toggle("more-left", row.scrollLeft > 1); row.classList.toggle("more-right", row.scrollLeft + row.clientWidth < row.scrollWidth - 1); };
+  row.classList.add("edge-cue");
+  row.addEventListener("scroll", mark, { passive: true });
+  new ResizeObserver(mark).observe(row);
+  return mark;
+};
+// Scrolls such a row only as far as its item needs, with a little of the next one in sight.
+const inSight = (row, item) => {
+  const left = item.offsetLeft - row.offsetLeft, right = left + item.offsetWidth;
+  if (left - 40 < row.scrollLeft) row.scrollLeft = left - 40; else if (right + 40 > row.scrollLeft + row.clientWidth) row.scrollLeft = right + 40 - row.clientWidth;
+};
+// The head of a project's pages, the same on each of them, so nothing moves when you change tabs: its mark and name, a line
+// on how it stands, and the tabs on a row of their own. On a phone the line steps aside for the page.
 // Its ⋯ ends every one of them: the same menu as the project's row in the sidebar, Project settings among it.
-const projectTop = (p, at, actions) => setTop([
-  at === "home" ? h("h1", { class: "tail marked" }, mark(p, 20), h("span", { class: "t", dir: "auto", textContent: p.display }))
-    : [h("a", { class: "crumb-home", href: `#/p/${P(p.name)}`, title: p.display }, mark(p, 20), h("span", { class: "t", dir: "auto", textContent: p.display })), quietTail(at === "memory" ? "Memory" : at === "artifacts" ? "Artifacts" : at === "map" ? "Code map" : "Dreams")],
-  projectTabs(p, at)], [...actions, moreButton(`Actions for ${p.display}`, (anchor) => projectMenu(anchor, p), "project-more")], true);
+const projectTop = (p, at, actions) => {
+  const had = top_.querySelector(".ptabs"), same = had && had.dataset.of === p.name, was = same ? had.scrollLeft : 0, moved = !same || had.dataset.at !== at;
+  const word = { memory: "Memory", dreams: "Dreams", map: "Code map", artifacts: "Artifacts" }[at], tabs_ = projectTabs(p, at);
+  const name = word ? h("a", { class: "crumb-home proj-name", href: `#/p/${P(p.name)}`, title: p.display, dir: "auto", textContent: p.display, "data-key": "project-home" })
+    : h("h1", { class: "tail proj-name", title: p.display, dir: "auto", textContent: p.display });
+  tabs_.dataset.of = p.name; tabs_.dataset.at = at;
+  setTop([h("div", { class: "proj-id" }, mark(p, 40), h("div", { class: "proj-lines" }, name, word ? quietTail(word) : null,
+    h("p", { class: "proj-says" }, projectSays(p).map(([words, hot]) => hot ? h("b", { textContent: words }) : words)))), tabs_],
+  [...actions, moreButton(`Actions for ${p.display}`, (anchor) => projectMenu(anchor, p), "project-more")], true);
+  tabs_.scrollLeft = was;
+  if (moved) inSight(tabs_, tabs_.querySelector(".on"));
+  edgeCue(tabs_)();
+};
 
 // ── Dream questions (feat/polish-pages): one wording and one row for what dreams leave you, wherever it shows ──
 // A dream question is something a dream wrote down that a person has to decide. Home shows each project's first one,
@@ -6389,12 +6426,141 @@ const pinsShown = (doc) => {
   });
   return doc;
 };
+// Memory as lessons (hub_data.lessons_of): what the store's lines say, by kind, each opening to the whole of it, how it is
+// known, its date and its file. Reading only: an agent or a dream changes a lesson, and you change your rules in their file.
+const MEM_KINDS = [["rule", "Your rules"], ["decision", "Decisions"], ["trap", "Traps"], ["works", "What works"], ["fits", "How it fits together"], ["note", "Other notes"]];
+const MEM_FEW = 5;  // of a kind, beside the others; its own page has them all
+const fileWord = (file) => file === "steering" ? "Steering" : file.replace(/^project\//, "");
+// Memory's text with its `code` set apart and what you searched for marked. No links: these words sit inside a button.
+const plainWords = (text, needle) => {
+  const marked = (part) => {
+    const out = [], low = part.toLowerCase();
+    if (!needle || low.length !== part.length) return [part];
+    let from = 0, at;
+    while ((at = low.indexOf(needle, from)) >= 0) { out.push(part.slice(from, at), h("mark", { textContent: part.slice(at, at + needle.length) })); from = at + needle.length; }
+    return [...out, part.slice(from)];
+  };
+  return text.split(/(`[^`\n]+`)/).filter(Boolean).map((part) => part.length > 2 && part[0] === "`" && part.endsWith("`") ? h("code", {}, marked(part.slice(1, -1))) : marked(part));
+};
+const howWords = (one) => one.how.startsWith("checked:") ? `Checked: ${one.how.slice(8).trim()}` : one.kind === "decision" ? `Decided ${one.how}` : one.how.replace(/^by/, "By");
+const lessonDay = (date) => { const at = Date.parse(`${date}T12:00:00`); return Number.isNaN(at) ? date : dayOf(at / 1000); };
+const firstUp = (text) => /^[a-z]+ /.test(text) ? text[0].toUpperCase() + text.slice(1) : text;  // the shape's label went, so the sentence starts here
+// Lines under a list item, moved back to the margin so they read as a list of their own.
+const outdent = (text) => { const lines = text.split("\n"), least = Math.min(...lines.filter((l) => l.trim()).map((l) => l.match(/^\s*/)[0].length)); return lines.map((l) => l.slice(least)).join("\n"); };
+function lessonsView(name, { search, write }) {
+  const base = `#/p/${P(name)}/memory`, opened = new Set();
+  const kinds = h("nav", { class: "mem-kinds", "aria-label": "Kinds of lesson" }), start = h("div", { class: "mem-start" }), list = h("div", { class: "mem-list" });
+  const said = h("div", { class: "sr-only", role: "status" }), fresh = h("div", { class: "mem-fresh rv-sheet", role: "status", hidden: true });
+  const el = h("div", { class: "mem" }, kinds, h("div", { class: "mem-main" }, start, said, list, fresh));
+  let data = null, kind = "", asked = 0, seen = null;
+  const cue = edgeCue(kinds);
+  const needle = () => { const q = search.value.trim().toLowerCase(); return q.length > 1 ? q : ""; };
+  const holds = (one, q) => !q || [one.text, one.why, one.how, one.more, one.under, one.date, one.file].some((part) => part.toLowerCase().includes(q));
+  // Pinned first, then the newest; a line without a date keeps its place in its file, after the dated ones. Rules stay as you wrote them.
+  const inOrder = (rows) => rows[0] && rows[0].kind === "rule" ? rows : [...rows].sort((a, b) => b.pinned - a.pinned || (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+  const item = (one, q, at) => {
+    const key = `${one.file}:${one.line}:${one.text}`, inside = h("div", { class: "mem-more", id: `mem-${at}` });
+    const under = one.more ? one.more.split("\n").map((line) => line.trim().replace(/^[-*] /, "")).join(", ") : "";
+    const shown = `${one.text} ${one.why}`.toLowerCase(), other = q && !shown.includes(q) ? [one.how, under, one.under && `Under ${one.under}`].find((part) => part && part.toLowerCase().includes(q)) : "";  // a match out of sight is brought into it
+    const second = other || (one.kind === "trap" && one.why ? `→ ${one.why}` : firstUp(one.why)) || under;
+    const fact = (word, ...kids) => h("div", {}, h("dt", { textContent: word }), h("dd", { dir: "auto" }, kids));
+    const facts = () => h("dl", {},
+      one.as_is && one.text.includes("\n") ? fact("As written", h("pre", { textContent: one.text })) : null,
+      one.why ? fact(one.kind === "trap" ? "What to do" : "Why", inline(firstUp(one.why))) : null,
+      one.more ? fact("More", markdown(outdent(one.more))) : null,
+      one.kind === "rule" ? null : fact("How we know", one.how ? inline(howWords(one)) : h("span", { class: "faint", textContent: "The line doesn't say" })),
+      one.pinned ? fact("Pinned", "It leads the list of titles every session starts with") : null,
+      fact("Where", h("a", { class: "rv-link", href: `${base}/${one.file}`, textContent: fileWord(one.file) }), one.line ? ` line ${one.line}` : null, one.under ? `, under ${one.under}` : null, one.date ? `, ${lessonDay(one.date)}` : null));
+    const paint = () => {
+      const open = opened.has(key);
+      row.setAttribute("aria-expanded", open ? "true" : "false");
+      wrap.classList.toggle("open", open);
+      inside.hidden = !open;
+      if (open && !inside.childElementCount) inside.append(facts());
+    };
+    const row = h("button", { type: "button", class: "rv-row mem-row", "data-nav": `lesson:${at}`, "data-key": `lesson:${key}`, "aria-controls": inside.id, onclick: () => { if (!opened.delete(key)) opened.add(key); paint(); } },
+      h("span", { class: "chev-s" }, svg(UI.chev)),
+      h("span", { class: "mem-said" }, h("span", { class: "mem-t", dir: "auto" }, plainWords(["decision", "works", "fits"].includes(one.kind) ? firstUp(one.text) : one.text, q)), second ? h("span", { class: "mem-why", dir: "auto" }, plainWords(second, q)) : null),
+      h("span", { class: "mem-meta" }, one.pinned ? pinMark() : null, one.kind === "rule" ? (one.file === "ORG.md" ? null : h("span", { textContent: "Steering" })) : one.date ? h("time", { dateTime: one.date, title: one.date, textContent: lessonDay(one.date) }) : null));
+    const wrap = h("div", { class: "mem-item" }, row, inside);
+    paint();
+    return wrap;
+  };
+  const writeButton = (file, word, cls = "btn") => h("button", { type: "button", class: cls, "data-key": `write-${file}`, textContent: word, onclick: () => write(file) });
+  // What you haven't written yet is said as that, never shown as a lesson: the kit's placeholders reach no session either.
+  const ask = (title, text, button) => h("div", { class: "mem-ask" }, h("div", {}, h("h3", { textContent: title }), h("p", { textContent: text })), button);
+  const unwritten = () => [
+    data.written.org ? null : ask("Tell Claude what this project is", "Who it's for, what good looks like and what must never happen. A few lines are enough. Every session starts with them, and only you can change them.", writeButton("ORG.md", "Write your rules", "btn primary")),
+    data.written.steering || !data.folder ? null : ask("Say what is worth remembering", "Steering tells dreams what to look for in this project and what to ignore.", writeButton("steering", "Write Steering"))];
+  const drawStart = () => {
+    const s = data.start;
+    if (!s) { fill(start); return; }
+    const over = s.wanted > s.limit, n = (x) => x.toLocaleString("en");
+    const has = [data.written.org || data.written.steering ? "your rules" : null, !s.titles ? null : over ? "lesson titles, pinned ones first" : "a list of lesson titles"].filter(Boolean).join(" and ");
+    fill(start, h("p", {}, has ? `Every session starts with ${has}. ` : "Sessions start with nothing from this memory yet. ",
+      h("span", { class: "mem-size", textContent: over ? `That is ${n(s.wanted)} characters and ${n(s.limit)} fit, so some is left out.` : `${n(s.wanted)} of ${n(s.limit)} characters used, the kit's own note included.` })),
+    h("div", { class: `mem-meter ${over ? "over" : ""}`, "aria-hidden": "true" }, h("i", { style: `width:${Math.min(100, Math.round(100 * s.wanted / s.limit))}%` })));
+  };
+  const draw = () => {
+    if (!data) return;
+    const q = needle(), typed = search.value.trim(), all = [...data.rules, ...data.lessons], topics = [...new Set(data.lessons.map((one) => one.file))].filter((file) => !/\/(decisions|gotchas|architecture)\.md$/.test(file));
+    const known = MEM_KINDS.find(([key]) => key === kind), topic = kind && !known && topics.includes(`project/${kind}`);
+    if (kind && !known && !topic) kind = "";
+    const found = all.filter((one) => holds(one, q)), of = (key) => found.filter((one) => one.kind === key), about = (file) => found.filter((one) => one.file === file);
+    const way = (key, word, n) => h("a", { class: kind === key ? "on" : "", href: key ? `${base}/lessons/${P(key)}` : base, "aria-current": kind === key ? "page" : undefined, "data-key": `kind:${key}` }, h("span", { textContent: word }), n === null ? null : h("b", { textContent: n }));
+    const was = kinds.scrollLeft;
+    fill(kinds, way("", "Everything", q ? found.length : null), MEM_KINDS.filter(([key]) => key === "rule" || all.some((one) => one.kind === key)).map(([key, word]) => way(key, word, of(key).length)),
+      topics.length ? [h("div", { class: "mem-by", textContent: "By topic" }), topics.map((file) => way(file.slice(8), fileWord(file).replace(/\.md$/, ""), about(file).length))] : null);
+    kinds.scrollLeft = was;
+    cue();
+    drawStart();
+    start.hidden = !!q || (!!kind && kind !== "rule");
+    let at = 0;
+    const section = (key, word, rows, whole) => {
+      const few = whole || q ? rows : rows.slice(0, MEM_FEW), rule = key === "rule";
+      if (!rows.length && (q || !rule)) return null;
+      return h("section", { class: "rv-sec mem-sec", "data-kind": key }, h("header", {}, h("h2", { textContent: word }), rows.length ? h("span", { class: "n", textContent: rows.length }) : null,
+        rule && !q && data.written.org ? writeButton("ORG.md", "Edit rules", "retry mem-edit") : null),
+      few.map((one) => item(one, q, at++)), rule && !q ? unwritten() : null,
+      rows.length > few.length ? h("a", { class: "rv-link mem-all", href: `${base}/lessons/${P(key)}`, "data-key": `all:${key}`, textContent: `Show all ${rows.length}` }) : null);
+    };
+    const shown = known ? of(kind) : topic ? about(`project/${kind}`) : found, word = known ? known[1] : kind.replace(/\.md$/, "");
+    said.textContent = q ? (shown.length ? `${shown.length} ${shown.length === 1 ? "match" : "matches"}` : `No matches for ${typed}`) : "";
+    fill(list, kind ? section(kind, word, inOrder(shown), true) : MEM_KINDS.map(([key, name_]) => section(key, name_, inOrder(of(key)), key === "rule")),
+      q && !shown.length ? h("div", { class: "empty-line retry-line results-none" }, h("span", { textContent: `Nothing ${word ? `under ${word} ` : ""}says “${typed}”` }), h("button", { type: "button", class: "retry", textContent: "Clear search", onclick: () => { search.value = ""; draw(); search.focus(); } })) : null,
+      !q && !data.lessons.length && !kind ? h("section", { class: "rv-sec" }, h("header", {}, h("h2", { textContent: "Lessons" })), h("p", { class: "mem-none", textContent: "None yet. When a session learns something the code can't show, like a trap and the way out of it, or a decision and its reason, it writes one line here. Dreams propose more from what your sessions went through." })) : null,
+      q ? h("a", { class: "rv-link mem-files", href: `${base}/ORG.md`, "data-key": "search-files", textContent: `Search every file for “${typed}”` }) : null);
+    markNav();
+  };
+  const load = async () => {
+    const mine = ++asked, settled = data ? () => {} : loadingIn(list, "Loading…", () => mine === asked);
+    let got;
+    seen = (project(name) || {}).lessons;
+    try { got = await api(`/api/p/${P(name)}/lessons`); } catch { settled(); if (mine === asked && !data) fill(list, retryLine("Memory didn't load.", load)); return; }
+    settled();
+    if (mine !== asked) return;
+    data = got;
+    fresh.hidden = true;
+    draw();
+  };
+  // A line written while you read never moves what you're reading: the page says so at its foot, and shows it when you ask.
+  const update = () => {
+    if (!data || !fresh.hidden || (project(name) || {}).lessons === seen) return;
+    const button = h("button", { type: "button", class: "btn", textContent: "Show the changes" });
+    button.onclick = once("One moment…", load, button);
+    fill(fresh, h("span", { textContent: "Memory has changed since you opened this." }), button);
+    fresh.hidden = false;
+  };
+  return { el, draw, load, update, show: (next) => { kind = next; draw(); const on = kinds.querySelector(".on"); if (on) inSight(kinds, on); } };
+}
 function pageMemory(name, rest) {
-  const p = project(name);
   const drawTop = () => { const now = project(name); if (now && differs(top_, "memory", tabsKey(now))) projectTop(now, "memory", []); };
   drawTop();
-  page.update = drawTop;
-  const root = h("div", { class: "page" });
+  // Two ways to read one store: its lessons, which is the way in, and its files as they are, where yours are edited.
+  const inFiles = (at) => !!at && at !== "lessons" && !at.startsWith("lessons/"), kindIn = (at) => at && at.startsWith("lessons/") ? at.slice(8) : "";
+  let filed = inFiles(rest), listed = false, editNext = "";
+  page.update = () => { drawTop(); if (!filed) lessons.update(); };
+  const root = h("div", { class: "rv-page memory" });
   view.append(root);
   const results = h("div");
   const detail = h("div", { class: "doc" });
@@ -6402,7 +6568,7 @@ function pageMemory(name, rest) {
   const split = h("div", { class: "split" }, list, detail);
   const found = h("div", { class: "sr-only", role: "status" });
   const syncStrip = stripCue(list);
-  let wait, searchId = 0, openId = 0, selected = rest || "ORG.md", canEdit = false;
+  let wait, searchId = 0, openId = 0, selected = filed ? rest : "ORG.md", canEdit = false;
   const clearSearch = () => { search.value = ""; clearTimeout(wait); searchId++; fill(results); found.textContent = ""; split.style.display = ""; navKey = selected; markNav(); };
   const focusFile = () => { const on = list.querySelector("a.on"); if (on) on.focus({ preventScroll: true }); };
   const runSearch = async () => {
@@ -6425,8 +6591,19 @@ function pageMemory(name, rest) {
       : h("div", { class: "empty-line retry-line results-none" }, h("span", { textContent: `No matches for “${q}”` }), h("button", { class: "retry", textContent: "Clear search", onclick: () => { clearSearch(); search.focus(); } })));
     markNav();
   };
-  const search = h("input", { class: "search", type: "search", placeholder: "Search memory", "aria-label": "Search memory", oninput: () => { clearTimeout(wait); wait = setTimeout(runSearch, 180); } });
-  root.append(search, listPicker(list, "File"), found, results, split);
+  const search = h("input", { class: "search", type: "search", "aria-label": "Search memory", autocomplete: "off",
+    oninput: () => { clearTimeout(wait); if (filed) wait = setTimeout(runSearch, 180); else lessons.draw(); },
+    onkeydown: (e) => { if (e.key === "Escape" && search.value) { e.preventDefault(); e.stopPropagation(); if (filed) clearSearch(); else { search.value = ""; lessons.draw(); } } } });
+  const write = (path) => { editNext = path; search.value = ""; go(`#/p/${P(name)}/memory/${path}`); };  // your own file, with its editor open
+  const lessons = lessonsView(name, { search, write });
+  const ways = [["lessons", "Lessons", `#/p/${P(name)}/memory`], ["files", "Files", `#/p/${P(name)}/memory/ORG.md`]].map(([key, word, href]) => h("button", { type: "button", textContent: word, "data-key": `memory-${key}`, onclick: () => { if ((key === "files") !== filed) go(href); } }));
+  const filesBox = h("div", { class: "mem-filed" }, listPicker(list, "File"), found, results, split);
+  const turn = () => {
+    ways.forEach((b) => { const on = (b.dataset.key === "memory-files") === filed; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on ? "true" : "false"); });
+    lessons.el.hidden = filed; filesBox.hidden = !filed;
+    search.placeholder = filed ? "Search every file" : "Search what Claude remembers";
+  };
+  root.append(h("div", { class: "mem-bar" }, search, h("div", { class: "seg", role: "group", "aria-label": "Show memory as" }, ways)), lessons.el, filesBox);
   const open = async (path) => {
     const asked = ++openId;
     const settled = loadingIn(detail, "Loading…", () => asked === openId);
@@ -6491,12 +6668,14 @@ function pageMemory(name, rest) {
       area.focus();
     };
     show_();
+    if (editNext === path && file.editable) edit();
+    editNext = "";
   };
   const paintChips = () => { list.querySelectorAll("a").forEach((a) => { const on = a.dataset.nav === selected; a.classList.toggle("on", on); if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); }); syncStrip(); };
   const loadFiles = async () => {
     const settled = loadingIn(detail, "Loading…");
     let files;
-    try { files = await api(`/api/p/${P(name)}/memory`); }
+    try { files = await api(`/api/p/${P(name)}/memory`); listed = true; }
     catch { settled(); fill(list); fill(detail, retryLine("Memory didn't load.", loadFiles)); return; }
     settled();
     const baseOf = (path) => path.replace(/^(project|inbox)\//, "").replace(/^agents\/(.*)\/scratch\.md$/, "$1");
@@ -6505,7 +6684,7 @@ function pageMemory(name, rest) {
     const part = (test) => files.filter((f) => test(f.path)).map((f) => link(f.path));
     // Groups with their names (feat/polish-pages): what you set, what the project learned, what agents left, the index.
     const titled = (word, links) => links.length ? [h("div", { class: "list-title", textContent: word }), links] : null;
-    fill(list, titled("Principles", [...part((x) => x === "ORG.md"), link("steering", "Steering"), link("pinned", "Pinned")]),
+    fill(list, titled("Principles", [...part((x) => x === "ORG.md" || x === "STEERING.md"), link("steering", "Steering"), link("pinned", "Pinned")]),
       titled("Project", part((x) => x.startsWith("project/"))),
       titled("Agents' notes", [...part((x) => x.startsWith("inbox/")), ...part((x) => x.startsWith("agents/"))]),
       titled("Index", part((x) => x === "INDEX.md" || x === "CHANGELOG.md")));
@@ -6514,19 +6693,36 @@ function pageMemory(name, rest) {
     markNav();
     await open(selected);
   };
-  loadFiles();
-  // Opening another file only swaps the text, so focus, the strip and the list stay where they are.
+  const enter = () => {
+    turn();
+    canEdit = false;
+    if (!filed) { navKey = ""; lessons.show(kindIn(rest)); lessons.load(); drawStatus(); return; }
+    if (!listed) loadFiles(); else { paintChips(); navKey = selected; markNav(); open(selected); }
+    if (search.value.trim()) runSearch();
+  };
+  enter();
+  // Opening another file or kind only swaps what is read, so focus, the strips and the lists stay where they are.
   page.retarget = (next) => {
-    selected = next || "ORG.md";
+    const was = filed;
+    page.dirty = null;
+    rest = next; filed = inFiles(next);
+    if (filed) selected = next;
+    if (was !== filed) {
+      if (!filed) { clearTimeout(wait); searchId++; fill(results); found.textContent = ""; split.style.display = ""; }  // what you searched for carries over
+      view.scrollTop = 0;
+      enter();
+      return;
+    }
+    if (!filed) { navKey = ""; lessons.show(kindIn(next)); view.scrollTop = 0; return; }
     paintChips();
     navKey = selected;
     markNav();
     open(selected);
     if (document.activeElement === document.body || document.activeElement === view) focusFile();
   };
-  bind(() => [["j k", "move"], ["↵", "open"], ["/", "search"], ...(canEdit ? [["e", "edit"]] : []), ["esc", "project"]], {
+  bind(() => [["j k", "move"], ["↵", "open"], ["/", "search"], ...(!filed ? [["e", "edit rules"]] : canEdit ? [["e", "edit"]] : []), ["esc", "project"]], {
     "/": () => search.focus(),
-    e: () => { const area = detail.querySelector("textarea.edit"); if (area) { area.focus(); return; } const b = detail.querySelector("[data-key=edit]"); if (b) b.click(); },
+    e: () => { if (!filed) { write("ORG.md"); return; } const area = detail.querySelector("textarea.edit"); if (area) { area.focus(); return; } const b = detail.querySelector("[data-key=edit]"); if (b) b.click(); },
   });
 }
 
@@ -7422,7 +7618,8 @@ function dotGraph({ nodes, links, picked, pick, label }) {
 // The Code map tab: turns the map on for a project you already have, says how its scans went, and looks things up in it.
 // What it finds is what sessions get from the same graph. The switch in Project settings is the same one.
 function pageMap(name, rest) {
-  const root = h("div", { class: "page code-map" }), strip = h("div"), found = h("div"), body = h("div"), count = h("div", { class: "sr-only", role: "status" });
+  const part = (title, ...kids) => h("section", { class: "rv-sec" }, h("header", {}, h("h2", { textContent: title })), kids);
+  const root = h("div", { class: "rv-page code-map" }), strip = h("div"), found = h("div"), body = h("div"), count = h("div", { class: "sr-only", role: "status" });
   const search = h("input", { type: "search", class: "search", placeholder: "Function, class or file", "aria-label": "Look up a function, class or file", autocomplete: "off", autocapitalize: "off", spellcheck: false,
     oninput: () => { clearTimeout(wait); focus = null; wait = setTimeout(look, 180); },
     onkeydown: (e) => { if (e.key === "Escape" && search.value) { e.preventDefault(); e.stopPropagation(); ask(""); } else if (e.key === "Enter") { e.preventDefault(); clearTimeout(wait); look(); } } });
@@ -7471,10 +7668,10 @@ function pageMap(name, rest) {
     const who = (title, list, n, none) => h("div", {}, h("h3", { textContent: n ? `${title} (${n})` : title }), list.length ? list.map((row) => item(row, "", row.name)) : h("div", { class: "empty-line", textContent: none }), more(n, list));
     // One or two matches show whole; more of them are a list to open from.
     fill(found, total ? [
-      hits.names.length ? h("section", { class: "panel" }, h("header", {}, h("h2", { textContent: hits.total > hits.names.length ? `Functions and classes, ${hits.names.length} of ${hits.total}` : "Functions and classes" })),
+      hits.names.length ? h("section", { class: "rv-sec" }, h("header", {}, h("h2", { textContent: hits.total > hits.names.length ? `Functions and classes, ${hits.names.length} of ${hits.total}` : "Functions and classes" })),
         hits.names.map((row, i) => h("details", { class: "map-hit", open: i === 0 }, h("summary", {}, h("span", { class: "chev" }, svg(UI.chev)), h("span", { class: "map-name" }, h("b", { textContent: row.name }), h("small", { textContent: `${several() ? `${row.repo} · ` : ""}${at(row)}` })), h("span", { class: "map-n", textContent: countOf(row.callers_n, "caller") })),
           h("div", { class: "map-two" }, who("Called by", row.callers, row.callers_n, "Nothing the map can see calls it."), who("Calls", row.calls, row.calls_n, "Nothing in this codebase."))))) : null,
-      hits.files.length ? h("section", { class: "panel" }, h("header", {}, h("h2", { textContent: hits.total_files > hits.files.length ? `Files, ${hits.files.length} of ${hits.total_files}` : "Files" })),
+      hits.files.length ? h("section", { class: "rv-sec" }, h("header", {}, h("h2", { textContent: hits.total_files > hits.files.length ? `Files, ${hits.files.length} of ${hits.total_files}` : "Files" })),
         hits.files.map((row, i) => h("details", { class: "map-hit", open: i === 0 && !hits.names.length }, h("summary", {}, h("span", { class: "chev" }, svg(UI.chev)), h("span", { class: "map-name" }, h("b", { textContent: row.file }), several() ? h("small", { textContent: row.repo }) : null), h("span", { class: "map-n", textContent: countOf(row.n, "name") })),
           h("div", {}, row.names.length ? row.names.map((one) => item(one, "", one.name)) : h("div", { class: "empty-line", textContent: "No functions or classes in it." }), more(row.n, row.names))))) : null]
       : h("div", { class: "empty-line", textContent: `Nothing in the map is called ${q}. It holds this project's own code, without libraries and generated files.` }));
@@ -7550,10 +7747,10 @@ function pageMap(name, rest) {
     const sum = (key) => ready.reduce((n, r) => n + r[key], 0);
     fill(strip, h("div", { class: "map-head" }, h("div", {}, h("b", { role: "status", textContent: mapWords(m) }), h("small", { textContent: ready.length ? `${countOf(sum("names"), "function or class", "functions and classes")} in ${countOf(sum("files"), "file")}` : busy ? "This page fills in when it's done." : "" }), m.why ? h("small", { class: "map-why", dir: "auto", textContent: m.why }) : null), h("div", { class: "map-acts" }, redo, off)),
       ready.length && data.repos.some((r) => r.names && !r.told) ? h("div", { class: "map-kit" }, h("span", { textContent: "Sessions here don't know about the map yet: this project's copy of the memory kit is from an older version. Update it in a terminal, from Context Hub's folder:" }), h("code", { textContent: `sh agent-memory-kit/sync-kit.sh ${name}` }), copyButton(`sh agent-memory-kit/sync-kit.sh ${name}`)) : null);
-    fill(body, several() ? panel("Repositories", null, data.repos.map((r) => h("div", { class: "p" }, h("span", { class: "k", textContent: r.name }), h("span", { class: "v" }, h("span", { textContent: r.names ? `${countOf(r.names, "name")} in ${countOf(r.files, "file")}` : r.state === "empty" ? "No code to map yet" : r.why ? "Not mapped" : r.state === "ready" ? "Mapped, too large to show here" : "Waiting" }), r.why ? h("small", { textContent: r.why }) : null)))) : null,
+    fill(body, several() ? part("Repositories", data.repos.map((r) => h("div", { class: "p" }, h("span", { class: "k", textContent: r.name }), h("span", { class: "v" }, h("span", { textContent: r.names ? `${countOf(r.names, "name")} in ${countOf(r.files, "file")}` : r.state === "empty" ? "No code to map yet" : r.why ? "Not mapped" : r.state === "ready" ? "Mapped, too large to show here" : "Waiting" }), r.why ? h("small", { textContent: r.why }) : null)))) : null,
       ready.map((r) => h("div", { class: "map-lists" },
-        panel(several() ? `Most used in ${r.name}` : "Most used", null, r.used.length ? r.used.map((row) => item(row, countOf(row.n, "caller"), row.name)) : h("div", { class: "empty-line", textContent: "No calls between functions yet." })),
-        panel(several() ? `Largest files in ${r.name}` : "Largest files", null, r.biggest.map((row) => item(row, countOf(row.n, "name"), row.file))))),
+        part(several() ? `Most used in ${r.name}` : "Most used", r.used.length ? r.used.map((row) => item(row, countOf(row.n, "caller"), row.name)) : h("div", { class: "empty-line", textContent: "No calls between functions yet." })),
+        part(several() ? `Largest files in ${r.name}` : "Largest files", r.biggest.map((row) => item(row, countOf(row.n, "name"), row.file))))),
       !ready.length && m.state === "empty" ? h("div", { class: "empty-line", textContent: "The map fills in by itself once there is code." }) : null);
   };
   const load = async () => {

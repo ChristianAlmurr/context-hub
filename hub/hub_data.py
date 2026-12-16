@@ -522,7 +522,7 @@ def has_code(repos: list) -> bool:
 
 
 # ── memory ──
-TIERS = {"ORG.md": "yours", "INDEX.md": "generated", "CHANGELOG.md": "log"}
+TIERS = {"ORG.md": "yours", "STEERING.md": "yours", "INDEX.md": "generated", "CHANGELOG.md": "log"}
 
 
 def memory_files(name: str) -> list:
@@ -668,6 +668,95 @@ def search_memory(name: str, query: str) -> list:
                 if len(hits) >= 80:
                     return hits
     return hits
+
+
+# ── memory as lessons ──
+# The store's lines, read the way the kit writes them (its memory-template/ and build_index.py): one list item per lesson,
+# `- [date] text (checked: how)`, pinned when its first line ends ` (pin)`. A line's kind is what its own words say
+# (`Decision:`, `Rule:`), else what its file is for. Nothing else is worked out: a line in neither shape, a paragraph or
+# a table is passed on whole, as "note". Read only: lessons are written by the kit's guarded commands, never from here.
+LESSON = re.compile(r"^[-*]\s+(?:\[(\d{4}-\d{2}-\d{2})\]\s*)?(\S.*)$")
+EVIDENCE = re.compile(r"\s*\(((?:checked:|by\s)(?:[^()]|\([^()]*\))*)\)\.?$")  # the kit's own rule for how a line says it is known
+FILE_KINDS = {"decisions.md": "decision", "gotchas.md": "trap", "architecture.md": "fits"}
+SHAPES = (("Decision: ", ". Why: "), ("Rule: ", ". Because "))
+
+
+def lesson_of(first: str, rest: list, file: str) -> dict:
+    """One list item as its parts: every word of it is in one of them, or is the date, the pin or the shape's own label."""
+    date, text = LESSON.match(first).groups()
+    pinned = text.endswith(PIN)
+    text = text[:-len(PIN)].rstrip() if pinned else text
+    tail = EVIDENCE.search(text)
+    body, how = (text[:tail.start()], tail[1]) if tail else (text, "")
+    name, kind, why = file.rsplit("/", 1)[-1], "", ""
+    for label, turn in SHAPES:
+        if body.startswith(label):
+            kind = "decision" if label == "Decision: " else "fits" if name == "architecture.md" else "works"
+            body, _, why = body[len(label):].partition(turn)
+            break
+    else:
+        kind = FILE_KINDS.get(name, "note")
+        if kind == "trap" and " → " in body:
+            body, _, why = body.partition(" → ")
+    return {"kind": kind, "text": body, "why": why, "how": how, "date": date or "", "pinned": pinned, "more": "\n".join(rest)}
+
+
+def lessons_in(text: str, file: str) -> list:
+    """Every part of a file that says something, in the file's order: its lessons, and whatever isn't one as it is.
+    Headings aren't entries (an entry names the one it stands under), and neither are comments, which are the kit's hints."""
+    out, under, fence, comment, current = [], "", False, False, None
+    for number, raw in enumerate(text.splitlines(), 1):
+        line = raw.rstrip()
+        if not fence:
+            if comment or line.lstrip().startswith("<!--"):
+                comment = "-->" not in line
+                after = "" if comment else line.split("-->", 1)[1].strip()
+                if not after:
+                    continue
+                line = after
+            if not line:
+                if current and current["loose"]:
+                    current = None
+                continue
+            heading = re.match(r"^#{1,6}\s+(.*)$", line)
+            if heading:
+                under, current = (heading[1] if line.startswith("##") else ""), None
+                continue
+        item = not fence and LESSON.match(line)
+        if item or current is None or (not current["loose"] and not line.startswith((" ", "\t")) and not fence):
+            current = {"line": number, "under": under, "first": line, "rest": [], "loose": not item}
+            out.append(current)
+        else:
+            current["rest"].append(line)
+        if line.lstrip().startswith("```"):
+            fence = not fence
+    found = []
+    for at in out:
+        one = {"kind": "note", "text": "\n".join([at["first"], *at["rest"]]), "why": "", "how": "", "date": "", "pinned": False, "more": "", "as_is": True} if at["loose"] \
+            else lesson_of(at["first"], at["rest"], file)
+        found.append({**one, "file": file, "line": at["line"], "under": at["under"]})
+    return found
+
+
+def unfilled(text: str) -> str:
+    """The person's file without the lines that are still the kit's to fill in: what is shown when the kit can't say what it loads."""
+    shipped = {"".join(line.split()) for line in kit.untouched_principles().splitlines()}
+    return "\n".join(line for line in text.splitlines() if "".join(line.split()) not in shipped and "<e.g." not in line)
+
+
+def lessons_of(name: str) -> dict:
+    """Memory as a person reads it: your rules (ORG.md, then Steering, as sessions are given them, so without a line number in their file) and every line of project/*.md,
+    with what each session starts with. `start` is None when the kit can't say it."""
+    store = store_of(name)
+    repos = repos_of(store)
+    start = kit.start_of(store, repos)
+    org = start["rules"] if start else unfilled((store / "ORG.md").read_text(errors="ignore"))
+    steer = start["steering"].partition("\n")[2] if start else unfilled((steering_of(repos[0]) if repos else "") or "")  # its first line is the kit's own lead-in
+    rules = [{**one, "kind": "rule", "line": 0} for one in lessons_in(org, "ORG.md") + lessons_in(steer, (start or {}).get("steering_file") or "steering")]
+    lines = [one for path in sorted((store / "project").glob("*.md")) for one in lessons_in(path.read_text(errors="ignore"), f"project/{path.name}")]
+    others = [p for p in memory_files(name) if p["path"].startswith(("inbox/", "agents/"))]
+    return {"rules": rules, "written": {"org": bool(org.strip()), "steering": bool(steer.strip())}, "lessons": lines, "notes": len(others), "folder": bool(repos),
+            "start": {key: start[key] for key in ("limit", "wanted", "used", "titles")} if start else None}
 
 
 # ── dreams ──

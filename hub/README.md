@@ -139,8 +139,22 @@ tour (it had shown the welcome card, or kept a session or a read mark) gets a ca
 that is taken or dismissed. The browser keeps `hub.tour` too, only so a tour it ended never shows again before the
 server hears. Take it again from Settings › About or Go to. `tests/tour_check.py` checks all of it.
 
-A project's pages (its sessions, Memory, Dreams) share tabs in the top bar: Sessions with how many are open, Memory
-with how many lessons, Dreams with how many things there wait for you. `m` and `d` still jump to them.
+A project's pages share one head, the same on every tab, so nothing moves when you change: its mark and name, one line on
+how it stands (what needs you, what runs, what finished, or when the last session closed, then a dream running or
+waiting for you), its ⋯ menu, and the tabs: Overview with how many sessions are open, Memory with how many lessons,
+Dreams with how many things there wait for you, Code map and Artifacts. In a window under 640px tall the line moves up
+beside the name. On a phone it is the name and the tabs, which scroll sideways and fade at the edge that has more.
+`m` and `d` still jump to Memory and Dreams.
+
+**Memory** opens as lessons (`#/p/<name>/memory`): your rules, decisions, traps, what works, how it fits together and
+other notes, each with its own address (`memory/lessons/<kind>`, or `memory/lessons/<file>` for a topic file). Pinned
+lines come first, then the newest. A line opens to its reason or its fix, how it is known, its date and its file. The
+hub reads the kit's own line shapes (`lessons_in` in `hub_data.py`, `GET /api/p/<name>/lessons`); whatever isn't in one
+is shown as it is. The line at the top, with its meter, is what a session starts with and how much of the kit's limit
+that uses, counted by the kit's own code (`start_of` in `hub_kit.py`); when the kit can't say, it isn't shown. Lessons
+are read only. **Files** is the second view: every file as it is, its history, and the editor for `ORG.md` and
+Steering, where **Edit rules** (`e`) and **Write your rules** lead too. Lines written while you read wait behind a
+notice at the foot of the page. `tests/guards_check.py` checks the reading, `tests/pages_check.py` the page.
 
 ## Projects and sessions
 
@@ -938,8 +952,8 @@ the dream writes and the kit commits with the proposal: each of Claude's own not
 what could not be checked, what was checked on this machine, what was turned away. It is shown, read only, at the
 end of the proposal. It is not a proposal and is never listed as one.
 
-**Pins.** A pinned entry is a line of `project/*.md` that ends ` (pin)`, at most 8 per store. Memory lists them under
-**Pinned**, by title (no date, no suffix), and marks them in the file. Only a dream's edit that you tick adds or
+**Pins.** A pinned entry is a line of `project/*.md` that ends ` (pin)`, at most 8 per store. Memory puts them
+first among its lessons, lists them in Files under **Pinned**, by title (no date, no suffix), and marks them in the file. Only a dream's edit that you tick adds or
 removes one: the hub's editor refuses an ORG.md save that would change a pin.
 
 While a folder of a project has such notes and Claude Code still keeps them, the project's page lists "Move Claude's own

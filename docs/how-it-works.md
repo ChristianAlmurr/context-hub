@@ -127,4 +127,7 @@ fetch of that branch only when it has), in a background thread, and keeps the an
 `update.sh` also finishes an update that only half happened, such as a `git pull` by hand: it keeps which commit's kit
 it last copied (`.git/context-hub-kit`) and reads which commit the hub started from (`running.json`).
 
-![The Memory page: ORG.md, Steering, pinned lines and each project file with its history](screenshots/memory.png)
+The Memory page reads those files as lessons: your rules, then decisions, traps, what works and how it fits together,
+each opening to how it is known and its file. Its Files view has the files themselves:
+
+![Memory's Files view: ORG.md, Steering, pinned lines and each project file with its history](screenshots/memory.png)

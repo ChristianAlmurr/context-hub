@@ -643,6 +643,36 @@ def log_rows(store: Path) -> list:
     return remembered(f"log:{store}", lambda: (stamp_of(store / "CHANGELOG.md"), stamp_of(KIT / "scripts" / "memwrite.py")), work)
 
 
+# ── what a session starts with ──
+START = """import json, sys
+sys.path.insert(0, sys.argv[1])
+import build_index, memory_context as start, store
+repo = sys.argv[2] or None
+found = start.parts({"hook_event_name": "SessionStart"}, repo, start.MEM)
+if found is None:
+    raise SystemExit("ORG.md or INDEX.md is missing")
+note, org, steer, index = found[1:]
+extra = start.code_map()
+total = start.wanted(note, org, steer, index) + (len(extra) + 2 if extra else 0)
+given = start.joined(note, org, steer, index, extra=extra)
+print(json.dumps({"limit": start.LIMIT, "wanted": total, "used": len(given), "rules": org, "steering": steer,
+                  "steering_file": start.STEERING if (start.MEM / start.STEERING).exists() else "", "titles": build_index.fitted(start.MEM)[1]}))
+"""
+
+
+def start_of(store: Path, repos: list):
+    """What a session in the project's first folder is given when it starts, built by the kit's own code (memory_context.py),
+    so the hub can't say something else than a session gets: {"limit", "wanted" (characters before anything gives way),
+    "used" (characters after), "rules" and "steering" (the person's text as it is loaded, empty while it is still the
+    kit's), "steering_file" (a store's own STEERING.md, which then counts instead of the folder's), "titles" (how many
+    lessons the index names)}. None when the kit can't say, and the page then says nothing about it."""
+    try:
+        result = run_kit(store, ["python3", "-c", START, str(KIT / "scripts"), str(repos[0]) if repos else ""])
+        return json.loads(result.stdout) if result.returncode == 0 else damaged(store / "ORG.md", said(result)[:300])
+    except (Silent, ValueError) as error:
+        return damaged(store / "ORG.md", error)
+
+
 # ── who is dreaming ──
 def dreamer(store: Path) -> str:
     """The kit's sentence about the dream that is alive on this store, or empty when none is (scripts/dream_owner.py).
