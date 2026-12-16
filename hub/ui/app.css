@@ -910,6 +910,8 @@ details.not-proposed > summary { color: var(--soft); font-size: calc(13 * var(--
 .popup button > svg { width: 14px; height: 14px; color: var(--accent-ink); flex: none; }
 #toast { position: fixed; left: 50%; bottom: 40px; transform: translate(-50%, 8px); background: var(--ink); color: var(--ground); padding: 8px 16px; opacity: 0; pointer-events: none; transition: opacity .15s, transform .2s var(--out); width: max-content; max-width: calc(100vw - 32px); z-index: 70; }
 #toast.show { opacity: 1; transform: translate(-50%, 0); }
+#toast.show:has(a) { pointer-events: auto; }
+#toast a { text-decoration: underline; text-underline-offset: 3px; white-space: nowrap; }
 #toast.sticky { position: static; width: auto; max-width: none; padding: 4px 8px 4px 16px; opacity: 1; transform: none; transition: none; pointer-events: auto; flex-wrap: nowrap; }
 #toast.sticky > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 #toast.sticky .icon { width: 24px; height: 24px; }

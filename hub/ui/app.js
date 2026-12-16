@@ -119,10 +119,10 @@ const hideToast = () => {
   placeToast();
   if (hadFocus) { if (route().name === "session" && pageKeys.Enter) pageKeys.Enter(); else view.focus({ preventScroll: true }); }
 };
-function toast(text, sticky) {
+function toast(text, sticky, link) {
   toastEl.classList.toggle("sticky", !!sticky);
   placeToast();
-  fill(toastEl, h("span", { textContent: text }), sticky ? h("button", { class: "icon", type: "button", title: "Dismiss", onclick: hideToast }, uiIcon("close")) : null);
+  fill(toastEl, h("span", {}, text, link ? [" ", h("a", { href: link.href, textContent: link.text, onclick: hideToast })] : null), sticky ? h("button", { class: "icon", type: "button", title: "Dismiss", onclick: hideToast }, uiIcon("close")) : null);
   toastEl.classList.add("show");
   clearTimeout(toast.timer);
   if (!sticky) toast.timer = setTimeout(hideToast, noticeLeft("toast", 5000));
@@ -587,6 +587,17 @@ const readLayout = (text) => {
   const seen = new Set();
   tree = tidyLayout(mapLeaves(tree, (leaf) => seen.has(leaf) || seen.size >= MAX_PANES ? null : (seen.add(leaf), leaf)));
   return tree ? withSizes(tree) : null;
+};
+// An address may ask for more panes than fit. The ones left out are said once for each address, never dropped in silence.
+const saidDropped = new Set();
+const sayDropped = (r) => {
+  const text = decodeURIComponent(location.hash).split("/")[2] || "";
+  if (saidDropped.has(text)) return;
+  const asked = new Set((text.split("~")[0].match(/[a-f0-9]{8}/g) || []).filter(session)).size, shown = r.ids.filter(session).length;
+  if (asked <= shown) return;
+  saidDropped.add(text);
+  const bySetting = MAX_PANES < 6 && window.innerWidth >= WIDE_SCREEN;
+  toast(`Showing ${shown} of ${asked}. The others are in the sidebar.`, false, bySetting ? { href: "#/settings/sidebar", text: "Show up to six" } : null);
 };
 const layoutHash = (n) => { keepSizes(n); return `#/s/${layoutText(n)}`; };
 const goLayout = (n) => n ? go(layoutHash(n)) : go("#/");
@@ -1708,6 +1719,7 @@ const render = () => {
   if (r.name === "browser" || r.name === "preview") return show(`${r.name}:${r.sid}:${r.url}`, () => window.hubBrowser.page(r));
   if (r.name === "session") {
     const key = `s:${layoutText(r.layout)}`;
+    sayDropped(r);
     if (page.key !== key && r.ids.every((id) => !session(id))) return show(`missing:${key}`, () => {
       setTop([tail("Not found")]);
       view.append(h("div", { class: "page narrow" }, h("div", { class: "empty-line retry-line" }, h("span", { textContent: "That session no longer exists." }), h("a", { class: "retry", href: "#/", textContent: "Go home" }))));
