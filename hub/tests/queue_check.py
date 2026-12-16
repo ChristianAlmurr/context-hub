@@ -1,0 +1,301 @@
+#!/usr/bin/env python3
+"""Working through many sessions at once, in headless Chrome over faked session states: the queue on Home and Sessions,
+the peek and its Next, the counts, menus, narrow panes, Go to's last row. Needs a second instance (the six HUB_*
+variables, see tests/instance.py).
+
+- An answer that comes after you left a page never renames the page you are on.
+- A redraw moves nothing: only a row that joins fades in, and a row that changes place glides.
+- The peek opens at the row it was asked from (a list, the sidebar, a rail mark, On screen) and gives the focus back.
+- Next goes to the next session that asks, never by itself, and an answer goes to the session it was given for.
+- The status bar, the browser's tab, Sessions and a project's tab say the same number.
+"""
+import json, os, re, shutil, subprocess, sys, tempfile, textwrap, time, http.client
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+STATE = Path(os.environ["HUB_STATE"])
+exec(re.search(r"^class CDP:.*?(?=^sweep\(\))", (HERE / "newproject_check.py").read_text(), re.S | re.M)[0])
+exec(textwrap.dedent(re.search(r"    def fake\(self.*?(?=\n    def item)", (HERE / "nav_check.py").read_text(), re.S)[0]))
+import urllib.request, base64, socket, struct
+CFG = json.loads(Path(os.environ["HUB_CONFIG"]).read_text())
+PORT, WEB = int(os.environ.get("HUB_CDP_PORT", 9471)), int(os.environ["HUB_PORT"])
+CODES = {"Escape": 27, "Enter": 13, " ": 32}
+failed = []
+
+
+def check(name, ok, got=""):
+    print(("PASS " if ok else "FAIL ") + name + ("" if ok else f"  got: {got}"), flush=True)
+    if not ok:
+        failed.append(name)
+
+
+def api(method, path, body=None):
+    k = http.client.HTTPConnection("127.0.0.1", WEB, timeout=60)
+    k.request(method, path, json.dumps(body) if body is not None else None, {"Host": f"127.0.0.1:{WEB}", "Tailscale-User-Login": CFG["login"], "Origin": CFG["origin"], "Content-Type": "application/json"})
+    r = k.getresponse()
+    return r.status, json.loads(r.read() or b"{}")
+
+
+def kind(sid, value):
+    path = STATE / "sessions" / f"{sid}.json"
+    path.write_text(json.dumps({**json.loads(path.read_text()), "kind": value}))
+
+
+project = "queue-check"
+ids, chrome, profile = [], None, None
+try:
+    api("POST", "/api/projects", {"name": project})
+    for _ in range(5):
+        ids.append(api("POST", "/api/sessions", {"project": project, "tasks": [], "isolate": False, "kind": "shell"})[1]["ids"][0])
+    A, B, C, D, E = ids
+    for sid in ids:
+        kind(sid, "claude")  # so the page builds a Claude pane from the start
+    now = time.time()
+    base = {"kind": "claude", "alive": True, "mode": "auto", "model": "opus", "created": now - 9000, "named": False}
+    # A, B and C ask, the newest first; D failed an hour ago; E works.
+    ST = {A: {**base, "short": "Rate limit returns 429", "title": f"{project} · Rate limits return 500 instead of 429", "state": "needs", "orb": "waiting", "asking": "Which limit?", "changedAt": now - 60},
+          B: {**base, "short": "Backfill June", "state": "needs", "orb": "waiting", "asking": "Run the backfill?", "changedAt": now - 600},
+          C: {**base, "short": "Checkout form restyle", "state": "needs", "orb": "waiting", "asking": "Keep the old red?", "changedAt": now - 1200},
+          D: {**base, "short": "Push opens the wrong tab", "state": "error", "error": "API error 529: overloaded.", "changedAt": now - 3600},
+          E: {**base, "short": "Stall map flicker", "state": "working", "orb": "using", "activity": {"tool": "Edit", "target": "map.js", "since": now - 9}, "turn": {"since": now - 65}}}
+    ASK = {sid: {"kind": "question", "question": ST[sid]["asking"], "multi": False, "steps": [], "options": [{"n": 1, "label": f"Yes to {sid}"}, {"n": 2, "label": "No"}]} for sid in (A, B, C)}
+
+    profile = tempfile.mkdtemp(prefix="hub-chrome.")
+    chrome = subprocess.Popen(["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "--headless=new", "--disable-gpu", f"--user-data-dir={profile}", f"--remote-debugging-port={PORT}", "--window-size=1440,900", "about:blank"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    for _ in range(60):
+        try:
+            page = next(t for t in json.load(urllib.request.urlopen(f"http://127.0.0.1:{PORT}/json")) if t["type"] == "page"); break
+        except (OSError, StopIteration):
+            time.sleep(0.25)
+    c = CDP(page["webSocketDebuggerUrl"])
+    for m in ("Page", "Runtime", "Network"):
+        c.call(m + ".enable")
+    c.call("Network.setExtraHTTPHeaders", headers={"Tailscale-User-Login": CFG["login"]})
+    c.call("Emulation.setFocusEmulationEnabled", enabled=True)
+    c.call("Emulation.setEmulatedMedia", features=[{"name": "prefers-reduced-motion", "value": "no-preference"}])
+    api("POST", "/api/settings/tour", {})  # the first-run tour would sit over the page
+
+    def waited(expression, seconds=6):
+        end = time.time() + seconds
+        while time.time() < end:
+            value = c.js(expression)
+            if value:
+                return value
+            time.sleep(0.1)
+        return c.js(expression)
+
+    def size(width, height, touch=False):
+        c.call("Emulation.setDeviceMetricsOverride", width=width, height=height, deviceScaleFactor=1, mobile=touch)
+        c.call("Emulation.setTouchEmulationEnabled", enabled=touch)
+        c.call("Page.navigate", url="about:blank"); c.call("Page.navigate", url=CFG["origin"] + "/#/"); time.sleep(2)
+        fake(c, ST)
+        # Each asking session's dialog, every answer and where it went, and any address held back for a while (window.slow).
+        c.js("""(() => { const f = window.fetch; window.sent = []; window.slow = {}; window.asks = %s; window.fetch = async (u, o) => { const url = String(u.url || u), m = url.match(/sessions\\/([0-9a-f]{8})\\/(peek|answer)$/);
+          const json = (x) => new Response(JSON.stringify(x), { headers: { 'Content-Type': 'application/json' } });
+          for (const part in window.slow) if (url.includes(part)) await new Promise((r) => setTimeout(r, window.slow[part]));
+          if (m && m[2] === 'peek') return json({ live: true, text: '', dialog: window.asks[m[1]] || null });
+          if (m && m[2] === 'answer') { window.sent.push([m[1], JSON.parse(o.body)]); return json({ ok: true }); }
+          return f(u, o); }; })()""" % json.dumps(ASK))
+
+    def go(where, wait=1.2):
+        c.js(f"location.hash = {json.dumps(where)}"); time.sleep(wait)
+
+    def key(k, wait=0.35):
+        extra = {"text": "\r" if k == "Enter" else k} if len(k) == 1 or k == "Enter" else {}
+        named = dict(key=k, code=k if len(k) > 1 else "Space" if k == " " else f"Digit{k}" if k.isdigit() else f"Key{k.upper()}", windowsVirtualKeyCode=CODES.get(k) or ord(k.upper()))
+        c.call("Input.dispatchKeyEvent", type="keyDown", **named, **extra); c.call("Input.dispatchKeyEvent", type="keyUp", **named); time.sleep(wait)
+
+    def state(sid, **fields):
+        c.js(f"Object.assign(window.fakeState[{json.dumps(sid)}], {json.dumps(fields)}); tick()"); time.sleep(0.5)
+
+    def answered(sid):  # what the server would say a moment after an answer
+        c.js(f"delete window.asks['{sid}']"); state(sid, state="working", orb="reasoning", asking="", turn={"since": time.time()})
+
+    peek = lambda what: c.js(f"(() => {{ const b = document.querySelector('.peek-pop'); if (!b) return null; const r = b.getBoundingClientRect(); return {what}; }})()")
+    peeked = lambda: c.js("peekOpen && peekOpen.id")
+    box = lambda q: c.js(f"(() => {{ const r = document.querySelector({json.dumps(q)}).getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom].map(Math.round); }})()")
+    home_row = lambda sid: f'#view .qrow[data-nav="{sid}"]'
+
+    # ── Late answers ──
+    size(1440, 900)
+    top = lambda: c.js("document.querySelector('#top').innerText.replace(/\\s+/g, ' ').trim()")
+    for name, route, part in (("Dreams", f"#/p/{project}/dreams", "/dreams"), ("a project", f"#/p/{project}", f"/api/p/{project}/home"), ("the Dream Catcher", "#/catcher", "/api/catcher")):
+        c.js(f"window.slow = {{ {json.dumps(part)}: 1200 }}")
+        go(route, 0.4); go("#/sessions", 0.3); before = top(); time.sleep(1.6)
+        check(f"a late answer from {name} doesn't rename the page you went to", before == top() and "Sessions" in top(), [before, top()])
+    c.js("window.slow = {}")
+
+    # ── The queue sits still ──
+    c.js("window.played = []; document.addEventListener('animationstart', (e) => { if (e.target.matches('.qrow')) window.played.push(e.target.dataset.nav); }, true)")
+    for name, where in (("Home", "#/"), ("Sessions", "#/sessions")):
+        go(where); c.js("window.played = []")
+        state(E, activity={"tool": "Read", "target": f"{name}.js", "since": time.time()})
+        check(f"{name}: a session changing its tool fades no row in", c.js("window.played") == [], c.js("window.played"))
+        state(E, state="needs", orb="waiting", asking="Use a canvas?", changedAt=time.time())
+        check(f"{name}: a session that starts asking fades in, alone", c.js("window.played") == ([E] if name == "Home" else []), c.js("window.played"))
+        gliding = c.js(f"(() => {{ Object.assign(window.fakeState['{E}'], {{ state: 'working', orb: 'reasoning', asking: '' }}); return tick().then(() => [...document.querySelectorAll('#view .qrow')].filter((e) => e.getAnimations().length).length); }})()")
+        check(f"{name}: the rows under it glide to their place", gliding >= 3, gliding)
+        time.sleep(0.5)
+    go("#/"); c.js("window.played = []")
+    key("2"); key("1")
+    check("a tab you choose comes up still", c.js("window.played") == [], c.js("window.played"))
+    order = c.js("[...document.querySelectorAll('#qpanel .qrow')].map((e) => e.dataset.nav)")[:4]
+    sessions = (go("#/sessions"), c.js("[...document.querySelectorAll('#view .sess-row')].map((e) => e.dataset.nav)"))[1][:4]
+    check("Home and Sessions list them in one order", order == sessions and set(order) == {A, B, C, D}, [order, sessions])
+    go("#/")
+    check("each says how long it has waited", all(c.js(f"[...document.querySelectorAll('#qpanel .qrow')].slice(0, 4).map((e) => (e.querySelector('time') || {{}}).textContent)")), c.js("document.querySelector('#qpanel').innerText"))
+
+    # ── Counts ──
+    tally = lambda: c.js("(document.querySelector('#status .need') || {}).textContent")
+    check("the status bar, the tab and Sessions count the same sessions", tally() == "4 need you" and "(4 waiting" in c.js("document.title") and c.js("attentionCounts().needs") == 4, [tally(), c.js("document.title")])
+    card = c.js(f"(() => {{ const e = document.querySelector('.card[data-nav=\"p:{project}\"] .row-orb'); return e && e.className; }})()")
+    check("the project's card is marked", "s-needs" in (card or ""), card)
+    c.js("document.querySelector('#status .work').click()"); time.sleep(0.4)
+    check("working opens Home's Working tab", c.js("document.querySelector('.qtab.on').id") == "qt-working")
+    first = c.js("forYou()[0].id")
+    c.js("document.querySelector('#status .need').click()"); time.sleep(1)
+    check("need you goes to the first of them", c.js("location.hash") == f"#/s/{first}", c.js("location.hash"))
+    for sid in (A, B, C):
+        state(sid, state="finished")
+    go(f"#/p/{project}")
+    check("one stopped by an error still counts, on the bar and the project's tab", tally() == "1 needs you" and c.js("!!document.querySelector('.ptab[data-key=\"tab:home\"] b.hot')"), tally())
+    for sid in (A, B, C):
+        state(sid, state="needs")
+
+    # ── The peek opens at its row ──
+    go("#/"); c.js("document.activeElement.blur()")
+    key("j"); key("j"); picked = c.js("navKey")
+    key(" ", 0.8)
+    row, b = box(home_row(picked)), peek("[r.left, r.top, r.right, r.bottom].map(Math.round)")
+    check("space on Home opens the peek under the selected row", peeked() == picked and b and b[1] == row[3] + 4 and b[2] == row[2], [picked, peeked(), row, b])
+    key("Escape")
+    check("Esc gives the keys back to the list, not the sidebar", not peeked() and not c.js("!!document.activeElement.closest('#side')") and c.js("navKey") == picked)
+    key("j"); key(" ", 0.6)
+    check("so j and space go on to the next row", peeked() and peeked() == c.js("navKey") and peeked() != picked, [peeked(), c.js("navKey")])
+    key("Escape")
+    for where, name in (("#/", "Home"), (f"#/p/{project}", "the project's page"), ("#/sessions", "Sessions")):
+        go(where)
+        button = f'#view [data-key="answer:{B}"]'
+        c.js(f"(() => {{ const b = document.querySelector('{button}'); b.focus(); b.click(); }})()"); time.sleep(0.7)
+        row, b = box(home_row(B)), peek("[r.left, r.top, r.right, r.bottom].map(Math.round)")
+        near = b and (b[1] == row[3] + 4 or b[3] == row[1] - 4) and b[2] == row[2]
+        key("Escape")
+        check(f"Answer on {name} opens it at that row, and Esc goes back to the button", near and c.js("document.activeElement.dataset.key") == f"answer:{B}", [row, b, c.js("document.activeElement.outerHTML")][:3])
+    check("an error has no Answer", not c.js(f"!!document.querySelector('[data-key=\"answer:{D}\"]')"))
+    c.call("Emulation.setDeviceMetricsOverride", width=1440, height=420, deviceScaleFactor=1, mobile=False); go("#/")
+    c.js(f"document.querySelector('#view').scrollTop = 0; document.querySelector('[data-key=\"answer:{C}\"]').click()"); time.sleep(0.7)
+    b = peek("[r.top, r.bottom].map(Math.round)")
+    check("with no room under the row it stays in the window", b and b[0] >= 8 and b[1] <= 420, b)
+    key("Escape")
+    c.call("Emulation.setDeviceMetricsOverride", width=1440, height=900, deviceScaleFactor=1, mobile=False); time.sleep(0.3)
+    for name, rail in (("a sidebar row", "false"), ("a rail mark", "true")):
+        c.js(f"setRail({rail})"); time.sleep(0.5)
+        link = f'#side [data-sid="{B}"] a'
+        c.js(f"document.querySelector('{link}').focus()"); key(" ", 0.7)
+        row, b = box(f'#side [data-sid="{B}"]'), peek("[r.left, r.top].map(Math.round)")
+        key("Escape")
+        check(f"from {name} it opens beside, and goes back there", b and b[0] == row[2] + 8 and c.js("document.activeElement.dataset.key") == f"s:{B}", [row, b, c.js("document.activeElement.dataset.key")])
+    c.js("setRail(false)"); go(f"#/s/h({A},{B})", 2)
+    c.js(f"document.querySelector('[data-screen=\"{B}\"]').focus()"); key(" ", 0.7)
+    row, b = box(f'[data-screen="{B}"]'), peek("[r.left, r.top].map(Math.round)")
+    key("Escape")
+    check("from On screen too", b and abs(b[0] - row[2] - 8) <= 8 and abs(b[1] - row[1] + 8) <= 40 and c.js("document.activeElement.dataset.screen") == B, [row, b, c.js("document.activeElement.outerHTML")])
+
+    # ── Next ──
+    go("#/")
+    one, two, three = c.js("forYou().filter((s) => s.state === 'needs').map((s) => s.id)")  # the order the page has them in by now
+    c.js(f"window.sent = []; document.querySelector('[data-key=\"answer:{one}\"]').click()"); time.sleep(0.7)
+    label = lambda: c.js("(document.querySelector('.peek-next:not([hidden])') || {}).textContent")
+    check("the peek says how many more ask", label() == "Next · 2 more", label())
+    at = peek("[r.left, r.top].map(Math.round)")
+    c.js("window.slow = { '/answer': 900 }")
+    key("1", 0.05); key("n", 0.05)
+    check("Next goes to the one after it, in the same place", peeked() == two and peek("[r.left, r.top].map(Math.round)") == at, [peeked(), at, peek("[r.left, r.top].map(Math.round)")])
+    key("1", 0.05); key("1", 1.4)
+    check("an answer on its way goes to the session it was given for, and a key held over answers nothing", c.js("window.sent") == [[one, {"choice": 1}]], c.js("window.sent"))
+    c.js("window.slow = {}"); answered(one)
+    check("an answer elsewhere doesn't move the peek", peeked() == two, peeked())
+    time.sleep(0.4); key("2", 0.4)
+    check("the next answer is the next session's", c.js("window.sent.at(-1)") == [two, {"choice": 2}], c.js("window.sent"))
+    answered(two); time.sleep(1.2)
+    check("answered, the peek stays, says so, and puts the focus on Next", peeked() == two and peek("b.querySelector('.peek-answered').textContent") == "Answered" and c.js("document.activeElement.className").find("peek-next") >= 0, [peeked(), peek("b.innerText"), c.js("document.activeElement.className")])
+    key("Enter", 0.8)
+    check("Enter goes on to the last one, which has no Next", peeked() == three and label() is None, [peeked(), label()])
+    key("Escape")
+    for sid in (one, two):
+        state(sid, state="needs", orb="waiting", asking=ST[sid]["asking"]); c.js(f"window.asks['{sid}'] = {json.dumps(ASK[sid])}")
+
+    # ── Names, menus, narrow panes, what a split leaves out ──
+    go(f"#/s/{A}", 2)
+    names = c.js("[document.title, document.querySelector('.pane').getAttribute('aria-label')]")
+    check("the tab and the pane say the session's one name", all("Rate limit returns 429" in n for n in names), names)
+    card = f'#alerts [data-key="alert:{A}"]'
+    asks = lambda sid: waited(f"!!document.querySelector('.pane[data-sid=\"{sid}\"] .ask-over:not([hidden])')")
+    c.js("document.activeElement.blur()"); over = asks(A); c.js("tick()"); time.sleep(0.5)
+    check("a question over its terminal isn't repeated as a card", over and not c.js(f"!!document.querySelector('{card}')"), over)
+    check("and the others keep theirs", c.js("document.querySelectorAll('#alerts .alert').length") >= 1)
+    go(f"#/p/{project}", 0.6)
+    check("leaving the pane brings its card", waited(f"!!document.querySelector('{card}')"))
+    go(f"#/s/{A}", 1.5); asks(A)
+    c.js("document.querySelector('.pane .ask-over [aria-label=\"Hide the question\"]').click(); document.activeElement.blur()"); time.sleep(0.3); c.js("tick()")
+    check("so does hiding the question", waited(f"!!document.querySelector('{card}')"))
+    c.js("document.querySelector('.pane [data-key=more]').click()"); time.sleep(0.3)
+    menu = c.js("(() => { const p = document.querySelector('.popup.menu'), r = p.getBoundingClientRect(); return [p.clientHeight, p.scrollHeight, r.top, innerHeight - r.bottom]; })()")
+    check("a menu shows whole when the window has the room", menu[0] >= menu[1] - 1 and menu[1] > 300 and menu[2] >= 0 and menu[3] >= 0, menu)
+    key("Escape")
+    c.call("Emulation.setDeviceMetricsOverride", width=1440, height=360, deviceScaleFactor=1, mobile=False); time.sleep(0.5)
+    c.js("document.querySelector('.pane [data-key=more]').click()"); time.sleep(0.3)
+    menu = c.js("(() => { const r = document.querySelector('.popup.menu').getBoundingClientRect(); return [r.top, innerHeight - r.bottom]; })()")
+    check("and stays inside a low one", menu[0] >= 0 and menu[1] >= 0, menu)
+    key("Escape"); c.call("Emulation.setDeviceMetricsOverride", width=1440, height=900, deviceScaleFactor=1, mobile=False)
+    c.js("saved.set('deskView', 'chat')"); go(f"#/s/h({D},{E},{A},{B})", 2.5)
+    wide = c.js("[...document.querySelectorAll('.pane')].map((p) => [p.clientWidth, (p.querySelector('.chat-row textarea') || {}).clientWidth || 0])")
+    check("in four narrow panes the message box takes the pane's width", len(wide) == 4 and all(not t or t > p - 60 for p, t in wide) and sum(1 for p, t in wide if t) >= 2, wide)
+    go(f"#/s/{','.join(ids)}", 1)
+    note = "document.querySelector('#toast.show') && document.querySelector('#toast').textContent"
+    check("a split says how many it left out", (c.js(note) or "").startswith("Showing 4 of 5. The others are in the sidebar."), c.js(note))
+    c.js("hideToast()"); go("#/"); go(f"#/s/{','.join(ids)}", 1)
+    check("once for each address", not c.js(note), c.js(note))
+    c.js("saved.set('deskView', 'terminal')")
+
+    # ── Go to ends with New session ──
+    go("#/"); c.js("openPalette()")
+    typed = lambda words: (c.js(f"(() => {{ const i = document.querySelector('dialog.palette input'); i.value = {json.dumps(words)}; i.dispatchEvent(new Event('input')); }})()"), c.js("({ rows: [...document.querySelectorAll('.palette .opt .t')].map((e) => e.textContent), on: document.querySelector('.palette .opt.on .t').textContent, n: document.querySelector('.palette .foot-n').textContent })"))[1]
+    some, none = typed("Backfill"), typed("Zebra crossing lights")
+    check("with a match, the new session is last and not chosen", len(some["rows"]) > 1 and some["rows"][-1].startswith("New session: “Backfill”") and "New session: “" not in some["on"] and some["n"] == f"{len(some['rows']) - 1} result{'s' if len(some['rows']) != 2 else ''}", some)
+    check("with none it is the way on, and isn't a result", len(none["rows"]) == 1 and "Zebra crossing lights" in none["on"] and none["n"] == "0 results", none)
+    live = len(api("GET", "/api/state")[1]["sessions"])
+    key("Enter", 1)
+    check("it opens New session with the words, and starts nothing", c.js("location.hash").endswith("/new") and c.js("document.querySelector('.composer textarea').value") == "Zebra crossing lights" and len(api("GET", "/api/state")[1]["sessions"]) == live, [c.js("location.hash"), c.js("(document.querySelector('.composer textarea') || {}).value")])
+    c.js("Object.keys(localStorage).filter((k) => k.includes('draft')).forEach((k) => localStorage.removeItem(k))")
+
+    # ── A phone ──
+    size(390, 844, True); go("#/")
+    c.js(f"document.querySelector('[data-key=\"answer:{A}\"]').click()"); time.sleep(0.8)
+    sheet = peek("[b.classList.contains('sheet'), Math.round(r.left), Math.round(r.right), Math.round(innerHeight - r.bottom), b.querySelector('.peek-next').offsetHeight]")
+    check("on a phone the peek is a sheet, with Next in thumb's reach", sheet and sheet[:4] == [True, 0, 390, 0] and sheet[4] >= 44, sheet)
+    c.js("document.querySelector('.peek-next').click()"); time.sleep(0.6)
+    check("and Next works there", peeked() == B, peeked())
+    check("nothing is wider than the screen", c.js("document.documentElement.scrollWidth") <= 390, c.js("document.documentElement.scrollWidth"))
+
+    # ── Reduced motion ──
+    c.call("Emulation.setEmulatedMedia", features=[{"name": "prefers-reduced-motion", "value": "reduce"}])
+    size(1440, 900); state(E, state="needs", orb="waiting", asking="Use a canvas?")
+    still = c.js("[...document.querySelectorAll('#view .qrow')].filter((e) => e.getAnimations().length || e.classList.contains('fresh')).length")
+    check("with reduced motion no row fades or glides", still == 0, still)
+    check("the page had no errors", not c.errors, c.errors[:3])
+finally:
+    if chrome:
+        chrome.terminate()
+        chrome.wait(10)
+    if profile:
+        shutil.rmtree(profile, ignore_errors=True)
+    for sid in ids:
+        kind(sid, "shell")
+        api("POST", f"/api/sessions/{sid}/stop", {})
+        for _ in range(20):  # a session that is still ending can't be deleted yet
+            if api("POST", f"/api/sessions/{sid}/delete", {})[0] == 200:
+                break
+            time.sleep(0.5)
+print(f"{len(failed)} failed")
+sys.exit(1 if failed else 0)
