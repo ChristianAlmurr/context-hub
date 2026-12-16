@@ -6237,14 +6237,19 @@ function pageMemory(name, rest) {
 }
 
 // ── Dreams ──
-// The two sections that aren't plain memory changes each say what a tick does.
+// The sections that aren't plain memory changes each say what a yes does.
 const SECTION_NOTES = {
   yours: "Only you change these. Applying leaves the ticked ones for you, with the two commands to run.",
   "own-notes": "Claude Code kept these outside memory, unchecked. Ticked ones become memory lines.",
   carry: "Facts from Claude Code's own notes that the dream checked. Each goes into the file it names; switch one off to leave it out.",
   unchecked: "Claude Code's own notes say these, and nothing could check them. Your tick is the check: tick only what you know holds.",
 };
-// A need's line is a sentence and where it shows: the sentence leads, the evidence follows quietly.
+// The same, on the one change in front of you.
+const STEP_NOTES = {
+  yours: "Only you can change this. A yes leaves it for you when you apply, with the two commands to run.",
+  carry: "The dream checked these against the code. Switch one off to leave it out.",
+  unchecked: "Nothing could check this, so your yes is the check. Say yes only if you know it holds.",
+};
 // A need's line: its sentence, then its evidence, then who can put it right (` · fix: …` or ` · yours: …`), which is shown in words of its own.
 const needParts = (text) => { const at = text.indexOf(" · evidence: "); if (at < 0) return [text, ""]; const ev = text.slice(at + 13); const who = ev.search(/ · (fix|yours): /); return [text.slice(0, at), who < 0 ? ev : ev.slice(0, who)]; };
 const stemOf = (file) => file.replace(/-proposal\.md$/, "");
@@ -6262,19 +6267,112 @@ const fateLine = (fate, act) => !fate ? null : h("div", { class: `fate ${fate.re
   fate.commits.map((id) => h("code", { textContent: id })));
 const copyButton = (text) => h("button", { class: "retry", type: "button", textContent: "Copy", onclick: guard(async () => { await navigator.clipboard.writeText(text); toast("Copied"); }) });
 const CARRIED_LEAD = { delete: "Delete", merge: "Merge", split: "Split into", carry: "Carry from" };
+const counted = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+// One change of a proposal, in words: what kind it is, its lesson as a headline, and the change itself as a change. The
+// Dreams page and the Dream Catcher both read a change through these.
+const LINE_WORD = { "project/gotchas.md": "trap", "project/decisions.md": "decision", "ORG.md": "principle" };
+const lineOf = (text) => text.replace(/^- /, "");
+const changeVerb = (item) => item.pin || item.action.split(" ")[0];
+const changeKind = (item, section = "") => {
+  const verb = changeVerb(item), word = LINE_WORD[item.file] || "line", merged = (item.stands_for || []).length, parts = (item.moves || []).length;
+  if (!item.action) return /^Scratchpads/.test(section) ? "Clear a scratchpad" : /^Inbox/.test(section) ? "Settle an inbox note" : "Change memory";
+  return { add: `Add a ${word}`, edit: `Change a ${word}`, delete: `Remove a ${word}`, retire: `Retire a ${word}`, pin: `Pin a ${word}`, unpin: `Unpin a ${word}`,
+    merge: merged ? `Merge ${counted(merged, "line")} into one` : "Merge lines into one", split: parts ? `Split a file into ${parts}` : "Split a file",
+    paths: "Say which code a file is about", carry: "Carry over one of Claude's own notes" }[verb] || `${verb.charAt(0).toUpperCase()}${verb.slice(1)} a ${word}`;
+};
+// The yes button says what a yes does: "Remember it" on a line that comes, "Remove it" on one that goes.
+const YES_WORD = { add: "Remember it", edit: "Change it", delete: "Remove it", retire: "Retire it", merge: "Merge them", split: "Split it", pin: "Pin it", unpin: "Unpin it", carry: "Carry it over", paths: "Set it" };
+// The lesson, short enough to lead: a trap's symptom without its fix, a decision or rule without its reason. The whole line is in the change under it.
+const changeHead = (item) => {
+  const verb = changeVerb(item);
+  if (verb === "carry") return `${counted(item.facts.length, "fact")} from ${item.file.replace(/^notes /, "")}`;
+  if (verb === "split") return `${item.file} becomes ${counted(item.moves.length || lineOf(item.quote).split(", ").length, "file")}`;
+  if (verb === "paths") return `${item.file} is about ${lineOf(item.quote)}`;
+  if (!item.action && lineOf(item.text).length <= 150) return lineOf(item.text);
+  const whole = lineOf(item.quote || item.text).replace(/^\[[\d-]+\] /, "").replace(/ \(pin\)$/, "");
+  const named = /^(Decision|Rule): /.test(whole);
+  let said = whole.replace(/^(Decision|Rule): /, "").split(" → ")[0];
+  if (named) said = said.split(/\.? (?:Why: |Because )/)[0];
+  said = said.replace(/ \((?:checked:|by )[^]*$/, "").replace(/[.\s]+$/, "") || whole;
+  if (named) said = said.charAt(0).toUpperCase() + said.slice(1);
+  return said.length <= 150 ? said : `${said.slice(0, 140).replace(/\s+\S*$/, "")}…`;
+};
+// Which words of two lines differ: [text, changed] runs for each. Lines that share little are shown whole, with nothing marked.
+const wordRuns = (before, after) => {
+  const a = before.split(/(\s+)/), b = after.split(/(\s+)/);
+  const best = Array.from({ length: a.length + 1 }, () => new Uint16Array(b.length + 1));
+  for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--) best[i][j] = a[i] === b[j] ? best[i + 1][j + 1] + 1 : Math.max(best[i + 1][j], best[i][j + 1]);
+  if (best[0][0] < Math.max(a.length, b.length) * .4) return null;
+  const was = [], now = [], put = (runs, word, changed) => { const last = runs[runs.length - 1]; if (last && last[1] === changed) last[0] += word; else runs.push([word, changed]); };
+  let i = 0, j = 0;
+  while (i < a.length || j < b.length) {
+    if (i < a.length && j < b.length && a[i] === b[j]) { put(was, a[i++], false); put(now, b[j++], false); }
+    else if (j >= b.length || (i < a.length && best[i + 1][j] >= best[i][j + 1])) put(was, a[i++], true);
+    else put(now, b[j++], true);
+  }
+  // The space between two marked words belongs to the mark.
+  return [was, now].map((runs) => runs.reduce((out, [text, changed], i) => {
+    const on = changed || (!text.trim() && i > 0 && i < runs.length - 1), last = out[out.length - 1];
+    if (last && last[1] === on) last[0] += text; else out.push([text, on]);
+    return out;
+  }, []));
+};
+const diffRow = (sign, body, label) => h("div", { class: `dr-row ${{ "+": "add", "−": "del" }[sign] || "flat"}` },
+  h("span", { class: "dr-sign", "aria-hidden": "true", textContent: sign }), h("div", { class: "dr-words", dir: "auto" }, label ? h("span", { class: "dr-label", textContent: label }) : null, body));
+// The day a line was written is said quietly, and never marked: a changed line always has a new one.
+const dated = (text) => { const m = /^(\[[\d-]+\]) ([^]*)$/.exec(text); return m ? [h("span", { class: "dr-date", textContent: m[1] }), " ", inline(m[2])] : inline(text); };
+const undated = (text) => text.replace(/^\[[\d-]+\] /, "");
+const runsIn = (runs, tag) => runs.map(([text, changed]) => changed && text.trim() ? h(tag, { class: "dr-word", textContent: text }) : text);
+const openingsOf = (lines) => h("ul", { class: "dr-openings" }, lines.map((words) => h("li", { dir: "auto", textContent: `${lineOf(words)}…` })));
+const changeDiff = (item) => {
+  const verb = changeVerb(item), line = lineOf(item.quote || item.text), gone = (body, label) => diffRow("−", h("del", {}, body), label), come = (body, label) => diffRow("+", h("ins", {}, body), label);
+  if (verb === "carry") return null;  // its facts are the change, each with a switch
+  if (verb === "pin" || verb === "unpin") return h("div", { class: "dr-diff" }, diffRow("", [h("span", {}, inline(lineOf(verb === "pin" ? item.replaces : item.quote))), pinMark()]));
+  if (!item.action) return changeHead(item) === line ? null : h("div", { class: "dr-diff" }, diffRow("", inline(line)));  // its headline is all of it
+  if (verb === "delete") return h("div", { class: "dr-diff" }, gone(dated(line), "Goes"));
+  if (verb === "retire") return h("div", { class: "dr-diff" }, gone(dated(line), "Moves to history"), item.details && item.details.superseded ? diffRow("", inline(item.details.superseded), "Replaced by") : null);
+  if (verb === "merge") return h("div", { class: "dr-diff" }, item.stands_for.length ? gone(openingsOf(item.stands_for), counted(item.stands_for.length, "line goes", "lines go")) : null, come(dated(line), "One line stays"));
+  if (verb === "split") return h("div", { class: "dr-diff" }, item.moves.length ? item.moves.map((move) => diffRow("+", [h("code", { textContent: move.file }), openingsOf(move.lines)], `${counted(move.lines.length, "line moves", "lines move")} to`)) : come(h("code", { textContent: line })));
+  if (item.replaces) {
+    const old = lineOf(item.replaces), runs = wordRuns(undated(old), undated(line)), day = (text) => { const m = /^\[[\d-]+\]/.exec(text); return m ? [h("span", { class: "dr-date", textContent: m[0] }), " "] : null; };
+    return h("div", { class: "dr-diff" }, gone(runs ? [day(old), runsIn(runs[0], "s")] : dated(old), "Goes"), come(runs ? [day(line), runsIn(runs[1], "b")] : dated(line), "Comes"));
+  }
+  return h("div", { class: "dr-diff" }, come(dated(line)));
+};
+// Why the dream proposes it and where it saw it, in a sentence: "2/4 sessions" reads "Seen in 2 of 4 sessions".
+const seenWords = (d) => {
+  const seen = /^([\d~≥]+)\/(\d+) sessions?$/.exec(d.seen || ""), turns = /^~?(\d+)$/.exec(d.cost || "");
+  return [seen ? `Seen in ${seen[1]} of ${counted(Number(seen[2]), "session")}` : d.seen && /^[\d~≥]/.test(d.seen) ? `Seen ${d.seen}` : null,
+    turns ? (Number(turns[1]) ? `cost about ${counted(Number(turns[1]), "turn")}` : null) : d.cost ? `cost ${d.cost}` : null].filter(Boolean).join(", ");
+};
+// When the next dream may start, from the schedule and nothing else: the scheduler looks every hour, an older job once a day or week.
+const nextDream = (schedule) => {
+  if (!schedule) return "Off. A dream runs only when you start one.";
+  if (schedule.hourly) return "Looks every hour. The next dream starts once enough has happened and nobody is at work here.";
+  const at = new Date(), hour = clockHour(schedule.hour), later = at.getHours() >= schedule.hour;
+  if (!weekly(schedule)) return `Next look ${later ? "tomorrow" : "today"} at ${hour}. It dreams only if enough has happened.`;
+  const days = (schedule.weekday % 7 - at.getDay() + 7) % 7 || (later ? 7 : 0);
+  return `Next dream ${days ? `on ${WEEKDAYS[schedule.weekday % 7].slice(0, -1)}` : "today"} at ${hour}.`;
+};
+
 function pageDreams(name, rest) {
   const mine = page;  // every answer below checks it: one that comes after you left draws nothing, or it would retitle the next page
-  const root = h("div", { class: "page" });
+  const headBox = h("header", { class: "dr-head" }), sayBox = h("div", { class: "dr-say" }), sheet_ = h("div", { class: "dr-main" }), asksBox = h("div", {}), belowBox = h("div", {}),
+    side_ = h("aside", { class: "dr-side", "aria-label": "Automatic dreams" }), pastBox = h("div", {}), tailBox = h("div", { class: "dream-tail" });
+  const root = h("div", { class: "rv-page dreams" }, headBox, sayBox,
+    h("div", { class: "rv-two dr-grid" }, h("div", { class: "dr-now" }, sheet_, asksBox, belowBox), side_, h("div", { class: "dr-past" }, pastBox, tailBox)));
   view.append(root);
-  const metaBox = h("div", { class: "dream-top" });
-  const list = h("div", { class: "list" });
-  const detail = h("div", {});
-  const syncStrip = stripCue(list);
-  let data = { dreams: [], earlier: [], metrics: [], left: [], held: "", checks: [], problem: "", actions: [], needs: { open: [], problem: "" }, pins: [] }, current = null, wasDreaming = false, finished = "";
+  let data = null, current = null, wasDreaming = false, finished = "";
   // One proposal at most is open, and only that one is ticked, applied or dismissed. The kit's record says which.
   const reviewing = () => !!current && current.state === "open";
-  const allItems = () => current.sections.flatMap((s) => s.items);
-  const dreamButton = () => top_.querySelector("[data-key=dream-now]");
+  const reading = () => !!current && current.state !== "open";  // a closed proposal, opened from the history
+  const sectionOf = (item) => current.sections.find((s) => s.items.includes(item));
+  const allItems = () => current ? current.sections.flatMap((s) => s.items) : [];
+  const openName = () => data && (data.dreams.find((d) => d.state === "open") || {}).file;
+  const repeated = () => !!(window.event && window.event.repeat);  // a key held down answers once, never the whole proposal
+
+  // ── A dream: starting one, giving one up, and what it left when it ends ──
   // The kit starts no dream while another is alive or a proposal is open. Its sentence is the answer; a dream that is held can be given up.
   const askRelease = guard(async (sentence) => {
     const sure = await confirmStep({ title: "Give up the dream that is running?", body: `${sentence} Giving it up discards its batch and whatever its analysts found. Nothing in memory changes, and the next dream reads the same sessions.`, yes: "Give it up", no: "Leave it" });
@@ -6289,34 +6387,228 @@ function pageDreams(name, rest) {
     catch (error) { if (!error.held) throw error; await loadDreams(); askRelease(error.message); return; }
     await tick();
   });
+  const WAITS = "The next dream waits until you apply or dismiss this proposal.";
   const dreamNow = async (byKey) => {
-    const p = project(name), b = dreamButton();
-    if (!p || p.dreaming || !b || b.getAttribute("aria-busy")) return;
+    const p = project(name), b = root.querySelector("[data-key=dream-now]");
+    if (!p || p.dreaming || !data) return;
+    if (openName()) { toast(WAITS); return; }
+    if (b && b.getAttribute("aria-busy")) return;
     if (byKey && !(await confirmStep({ title: "Dream now?", body: "Reviews recent sessions and proposes memory changes.", yes: "Dream now", no: "Cancel" }))) return;
-    runDream({ currentTarget: dreamButton() });
+    runDream({ currentTarget: root.querySelector("[data-key=dream-now]") });
   };
+  const dreamButton = (primary) => h("button", { type: "button", class: `btn ${primary ? "primary big" : ""}`, "data-key": "dream-now", textContent: "Dream now", onclick: () => dreamNow(false) });
   // A run that ends says how it ended: the button coming back isn't an answer.
   const afterDream = guard(async () => {
-    const before = data.dreams[0] && data.dreams[0].file;
-    const fresh = await api(`/api/p/${P(name)}/dreams`);
-    if (page !== mine) return;
-    if ((fresh.dreams[0] && fresh.dreams[0].file) === before) { finished = "Finished with nothing new to review"; say(finished); drawMeta(); return; }
-    finished = "";
-    say("New dream ready to review");
+    const before = data && data.dreams[0] && data.dreams[0].file;
     await loadDreams();
+    if (page !== mine || !data) return;
+    const fresh = data.dreams[0] && data.dreams[0].file;
+    finished = fresh === before ? "Finished with nothing new to review" : "";
+    say(finished || "New dream ready to review");
+    draw();
   });
-  const drawMeta = () => {
+
+  // ── Your answers ──
+  // A yes is the tick in the proposal, as it always was. A no is an empty box, which the file can't tell from one you
+  // haven't come to, so this browser keeps the noes. Memory is written by Apply and nothing before it.
+  const NOES = "hub.dreamNoes";
+  const noesKey = () => `${name}/${current.file}`;
+  const noes = () => new Set(saved.get(NOES, {})[noesKey()] || []);
+  const setNo = (item, on) => {
+    const all = saved.get(NOES, {}), these = new Set(all[noesKey()] || []);
+    if (on) these.add(item.id); else these.delete(item.id);
+    delete all[noesKey()];
+    all[noesKey()] = [...these];
+    saved.set(NOES, Object.fromEntries(Object.entries(all).slice(-20)));
+  };
+  const answerOf = (item, no = noes()) => item.checked ? "yes" : no.has(item.id) ? "no" : "";
+  const tally = () => { const no = noes(), out = { yes: [], no: [], "": [] }; allItems().forEach((item) => out[answerOf(item, no)].push(item)); return out; };
+  // Each write names the version it saw, so they go one after another. One that is refused puts its answer back, and
+  // the proposal is read again: somebody else changed it.
+  let writes = Promise.resolve(), refused = null;
+  const write = (path, body, undo) => {
+    const at = current;
+    writes = writes.then(async () => {
+      if (at.stale) { undo(); return; }
+      try { at.hash = (await api(`/api/p/${P(name)}/dream/${path}`, { file: at.file, ...body, expect: at.hash })).hash; }
+      catch (error) { at.stale = true; undo(); explain(error); if (page === mine) loadDreams(); }
+    });
+    return writes;
+  };
+  const setTick = (item, on) => {
+    const was = item.checked;
+    setNo(item, !on);
+    if (was === on) return;
+    item.checked = on;
+    write("tick", { line: item.line, checked: on }, () => { item.checked = was; setNo(item, false); refused = refused || item.id; });
+  };
+
+  // ── One change at a time ──
+  let at = 0, everything = false;  // `at` runs from the first change to one past the last, which is the summary
+  const go_ = (to, how = 0) => {
+    at = Math.max(0, Math.min(allItems().length, to));
+    navKey = "dr-step";
+    drawSheet(how || 1);
+    drawHead();
+    if (sheet_.getBoundingClientRect().top < view.getBoundingClientRect().top) sheet_.scrollIntoView({ block: "start" });  // a long one read to its end: the next starts at its top
+    const item = allItems()[at];
+    say(item ? `${at + 1} of ${allItems().length}. ${changeKind(item, sectionOf(item).name)}: ${changeHead(item)}` : "All of them. Nothing is written yet.");
+  };
+  const answer = (yes) => {
+    const item = allItems()[at];
+    if (!reviewing() || everything || !item || repeated()) return;
+    setTick(item, yes);
+    go_(at + 1);
+    if (!allItems()[at]) focusSummary();
+  };
+  // The summary takes the focus on its heading, never on Apply: the Enter that gave the last answer must not apply.
+  const focusSummary = () => { const title = sheet_.querySelector(".dr-title"); if (title) title.focus({ preventScroll: true }); };
+  const stepsRow = () => {
+    const items = allItems(), no = noes(), n = tally();
+    const pick = (e) => { const i = [...e.currentTarget.children].indexOf(e.target.closest("i")); if (i >= 0) go_(i, i < at ? -1 : 1); };
+    return h("div", { class: "dr-steps", role: "img", "aria-label": `${items.length} changes: ${n.yes.length} yes, ${n.no.length} no, ${n[""].length} not answered`, onclick: pick },
+      items.map((item, i) => h("i", { class: `${answerOf(item, no)} ${i === at ? "at" : ""}` })));
+  };
+  const whyOf = (item) => {
+    const d = item.details, seen = seenWords(d);
+    return d.why || seen || d.evidence ? h("div", { class: "dr-why" }, d.why ? h("p", { dir: "auto" }, h("b", { textContent: "Why " }), inline(d.why)) : null,
+      h("p", { class: "dr-from" }, [seen ? `${seen}.` : null, d.evidence ? [seen ? " " : null, "From ", h("span", { class: "mono", dir: "auto", textContent: d.evidence })] : null])) : null;
+  };
+  const factsOf = (item, fate) => changeVerb(item) === "carry" && item.facts.length ? h("ul", { class: "facts" }, item.facts.map((f) => factRow(item, f, fate))) : null;
+  const sessionFor = (item) => current.state !== "open" && data.left.some((i) => i.id === item.id && i.from === current.file && i.waiting === "a session")
+    ? h("button", { class: "retry", "data-key": `fate-session:${item.id}`, textContent: "Start a session for it", onclick: openIn("session") }) : null;
+  const stepCard = (item, how) => {
+    const section = sectionOf(item), items = allItems(), said = answerOf(item), verb = changeVerb(item);
+    const choice = (yes, word, key) => h("button", { type: "button", class: `btn big ${yes ? "primary dr-yes" : "dr-no"}`, "data-key": yes ? "yes" : "no", "aria-pressed": said === (yes ? "yes" : "no") ? "true" : "false", onclick: () => answer(yes) },
+      said === (yes ? "yes" : "no") ? svg(UI.check) : null, h("span", { textContent: word }), h("kbd", { "aria-hidden": "true", textContent: key }));
+    const move = (by, word, key) => h("button", { type: "button", class: "icon dr-move", "data-key": key, title: word, "aria-label": word, "aria-disabled": by < 0 && !at ? "true" : undefined, onclick: () => { if (by > 0 || at) go_(at + by, by); } }, svg(UI.chev));
+    const note = STEP_NOTES[section.kind === "own-notes" && item.facts.length ? "carry" : section.kind];
+    return h("section", { class: "rv-sheet dr-card", "data-nav": "dr-step", "aria-label": "One change" },
+      stepsRow(),
+      h("div", { class: "dr-meta" }, h("span", { class: "dr-count", textContent: `${at + 1} of ${items.length}` }), h("span", { class: "dr-kind", textContent: changeKind(item, section.name) }),
+        said ? h("span", { class: `dr-said ${said}`, textContent: said === "yes" ? "You said yes" : "You said no" }) : null,
+        items.length > 1 ? h("button", { type: "button", class: "rv-link dr-all", "data-key": "see-all", textContent: `See all ${items.length}`, onclick: () => seeAll(true) }) : null),
+      h("div", { class: `dr-body ${how < 0 ? "back" : how ? "on" : ""}` },
+        h("h2", { class: "dr-title", dir: "auto" }, inline(changeHead(item))),
+        item.file && verb !== "carry" && verb !== "split" && verb !== "paths" ? h("p", { class: "dr-file" }, h("code", { textContent: item.file })) : null,
+        changeDiff(item), factsOf(item, current.fates[item.id]), whyOf(item), note ? h("p", { class: "dr-note", textContent: note }) : null, fateLine(current.fates[item.id])),
+      h("div", { class: "dr-acts" }, choice(true, YES_WORD[verb] || "Do it", "Y"), choice(false, "No", "N"),
+        h("span", { class: "dr-moves" }, move(-1, "Back", "back"), move(1, "Next", "next"))));
+  };
+  const SIGN = { add: "+", delete: "−", retire: "−", carry: "+" };
+  const summaryCard = (how) => {
+    const items = allItems(), n = tally(), gone = n.yes.filter((i) => i.action === "delete").length, yours = yoursTicked();
+    const row = (item) => h("button", { type: "button", class: "rv-row dr-pick", "data-key": `to:${item.id}`, onclick: () => go_(items.indexOf(item), -1) },
+      h("span", { class: `dr-sign ${{ "+": "add", "−": "del" }[SIGN[changeVerb(item)]] || ""}`, "aria-hidden": "true", textContent: SIGN[changeVerb(item)] || "~" }),
+      h("span", { class: "dr-pick-main" }, h("span", { class: "dr-pick-t", dir: "auto" }, inline(changeHead(item))), h("small", { textContent: changeKind(item, sectionOf(item).name) })), h("span", { class: "dr-chev" }, svg(UI.chev)));
+    const group = (word, list, line) => list.length ? h("section", { class: "dr-group" }, h("h3", {}, word, h("span", { class: "n", textContent: String(list.length) })), line ? h("p", { class: "dr-note", textContent: line }) : null, list.map(row)) : null;
+    return h("section", { class: "rv-sheet dr-card", "data-nav": "dr-step", "aria-label": "What will be applied" },
+      stepsRow(),
+      h("div", { class: "dr-meta" }, h("span", { textContent: n[""].length ? `${n[""].length} not answered yet` : items.length === 1 ? "Answered" : `All ${items.length} answered` }),
+        items.length > 1 ? h("button", { type: "button", class: "rv-link dr-all", "data-key": "see-all", textContent: `See all ${items.length}`, onclick: () => seeAll(true) }) : null),
+      h("div", { class: `dr-body ${how < 0 ? "back" : how ? "on" : ""}` },
+        h("h2", { class: "dr-title", tabIndex: -1, textContent: n.yes.length ? `${counted(n.yes.length, "change")} to apply` : "Nothing to apply" }),
+        h("p", { class: "dr-lead", textContent: n.yes.length ? `Nothing is written yet. Apply starts a session that writes ${n.yes.length === 1 ? "it" : "them"} into memory.${gone ? ` ${gone === 1 ? "One removes a line" : `${gone} remove lines`}.` : ""}${yours ? ` ${yours === 1 ? "One is" : `${yours} are`} for ORG.md or Steering, and left for you to apply.` : ""}`
+          : "You said yes to none of them. Dismiss closes the proposal: its items go to the next dream, and none counts as a no." }),
+        group("Yes", n.yes), group("Not answered", n[""], n.yes.length ? "If you apply now, these count as a no." : ""), group("No", n.no, n.yes.length ? "After a second no, no dream suggests it again." : "")),
+      applyBar, n[""].length ? h("button", { type: "button", class: "rv-link dr-left", "data-key": "answer-rest", textContent: `Answer the ${n[""].length === 1 ? "last one" : `${n[""].length} left`}`, onclick: () => go_(items.indexOf(n[""][0]), -1) }) : null);
+  };
+  const seeAll = (on) => { everything = on; navKey = on ? "" : "dr-step"; draw(); hints(); if (on) view.scrollTop = 0; const b = sheet_.querySelector("[data-key=see-all], [data-key=one-by-one]"); if (b) b.focus({ preventScroll: true }); };
+
+  const lastTry = (p) => ((p.check && p.check.tries) || []).slice(-1)[0];
+  const failedTry = (p) => { const last = lastTry(p), newest = data.dreams[0]; return last && last.ended === "failed" && !(newest && newest.written > last.at) ? last : null; };
+
+  // ── The sheet: the one thing on the page that has weight ──
+  const stateCard = (p) => {
+    const card = (title, text, ...acts) => h("section", { class: "rv-sheet dr-card dr-state" }, h("h2", { class: "dr-title" }, title), text.map((t) => h("p", { class: "dr-lead" }, t)), acts.length ? h("div", { class: "dr-acts" }, acts) : null);
+    const failed = failedTry(p);
+    if (p.dreaming) return h("section", { class: "rv-sheet dr-card dr-state dr-dreaming", role: "status" }, h("span", { class: "dr-orb" }, orbOf(`dream:${name}`, "dreaming", 28)),
+      h("div", {}, h("h2", { class: "dr-title", textContent: p.batch ? `Rereading ${counted(p.batch, "session")}` : "Rereading recent sessions" }),
+        h("p", { class: "dr-lead", textContent: "Claude checks what they taught against memory and the code. It changes nothing: what it suggests waits here for you. You can leave this page." })));
+    if (data.held) return card("A dream holds this project", [data.held, "No other dream can start until it ends or you give it up."], h("button", { type: "button", class: "btn", "data-key": "release", textContent: "Give it up", onclick: () => askRelease(data.held) }));
+    if (failed) return card("The last dream didn't finish", [`It was tried ${agoWords(failed.at)} and wrote no proposal. Nothing in memory changed, and the next dream reads the same sessions.`], dreamButton(true));
+    if (!data.dreams.length && !data.earlier.length && !lastTry(p)) return card("A dream turns sessions into lessons", ["Claude rereads what happened here lately and suggests what this project should remember: a trap to avoid, a decision you made, a line that is no longer true. You say yes or no to each.", "It is one Claude run, so it counts towards your usage, and it changes nothing by itself."], dreamButton(true));
+    return null;
+  };
+  const drawSheet = (how = 0) => {
     const p = project(name);
-    if (!p) return;
-    if (wasDreaming && !p.dreaming) afterDream();
-    wasDreaming = p.dreaming;
+    if (!p || !data || reading()) return;
+    if (!reviewing()) { fill(sheet_, stateCard(p)); return; }
+    const items = allItems();
+    drawApply();
+    if (everything) fill(sheet_, allView());
+    else fill(sheet_, at < items.length ? stepCard(items[at], how) : summaryCard(how));
+    if (everything) { drawCounts(); drawApply(); }
+    markNav();
+  };
+
+  // ── Around it ──
+  const read = (file) => { const d = data.dreams.find((x) => x.file === file), m = d && /— (\d+) sessions?\b/.exec(d.title); return m ? Number(m[1]) : null; };
+  const drawHead = () => {
+    const p = project(name);
+    if (!p || !data) return;
+    const asks = data.needs.open.filter((n) => n.state === "open" || n.state === "stopped").length, items = reviewing() ? allItems() : [], left = reviewing() ? tally()[""].length : 0;
+    if (!differs(headBox, p.dreaming, asks, reading() ? current.file : "", reviewing(), items.length, left, data.dreams, p.check)) return;
+    if (reading()) {
+      const n = read(current.file);
+      fill(headBox, h("a", { class: "rv-link dr-back", href: `#/p/${P(name)}/dreams`, "data-key": "dreams-back" }, svg(UI.chev), "All dreams"),
+        h("h2", { class: "rv-line", textContent: `Dream of ${stemDay(stemOf(current.file))}` }), n === null ? null : h("p", { class: "dr-sub", textContent: `It read ${counted(n, "session")}.` }));
+      return;
+    }
+    const n = reviewing() ? read(current.file) : null, newest = data.dreams[0];
+    const jump = asks && reviewing() ? h("button", { type: "button", class: "rv-link", "data-key": "to-questions", onclick: () => { const box = asksBox.querySelector(".needs"); if (box) box.scrollIntoView({ block: "start", behavior: reduced() ? "auto" : "smooth" }); }, textContent: `${questionsWord(asks)} below` }) : null;
+    const line = p.dreaming ? "Dreaming now" : reviewing() ? (!items.length ? "A proposal with nothing to decide" : left ? left === items.length ? `${counted(items.length, "change")} to decide` : `${left} of ${items.length} left to decide` : "Every change is answered")
+      : asks ? questionsWord(asks) : newest || data.earlier.length || lastTry(p) ? "Nothing to decide" : "No dreams yet";
+    fill(headBox, h("h2", { class: "rv-line", textContent: line }),
+      reviewing() ? h("p", { class: "dr-sub" }, `From the dream of ${stemDay(stemOf(current.file))}${n === null ? "" : `, which read ${counted(n, "session")}`}. Memory stays as it is until you apply. `, jump)
+        : !p.dreaming && newest && !failedTry(p) ? h("p", { class: "dr-sub", textContent: `${lastTry(p) && lastTry(p).ended === "nothing" && lastTry(p).at > (newest.written || 0) ? `The last dream, ${agoWords(lastTry(p).at)}, found nothing new to learn.` : `The last dream was on ${stemDay(stemOf(newest.file))}. ${pastLine(newest)}`}` }) : null);
+  };
+  const drawSay = () => {
+    const p = project(name), own = p.setup.find((item) => item.key === "own-notes"), applied = !!p.latest && p.latest.state === "applied";
+    const checks = data.checks.filter((line) => line !== data.problem);
+    if (!differs(sayBox, finished, p.dreaming, data.problem, checks, own, applied)) return;
+    fill(sayBox,
+      // What the kit said when a proposal was dismissed, a dream given up or a declined item let back in: its own words.
+      finished && !p.dreaming ? h("p", { class: "dream-note said", role: "status", textContent: finished }) : null,
+      data.problem ? h("div", { class: "callout", role: "alert" }, h("p", { textContent: data.problem })) : null,
+      checks.length ? h("div", { class: "callout checks" }, h("h2", { textContent: "The kit's check of this memory found" }), h("ul", {}, checks.map((line) => h("li", { dir: "auto", textContent: line })))) : null,
+      own ? h("p", { class: "dream-note" }, ownNotesLeft(own, applied), h("code", { textContent: own.then }), ".") : null);
+  };
+  const drawSide = () => {
+    const p = project(name), open = !!openName(), sheetHas = !!sheet_.querySelector("[data-key=dream-now]");
+    if (!differs(side_, p.schedule, p.dreaming, open, sheetHas, dreamCheck(p.check), new Date().getHours())) return;
     const hour = p.schedule ? p.schedule.hour : null;
-    if (differs(top_, "dreams", tabsKey(p), p.dreaming, reviewing())) projectTop(p, "dreams", [h("button", { class: `btn ${reviewing() ? "" : "primary"}`, textContent: "Dream now", "data-key": "dream-now", "aria-disabled": p.dreaming ? "true" : undefined, onclick: () => dreamNow(false) })]);
-    const own = p.setup.find((item) => item.key === "own-notes");
-    const applied = !!p.latest && p.latest.state === "applied";
-    // Three kinds of item a closed proposal left, by the kit's own word for each: approved and waiting to be done (oldest
-    // first), handed to the next dream, and declined. Being ticked decides nothing here.
+    fill(side_, h("div", { class: "dream-meta" },
+        h("button", { type: "button", class: `switch ${p.schedule ? "on" : ""}`, title: "Automatic dreams", "data-key": "auto-dreams", "aria-pressed": p.schedule ? "true" : "false", onclick: guard(async () => { await api(`/api/p/${P(name)}/schedule`, { on: !p.schedule, hour }); await tick(); }) }),
+        h("span", { textContent: dreamTiming(p.schedule, "Dreams ") })),
+      h("p", { class: "dr-next", textContent: open ? WAITS : nextDream(p.schedule) }),
+      dreamWhy(p.check),
+      p.dreaming || sheetHas || open ? null : h("div", { class: "dr-run" }, dreamButton(false)));
+  };
+  const pastLine = (d) => d.gone ? "Its file has been removed since." : d.state === "dismissed" ? "You dismissed it, and its items went to the next dream." : d.state === "open" ? "Waiting for you." : d.total ? `You said yes to ${d.ticked} of ${d.total}.` : "It proposed nothing.";
+  // Each night as one row: what it read and what you kept. The kit's own list of tries adds the nights that wrote nothing.
+  let pastAll = false;
+  const drawPast = () => {
+    const p = project(name);
+    if (reading() || !differs(pastBox, data.dreams, data.earlier, p.check && p.check.tries, pastAll)) return;
+    const row = (href, day, line, extra, nav) => h(href ? "a" : "div", { class: `rv-row past-row ${extra}`, href: href || undefined, "data-nav": href ? nav : undefined }, h("span", { class: "past-day", textContent: day }), h("span", { class: "past-line", textContent: line }), href ? h("span", { class: "dr-chev" }, svg(UI.chev)) : null);
+    const rows = [
+      ...data.dreams.filter((d) => d.state !== "open").map((d) => { const n = read(d.file); return { at: d.written || 0, el: row(`#/p/${P(name)}/dreams/${d.file}`, stemDay(stemOf(d.file)), `${n === null ? "" : `Read ${counted(n, "session")}. `}${pastLine(d)}`, d.state, `past:${d.file}`) }; }),
+      ...((p.check && p.check.tries) || []).filter((t) => t.ended === "failed" || t.ended === "nothing").map((t) => ({ at: t.at, el: row("", dayOf(t.at), t.ended === "failed" ? "Didn't finish. Nothing changed." : "Nothing new to learn.", "quiet") })),
+    ].sort((a, b) => b.at - a.at).map((r) => r.el).concat(data.earlier.map((file) => row(`#/p/${P(name)}/dreams/${file}`, stemDay(stemOf(file)), "From before the kit kept a record. To read only.", "earlier", `past:${file}`)));
+    const SHOW = 8, more = pastAll || rows.length <= SHOW + 1 ? 0 : rows.length - SHOW;
+    fill(pastBox, rows.length ? h("section", { class: "rv-sec past" }, h("header", {}, h("h2", { textContent: "Earlier dreams" }), h("span", { class: "n", textContent: String(rows.length) })), rows.slice(0, rows.length - more),
+      more ? h("button", { type: "button", class: "rv-link dr-more", "data-key": "past-more", textContent: `Show ${more} more`, onclick: () => { pastAll = true; drawPast(); markNav(); } }) : null) : null);
+  };
+  const drawBelow = () => {
+    // Approved and waiting to be done (oldest first), by the kit's own word for it. Being ticked decides nothing here.
     const approved = data.left.filter((i) => i.waiting).sort((a, b) => a.at - b.at), waiting = data.left.filter((i) => !i.waiting && !i.declined), declined = data.left.filter((i) => i.declined);
+    const about = reviewing() && !everything;  // the list view holds the rest of the proposal itself
+    if (differs(belowBox, approved, about && current.file)) fill(belowBox,
+      about ? troubleOf() : null,
+      approved.length ? h("details", { class: "sec carried approved", open: true }, h("summary", { textContent: `${approved.length} approved, not yet done` }),
+        h("p", { class: "sec-note", textContent: "You approved these and nobody has done them yet. They stay, through later proposals, until they are done or you take them back." }), approved.map(carried)) : null,
+      about ? aboutBox() : null);
     if (differs(tailBox, data.left, data.actions)) fill(tailBox,
       waiting.length ? h("details", { class: "sec carried" }, h("summary", { textContent: `${waiting.length} ${waiting.length === 1 ? "item waits" : "items wait"} for the next dream` }),
         h("p", { class: "sec-note", textContent: "Left unapplied when a proposal was closed: not ticked, refused by the store, or in a proposal you dismissed. The next dream proposes each again if what it reads still supports it." }), waiting.map(carried)) : null,
@@ -6326,28 +6618,40 @@ function pageDreams(name, rest) {
       data.actions.length ? h("details", { class: "sec carried actions" }, h("summary", { textContent: "Done in your name" }),
         h("p", { class: "sec-note", textContent: "Changes to this memory that only you may make, newest first. The hub can't tell you from a program running as you on this Mac, so this list is how you would notice one." }),
         data.actions.map((a) => h("div", { class: "p" }, h("span", { class: "k", dir: "auto", textContent: a.what }), h("span", { class: "v" }, h("span", { class: "mono", textContent: new Date(a.at * 1000).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) }), a.hub ? h("small", { textContent: "through Context Hub" }) : null)))) : null);
-    if (differs(metaBox, p.schedule, p.dreaming, p.batch, finished, dreamCheck(p.check), own, applied, data.held, data.problem, data.checks, data.left, data.needs, needsAll)) fill(metaBox, h("div", { class: "dream-meta" },
-      h("button", { class: `switch ${p.schedule ? "on" : ""}`, title: "Automatic dreams", "aria-pressed": p.schedule ? "true" : "false", onclick: guard(async () => { await api(`/api/p/${P(name)}/schedule`, { on: !p.schedule, hour }); await tick(); }) }),
-      h("span", { textContent: dreamTiming(p.schedule) }),
-      p.dreaming ? h("span", { textContent: p.batch ? `Dreaming over ${p.batch} sessions…` : "Dreaming…" }) : null,
-      p.dreaming ? null : h("button", { class: "btn dream-now-m", type: "button", "data-key": "dream-now-m", textContent: "Dream now", onclick: () => dreamNow(false) })),
-      dreamWhy(p.check),
-      // What the kit said when a proposal was dismissed, a dream given up or a declined item let back in: its own words.
-      finished && !p.dreaming ? h("p", { class: "dream-note said", role: "status", textContent: finished }) : null,
-      data.held && !p.dreaming ? h("p", { class: "dream-note held" }, h("span", { textContent: data.held }), " ", h("button", { class: "retry", "data-key": "release", textContent: "Give it up", onclick: () => askRelease(data.held) })) : null,
-      data.problem ? h("div", { class: "callout", role: "alert" }, h("p", { textContent: data.problem })) : null,
-      needsBox(),
-      data.checks.filter((line) => line !== data.problem).length ? h("div", { class: "callout checks" }, h("h2", { textContent: "The kit's check of this memory found" }),
-        h("ul", {}, data.checks.filter((line) => line !== data.problem).map((line) => h("li", { dir: "auto", textContent: line })))) : null,
-      own ? h("p", { class: "dream-note" }, ownNotesLeft(own, applied), h("code", { textContent: own.then }), ".") : null,
-      approved.length ? h("details", { class: "sec carried" }, h("summary", { textContent: `${approved.length} approved, not yet done` }),
-        h("p", { class: "sec-note", textContent: "You approved these and nobody has done them yet. They stay, through later proposals, until they are done or you take them back." }), approved.map(carried)) : null,
-      null);
   };
-  // What dreams said needs the person: not memory, so nothing here is ticked or applied. Each says who can put it right.
-  // One an agent can fix (or one not sorted) is approved for the fixer, or rejected; one only the person can do is done,
-  // or rejected. The kit's `approve`, `reject` and `done` decide; the fixer's run shows in its state. A rejected one is
-  // gone from here: no dream says it again.
+  const draw = () => {
+    const p = project(name);
+    if (!p || !data || page !== mine) return;
+    root.classList.toggle("reading", reading());
+    drawHead(); drawSay();
+    if (reading()) { fill(sheet_, readView()); drawCounts(); fill(asksBox); fill(belowBox); fill(pastBox); fill(tailBox); fill(side_); [asksBox, belowBox, pastBox, tailBox, side_].forEach((el) => drawn.delete(el)); markNav(); return; }
+    drawSheet(); drawAsks(); drawBelow(); drawPast(); drawSide(); markNav();
+  };
+  // What a poll brings. The change in front of you is never redrawn by it, unless the proposal itself was opened,
+  // closed or replaced elsewhere: then it is read again, and you stay on the change you were on.
+  let seen = "";
+  const outside = (p) => JSON.stringify([p.latest && [p.latest.file, p.latest.state], p.needs, p.asks, p.waits]);
+  const update = () => {
+    const p = project(name);
+    if (!p) return;
+    if (differs(top_, "dreams", tabsKey(p))) projectTop(p, "dreams", []);
+    if (!data) return;
+    const ended = wasDreaming && !p.dreaming, turned = wasDreaming !== !!p.dreaming;
+    wasDreaming = !!p.dreaming;
+    if (ended) { seen = outside(p); afterDream(); return; }
+    if (seen && outside(p) !== seen) { seen = outside(p); loadDreams(); return; }
+    seen = outside(p);
+    drawHead();
+    if (reading()) return;
+    drawSay();
+    if (turned || (!reviewing() && differs(sheet_, p.dreaming, p.batch, p.check, data.held))) drawSheet();
+    drawPast(); drawSide(); markNav();
+  };
+
+  // ── What dreams said needs the person ──
+  // Not memory, so nothing here is ticked or applied. Each says who can put it right. One an agent can fix (or one not
+  // sorted) is approved for the fixer, or rejected; one only the person can do is done, or rejected. The kit's `approve`,
+  // `reject` and `done` decide; the fixer's run shows in its state. A rejected one is gone from here: no dream says it again.
   let needsAll = false;
   const fixAt = () => data.needs.fix_hour === null || data.needs.fix_hour === undefined ? "" : `${String(data.needs.fix_hour).padStart(2, "0")}:00`;
   const needState = (need) => {
@@ -6365,8 +6669,8 @@ function pageDreams(name, rest) {
   });
   const needActs = (need, i) => {
     const fixable = need.who !== "you";
-    const approve = (word) => h("button", { class: "retry", "data-key": `approve:${i}`, textContent: word, title: "An agent makes the change in a worktree of its own and merges it when that is safe.", onclick: kitSays("approve", { words: need.text }) });
-    const done = h("button", { class: "retry", "data-key": `done:${i}`, textContent: "Done", title: "Dealt with, or not wanted. A dream that sees it again says so again.", onclick: kitSays("done", { words: need.text }) });
+    const approve = (word) => h("button", { class: "btn", "data-key": `approve:${i}`, textContent: word, title: "An agent makes the change in a worktree of its own and merges it when that is safe.", onclick: kitSays("approve", { words: need.text }) });
+    const done = h("button", { class: "btn", "data-key": `done:${i}`, textContent: "Done", title: "Dealt with, or not wanted. A dream that sees it again says so again.", onclick: kitSays("done", { words: need.text }) });
     const reject = h("button", { class: "retry risky", "data-key": `reject:${i}`, textContent: "Reject", title: "No dream says it again.", onclick: askReject(need) });
     const acts = need.state === "open" ? (fixable ? [approve("Approve fix"), reject] : [done, reject])
       : need.state === "approved" ? [reject] : need.state === "fixed" ? [done] : need.state === "stopped" ? (fixable ? [approve("Approve again"), done, reject] : [done, reject]) : [];
@@ -6380,7 +6684,7 @@ function pageDreams(name, rest) {
     const SHOW = 3, rest = needsAll || open.length <= SHOW + 1 ? 0 : open.length - SHOW;
     const yours = open.filter((n) => n.state === "open" || n.state === "stopped").length;
     const approved = open.some((n) => n.state === "approved");
-    return h("section", { class: "callout needs", "aria-labelledby": "needs-title" },
+    return h("section", { class: "rv-sec needs", "aria-labelledby": "needs-title" },
       h("header", { class: "needs-head" }, h("h2", { id: "needs-title", textContent: yours ? questionsWord(yours) : "Dream questions" }),
         shared ? h("span", { class: "needs-from", textContent: shared }) : null,
         approved && !data.needs.fixing ? h("button", { class: "retry need-run", "data-key": "fix-now", textContent: "Run fixes now", onclick: once("Starting…", async () => { await api(`/api/p/${P(name)}/dream/fix`, {}); say("The fixer is running"); await loadDreams(); }) }) : null),
@@ -6392,11 +6696,12 @@ function pageDreams(name, rest) {
           line: [shared ? null : h("span", { textContent: whence(need) }), evidence ? h("span", { class: "mono", dir: "auto", textContent: evidence }) : null, h("span", { dir: "auto", textContent: needWho(need) })], lineCls: "need-sub",
           extra: state ? h("p", { class: `need-state ${need.state}`, dir: "auto", role: "status", textContent: state }) : null, acts: needActs(need, i) });
       }),
-      rest ? h("button", { class: "disclose need-more", type: "button", "aria-expanded": "false", onclick: () => { needsAll = true; drawMeta(); const next = metaBox.querySelector(`[data-nav="need:${SHOW}"] button`); if (next) next.focus(); } }, h("span", { class: "chev" }, svg(UI.chev)), `${rest} more`) : null);
+      rest ? h("button", { class: "rv-link need-more", type: "button", "aria-expanded": "false", onclick: () => { needsAll = true; drawAsks(); const next = asksBox.querySelector(`[data-nav="need:${SHOW}"] button`); if (next) next.focus(); }, textContent: `Show ${rest} more` }) : null);
   };
+  const drawAsks = () => { if (differs(asksBox, data.needs, needsAll)) fill(asksBox, needsBox()); };
   // An item a closed proposal left. What can be done with it is the person's step, and the kit's words come back:
   // a waiting one is done (in a terminal, or by a session) or taken back; a declined one can be let back in.
-  const kitSays = (path, body) => once("One moment…", async () => { finished = (await api(`/api/p/${P(name)}/dream/${path}`, body)).said; say(finished); await loadDreams(); });
+  const kitSays = (path, body) => once("One moment…", async () => { finished = (await api(`/api/p/${P(name)}/dream/${path}`, body)).said; say(finished); toast(finished); await loadDreams(); });
   const openIn = (path) => once("Opening…", async () => { const result = await api(`/api/p/${P(name)}/dream/${path}`, {}); await tick(); go(`#/s/${result.ids[0]}`); });
   const takeBack = (item) => guard(async () => {
     const sure = await confirmStep({ title: "Take back this approval?", body: "It stops waiting to be done. A dream may propose it again.", yes: "Take it back", no: "Leave it" });
@@ -6414,13 +6719,12 @@ function pageDreams(name, rest) {
         : h("button", { class: "retry", "data-key": `session:${item.id}`, textContent: "Start a session for it", onclick: openIn("session") }),
       h("button", { class: "retry", "data-key": `withdraw:${item.id}`, textContent: "Take back", onclick: takeBack(item) })) : null,
     item.declined ? h("button", { class: "retry", "data-key": `forget:${item.id}`, textContent: "Allow it to be proposed again", onclick: kitSays("forget", { item: item.item }) }) : null);
-  const tailBox = h("div", { class: "dream-tail" });
-  list.classList.add("dream-list");
-  root.append(listPicker(list, "Dream"), metaBox, h("div", { class: "split" }, list, detail), tailBox);
+
+  // ── All at once ──
   const stats = () => {
-    const at = data.metrics.findLastIndex((m) => m.date === current.file.slice(0, 10));
-    if (at < 0) return null;
-    const [last, before] = [data.metrics[at], data.metrics[at - 1]];
+    const at_ = data.metrics.findLastIndex((m) => m.date === current.file.slice(0, 10));
+    if (at_ < 0 || !data.metrics[at_].sessions) return null;  // a dream that counted nothing has no figures to show
+    const [last, before] = [data.metrics[at_], data.metrics[at_ - 1]];
     const delta = (a, b) => {
       if (b === undefined || !b) return null;
       const pct = Math.round((a - b) / b * 100);
@@ -6432,44 +6736,21 @@ function pageDreams(name, rest) {
       h("div", { class: "stat" }, h("b", { class: per(last, "tool_calls") ? "" : "zero" }, String(per(last, "tool_calls")), delta(per(last, "tool_calls"), before && per(before, "tool_calls"))), h("span", { textContent: "tool calls per session" })),
       h("div", { class: "stat" }, h("b", { class: last.sessions ? "" : "zero" }, String(last.sessions)), h("span", { textContent: `sessions over ${last.days} days` })));
   };
-  const change = (item, grouped) => {
-    const readOnly = current.state !== "open";
-    const box = h("input", { type: "checkbox", checked: item.checked, disabled: readOnly, onchange: guard(async () => {
-      try {
-        const result = await api(`/api/p/${P(name)}/dream/tick`, { file: current.file, line: item.line, checked: box.checked, expect: current.hash });
-        current.hash = result.hash; item.checked = box.checked; drawApply(); drawCounts();
-      } catch (error) { box.checked = !box.checked; throw error; }
-    }) });
-    const d = item.details, verb = item.action.split(" ")[0], gone = verb === "delete";
-    const carry = verb === "carry" && item.facts.length;
-    const lead = item.pin ? (item.pin === "pin" ? "Pin" : "Unpin") : carry ? "Carry from" : { delete: "Delete", merge: "Merge", split: "Split into" }[verb];
-    // A pin changes nothing but the suffix, so the line is shown once, without it; a carry item names the note it comes from.
-    const line = item.pin ? (item.pin === "pin" ? item.replaces : item.quote).replace(/^- /, "")
-      : carry ? item.file.replace(/^notes /, "") : (item.quote || item.text).replace(/^- /, "");
-    const fate = current.fates[item.id];
+  // One change in the list: its box and its kind on a line, then the change itself. Why and the evidence wait behind the chevron.
+  const change = (item, grouped, section) => {
+    const box = h("input", { type: "checkbox", checked: item.checked, disabled: current.state !== "open", "aria-label": `${changeKind(item, section.name)}: ${changeHead(item)}`, onchange: () => { setTick(item, box.checked); drawApply(); drawCounts(); drawHead(); } });
+    const d = item.details, carry = changeVerb(item) === "carry" && item.facts.length, fate = current.fates[item.id];
     const kept = carry ? item.facts.filter((f) => f.sign === "+").length : 0;
     // One faint line: the file when no group names it, how often it was seen and what it costs. The verb is already said.
-    const sub = carry ? `${kept} of ${item.facts.length} ${item.facts.length === 1 ? "fact" : "facts"} carried`
-      : [grouped ? null : item.file, d.seen && /^[\d~≥]/.test(d.seen) && `seen ${d.seen}`, d.cost && `cost ${d.cost}`].filter(Boolean).join(" · ");
-    const openings = (list) => h("ul", { class: "parts" }, list.map((words) => h("li", { dir: "auto", textContent: `${words.replace(/^- /, "")}…` })));
+    const sub = carry ? `${kept} of ${item.facts.length} ${item.facts.length === 1 ? "fact" : "facts"} carried` : [grouped ? null : item.file, seenWords(d)].filter(Boolean).join(" · ");
     const why = d.why || d.evidence ? h("div", { class: "ev", hidden: true }, d.why ? h("p", { class: "ev-why" }, inline(d.why)) : null, d.evidence ? h("p", { class: "ev-from", dir: "auto", textContent: d.evidence }) : null) : null;
     const whyButton = why ? h("button", { type: "button", class: "ev-toggle", "aria-expanded": "false", "aria-label": "Why and evidence", title: "Why and evidence",
       onclick: (e) => { const opened = why.hidden; why.hidden = !opened; e.currentTarget.setAttribute("aria-expanded", opened ? "true" : "false"); } }, svg(UI.chev)) : null;
-    // The box is named by its action line alone. The rest of the row still ticks it for a pointer.
     return h("div", { class: "change", "data-nav": `c:${item.line}`, onclick: (e) => { if (!e.target.closest("label, details, a, button, .facts, .ev") && !String(getSelection())) box.click(); } },
-      h("label", { class: "tick" }, box, h("div", { class: gone ? "what del" : "what" }, lead ? [h("b", { textContent: lead }), " "] : null,
-        verb === "split" || carry ? line.split(", ").map((file, i) => [i ? ", " : null, h("code", { textContent: file })]) : h("span", { dir: "auto" }, inline(line)),
-        item.pin ? pinMark() : null)),
-      h("div", { class: "body" },
-        carry ? h("ul", { class: "facts" }, item.facts.map((f) => factRow(item, f, fate))) : null,
-        // An edit shows the line that goes under the line that comes. A pin's two lines are the same line.
-        item.replaces && !item.pin ? h("div", { class: "was" }, h("span", { class: "was-word", textContent: "Replaces" }), h("del", { dir: "auto" }, inline(item.replaces.replace(/^- /, "")))) : null,
-        item.stands_for.length ? h("div", { class: "was" }, h("span", { class: "was-word", textContent: `In place of ${item.stands_for.length === 1 ? "1 line" : `${item.stands_for.length} lines`}` }), openings(item.stands_for)) : null,
-        item.moves.map((move) => h("div", { class: "was" }, h("code", { textContent: move.file }), h("span", { class: "was-n", textContent: `${move.lines.length} ${move.lines.length === 1 ? "line" : "lines"}` }), openings(move.lines))),
-        sub || fate || whyButton ? h("div", { class: "meta" }, whyButton, sub ? h("span", { class: "sub", textContent: sub }) : null,
-          fateLine(fate, current.state !== "open" && data.left.some((i) => i.id === item.id && i.from === current.file && i.waiting === "a session")
-            ? h("button", { class: "retry", "data-key": `fate-session:${item.id}`, textContent: "Start a session for it", onclick: openIn("session") }) : null),
-          null) : null,
+      h("label", { class: "tick" }, box, h("span", { class: "what", textContent: changeKind(item, section.name) }),
+        carry ? h("code", { textContent: item.file.replace(/^notes /, "") }) : null),
+      h("div", { class: "body" }, changeDiff(item), factsOf(item, fate),
+        sub || fate || whyButton ? h("div", { class: "meta" }, whyButton, sub ? h("span", { class: "sub", textContent: sub }) : null, fateLine(fate, sessionFor(item))) : null,
         why));
   };
   // A section's items, one group per file they change, in the order the dream wrote them. Mark a file viewed and it
@@ -6478,17 +6759,17 @@ function pageDreams(name, rest) {
   const viewedKey = () => `${name}/${current.file}`;
   const viewedSet = () => new Set(saved.get(VIEWED, {})[viewedKey()] || []);
   const setViewed = (key, on) => {
-    const all = saved.get(VIEWED, {}), mine = new Set(all[viewedKey()] || []);
-    if (on) mine.add(key); else mine.delete(key);
+    const all = saved.get(VIEWED, {}), these = new Set(all[viewedKey()] || []);
+    if (on) these.add(key); else these.delete(key);
     delete all[viewedKey()];
-    all[viewedKey()] = [...mine];
+    all[viewedKey()] = [...these];
     saved.set(VIEWED, Object.fromEntries(Object.entries(all).slice(-20)));
   };
   const folds = new Map();
   const fileGroup = (section, file, items) => {
     const key = `${section.name}|${file}`, viewed = reviewing() && viewedSet().has(key);
     const folded = folds.has(key) ? folds.get(key) : viewed;
-    const body = h("div", { class: "fg-body", hidden: folded }, items.map((item) => change(item, true)));
+    const body = h("div", { class: "fg-body", hidden: folded }, items.map((item) => change(item, true, section)));
     const fold = (to) => { folds.set(key, to); body.hidden = to; toggle.setAttribute("aria-expanded", to ? "false" : "true"); group.classList.toggle("folded", to); };
     const toggle = h("button", { type: "button", class: "fg-toggle", "aria-expanded": folded ? "false" : "true", onclick: () => fold(!body.hidden) },
       h("span", { class: "chev-s" }, svg(UI.chev)), h("code", { dir: "auto", textContent: file }));
@@ -6501,7 +6782,7 @@ function pageDreams(name, rest) {
   };
   const groupsOf = (section) => {
     const byFile = section.items.every((i) => i.file && !i.facts.length && !i.group) && section.kind !== "needs";
-    if (!byFile) return [...new Set(section.items.map((i) => i.group))].map((g) => [g ? h("h3", { class: "sec-group", textContent: g }) : null, section.items.filter((i) => i.group === g).map((i) => change(i, false))]);
+    if (!byFile) return [...new Set(section.items.map((i) => i.group))].map((g) => [g ? h("h3", { class: "sec-group", textContent: g }) : null, section.items.filter((i) => i.group === g).map((i) => change(i, false, section))]);
     return [...new Set(section.items.map((i) => i.file))].map((file) => fileGroup(section, file, section.items.filter((i) => i.file === file)));
   };
   // The totals stay in view while you review: what was proposed, what is ticked, and on an open proposal how many
@@ -6511,45 +6792,57 @@ function pageDreams(name, rest) {
     if (!current || current.gone) return;
     const items = allItems(), ticked = items.filter((i) => i.checked).length;
     const facts = items.filter((i) => i.facts.length && i.action.startsWith("carry"));
-    const carried = facts.reduce((n, i) => n + i.facts.filter((f) => f.sign === "+").length, 0), offered = facts.reduce((n, i) => n + i.facts.length, 0);
-    const groups = [...detail.querySelectorAll(".fgroup")];
+    const carriedN = facts.reduce((n, i) => n + i.facts.filter((f) => f.sign === "+").length, 0), offered = facts.reduce((n, i) => n + i.facts.length, 0);
+    const groups = [...sheet_.querySelectorAll(".fgroup")];
     groups.forEach((g) => { g.querySelector(".fg-n").textContent = reviewing() ? `${g.items.filter((i) => i.checked).length} of ${g.items.length}` : String(g.items.length); });
     const viewed = groups.filter((g) => g.querySelector(".fg-viewed input:checked")).length;
     const state = current.state === "applied" ? `Applied ${dayOf(current.closed)}` : current.state === "dismissed" ? `Dismissed ${dayOf(current.closed)}. Its items went to the next dream.`
       : current.state === "earlier" ? "From before the kit kept a record of proposals. It can be read, and nothing in it can be changed." : "";
-    fill(reviewHead, h("h2", { class: "sr-only", textContent: current.title }),
+    fill(reviewHead,
       h("div", { class: "totals" }, h("b", { textContent: String(items.length) }), " proposed", h("i", { textContent: "·" }), h("b", { textContent: String(ticked) }), current.state === "open" ? " ticked" : " approved",
-        offered ? [h("i", { textContent: "·" }), h("b", { textContent: String(carried) }), ` of ${offered} ${offered === 1 ? "fact" : "facts"} carried`] : null),
-      state ? h("div", { class: "dream-state", textContent: state }) : reviewing() && groups.length ? h("div", { class: "viewed-n", textContent: `${viewed} of ${groups.length} files viewed` }) : null);
+        offered ? [h("i", { textContent: "·" }), h("b", { textContent: String(carriedN) }), ` of ${offered} ${offered === 1 ? "fact" : "facts"} carried`] : null),
+      state ? h("div", { class: "dream-state", textContent: state }) : reviewing() ? [groups.length ? h("div", { class: "viewed-n", textContent: `${viewed} of ${groups.length} files viewed` }) : null,
+        h("button", { type: "button", class: "rv-link", "data-key": "one-by-one", textContent: "One at a time", onclick: () => seeAll(false) })] : null);
   };
   // One fact of a carry item: on, it goes into the file it names; off, it is left out. Only the sign in the proposal
   // changes, so the item stays the one the dream wrote. Once applied, each fact says what the kit did with it.
   const factRow = (item, f, fate) => {
     const part = fate && fate.parts.find((p) => p.file === f.file && p.line === `${f.text}`);
     const on = f.sign === "+";
-    const toggle = h("button", { type: "button", class: `switch small ${on ? "on" : ""}`, role: "switch", "aria-checked": on ? "true" : "false", disabled: current.state !== "open",
-      "aria-label": `Carry: ${f.text.replace(/^- (\[[^\]]*\] )?/, "")}`, onclick: guard(async (e) => {
+    const toggle = h("button", { type: "button", class: `switch small ${on ? "on" : ""}`, role: "switch", "data-key": `fact:${f.line}`, "aria-checked": on ? "true" : "false", disabled: current.state !== "open",
+      "aria-label": `Carry: ${f.text.replace(/^- (\[[^\]]*\] )?/, "")}`, onclick: (e) => {
         e.stopPropagation();
-        const result = await api(`/api/p/${P(name)}/dream/fact`, { file: current.file, line: f.line, carry: !on, expect: current.hash });
-        current.hash = result.hash; f.sign = on ? "-" : "+";
-        const row = toggle.closest(".change");
-        row.replaceWith(change(item));
+        f.sign = on ? "-" : "+";
+        write("fact", { line: f.line, carry: !on }, () => { f.sign = on ? "+" : "-"; });
+        if (everything) { const row = toggle.closest(".change"); row.replaceWith(change(item, false, sectionOf(item))); drawCounts(); } else drawSheet();
+        const again = sheet_.querySelector(`[data-key="fact:${f.line}"]`);
+        if (again) again.focus({ preventScroll: true });
         markNav();
-      }) });
+      } });
     return h("li", { class: on ? "fact" : "fact out" }, toggle,
       h("div", {}, h("span", { class: "fact-line", dir: "auto" }, inline(f.text.replace(/^- (\[[^\]]*\] )?/, ""))),
         h("div", { class: "fact-sub" }, h("code", { textContent: f.file }), f.machine ? h("span", { textContent: `checked on this machine (${f.machine})` }) : null,
           part ? h("b", { class: part.result === "refused" ? "no" : "", textContent: PART_WORDS[part.result] }) : null,
           part && part.result === "refused" ? h("span", { dir: "auto", textContent: part.reason }) : null)));
   };
+
+  // ── Apply and Dismiss ──
   const applyBar = h("div", { class: "applybar" });
-  const applyNow = once("Applying…", async () => { const result = await api(`/api/p/${P(name)}/dream/apply`, { file: current.file }); await tick(); go(`#/s/${result.ids[0]}`); });
+  const yoursTicked = () => current.sections.filter((s) => s.kind === "yours").flatMap((s) => s.items).filter((i) => i.checked).length;
+  const applyNow = once("Applying…", async () => {
+    await writes;  // the last answer is in the file before anything is applied
+    if (current.stale || !allItems().some((i) => i.checked)) return;
+    const result = await api(`/api/p/${P(name)}/dream/apply`, { file: current.file });
+    await tick();
+    go(`#/s/${result.ids[0]}`);
+  });
   const askApply = async () => {
+    if (!reviewing()) return;
+    if (!everything && at < allItems().length) { go_(allItems().length); return; }  // the summary first: it says what Apply would do
     const b = applyBar.querySelector("button");
     if (!b || b.getAttribute("aria-disabled")) return;
-    const ticked = allItems().filter((i) => i.checked), gone = ticked.filter((i) => i.action === "delete").length;
-    const count = `${ticked.length} ${ticked.length === 1 ? "change" : "changes"}`;
-    const yours = current.sections.filter((s) => s.kind === "yours").flatMap((s) => s.items).filter((i) => i.checked).length;
+    const ticked = allItems().filter((i) => i.checked), gone = ticked.filter((i) => i.action === "delete").length, yours = yoursTicked();
+    const count = counted(ticked.length, "change");
     const sure = await confirmStep({ title: `Apply ${count}?`, body: `An agent writes ${ticked.length === 1 ? "it" : "them"} into memory.${gone ? ` ${gone === 1 ? "One removes a line" : `${gone} remove lines`} from memory.` : ""}${yours ? ` ${yours === 1 ? "One is" : `${yours} are`} for ORG.md or Steering, and left for you to apply.` : ""}`, yes: `Apply ${count}`, no: "Keep reviewing" });
     if (sure) applyNow({ currentTarget: applyBar.querySelector("button") });
   };
@@ -6557,6 +6850,7 @@ function pageDreams(name, rest) {
   const askDismiss = guard(async () => {
     const sure = await confirmStep({ title: "Dismiss this proposal?", body: "Nothing in it is applied. Every item in it is handed to the next dream, and none counts as declined.", yes: "Dismiss", no: "Keep it" });
     if (!sure) return;
+    await writes;
     finished = (await api(`/api/p/${P(name)}/dream/dismiss`, { file: current.file })).said;
     say(finished);
     await tick();
@@ -6565,7 +6859,7 @@ function pageDreams(name, rest) {
   const drawApply = () => {
     if (!current || applyBar.querySelector("[aria-busy]")) return;
     const ticked = allItems().filter((i) => i.checked).length;
-    fill(applyBar, !reviewing() ? null : [h("button", { class: "btn primary big", "data-key": "apply", "aria-disabled": ticked ? undefined : "true", textContent: ticked ? `Apply ${ticked} ${ticked === 1 ? "change" : "changes"}` : "Tick changes to apply",
+    fill(applyBar, !reviewing() ? null : [h("button", { class: "btn primary big", "data-key": "apply", "aria-disabled": ticked ? undefined : "true", textContent: ticked ? `Apply ${ticked} ${ticked === 1 ? "change" : "changes"}` : everything ? "Tick changes to apply" : "Nothing to apply",
       onclick: (e) => { if (ticked) applyNow(e); } }), h("button", { class: "btn big", "data-key": "dismiss", textContent: "Dismiss", onclick: askDismiss })]);
   };
   // ORG.md and Steering are the person's tier: no agent applies them and the hub never lifts the lock. It shows the two
@@ -6573,13 +6867,9 @@ function pageDreams(name, rest) {
   const yoursBox = (yours) => h("div", { class: "callout yours" }, h("h2", { textContent: `Yours to apply: ${yours.waiting} ${yours.waiting === 1 ? "change" : "changes"} to ORG.md or Steering` }),
     h("p", { textContent: "No agent applies these, and the hub doesn't either. Lift the lock on ORG.md yourself, then run the kit's pass: it shows each change, asks for a typed yes, and locks the file again." }),
     [yours.lift, yours.run].map((command) => h("div", { class: "command-row" }, h("code", { textContent: command }), copyButton(command))),
-    h("button", { class: "btn", "data-key": "yours-terminal", textContent: "Open a terminal for it", onclick: once("Opening…", async () => {
-      const result = await api(`/api/p/${P(name)}/dream/yours`, {});
-      await tick();
-      go(`#/s/${result.ids[0]}`);
-    }) }));
-  // What the dream read and did not propose, from the file it wrote beside the proposal: note by note, what was
-  // stale, what could not be checked, what was checked here, and what was turned away. Read only.
+    h("button", { class: "btn", "data-key": "yours-terminal", textContent: "Open a terminal for it", onclick: openIn("yours") }));
+
+  // ── What the dream read and said besides its changes ──
   // The dream's Summary, read as what it is: the verdict on its own line, then one row per finding, each under the
   // dream's own word for it ("Biggest pattern", "Memory health"). The line naming the side file opens that file below.
   const SUMMARY_ROW = /^([A-Z][A-Za-z ]{2,30}?)(?: \(([^)]*)\))?: (.+)$/;
@@ -6591,7 +6881,7 @@ function pageDreams(name, rest) {
       if (!m) { (rows.length ? rows[rows.length - 1].more : lead).push(line); continue; }
       rows.push({ word: m[1], file: m[2] || "", said: m[3], more: [] });
     }
-    const openNotes = (e) => { e.preventDefault(); const d = detail.querySelector("details.not-proposed"); if (d) { d.open = true; d.scrollIntoView({ block: "start", behavior: reduced() ? "auto" : "smooth" }); } };
+    const openNotes = (e) => { e.preventDefault(); const d = root.querySelector("details.not-proposed"); if (d) { d.open = true; d.scrollIntoView({ block: "start", behavior: reduced() ? "auto" : "smooth" }); } };
     return h("div", { class: "summary" },
       lead.map((line) => h("p", { class: "summary-lead", dir: "auto" }, inline(line))),
       rows.length ? h("dl", { class: "summary-rows" }, rows.map((row) => [
@@ -6599,6 +6889,8 @@ function pageDreams(name, rest) {
         h("dd", { dir: "auto" }, inline(row.said), row.more.map((m) => [" ", inline(m)]),
           row.file && current.notes ? [" ", h("a", { href: "#", class: "summary-more", onclick: openNotes, textContent: "Read them ›" })] : null)])) : null);
   };
+  // What it read and did not propose, from the file it wrote beside the proposal: note by note, what was stale, what
+  // could not be checked, what was checked here, and what was turned away. Read only.
   const notesBox = (notes) => h("details", { class: "sec not-proposed" }, h("summary", { textContent: "Read and not proposed" }),
     notes.sections.map((sec) => h("section", {}, h("h3", { textContent: sec.name }),
       sec.notes.length ? h("table", { class: "note-counts" }, h("tr", {}, h("th", { textContent: "Note" }), ["facts", "checked", "unchecked", "already in memory", "stale", "rejected"].map((w) => h("th", { textContent: w }))),
@@ -6606,97 +6898,93 @@ function pageDreams(name, rest) {
           ["facts", "checked", "unchecked", "already in memory", "stale", "rejected"].map((w) => { const c = n.counts.find(([k]) => k === w); const v = c ? c[1] : 0; return h("td", { class: v ? "" : "zero", textContent: String(v) }); })))) : null,
       sec.lines.length ? h("ul", {}, sec.lines.map((line) => h("li", { dir: "auto" }, inline(line)))) : null)),
     h("p", { class: "sec-note" }, h("code", { textContent: notes.file })));
-  let openId = 0;
-  const open = async (file) => {
-    const asked = ++openId;
-    const settled = loadingIn(detail, "Reading this dream…", () => asked === openId);
-    let answer;
-    try { answer = await api(`/api/p/${P(name)}/dream?file=${encodeURIComponent(file)}`); }
-    catch { settled(); if (asked === openId) fill(detail, retryLine("That dream didn't load.", () => open(file))); return; }
-    settled();
-    if (asked !== openId || page !== mine) return;
-    current = answer;
-    if (current.gone) {  // closed, and its file removed since: there is nothing to read, and saying so is the answer
-      fill(detail, h("h2", { class: "gone-title", textContent: current.file.replace("-proposal.md", "") }),
-        h("div", { class: "dream-state", textContent: `This proposal was ${current.state} on ${dayOf(current.closed)}, and its file has been removed since, so there is nothing to read.` }));
-      drawApply(); drawMeta(); markNav();
-      return;
-    }
-    const nodes = [reviewHead];
-    const sections = current.sections;
-    const summary = sections.find((s) => s.name === "Summary");
-    if (summary) nodes.push(summaryOf(summary.text));
-    nodes.push(stats());
-    for (const section of sections.filter((s) => s.kind === "needs" && s.needs.length)) {
-      // What this dream said needs you. One still open is listed once, at the top of the page, where it is closed.
-      const open = new Set(data.needs.open.map((n) => n.text));
-      const said = section.needs.filter((n) => n.resolved || !open.has(n.text));
-      const still = section.needs.length - said.length;
-      nodes.push(h("section", { class: "sec" }, h("h2", { textContent: "Dream questions" }),
-        h("p", { class: "sec-note", textContent: still ? `${still} ${still === 1 ? "is" : "are"} still open, listed at the top. Questions for you, not memory changes.` : "Questions for you, not memory changes." }),
-        said.map((n) => { const [sentence, evidence] = needParts(n.text); return askRow({ cls: "need-row", tag: "p", title: `${n.resolved ? "Put right: " : ""}${sentence}`, closed: !n.resolved, state: n.resolved ? "finished" : "ended",
-          line: [n.resolved ? null : h("span", { textContent: "Closed since" }), evidence ? h("span", { class: "mono", dir: "auto", textContent: evidence }) : null], lineCls: "need-sub" }); })));
-    }
-    for (const section of sections) {
-      if (!section.items.length && !section.skipped.length) continue;
-      // What a dream lists beside the ticks in these two sections, such as notes it didn't carry over, stays in view.
-      const beside = SECTION_NOTES[section.kind] ? section.text.split(/^Not memory, but needs you:\s*$/m)[0].trim() : "";
-      nodes.push(h("section", { class: "sec" }, h("h2", { textContent: section.name.replace(/ \([^)]*\)$/, "") }),
-        SECTION_NOTES[section.kind] ? h("p", { class: "sec-note", textContent: SECTION_NOTES[section.kind === "own-notes" && section.items.some((i) => i.facts.length) ? "carry" : section.kind] }) : null,
-        groupsOf(section),
-        // Notes a dream read and left behind: the subject and why, never the note itself.
-        section.skipped.length ? h("div", { class: "skipped" }, h("h3", { textContent: "Not carried over" }),
-          section.skipped.map((s) => h("div", { class: "skip" }, h("span", { class: "t", dir: "auto", textContent: s.subject }), h("span", { class: "why", dir: "auto", textContent: s.reason }), h("code", { textContent: s.file })))) : null,
-        beside ? markdown(beside) : null));
-    }
-    for (const section of sections) {
-      const parts = section.text.split(/^Not memory, but needs you:\s*$/m);
-      if (parts[1]) nodes.push(h("div", { class: "callout" }, h("h2", { textContent: "Questions for you, outside memory" }), markdown(parts[1])));
-    }
-    for (const section of sections.filter((s) => s.name !== "Summary" && s.kind !== "needs" && !s.items.length && !s.skipped.length && s.text)) {
-      const text = section.text.split(/^Not memory, but needs you:\s*$/m)[0].trim();
-      if (text && text !== "None waiting.") nodes.push(h("details", { class: "sec" }, h("summary", { textContent: section.name }), markdown(text)));
-    }
-    if (current.notes) nodes.push(notesBox(current.notes));
-    if (current.record_problem) nodes.push(h("div", { class: "callout", role: "alert" }, h("p", { textContent: current.record_problem })));
-    if (current.unread.length) nodes.push(h("section", { class: "sec" }, h("h2", { textContent: "Ticked lines the kit couldn't read as items" }),
-      current.unread.map((row) => h("div", { class: "change kept" }, h("div", { class: "what" }, h("code", { dir: "auto", textContent: row.text })), fateLine(row)))));
-    if (current.yours) nodes.push(yoursBox(current.yours));
-    nodes.push(applyBar);
-    fill(detail, nodes);
-    drawCounts();
-    drawApply();
-    drawMeta();
-    markNav();
-  };
-  const loadDreams = async () => {
-    const asked = openId + 1;  // a file opened since then wins the panel
-    const settled = loadingIn(detail, "Reading dreams…", () => asked > openId);
-    try { data = await api(`/api/p/${P(name)}/dreams`); }
-    catch { settled(); fill(detail, retryLine("Dreams didn't load.", loadDreams)); return; }
-    settled();
-    if (page !== mine) return;
-    // Newest first, in the order the kit's record gives, never by file name: the second proposal of a day is "-2".
-    const selected = rest || ((data.dreams.find((d) => d.state === "open") || data.dreams[0] || {}).file);
-    fill(list, data.dreams.map((d) => h("a", { class: d.file === selected ? "on" : "", "aria-current": d.file === selected ? "page" : undefined, href: `#/p/${P(name)}/dreams/${d.file}`, title: `${d.file.replace("-proposal.md", "")}, ${d.state}` },
-      stemDay(d.file.replace("-proposal.md", "")), h("small", { textContent: d.state }))),
-      // From before the kit kept a record of proposals: the store still holds them, to read.
-      data.earlier.length ? h("div", { class: "list-title", textContent: "Earlier" }) : null,
-      data.earlier.map((file) => h("a", { class: file === selected ? "on" : "", "aria-current": file === selected ? "page" : undefined, href: `#/p/${P(name)}/dreams/${file}`, title: file.replace("-proposal.md", ""), textContent: stemDay(file.replace("-proposal.md", "")) })));
-    drawMeta();
-    syncStrip();
-    if (selected) await open(selected);
-    else fill(detail, h("div", { class: "empty-line", textContent: "No dreams yet. Dream now reviews recent sessions and proposes memory changes." }));
-  };
-  loadDreams();
-  bind([["j k", "move"], ["x", "tick"], ["a", "apply"], ["r", "dream now"], ["esc", "project"]], {
-    x: () => { const row = view.querySelector(".change.sel input"); if (row) row.click(); },
-    a: () => askApply(),
-    r: () => dreamNow(true),
-    Enter: () => { const row = view.querySelector(".change.sel input"); if (row) row.click(); },
+  const summaryNode = () => { const summary = current.sections.find((s) => s.name === "Summary"); return summary ? summaryOf(summary.text) : null; };
+  // What this dream said needs you. One still open is listed once, where it is closed.
+  const saidNeeds = () => current.sections.filter((s) => s.kind === "needs" && s.needs.length).map((section) => {
+    const open = new Set(data.needs.open.map((n) => n.text)), said = section.needs.filter((n) => n.resolved || !open.has(n.text)), still = section.needs.length - said.length;
+    return h("section", { class: "sec" }, h("h2", { textContent: "Dream questions" }),
+      h("p", { class: "sec-note", textContent: still ? `${still} ${still === 1 ? "is" : "are"} still open, listed on Dreams. Questions for you, not memory changes.` : "Questions for you, not memory changes." }),
+      said.map((n) => { const [sentence, evidence] = needParts(n.text); return askRow({ cls: "need-row", tag: "p", title: `${n.resolved ? "Put right: " : ""}${sentence}`, closed: !n.resolved, state: n.resolved ? "finished" : "ended",
+        line: [n.resolved ? null : h("span", { textContent: "Closed since" }), evidence ? h("span", { class: "mono", dir: "auto", textContent: evidence }) : null], lineCls: "need-sub" }); }));
   });
-  drawMeta();
-  page.update = drawMeta;
+  const besideOf = (section) => SECTION_NOTES[section.kind] ? section.text.split(/^Not memory, but needs you:\s*$/m)[0].trim() : "";
+  const skippedOf = (section) => section.skipped.length ? h("div", { class: "skipped" }, h("h3", { textContent: "Not carried over" }),
+    section.skipped.map((s) => h("div", { class: "skip" }, h("span", { class: "t", dir: "auto", textContent: s.subject }), h("span", { class: "why", dir: "auto", textContent: s.reason }), h("code", { textContent: s.file })))) : null;
+  // Questions an older proposal wrote under another section, then the sections that are only text, then the side file.
+  const restOf = () => [
+    current.sections.map((s) => s.text.split(/^Not memory, but needs you:\s*$/m)[1]).filter(Boolean).map((text) => h("div", { class: "callout" }, h("h2", { textContent: "Questions for you, outside memory" }), markdown(text))),
+    current.sections.filter((s) => s.name !== "Summary" && s.kind !== "needs" && !s.items.length && !s.skipped.length && s.text).map((section) => {
+      const text = section.text.split(/^Not memory, but needs you:\s*$/m)[0].trim();
+      return text && text !== "None waiting." ? h("details", { class: "sec" }, h("summary", { textContent: section.name }), markdown(text)) : null;
+    }),
+    current.notes ? notesBox(current.notes) : null];
+  const troubleOf = () => [
+    current.record_problem ? h("div", { class: "callout", role: "alert" }, h("p", { textContent: current.record_problem })) : null,
+    current.unread.length ? h("section", { class: "sec" }, h("h2", { textContent: "Ticked lines the kit couldn't read as items" }),
+      current.unread.map((row) => h("div", { class: "change kept" }, h("div", { class: "what" }, h("code", { dir: "auto", textContent: row.text })), fateLine(row)))) : null,
+    current.yours ? yoursBox(current.yours) : null];
+  const aboutBox = () => h("details", { class: "sec dr-about" }, h("summary", { textContent: "What this dream found" }), summaryNode(), stats(), saidNeeds(),
+    current.sections.filter((s) => s.items.length || s.skipped.length).map((s) => [skippedOf(s), besideOf(s) ? markdown(besideOf(s)) : null]), restOf());
+  const allView = () => [reviewHead, summaryNode(), stats(), saidNeeds(),
+    current.sections.filter((s) => s.items.length || s.skipped.length).map((section) => h("section", { class: "sec" }, h("h2", { textContent: section.name.replace(/ \([^)]*\)$/, "") }),
+      SECTION_NOTES[section.kind] ? h("p", { class: "sec-note", textContent: SECTION_NOTES[section.kind === "own-notes" && section.items.some((i) => i.facts.length) ? "carry" : section.kind] }) : null,
+      // Notes a dream read and left behind: the subject and why, never the note itself.
+      groupsOf(section), skippedOf(section), besideOf(section) ? markdown(besideOf(section)) : null)),
+    restOf(), troubleOf(), applyBar];
+  const readView = () => current.gone  // closed, and its file removed since: there is nothing to read, and saying so is the answer
+    ? h("div", { class: "dream-state", textContent: `This proposal was ${current.state} on ${dayOf(current.closed)}, and its file has been removed since, so there is nothing to read.` }) : allView();
+
+  // ── Reading it all ──
+  let asked = 0;
+  const loadDreams = async () => {
+    const turn = ++asked, stale = () => turn !== asked || page !== mine;
+    const settled = data ? () => {} : loadingIn(sheet_, "Reading dreams…", () => !stale());
+    let fresh, opened = null, sent = writes;
+    try { fresh = await api(`/api/p/${P(name)}/dreams`); }
+    catch { settled(); if (!stale()) { drawn.delete(sheet_); fill(sheet_, retryLine("Dreams didn't load.", loadDreams)); } return; }
+    // Newest first, in the order the kit's record gives, never by file name: the second proposal of a day is "-2".
+    const file = rest || (fresh.dreams.find((d) => d.state === "open") || {}).file;
+    if (file) {
+      await (sent = writes);  // an answer still on its way is in the file before it is read again
+      try { opened = await api(`/api/p/${P(name)}/dream?file=${encodeURIComponent(file)}`); }
+      catch { settled(); if (!stale()) { drawn.delete(sheet_); fill(sheet_, retryLine("That dream didn't load.", loadDreams)); } return; }
+    }
+    settled();
+    if (stale()) return;
+    if (opened && sent !== writes) { loadDreams(); return; }  // you answered while it was being read: what came back may not hold that yet
+    const was = current && allItems()[at], same = current && opened && current.file === opened.file, atEnd = same && at >= allItems().length;
+    data = fresh; current = opened;
+    if (reviewing()) {
+      const items = allItems(), kept = was ? items.findIndex((i) => i.id === was.id) : -1, first = items.findIndex((i) => !answerOf(i));
+      const back = refused ? items.findIndex((i) => i.id === refused) : -1;  // the answer that didn't hold is asked again
+      refused = null;
+      at = back >= 0 ? back : atEnd ? items.length : same && kept >= 0 ? kept : first < 0 ? items.length : first;
+      if (!same) navKey = "dr-step";
+    }
+    [headBox, belowBox, sheet_].forEach((el) => drawn.delete(el));
+    const p = project(name);
+    if (p) { wasDreaming = !!p.dreaming; seen = outside(p); }
+    draw(); hints();
+  };
+  const selected = () => view.querySelector("[data-nav].sel");
+  const stepping = () => reviewing() && !everything;
+  const inSteps = () => stepping() && (!selected() || selected().dataset.nav === "dr-step");
+  const hints = () => bind(reading() ? [["j k", "move"], ["esc", "all dreams"]] : stepping() ? [["y", "yes"], ["n", "no"], ["j k", "next and back"], ["a", "apply"], ["r", "dream now"], ["esc", "project"]]
+    : reviewing() ? [["j k", "move"], ["x", "tick"], ["a", "apply"], ["r", "dream now"], ["esc", "one at a time"]] : [["j k", "move"], ["r", "dream now"], ["esc", "project"]], keys);
+  const tickRow = () => { const row = view.querySelector(".change.sel input"); if (row) row.click(); };
+  const step = (by) => { if (inSteps() && (by > 0 ? at < allItems().length : at > 0)) go_(at + by, by); else moveNav(by); };
+  const keys = {
+    y: () => { if (stepping()) answer(true); }, n: () => { if (stepping()) answer(false); },
+    j: () => step(1), k: () => step(-1), ArrowDown: () => step(1), ArrowUp: () => step(-1),
+    x: () => { if (!stepping()) { tickRow(); return; } const item = allItems()[at]; if (item && !repeated()) { setTick(item, !item.checked); drawSheet(); drawHead(); } },
+    a: () => askApply(), r: () => dreamNow(true),
+    Enter: () => { const row = selected(); if (row && row.classList.contains("past-row")) row.click(); else tickRow(); },
+    Escape: () => { if (reviewing() && everything) seeAll(false); else if (reading()) go(`#/p/${P(name)}/dreams`); else goUp(); },
+  };
+  hints();
+  update();
+  loadDreams();
+  page.update = update;
 }
 
 // ── New project ──
@@ -7273,11 +7561,18 @@ const CATCH_KIND = { proposal: "Dream proposal", need: "Dream question", inbox: 
 // runs. What waits is every project's dream questions and proposals, in Home's own rows: the ones its last run judged
 // carry its verdict and the choices, and the ones it hasn't seen yet say so and open Dreams. So the page is never empty
 // while a dream has left you something, even before its first run.
+// A proposal's item as the run kept it, in the shape the Dreams page reads: the lines under it, unread, are its details.
+const caughtItem = (item) => {
+  const under = (item.details || []).map((l) => l.trim()), replaced = (under.find((l) => l.startsWith("replaces: ")) || "").slice(10), merged = item.action.startsWith("merge");
+  return { ...item, action: item.action || "", quote: item.quote || "", details: {}, moves: [], pin: "",
+    replaces: merged ? "" : replaced.replace(/^"([^]*)"$/, "$1"), stands_for: merged ? replaced.split(" ; ").filter(Boolean) : [],
+    facts: under.filter((l) => /^[+-] \S+\.md /.test(l)).map((l) => ({ sign: l[0], text: l })) };
+};
 function pageCatcher() {
-  const root = h("div", { class: "page catcher" });
+  const root = h("div", { class: "rv-page catcher" });
   view.append(root);
-  const head = h("div", { class: "catcher-head" }), body = h("div", { class: "catcher-body" });
-  root.append(head, body);
+  const head = h("header", { class: "dr-head catcher-head" }), body = h("div", { class: "catcher-body" }), side = h("aside", { class: "catcher-side", "aria-label": "How it works" });
+  root.append(head, h("div", { class: "rv-two" }, body, side));
   const mine = page;
   let data = null, sig = "", loading = false;
   const load = async () => {
@@ -7316,10 +7611,10 @@ function pageCatcher() {
   const sentence = (item) => {
     if (item.kind === "need") return needParts(item.text)[0];
     if (item.kind === "inbox") return oneLine(item.text.split("\n").find((l) => l.trim()) || item.file);
-    return (item.quote || item.text).replace(/^- /, "");
+    return item.kind === "proposal" ? changeHead(caughtItem(item)).replace(/`/g, "") : (item.quote || item.text).replace(/^- /, "");
   };
   const facts = (item) => [
-    item.kind === "proposal" ? `${item.n ? `Item ${item.n} · ` : ""}${item.file}${item.action ? ` · ${item.action}` : ""}` : item.kind === "need" ? (item.who === "you" ? "Only you can put it right" : item.who === "agent" ? `An agent can fix it in ${item.repo}` : "Not sorted") : item.file,
+    item.kind === "proposal" ? item.file : item.kind === "need" ? (item.who === "you" ? "Only you can put it right" : item.who === "agent" ? `An agent can fix it in ${item.repo}` : "Not sorted") : item.file,
     item.held && !(item.kind === "need" && item.who === "you") ? `Yours: ${item.held}` : null,
   ].filter(Boolean);
   const actions = (item, i) => {
@@ -7333,9 +7628,9 @@ function pageCatcher() {
   };
   // A judged item: the question, a line of what it is and whose, its verdict with why, and the choices.
   const row = (item, i) => askRow({ nav: `catch:${i}`, cls: "need-row catch-row", tag: "p", closed: !(item.waits && item.open), title: sentence(item),
-    state: item.result === "recommended" ? "needs" : "needs",
-    line: [h("span", { class: "catch-kind", textContent: CATCH_KIND[item.kind] }), ...facts(item).map((f) => h("span", { dir: "auto", textContent: f }))], lineCls: "need-sub",
-    extra: [item.reason ? h("p", { class: `catch-why ${item.verdict || ""}`, dir: "auto" },
+    state: "needs",
+    line: [h("span", { class: "catch-kind", textContent: item.kind === "proposal" ? changeKind(caughtItem(item), item.section) : CATCH_KIND[item.kind] }), ...facts(item).map((f) => h("span", { dir: "auto", textContent: f }))], lineCls: "need-sub",
+    extra: [item.kind === "proposal" && item.waits && item.open ? changeDiff(caughtItem(item)) : null, item.reason ? h("p", { class: `catch-why ${item.verdict || ""}`, dir: "auto" },
       h("b", { textContent: item.result === "recommended" ? `Recommends: ${CATCH_VERDICT[item.verdict].toLowerCase()}. ` : CATCH_DID[item.verdict] && item.by === "dream-catcher" ? `${CATCH_DID[item.verdict]}. ` : "" }),
       h("span", { textContent: item.reason }), item.evidence ? h("small", { textContent: ` Checked: ${item.evidence}` }) : null) : null,
       (item.result === "failed" || item.result === "skipped") ? h("p", { class: "need-state", role: "status", textContent: item.said }) : null,
@@ -7367,14 +7662,15 @@ function pageCatcher() {
     const n = (v) => run.items.filter((i) => i.verdict === v && i.result !== "left").length;
     const waiting = run.items.filter((i) => i.waits && i.open).length;
     if (!run.items.length) return `Last run ${when}: nothing waited on you.`;
-    return `Last run ${when}: ${n("approve")} approved, ${n("reject")} rejected, ${n("done")} done, ${waiting} ${waiting === 1 ? "waits" : "wait"} on you${run.acted ? "" : ". It only recommended"}.`;
+    if (!run.acted) return `Last run ${when}. It only recommended: ${n("approve")} to approve, ${n("reject")} to reject${n("done") ? `, ${n("done")} to mark done` : ""}.`;
+    return `Last run ${when}: ${n("approve")} approved, ${n("reject")} rejected, ${n("done")} done, ${waiting} ${waiting === 1 ? "waits" : "wait"} on you.`;
   };
   const runWords = (r) => r.phase === "running" ? "Running now" : r.phase === "finished" ? "Carrying out its verdicts" : r.phase === "stopped" ? "Stopped before it finished"
-    : `${r.approved} approved · ${r.rejected} rejected · ${r.left} left for you`;
+    : r.acted ? `${r.approved} approved · ${r.rejected} rejected · ${r.left} left for you` : `${r.approved} to approve · ${r.rejected} to reject`;
   const runsList = () => {
     const recent = data.recent || [];
     if (!recent.length) return null;
-    return h("section", { class: "catch-runs", "aria-labelledby": "catch-runs-t" }, h("h2", { id: "catch-runs-t", textContent: "Last runs" }),
+    return h("section", { class: "rv-sec catch-runs", "aria-labelledby": "catch-runs-t" }, h("header", {}, h("h2", { id: "catch-runs-t", textContent: "Last runs" })),
       h("div", { class: "run-rows" }, recent.map((r) => h("div", { class: `run-row ${r.phase}` },
         h("time", { dateTime: r.started ? new Date(r.started * 1000).toISOString() : undefined, title: r.started ? new Date(r.started * 1000).toLocaleString("en-GB") : undefined, textContent: r.started ? whenShort(r.started) : "" }),
         h("span", { class: "run-what", textContent: runWords(r) }),
@@ -7384,29 +7680,30 @@ function pageCatcher() {
     const c = S.catcher || {}, run = data.run;
     const running = c.phase === "running" || (run && run.phase === "running");
     setTop([tail("Dream Catcher")], [running ? null : h("button", { class: "btn primary", type: "button", "data-key": "catch-now", textContent: "Catch dreams now", onclick: start })].filter(Boolean));
-    if (differs(head, data.auto, data.own, data.scope, running, status(), run && run.sid)) fill(head,
-      h("p", { class: "catcher-lead", textContent: "Checks every project's open dream proposals and questions against its memory and code, decides what it can, and leaves you the rest with a reason." }),
-      h("div", { class: "dream-meta" },
-        h("button", { class: `switch ${data.auto ? "on" : ""}`, type: "button", role: "switch", "aria-checked": data.auto ? "true" : "false", "aria-label": "Act on its verdicts", onclick: () => setAuto(!data.auto) }),
-        h("span", { textContent: data.auto ? "Acts on its verdicts" : "Only recommends" }),
-        h("span", { class: "faint", textContent: `Reads ${data.scope.length} ${data.scope.length === 1 ? "project" : "projects"}` })),
-      h("p", { class: "dream-note said", role: "status" }, h("span", { textContent: status() }), " ", running && run && run.sid ? h("a", { class: "retry", href: `#/s/${run.sid}`, textContent: "Watch it" }) : null),
-      data.own.ready ? null : h("p", { class: "dream-note" }, "It has no memory of its own yet, so it doesn't learn across runs. To give it one, run ", h("code", { textContent: data.own.install }), " in a terminal. ", copyButton(data.own.install)));
     const groups = waitingNow();
-    if (!differs(body, run, groups.map((g) => [g.store, g.n]), S.projects.map((p) => [p.name, p.needs, p.asks, openReview(p), p.waits]), data.recent)) return;
+    const total = groups.reduce((n, g) => n + g.n, 0);
+    if (differs(head, running, total, status(), run && run.sid)) fill(head,
+      h("h2", { class: "rv-line", textContent: running ? "Catching dreams" : total ? `${total} ${total === 1 ? "waits" : "wait"} for you` : "Nothing waits for you" }),
+      h("p", { class: "dr-sub", role: "status" }, h("span", { textContent: status() }), " ", running && run && run.sid ? h("a", { class: "rv-link", href: `#/s/${run.sid}`, textContent: "Watch it" }) : null));
+    if (differs(side, data.auto, data.own, data.scope, data.recent)) fill(side,
+      h("div", { class: "dream-meta" },
+        h("button", { class: `switch ${data.auto ? "on" : ""}`, type: "button", role: "switch", "data-key": "catch-auto", "aria-checked": data.auto ? "true" : "false", "aria-label": "Act on its verdicts", onclick: () => setAuto(!data.auto) }),
+        h("span", { textContent: data.auto ? "Acts on its verdicts" : "Only recommends" })),
+      h("p", { class: "dr-next catcher-lead", textContent: `It checks every open dream proposal and question against that project's memory and code, decides what it can, and leaves you the rest with a reason. It reads ${counted(data.scope.length, "project")}.` }),
+      data.own.ready ? null : h("p", { class: "dr-next" }, "It has no memory of its own yet, so it doesn't learn across runs. To give it one, run ", h("code", { textContent: data.own.install }), " in a terminal. ", copyButton(data.own.install)),
+      runsList());
+    if (!differs(body, run, groups.map((g) => [g.store, g.n]), S.projects.map((p) => [p.name, p.needs, p.asks, openReview(p), p.waits]))) return;
     const handled = run ? run.items.filter((i) => !(i.waits && i.open)) : [];
     const recommended = run && run.phase === "settled" ? run.items.filter((i) => i.waits && i.open && i.result === "recommended").length : 0;
-    const total = groups.reduce((n, g) => n + g.n, 0);
     fill(body,
       run && run.problems && run.problems.length ? h("div", { class: "callout", role: "alert" }, h("p", { textContent: `Its verdicts couldn't be read, so everything is left for you: ${run.problems.join("; ")}` })) : null,
       run && run.skipped.length ? h("p", { class: "dream-note", textContent: `Left alone this time: ${run.skipped.map((s) => `${projectName(s.store)} (${s.why})`).join(", ")}` }) : null,
       run && run.applying.length ? run.applying.map((a) => h("p", { class: "dream-note said" }, h("span", { textContent: `${projectName(a.store)}: ${a.said}` }), " ", a.sid ? h("a", { class: "retry", href: `#/s/${a.sid}`, textContent: "Open it" }) : null)) : null,
-      h("section", { class: "catch-wait", "aria-labelledby": "catch-wait-title" },
-        h("header", { class: "needs-head" }, h("h2", { id: "catch-wait-title" }, "Waiting on you", total ? h("span", { class: "h-n need", textContent: String(total) }) : null),
+      h("section", { class: "rv-sec catch-wait", "aria-labelledby": "catch-wait-title" },
+        h("header", { class: "needs-head" }, h("h2", { id: "catch-wait-title" }, "Waiting on you"),
           recommended ? h("button", { class: "btn primary need-run", type: "button", "data-key": "accept-all", textContent: `Accept all recommended (${recommended})`, onclick: acceptAll }) : null),
         groups.length ? groups.map((g) => h("section", { class: "catch-project", "aria-label": projectName(g.store) }, groupHead(g.store, g.n), h("div", { class: "qlist" }, g.rows)))
           : h("p", { class: "empty-line", textContent: run && run.phase === "settled" && run.items.length ? "It decided everything in its last run." : "No project has a dream question or proposal waiting." })),
-      runsList(),
       run && run.report ? h("details", { class: "sec catch-report", open: run.phase !== "settled" || !total }, h("summary", { textContent: "Its last report" }), h("div", { class: "catch-report-text", dir: "auto", textContent: run.report })) : null,
       handled.length ? h("details", { class: "sec carried" }, h("summary", { textContent: `${handled.length} decided in its last run` }), byProject(handled)) : null);
   };
@@ -8938,7 +9235,7 @@ const KEYS = [
   ["Lists and the sidebar", [["j k", "Move down and up"], ["↵", "Open"], ["space", "Peek at a session"], ["n", "In a peek: the next session that asks"], ["⌘ click", "Open a session beside this one"]]],
   ["Session", [["↵", "Back to the terminal"], ["1–4", "Choose a pane"], ["⌥1–4", "Choose a pane while typing"], ["z", "Zoom a pane, or show the whole split"], ["p", "Show or hide the panel"], ["s", "Split"], ["esc", "Restore a zoomed pane, then go up"]]],
   ["Project", [["i", "Go to the prompt"], ["n", "New session"], ["N", "New project, from Home"], ["m d", "Memory, Dreams"], [",", "Project settings"], ["⌘↩", "Start a session"]]],
-  ["Memory and Dreams", [["e", "Edit a memory file"], ["x a r", "Tick, apply, dream now"]]],
+  ["Memory and Dreams", [["e", "Edit a memory file"], ["y n", "In a proposal: yes or no to the change in front of you"], ["x a r", "Tick, apply, dream now"]]],
 ];
 // ── The terminal's keys (Settings › Features): after the prefix, t for the scratch shell, e, space and o for the
 // panes of a split; PgUp and PgDn page through Go to and menus; the Terminal group of the key sheet says which apply ──

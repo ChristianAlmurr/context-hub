@@ -764,7 +764,6 @@ textarea.edit:focus { box-shadow: inset 0 0 0 1px var(--ink); }
 .split .empty-line { padding: 8px 0; }
 .split .doc > .empty-line.retry-line { padding: 8px 0; }
 .hit small { color: var(--faint); display: block; font: calc(12 * var(--tp)) var(--mono); }
-.dream-meta { display: flex; align-items: center; gap: 12px; color: var(--soft); flex-wrap: wrap; padding-top: 8px; }
 .stats { display: flex; gap: 24px; margin: 16px 0 0; flex-wrap: wrap; }
 .stat b { font: 500 calc(20 * var(--tp))/calc(28 * var(--tp)) var(--mono); display: block; }
 .stat span { color: var(--faint); font-size: calc(13 * var(--tp)); }
@@ -773,7 +772,6 @@ textarea.edit:focus { box-shadow: inset 0 0 0 1px var(--ink); }
 .stat em.good { color: var(--ink); } .stat em.bad { color: var(--trouble); }
 .dream-state { color: var(--soft); font-size: calc(13 * var(--tp)); }
 .dream-note.said { color: var(--ink); }
-.dream-note.held .retry { margin-inline-start: 4px; }
 .callout.checks ul { margin: 6px 0 0; padding-inline-start: 18px; color: var(--soft); font-size: calc(13 * var(--tp)); overflow-wrap: anywhere; }
 .callout p { margin: 0; overflow-wrap: anywhere; }
 .fate { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; margin-top: 6px; max-width: 72ch; font-size: calc(13 * var(--tp)); color: var(--soft); overflow-wrap: anywhere; }
@@ -794,7 +792,6 @@ details.carried > summary { color: var(--soft); font-size: calc(13 * var(--tp));
 .change.kept .retry { margin-top: 4px; }
 .kept-acts { display: flex; flex-wrap: wrap; gap: 4px 16px; }
 .dream-why { color: var(--faint); font-size: calc(12 * var(--tp)); line-height: calc(16 * var(--tp)); padding: 2px 0; overflow-wrap: anywhere; }
-.dream-meta + .dream-why { margin-top: 6px; }
 .dream-note { color: var(--soft); font-size: calc(13 * var(--tp)); max-width: 72ch; margin-top: 8px; overflow-wrap: anywhere; }
 .sec-note { color: var(--soft); font-size: calc(13 * var(--tp)); max-width: 72ch; }
 section.sec > .doc { color: var(--soft); font-size: calc(13 * var(--tp)); margin-top: 8px; }
@@ -810,11 +807,8 @@ section.sec > .doc { color: var(--soft); font-size: calc(13 * var(--tp)); margin
 .change .what code { overflow-wrap: anywhere; }
 /* What a change takes out, under what it puts in: the old line of an edit, the lines a merge stands for, the lines a split moves. */
 .change .was { max-width: 72ch; margin-top: 6px; color: var(--soft); font-size: calc(13 * var(--tp)); line-height: calc(18 * var(--tp)); overflow-wrap: anywhere; }
-.change .was-word, .change .was-n { color: var(--faint); margin-inline-end: 8px; }
-.change .was code + .was-n { margin-inline-start: 8px; }
+.change .was-word { color: var(--faint); margin-inline-end: 8px; }
 .change .was del { text-decoration: line-through; text-decoration-color: var(--faint); }
-.change .parts { margin: 2px 0 0; padding-inline-start: 16px; }
-.change .parts li { padding: 1px 0; }
 .skipped { margin-top: 12px; max-width: 72ch; font-size: calc(13 * var(--tp)); }
 .skipped h3 { color: var(--faint); margin-bottom: 4px; }
 .skip { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 16px; padding: 6px 0; box-shadow: inset 0 1px 0 var(--line); color: var(--soft); }
@@ -822,7 +816,6 @@ section.sec > .doc { color: var(--soft); font-size: calc(13 * var(--tp)); margin
 .skip .why { text-align: end; overflow-wrap: anywhere; }
 .skip code { grid-column: 1 / -1; color: var(--faint); overflow-wrap: anywhere; }
 @media (max-width: 760px), (pointer: coarse) and (max-height: 500px) { .skip { grid-template-columns: minmax(0, 1fr); } .skip .why { text-align: start; } }
-.change .what.del span { text-decoration: line-through; color: var(--soft); }
 .change .sub { color: var(--soft); font-size: calc(13 * var(--tp)); margin-top: 4px; }
 .change details { font-size: calc(13 * var(--tp)); color: var(--soft); margin-top: 4px; }
 .change summary { min-height: 24px; line-height: calc(24 * var(--tp)); }
@@ -832,15 +825,13 @@ section.sec > .doc { color: var(--soft); font-size: calc(13 * var(--tp)); margin
 input[type=checkbox]:disabled { opacity: .45; cursor: default; }
 .callout { box-shadow: inset 0 0 0 1px var(--line2); padding: 12px 16px; margin-top: 16px; }
 /* What a dream said needs the person: outside memory, closed one at a time. */
-.callout.needs { box-shadow: inset 2px 0 0 var(--trouble), inset 0 0 0 1px var(--line2); max-width: 1112px; padding-block: 8px 4px; }
-.callout.needs h2 { font-size: calc(14 * var(--tp)); }
 .need-row { padding: 12px 0; display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 24px; align-items: center; }
 .need-row > p, .need-row > .need-sub { grid-column: 1; }
 .need-row > .need-acts { grid-column: 2; grid-row: 1 / span 3; align-self: center; display: flex; gap: 4px 16px; flex-wrap: wrap; justify-content: flex-end; }
 .need-row > .need-state { grid-column: 1; margin-top: 4px; font-size: calc(13 * var(--tp)); line-height: calc(18 * var(--tp)); color: var(--soft); }
 .need-row > .need-state.fixed { color: var(--go); }
 .need-run { margin-inline-start: auto; }
-.ask-row + .ask-row, .callout.needs .need-row + .need-row { box-shadow: none; }
+.ask-row + .ask-row { box-shadow: none; }
 .ask-row + .ask-row::before { content: ""; position: absolute; top: 0; inset-inline: 16px; height: 1px; background: var(--line); }
 .panel.triage .ask-row + .ask-row::before, .needs-here .ask-row + .ask-row::before { content: none; }
 @media (max-width: 760px), (pointer: coarse) and (max-height: 500px) { .ask-row + .ask-row::before { inset-inline: 8px; } }
@@ -1074,16 +1065,9 @@ dialog #toast.sticky { margin-top: 16px; }
 .h-row .log-change { margin-top: 2px; }
 
 /* Dreams: what needs you first, then the review */
-.dream-top > .callout.needs { margin-top: 16px; }
 .needs-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; min-height: 28px; padding-top: 4px; }
-.needs-from { font: calc(12 * var(--tp)) var(--mono); color: var(--faint); }
-.need-row + .need-row, .need-more { box-shadow: inset 0 1px 0 var(--line); }
+.need-row + .need-row { box-shadow: inset 0 1px 0 var(--line); }
 .need-row:first-of-type { padding-top: 8px; }
-.need-more { display: flex; width: 100%; margin: 0; padding: 0; min-height: 36px; }
-.need-more .chev { width: 16px; height: 16px; }
-.dream-tail { max-width: 880px; margin-inline-start: 232px; }
-@media (min-width: 761px) and (min-height: 501px), (min-width: 761px) and (pointer: fine), (min-width: 761px) and (pointer: none) { .page:has(> .dream-top) > .split { grid-template-columns: 200px minmax(0, 880px); } }
-.dream-now-m { display: none; }
 .review-head { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 16px; min-height: 40px; margin: -8px -12px 0; padding: 8px 12px; background: var(--panel); box-shadow: inset 0 -1px 0 var(--line); }
 .review-head .totals { color: var(--soft); font-size: calc(13 * var(--tp)); }
 .review-head .totals b { font: 500 calc(12 * var(--tp)) var(--mono); color: var(--ink); font-variant-numeric: tabular-nums; }
@@ -1093,7 +1077,6 @@ dialog #toast.sticky { margin-top: 16px; }
 .summary { margin-top: 16px; }
 .summary .doc { color: var(--soft); }
 .sec-group { margin: 16px 0 4px; font-size: calc(14 * var(--tp)); font-weight: 500; }
-.gone-title { font-size: calc(14 * var(--tp)); font-weight: 500; }
 .fgroup { margin: 8px -12px 0; }
 .fgroup + .fgroup { margin-top: 4px; }
 .fg-head { display: flex; align-items: center; gap: 12px; min-height: 32px; padding: 0 12px; background: var(--field); }
@@ -1123,19 +1106,13 @@ dialog #toast.sticky { margin-top: 16px; }
 .page > .search { max-width: 200px; }
 @media (max-width: 760px), (pointer: coarse) and (max-height: 500px) { .page > .search { max-width: none; } }
 .check.folder { margin-top: 0; min-height: 28px; }
-@media (max-width: 980px) { .dream-tail { margin-inline-start: 0; } }
 @media (max-width: 760px), (pointer: coarse) and (max-height: 500px) {
   .q-p { display: none; }
-  .callout.needs { padding-inline: 12px; }
   .need-row { column-gap: 16px; }
   .need-row > p { grid-column: 1 / -1; }
   .need-row > .need-sub { grid-row: 2; }
   .need-row > .need-state { grid-column: 1 / -1; }
   .need-row > .need-acts { grid-column: 1 / -1; grid-row: auto; justify-content: flex-end; margin-top: 4px; }
-  #top .actions-top [data-key=dream-now] { display: none; }
-  .dream-now-m { display: inline-flex; margin-inline-start: auto; }
-  .dream-meta { flex-wrap: nowrap; }
-  .dream-meta > span { min-width: 0; }
   .card { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; column-gap: 12px; row-gap: 2px; align-items: center; padding: 8px 12px; }
   .card-top, .card-line { display: contents; }
   .card .mark { grid-row: 1 / span 2; }
@@ -1938,11 +1915,6 @@ body.session-dragging, body.session-dragging * { cursor: grabbing !important; us
 @media (prefers-reduced-motion: reduce) { .drop-preview { transition: none; } .drag-ghost { animation: none; } }
 
 /* The Dream Catcher: its page reads like Dreams' "Needs you", grouped by project, each row with the catcher's reason. */
-.catcher-lead { color: var(--soft); max-width: 72ch; margin: 0; }
-.catcher-head .dream-meta { padding-top: 12px; }
-.catcher-head .dream-note code { font: calc(12 * var(--tp))/calc(18 * var(--tp)) var(--mono); overflow-wrap: anywhere; }
-.catcher-head .dream-note .retry { margin-inline-start: 4px; }
-.catch-wait { margin-top: 24px; }
 .catch-project + .catch-project { margin-top: 8px; }
 .catch-project-head { display: flex; align-items: center; gap: 8px; padding: 12px 0 0; }
 .catch-project-head h3 { font-weight: 600; font-size: calc(13 * var(--tp)); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1955,7 +1927,6 @@ body.session-dragging, body.session-dragging * { cursor: grabbing !important; us
 .catch-report, .catcher .carried { margin-top: 24px; }
 .catch-report-text { white-space: pre-wrap; color: var(--soft); font-size: calc(13 * var(--tp)); line-height: calc(20 * var(--tp)); max-width: 72ch; padding: 8px 0 0; overflow-wrap: anywhere; }
 @media (max-width: 760px), (pointer: coarse) and (max-height: 500px) {
-  .page.narrow.catcher { padding: 20px 16px 64px; }
   .catch-row { grid-template-columns: minmax(0, 1fr); }
   .catch-row > .need-acts { grid-column: 1; grid-row: auto; justify-content: flex-start; margin-top: 8px; }
 }
@@ -2838,8 +2809,6 @@ body.rail .foot-row.rail-foot .side-toggle { margin: 0; }
   .page.narrow { margin: 0; max-width: 768px; padding: 24px 24px 64px; }
   .page.narrow.form { max-width: 608px; }
   .page.settings { margin: 0; padding: 24px 24px 64px; }
-  .page.catcher { max-width: 1008px; }
-  .page.narrow.catcher { padding: 24px 24px 64px; }
 }
 .panel { padding: 12px 16px 16px; }
 .panel .strip, .panel .notice { margin: 0 -15px; padding-inline: 15px; }
@@ -2886,7 +2855,6 @@ dialog h1 { font-size: calc(16 * var(--tp)); line-height: calc(24 * var(--tp)); 
 .sub time, .sub .tick, .head-fact b { font-family: var(--mono); font-variant-numeric: tabular-nums; }
 .strip-facts { font-family: var(--sans); }
 .strip-facts time { font-family: var(--mono); }
-.list.dream-list a { font: calc(13 * var(--tp))/calc(20 * var(--tp)) var(--sans); font-variant-numeric: tabular-nums; }
 .catch-row .catch-kind { font-family: var(--sans); color: var(--soft); margin: 0; }
 .panel > header h2 .h-n { font-family: var(--sans); }
 .panel > header h2 .h-n.need { color: var(--trouble); }
@@ -2920,9 +2888,7 @@ p.q-t { margin: 0; }
 .ask-row .need-acts { display: flex; gap: 4px 16px; flex-wrap: wrap; justify-content: flex-end; }
 .retry.risky { color: var(--soft); text-decoration-color: var(--line2); }
 @media (hover: hover) { .retry.risky:hover { color: var(--trouble); text-decoration-color: var(--trouble); } }
-.callout.needs { padding-inline: 16px; }
-.callout.needs > .qrow { margin-inline: -16px; }
-.ask-row + .ask-row, .callout.needs .need-row + .need-row { box-shadow: none; }
+.ask-row + .ask-row { box-shadow: none; }
 .ask-row + .ask-row::before { content: ""; position: absolute; top: 0; inset-inline: 16px; height: 1px; background: var(--line); }
 .panel.triage .ask-row + .ask-row::before, .needs-here .ask-row + .ask-row::before { content: none; }
 @media (max-width: 760px), (pointer: coarse) and (max-height: 500px) { .ask-row + .ask-row::before { inset-inline: 8px; } }
@@ -2941,26 +2907,18 @@ p.q-t { margin: 0; }
 @media (max-width: 760px), (pointer: coarse) and (max-height: 500px) { .board-quiet { padding: 0 8px; } .compose-panel { padding: 8px; } }
 
 /* The Dream Catcher: what it is, what waits by project, its last runs. */
-.page.catcher .catcher-lead { margin: 0; max-width: 64ch; color: var(--soft); font-size: calc(14 * var(--tp)); line-height: calc(20 * var(--tp)); }
-.page.catcher .catcher-head .dream-meta { margin-top: 12px; }
-.catch-wait { margin-top: 32px; }
-.catch-wait > .needs-head { padding: 0 0 8px; box-shadow: inset 0 -1px 0 var(--line); }
-.catch-wait > .needs-head h2 { font-size: calc(16 * var(--tp)); line-height: calc(24 * var(--tp)); flex: 1; }
-.catch-wait .h-n { margin-inline-start: 12px; font-size: calc(13 * var(--tp)); color: var(--trouble); }
 .catch-wait > .empty-line { padding: 12px 0; }
 .catch-project { margin-top: 16px; }
 .catch-project + .catch-project { margin-top: 24px; }
 .catch-project-head { padding: 0 0 4px; gap: 8px; }
 .catch-project-head .fold-n { font: calc(12 * var(--tp)) var(--mono); color: var(--faint); }
-.catch-runs { margin-top: 32px; }
-.catch-runs > h2 { font-size: calc(16 * var(--tp)); line-height: calc(24 * var(--tp)); padding-bottom: 8px; box-shadow: inset 0 -1px 0 var(--line); }
 .run-rows { display: flex; flex-direction: column; }
 .run-row { display: grid; grid-template-columns: 128px minmax(0, 1fr) auto; gap: 16px; align-items: center; min-height: 36px; font-size: calc(13 * var(--tp)); box-shadow: inset 0 -1px 0 var(--line); }
 .run-row time { color: var(--faint); }
 .run-row .run-what { color: var(--ink); min-width: 0; }
 .run-row.stopped .run-what { color: var(--soft); }
 .run-row .run-how { color: var(--faint); font-size: calc(12 * var(--tp)); }
-.page.catcher .sec { margin-top: 24px; }
+.catcher .sec { margin-top: 24px; }
 @media (max-width: 760px), (pointer: coarse) and (max-height: 500px) {
   .run-row { grid-template-columns: 96px minmax(0, 1fr); padding-block: 8px; }
   .run-row .run-how { display: none; }
@@ -3686,7 +3644,7 @@ a.k:hover { color: var(--ink); }
   .ideas:has(.start-here) { display: block; }  /* ideas are left out on a phone; a project's first step is not one of them */
   .start-here > div { flex-basis: 100%; }
   .start-here .btn { min-height: 44px; flex: 1; justify-content: center; }
-  .page.catcher .retry { min-width: 44px; }  /* a short word (Copy) is still a thumb wide */
+  .catcher .retry { min-width: 44px; }  /* a short word (Copy) is still a thumb wide */
 }
 @media (max-width: 400px) { .pick-one { padding: 12px 10px; gap: 8px; } }
 
@@ -3793,6 +3751,171 @@ a.k:hover { color: var(--ink); }
   .br-why.open { display: block; }
   .br-shut { display: inline-flex; float: inline-end; min-width: 44px; min-height: 44px; margin: -8px -8px 0 8px; }
 }
+
+/* ── Revamp: Dreams ── one change at a time on the sheet, the same changes as a list, and each night as a row. The Dream
+   Catcher draws its changes with the same parts. */
+.dr-head { margin-bottom: 24px; }
+.dr-sub { margin: 4px 0 0; max-width: 72ch; color: var(--soft); font-size: calc(14 * var(--tp)); line-height: calc(20 * var(--tp)); overflow-wrap: anywhere; }
+.dr-sub .rv-link { font: inherit; }
+.dr-sub > button.rv-link { display: flex; align-items: center; min-height: 24px; }
+.dr-back { display: inline-flex; align-items: center; gap: 8px; min-height: 28px; margin-bottom: 8px; font-size: calc(13 * var(--tp)); }
+.dr-back svg { width: 10px; height: 10px; transform: rotate(180deg); }
+.dr-say:not(:empty) { margin-bottom: 24px; }
+.dr-say > :first-child { margin-top: 0; }
+.dreams .dr-grid { grid-template-areas: "now side" "past side"; grid-template-rows: auto 1fr; row-gap: 0; }
+.dr-now { grid-area: now; min-width: 0; }
+.dr-side { grid-area: side; min-width: 0; }
+.dr-past { grid-area: past; min-width: 0; }
+.dreams.reading .dr-grid { display: block; max-width: 760px; }
+.dr-card { display: flex; flex-direction: column; padding: 24px 24px 0; }
+.dr-card:not(.dr-state) { min-height: 376px; }
+.dreams .dr-card.sel { box-shadow: 0 0 0 1px var(--line2), 0 8px 24px var(--shadow); }
+.dr-steps { display: flex; gap: 2px; height: 20px; margin: -8px 0 8px; align-items: center; cursor: pointer; }
+.dr-steps i { flex: 1 1 0; min-width: 2px; max-width: 120px; height: 100%; display: flex; align-items: center; }
+.dr-steps i::before { content: ""; width: 100%; height: 4px; background: var(--line2); transition: height .12s var(--out), background-color .12s; }
+.dr-steps i.yes::before { background: var(--accent-ink); }
+.dr-steps i.no::before { background: none; box-shadow: inset 0 0 0 1px var(--mark); }
+.dr-steps i.at::before { height: 12px; background: var(--ink); }
+.dr-steps i.at.yes::before { background: var(--accent-ink); }
+.dr-steps i.at.no::before { background: none; box-shadow: inset 0 0 0 2px var(--ink); }
+@media (hover: hover) { .dr-steps i:hover::before { height: 12px; } }
+.dr-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 0 12px; min-height: 28px; color: var(--soft); font-size: calc(13 * var(--tp)); line-height: calc(18 * var(--tp)); }
+.dr-count { font: calc(12 * var(--tp)) var(--mono); font-variant-numeric: tabular-nums; color: var(--faint); }
+.dr-said { color: var(--ink); }
+.dr-said.yes { color: var(--accent-ink); }
+.dr-all { margin-inline-start: auto; min-height: 28px; }
+.dr-body { padding-bottom: 20px; }
+.dr-body.on { animation: dr-on .16s var(--out); }
+.dr-body.back { animation: dr-back .16s var(--out); }
+@keyframes dr-on { from { opacity: 0; transform: translateX(12px); } }
+@keyframes dr-back { from { opacity: 0; transform: translateX(-12px); } }
+.dr-title { margin: 4px 0 0; max-width: 40em; color: var(--ink); font-size: calc(20 * var(--tp)); line-height: calc(26 * var(--tp)); font-weight: 500; letter-spacing: -.008em; text-wrap: pretty; overflow-wrap: anywhere; outline: none; }
+.dr-title code { font-size: .9em; }
+.dr-file { margin: 4px 0 0; color: var(--faint); }
+.dr-lead { margin: 8px 0 0; max-width: 64ch; color: var(--soft); font-size: calc(14 * var(--tp)); line-height: calc(20 * var(--tp)); overflow-wrap: anywhere; }
+.dr-note { margin: 12px 0 0; max-width: 64ch; color: var(--soft); font-size: calc(13 * var(--tp)); line-height: calc(18 * var(--tp)); }
+.dr-why { margin-top: 16px; max-width: 64ch; color: var(--soft); font-size: calc(14 * var(--tp)); line-height: calc(20 * var(--tp)); overflow-wrap: anywhere; }
+.dr-why p { margin: 0; }
+.dr-why b { color: var(--ink); font-weight: 500; margin-inline-end: 4px; }
+.dr-why .dr-from { margin-top: 4px; color: var(--faint); font-size: calc(13 * var(--tp)); line-height: calc(18 * var(--tp)); }
+.dr-from:empty { display: none; }
+/* A change as a change: a sign, then the words; what differs inside them is marked by weight or a strike, not by colour alone. */
+.dr-diff { margin-top: 16px; display: grid; gap: 2px; }
+.dr-row { display: grid; grid-template-columns: 24px minmax(0, 1fr); padding: 8px 12px 8px 8px; font-size: calc(15 * var(--tp)); line-height: calc(22 * var(--tp)); background: var(--field); }
+.dr-row.add { background: var(--add-wash); }
+.dr-row.del { background: var(--del-wash); }
+.dr-sign { color: var(--faint); font-family: var(--mono); }
+.dr-row.add .dr-sign, .dr-sign.add { color: var(--go); }
+.dr-row.del .dr-sign, .dr-sign.del { color: var(--trouble); }
+.dr-words { min-width: 0; color: var(--ink); overflow-wrap: anywhere; }
+.dr-words ins, .dr-words del { text-decoration: none; }
+.dr-row.del .dr-words { color: var(--soft); }
+.dr-label { display: block; color: var(--soft); font-size: calc(13 * var(--tp)); line-height: calc(18 * var(--tp)); }
+.dr-word { font-weight: 600; text-decoration: none; background: color-mix(in srgb, var(--go) 18%, transparent); }
+s.dr-word { font-weight: inherit; text-decoration: line-through; background: color-mix(in srgb, var(--trouble) 16%, transparent); }
+.dr-date { color: var(--faint); font: calc(12 * var(--tp)) var(--mono); }
+.dr-openings { margin: 2px 0 0; padding-inline-start: 16px; }
+.dr-openings li { padding: 1px 0; }
+/* The choices stay in reach: a long change scrolls under them. */
+.dr-acts { position: sticky; bottom: 0; z-index: 1; display: flex; align-items: center; gap: 8px; margin: auto -24px 0; padding: 12px 24px 24px; background: var(--raise); }
+.dr-card > .applybar { margin: auto -24px 0; padding: 12px 24px 24px; background: var(--raise); box-shadow: none; }
+.dr-acts .btn kbd { font-size: calc(12 * var(--tp)); opacity: .7; }
+.dr-yes { min-width: 144px; justify-content: center; }
+.dr-no { min-width: 72px; justify-content: center; }
+.dr-no[aria-pressed=true] { box-shadow: inset 0 0 0 2px var(--ink); }
+.dr-moves { display: flex; gap: 4px; margin-inline-start: auto; }
+.dr-move { width: 36px; height: 36px; display: inline-flex; align-items: center; justify-content: center; color: var(--soft); }
+.dr-move svg { width: 12px; height: 12px; }
+.dr-move[data-key=back] svg { transform: rotate(180deg); }
+.dr-move[aria-disabled=true] { opacity: .35; pointer-events: none; }
+.dr-state { padding-top: 20px; }
+.dr-state > .dr-lead:last-child { padding-bottom: 24px; }
+.dr-state > .dr-acts { position: static; padding-top: 20px; margin-top: 0; }
+.dr-dreaming { flex-direction: row; gap: 16px; padding-bottom: 24px; }
+.dr-orb { flex: none; padding-top: 2px; }
+.dr-group { margin-top: 20px; }
+.dr-group h3 { display: flex; align-items: baseline; gap: 8px; padding-bottom: 4px; font-size: calc(15 * var(--tp)); line-height: calc(20 * var(--tp)); font-weight: 600; }
+.dr-group h3 .n { color: var(--faint); font: calc(12 * var(--tp)) var(--mono); }
+.dr-group > .dr-note { margin: 0 0 8px; }
+.dr-pick .dr-sign { width: 16px; flex: none; text-align: center; }
+.dr-pick-main { flex: 1; min-width: 0; }
+.dr-pick-t { display: block; font-size: calc(14 * var(--tp)); line-height: calc(20 * var(--tp)); overflow-wrap: anywhere; }
+.dr-pick small { color: var(--faint); font-size: calc(13 * var(--tp)); line-height: calc(18 * var(--tp)); }
+.dr-chev { flex: none; display: inline-flex; color: var(--faint); }
+.dr-chev svg { width: 10px; height: 10px; }
+.dr-left { align-self: flex-start; margin: -12px 0 20px; min-height: 28px; }
+.dream-meta { display: flex; align-items: flex-start; gap: 12px; color: var(--ink); }
+.dream-meta .switch { margin-top: 3px; }
+.dream-meta > span { min-width: 0; }
+.dr-next { margin: 8px 0 0; color: var(--soft); font-size: calc(13 * var(--tp)); line-height: calc(18 * var(--tp)); }
+.dr-run { margin-top: 16px; }
+.dr-side .dream-why { margin-top: 8px; font-size: calc(13 * var(--tp)); line-height: calc(18 * var(--tp)); }
+.past-row { align-items: baseline; }
+.past-row { font-size: calc(14 * var(--tp)); line-height: calc(20 * var(--tp)); }
+.past-day { flex: none; width: 104px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.past-row.quiet .past-day { font-weight: 400; }
+.past-line { flex: 1; min-width: 0; color: var(--soft); overflow-wrap: anywhere; }
+.past-row.sel { background: var(--field); }
+.past-row .dr-chev { align-self: center; }
+@media (hover: hover) { .past-row:not(a):hover { background: none; } }
+.dr-more, .needs .need-more { min-height: 36px; margin-inline-start: 8px; }
+/* Questions: the same row as Home's, open on the page. */
+.needs .need-row { padding-inline: 8px; }
+.needs .ask-row + .ask-row::before { inset-inline: 0; }
+.needs > .need-row:first-of-type { box-shadow: inset 0 1px 0 var(--line); }
+.needs .need-row .q-t { font-size: calc(14 * var(--tp)); line-height: calc(20 * var(--tp)); }
+.needs .need-sub { font-size: calc(13 * var(--tp)); line-height: calc(18 * var(--tp)); }
+.needs .need-acts { align-items: center; }
+.needs .need-state.stopped { color: var(--ink); }
+.needs-from { color: var(--faint); font-size: calc(13 * var(--tp)); }
+/* The Dream Catcher: what waits by project, with how it works and its last runs beside it. */
+.catch-wait { margin-top: 0; }
+.catcher-body > .dream-note { margin: 0 0 24px; }
+.catch-wait .needs-head { align-items: center; }
+.catch-row .dr-diff { margin-top: 8px; }
+.catch-row .dr-row { font-size: calc(14 * var(--tp)); line-height: calc(20 * var(--tp)); padding-block: 4px; }
+.catcher-side code { font: calc(12 * var(--tp))/calc(18 * var(--tp)) var(--mono); overflow-wrap: anywhere; }
+.catcher-side .run-row { grid-template-columns: auto minmax(0, 1fr); gap: 0 12px; padding-block: 8px; }
+.catcher-side .run-row .run-how { grid-column: 2; }
+.catcher-side .run-row .run-how:empty { display: none; }
+/* The list: a box and its kind, then the same change. */
+.change .tick { align-items: baseline; gap: 12px; }
+.change .tick input { align-self: center; margin: 0; }
+.change .tick .what { font-weight: 500; }
+.change .dr-diff { margin-top: 8px; max-width: 760px; }
+.change .dr-row { font-size: calc(14 * var(--tp)); line-height: calc(20 * var(--tp)); padding-block: 4px; }
+.review-head .rv-link { margin-inline-start: auto; font-size: calc(13 * var(--tp)); }
+.review-head .viewed-n { order: 1; }
+.dr-about > summary, .dreams details.sec > summary { color: var(--soft); font-size: calc(14 * var(--tp)); min-height: 28px; line-height: calc(28 * var(--tp)); cursor: pointer; }
+@media (hover: hover) { .dreams details > summary:hover { color: var(--ink); } }
+@container rv (min-width: 721px) { .dreams:not(:has(.dr-now > * > *)) .dr-past > div:first-child > .rv-sec { margin-top: 0; } }
+@container rv (max-width: 720px) {
+  .dreams .dr-grid { grid-template-areas: "now" "side" "past"; grid-template-rows: none; }
+  .dr-side { margin-top: 32px; padding-top: 16px; box-shadow: inset 0 1px 0 var(--line); }
+  .dreams:not(:has(.dr-now > * > *)) .dr-side { margin-top: 0; }
+}
+@media (max-width: 760px), (pointer: coarse) and (max-height: 500px) {
+  .dr-card { padding: 16px 16px 0; }
+  .dr-card:not(.dr-state) { min-height: 0; }
+  .dr-acts, .dr-card > .applybar { margin-inline: -16px; padding: 12px 16px 16px; }
+  .dr-acts .btn kbd { display: none; }
+  .dr-yes { flex: 1 0 auto; min-width: 0; padding-inline: 12px; }
+  .dr-no { min-width: 72px; }
+  .dr-move, .dr-all { min-height: 44px; }
+  .dr-move { width: 44px; height: 44px; }
+  .dr-back, .dr-left, .dr-more, .needs .need-more { min-height: 44px; }
+  .dr-sub > button.rv-link { min-height: 44px; }
+  .dreams details.sec > summary, .catcher details.sec > summary { min-height: 44px; line-height: calc(44 * var(--tp)); }
+  .dr-steps { height: 44px; margin: -16px 0 -4px; }
+  .dr-dreaming { padding-bottom: 16px; }
+  .past-row { flex-wrap: wrap; align-content: center; gap: 0 12px; position: relative; padding-inline-end: 24px; }
+  .past-day, .past-line { width: 100%; flex: 1 0 100%; }
+  .past-row .dr-chev { position: absolute; right: 8px; top: 50%; translate: 0 -50%; }
+  .needs .need-acts { gap: 4px 12px; }
+}
+/* The narrowest phones: a tap on the steps goes anywhere, so the arrow forward gives its room to the answer. */
+@media (max-width: 350px) { .dr-move[data-key=next] { display: none; } }
+@media (prefers-reduced-motion: reduce) { .dr-body.on, .dr-body.back { animation: none; } .dr-steps i::before { transition: none; } }
 
 /* ── Revamp: shared (docs/design/2026-12-revamp.md) ──
    A page is open paper with hairlines, and one raised sheet for what matters most. Pages use these as they are. */
