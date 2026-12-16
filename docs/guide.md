@@ -83,8 +83,8 @@ http://127.0.0.1:8491/?key=<your key>
 Your browser keeps the key in a cookie, and from then on `http://127.0.0.1:8491` is the hub. Then, once per repo:
 
 1. Start Claude there once and accept the trust dialog: `cd ~/code/my-app && claude`.
-2. On the project's Memory page in the hub, write your principles in `ORG.md` and say what matters in this project
-   under Steering (the editor lifts the file's lock and puts it back). Until you write them, sessions are told they
+2. On the project's Memory page in the hub, choose **Write your rules** for your principles (`ORG.md`) and **Write
+   Steering** for what matters in this project (the editor lifts the file's lock and puts it back). Until you write them, sessions are told they
    are missing instead of being given the placeholders.
 3. Decide whether the kit's files belong in the repo's history. On your own repo, commit `CLAUDE.md`, `scripts/` and
    `.claude/` (the hub's project page has a Commit button). On a shared repo, see [Known limits](#known-limits).
