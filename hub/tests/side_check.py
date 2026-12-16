@@ -232,6 +232,12 @@ try:
     time.sleep(3)
     c.js("localStorage.clear()")
 
+    def arrived(there):
+        """Polls until the page's own state is what was laid: a poll already under way can still bring the one before."""
+        if not waited(lambda: c.js(f"tick().then(() => {there})"), 30):
+            raise AssertionError("the made-up state never arrived")
+        time.sleep(0.6)
+
     def lay(sessions, names=NAMES):
         """These projects and sessions, and no others, in every state this page reads; settings are kept in the page."""
         c.js(f"window.laid = {json.dumps({'names': names, 'sessions': sessions, 'like': NAME})}")
@@ -253,7 +259,7 @@ try:
             return new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } });
           };
         })()""")
-        c.js("tick()"); time.sleep(0.8)
+        arrived("JSON.stringify([S.projects.map((p) => p.name), S.sessions.map((s) => s.id)]) === JSON.stringify([window.laid.names, window.laid.sessions.map((s) => s.id)])")
 
     def load(sessions=SESSIONS, names=NAMES, route="#/settings/terminal"):
         c.js(f"window.oldPage = true; location.hash = {json.dumps(route)}")
@@ -264,8 +270,8 @@ try:
 
     def change(sid, **more):
         """One session says something else from the next poll on, which comes now."""
-        c.js(f"window.laid.sessions = window.laid.sessions.map((s) => s.id === '{sid}' ? {{ ...s, ...{json.dumps(more)} }} : s); tick()")
-        time.sleep(0.5)
+        c.js(f"window.laid.sessions = window.laid.sessions.map((s) => s.id === '{sid}' ? {{ ...s, ...{json.dumps(more)} }} : s)")
+        arrived(f"JSON.stringify(session('{sid}')) === JSON.stringify(window.laid.sessions.find((s) => s.id === '{sid}'))")
 
     at = [900, 700]
 
