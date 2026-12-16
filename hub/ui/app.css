@@ -4081,6 +4081,9 @@ s.dr-word { font-weight: inherit; text-decoration: line-through; background: col
   .dr-move { width: 44px; height: 44px; }
   .dr-meta::after { content: ""; order: 1; width: 100%; }
   .dr-kind, .dr-said { order: 2; }
+  /* As tall to a thumb as the filled button it is when nothing waits. */
+  #top [data-key=catch-now] { min-height: 36px; position: relative; }
+  #top [data-key=catch-now]::before { content: ""; position: absolute; inset: -4px 0; }
   .dr-back, .dr-left, .dr-more, .needs .need-more { min-height: 44px; }
   .dr-sub > button.rv-link { min-height: 44px; }
   .dreams details.sec > summary, .catcher details.sec > summary { min-height: 44px; line-height: calc(44 * var(--tp)); }
