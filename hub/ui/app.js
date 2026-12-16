@@ -2163,15 +2163,33 @@ const patchSide = () => {
   pruneOrbs();
 };
 // Rows that move glide to their new place (each from where it was), and a new row fades in. Reduced motion: they jump.
-const rowsAt = () => new Map([...sideList.querySelectorAll(".side-row[data-sid]")].map((row) => [row.dataset.sid, row.getBoundingClientRect().top]));
-const moveRows = (before) => {
+const SIDE_ROWS = { rows: ".side-row[data-sid]", key: "sid", ms: 240 }, QUEUE_ROWS = { rows: ".qrow[data-nav]", key: "nav", ms: 200 };
+const rowsAt = (list = sideList, { rows, key } = SIDE_ROWS, from = 0) => new Map([...list.querySelectorAll(rows)].map((row) => [row.dataset[key], row.getBoundingClientRect().top - from]));
+const moveRows = (before, list = sideList, { rows, key, ms } = SIDE_ROWS, from = 0) => {
   if (!before.size || stillMotion() || !Element.prototype.animate) return;
-  sideList.querySelectorAll(".side-row[data-sid]").forEach((row) => {
-    const was = before.get(row.dataset.sid);
-    if (was === undefined) { row.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 180, easing: "ease-out" }); return; }
-    const by = was - row.getBoundingClientRect().top;
-    if (Math.abs(by) > 1) row.animate([{ transform: `translateY(${by}px)` }, { transform: "none" }], { duration: 240, easing: "cubic-bezier(.23, 1, .32, 1)" });
+  list.querySelectorAll(rows).forEach((row) => {
+    const was = before.get(row.dataset[key]);
+    if (was === undefined) { if (list === sideList) row.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 180, easing: "ease-out" }); return; }
+    const by = was - (row.getBoundingClientRect().top - from);
+    if (Math.abs(by) > 1) row.animate([{ transform: `translateY(${by}px)` }, { transform: "none" }], { duration: ms, easing: "cubic-bezier(.23, 1, .32, 1)" });
   });
+};
+// The same for a page's queue (Home, Sessions), where every draw makes the rows again. Call it before the draw, and what
+// it returns after, with what the list shows: a tab, grouping or filter you chose is another list, and nothing moves.
+// Places are measured from the list's own top, so a panel that comes or goes above it moves nothing inside it.
+const queueMotion = (find) => {
+  let shown = null, keys = new Set();
+  return () => {
+    const was = find(), before = was ? rowsAt(was, QUEUE_ROWS, was.getBoundingClientRect().top) : new Map();
+    return (now) => {
+      const list = find(), rows = list ? [...list.querySelectorAll(QUEUE_ROWS.rows)] : [];
+      if (list && shown === now && !stillMotion()) {
+        rows.forEach((row) => { if (!keys.has(row.dataset.nav)) row.classList.add("fresh"); });
+        moveRows(before, list, QUEUE_ROWS, list.getBoundingClientRect().top);
+      }
+      shown = now; keys = new Set(rows.map((row) => row.dataset.nav));
+    };
+  };
 };
 // The sidebar sorted by what needs you: one list in bands, each row with its project, and the projects under it.
 function drawByAttention(r) {
@@ -2484,6 +2502,7 @@ function pageNow() {
   const root = h("div", { class: "dash home" });
   view.append(root);
   let last = "", data = null, failed = false;
+  const motion = queueMotion(() => root.querySelector("#qpanel"));
   const card = (p) => {
     const open = liveClaude(p.name).length;
     const repos = p.repos.map((r) => r.split("/").pop()).filter((r) => r !== p.name);
@@ -2499,18 +2518,18 @@ function pageNow() {
   const qRow = (row) => h("div", { class: `qrow ${row.read ? "read" : ""}`, "data-nav": row.nav, "data-drag-sid": row.sid && session(row.sid) ? row.sid : undefined, onclick: (e) => { if (!e.target.closest("a, button")) go(row.href); } },
     rowOrb(row.state, ROW_ORB),
     h("span", { class: "q-main" }, h("a", { class: "q-t", href: row.href, dir: "auto", textContent: row.title }), row.line ? h("span", { class: "q-line", dir: "auto", title: row.line }, row.lineP ? [mark(row.lineP, 12), " "] : null, row.asks ? asksTag() : null, row.line) : null),
-    h("span", { class: "q-meta" }, row.p ? [mark(row.p, 15), h("span", { class: "q-p", dir: "auto", textContent: row.p.display })] : null, row.at ? h("time", { textContent: ago(row.at) }) : null),
+    h("span", { class: "q-meta" }, row.p ? [mark(row.p, 15), h("span", { class: "q-p", dir: "auto", textContent: row.p.display })] : null, row.from ? ticking(row.from) : row.at ? h("time", { textContent: ago(row.at) }) : null),
     row.sid && shown === "done" ? h("button", { class: "q-act", type: "button", "data-key": `read:${row.sid}`, textContent: row.read ? "Mark unread" : "Mark read", onclick: () => toggleRead(row) }) : null);
   const queue = () => {
     const p = (name) => project(name);
     const countOf = (n, one, many) => `${n} ${n === 1 ? one : many}`;
     rows.needs = [
-      ...S.sessions.filter((s) => s.state === "needs" || s.state === "error").map((s) => ({ nav: s.id, sid: s.id, href: `#/s/${s.id}`, state: s.state, title: bareTitle(s), line: s.state === "error" ? s.error || "Stopped with an error" : oneLine(s.asking) || "Needs your input", p: ownerOf(s), at: s.activity && s.activity.since })),
+      ...byAttention(S.sessions.filter((s) => s.state === "needs" || s.state === "error")).map((s) => ({ nav: s.id, sid: s.id, href: `#/s/${s.id}`, state: s.state, title: bareTitle(s), line: s.state === "error" ? s.error || "Stopped with an error" : oneLine(s.asking) || "Needs your input", p: ownerOf(s), at: changedAt(s) })),
       ...S.projects.flatMap((x) => dreamRows(x, false)).map((row) => ({ ...row, state: "needs" })),
     ];
     rows.working = [
       ...S.sessions.filter((s) => s.state === "working" || s.state === "closing").sort((a, b) => b.created - a.created).map((s) => ({ nav: s.id, sid: s.id, href: `#/s/${s.id}`, state: orbState(s), title: bareTitle(s),
-        line: s.state === "closing" ? "Tidying up and writing a handoff" : s.activity ? `${s.activity.tool} ${s.activity.target || ""}`.trim() : s.now || "Working", p: ownerOf(s), at: (s.turn && s.turn.since) || s.created })),
+        line: s.state === "closing" ? "Tidying up and writing a handoff" : s.activity ? `${s.activity.tool} ${s.activity.target || ""}`.trim() : s.now || "Working", p: ownerOf(s), from: turnSince(s), at: s.created })),
       ...S.projects.filter((x) => x.dreaming).map((x) => ({ nav: `d:${x.name}`, href: `#/p/${P(x.name)}/dreams`, state: "working", title: "Dreaming", line: x.batch ? `Reading ${countOf(x.batch, "session", "sessions")}` : null, p: x })),
     ];
     rows.done = S.sessions.filter(isDone).map((s) => ({ nav: s.id, sid: s.id, href: `#/s/${s.id}`, state: orbState(s) === "asks" ? "asks" : s.state, title: bareTitle(s), line: s.state === "closed" ? noteLine(s.note) || "Closed" : asksYou(s) ? oneLine(s.asking) || s.said || "Done" : s.said || "Done", asks: asksYou(s), p: ownerOf(s), at: s.closedAt, read: isRead(s) }))
@@ -2523,7 +2542,8 @@ function pageNow() {
       const step = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
       if (step) { e.preventDefault(); pick(TABS[(at + step + TABS.length) % TABS.length][0]); }
     };
-    const empty = { needs: "Nothing needs you.", working: "Nothing is running.", done: "Nothing has finished today." };
+    const atWork = rows.working.length;
+    const empty = { needs: `Nothing needs you.${atWork ? ` ${atWork} ${atWork === 1 ? "is" : "are"} working.` : ""}`, working: "Nothing is running.", done: "Nothing has finished today." };
     // On a phone a list stops at five, and says how many more there are.
     const cap = phone.matches && !everything && rows[shown].length > 6 ? 5 : Infinity;
     return h("section", { class: "panel triage" },
@@ -2544,6 +2564,7 @@ function pageNow() {
     const metrics = data ? Object.values(data.metrics) : [];
     const calls = metrics.reduce((n, m) => n + m.tool_calls, 0), errors = metrics.reduce((n, m) => n + m.tool_errors, 0);
     const health = [`${S.projects.reduce((n, p) => n + p.lessons, 0)} lessons`, calls ? `${(100 * errors / calls).toFixed(1)} errors per 100 tool calls` : null].filter(Boolean).join(" · ");
+    const settleRows = motion();
     fill(root,
       lostPanel(),
       S.projects.length ? queue() : null,
@@ -2561,6 +2582,7 @@ function pageNow() {
         data && data.pulse.length ? panel("Commits and memory writes, 14 days", null, barsChart(data.pulse)) : null,
         toolMix(S.sessions) ? panel("Tool calls", null, toolMix(S.sessions)) : null),
       data && data.activity.length ? panel("Activity", feedLegend(), feed(data.activity, true)) : null);
+    settleRows(`${shown}:${everything}`);
     markNav();
   };
   const load = async () => {
@@ -2667,9 +2689,9 @@ function pageHome(name) {
     if (differs(setupBox, p.setup)) fill(setupBox, p.setup.length ? panel("Finish setting up", null, p.setup.map((item, i) => h("a", { class: "notice", href: item.go === "sessions" || item.go === "commit" ? `#/p/${P(name)}` : `#/p/${P(name)}/${item.go}`, "data-nav": `setup:${i}`,
         onclick: item.go === "sessions" ? (e) => { e.preventDefault(); openClaude(name); } : item.go === "commit" ? guard(async (e) => { e.preventDefault(); const { ignored } = await api(`/api/p/${P(name)}/commit-kit`, { repo: item.repo }); toast(ignored && ignored.length ? `Committed, but for ${countOf(ignored.length, "file")} your git ignores` : "Committed"); await tick(); }) : undefined }, dot(), h("span", { class: "t", textContent: item.text }), item.go === "commit" ? h("span", { class: "go", textContent: "Commit" }) : null))) : null);
     // What needs you here: its sessions that ask, then what its dreams left, in Home's own rows.
-    const needRows = [...[...asking, ...hubAsking].map((s) => ({ nav: s.id, href: `#/s/${s.id}`, state: s.state, title: bareTitle(s), line: `${s.project === HUB ? "Hub-wide · " : ""}${s.state === "error" ? s.error || "Stopped with an error" : oneLine(s.asking) || "Needs your input"}`, at: s.activity && s.activity.since })),
+    const needRows = [...byAttention([...asking, ...hubAsking]).map((s) => ({ nav: s.id, href: `#/s/${s.id}`, state: s.state, title: bareTitle(s), line: `${s.project === HUB ? "Hub-wide · " : ""}${s.state === "error" ? s.error || "Stopped with an error" : oneLine(s.asking) || "Needs your input"}`, at: changedAt(s) })),
       ...dreamRows(p, true)];
-    if (differs(needsBox, needRows)) fill(needsBox, needRows.length ? h("section", { class: "panel needs-here", "aria-labelledby": "needs-here-t" },
+    if (differs(needsBox, needRows, needRows.map((row) => row.at && ago(row.at)))) fill(needsBox, needRows.length ? h("section", { class: "panel needs-here", "aria-labelledby": "needs-here-t" },
       h("header", {}, h("h2", { id: "needs-here-t" }, "Needs you", h("span", { class: "h-n need", textContent: String(needRows.filter((r) => !r.nav.endsWith(":more")).length) }))),
       h("div", { class: "qlist" }, needRows.map((row) => askRow({ ...row, p: row.lineP, meta: row.at ? h("time", { textContent: ago(row.at) }) : null })))) : null);
     if (differs(boardBox, ages, endedOpen)) fill(boardBox, active.length || (ended.length && endedOpen) ? h("section", { class: "panel board" },
@@ -10344,6 +10366,7 @@ function pageSessions() {
   const bar = h("div", { class: "sess-bar" }), chips = h("div", { class: "sess-chips" }), lists = h("div", { class: "sess-lists" }), pickBar = h("div", { class: "pick-bar", role: "region", "aria-label": "Selected sessions", hidden: true });
   root.append(h("div", { class: "sess-tools" }, h("div", { class: "pick-find" }, uiIcon("find"), input), bar), chips, lists, pickBar);
   view.append(root);
+  const motion = queueMotion(() => lists);
   const redraw = () => { last = ""; draw(); };
   const setBy = (to) => { by = to; saved.set("sessions.by", to); redraw(); };
   const select = (on) => { picking = on ? new Set() : null; redraw(); };
@@ -10408,10 +10431,12 @@ function pageSessions() {
       })
       : [["pinned", "Pinned", open.filter((s) => s.pinned).sort((a, b) => a.pinned - b.pinned)], ...ATTENTION_BANDS.map(([kind, word]) => [kind, word, byAttention(open.filter((s) => !s.pinned && attentionKind(s) === kind))])].filter(([, , some]) => some.length)
         .map(([kind, word, some]) => group(word, h("h2", {}, word, count(some.length, kind === "needs" ? "need" : "")), some, true, `band-${kind}`));
+    const settleRows = motion();
     fill(lists, sections.length ? sections : h("div", { class: "empty-line first-run" }, h("span", { textContent: words.length || only ? "No open session matches." : "No session is open." }), words.length || only
       ? h("button", { type: "button", class: "retry", "data-key": "clear", textContent: "Show all", onclick: () => { input.value = ""; only = ""; saved.set("sessions.only", ""); redraw(); } }) : null),
       past.length ? h("section", { class: "panel sess-past", "aria-label": "Closed" }, h("button", { type: "button", class: "disclose", "aria-expanded": pastOn ? "true" : "false", "data-key": "past", onclick: () => { pastOpen = !pastOn; redraw(); } }, h("span", { class: `chev ${pastOn ? "open" : ""}` }, svg(UI.chev)), `${past.length} closed`),
         pastOn ? [h("div", { class: "qlist" }, pastShown.map((s) => row(s, true))), past.length > pastShown.length ? h("div", { class: "empty-line", textContent: `The latest ${pastShown.length}. Search to find the rest.` }) : null] : null) : null);
+    settleRows(JSON.stringify([by, only, words, pastOn]));
     root.classList.toggle("picking", !!picking);
     pickBar.hidden = !picking;
     if (picking) {
