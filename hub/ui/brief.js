@@ -448,8 +448,8 @@
       return all_.list;
     };
     const search = h("input", { class: "br-in", type: "search", placeholder: phone.matches ? "What’s the problem?" : "What’s the problem? Try “it stops too early”", "aria-label": "Search the playbook", oninput: () => { filter = search.value; drawBook(); } });
-    const state_ = h("p", { class: "br-fresh" }), nav = h("nav", { "aria-label": "Situations" }), list = h("div", { class: "br-list" });
-    book.append(h("h1", { class: "rv-line", textContent: "How can Claude work for you?" }), state_, search, h("div", { class: "br-pb" }, nav, list, bookSide));
+    const state_ = h("p", { class: "br-fresh" }), readWhen = h("p", { class: "br-note br-read" }), nav = h("nav", { "aria-label": "Situations" }), list = h("div", { class: "br-list" });
+    book.append(h("h1", { class: "rv-line", textContent: "How can Claude work for you?" }), state_, search, h("div", { class: "br-pb" }, nav, list, bookSide), readWhen);
     const loadBook = async () => {
       try { const got = await api(`/api/brief?project=${P(name)}`); if (here()) { data = got; loadedFor = name; drawBook(); drawRecent(); if (stage.startsWith("brief:")) drawWays(); } }
       catch (error) { if (here() && !data) fill(list, retryLine(error.known ? error.message : NO_ANSWER, loadBook)); }
@@ -486,8 +486,9 @@
         groups_.map((g) => sec(g, "", inCat(g).map(entry))),
         h("section", { class: "rv-sec" }, h("header", {}, h("h2", { textContent: "And the rest" })), [[OWN, "What you taught Claude yourself"], [REST, "Every command without advice here, in Anthropic’s own words"]].filter(([g]) => inCat(g).length).map(([g, text]) => h("button", { type: "button", class: "rv-row", "data-key": `rest-${g}`, onclick: () => { pick(g); view.scrollTop = 0; } }, h("span", { class: "br-two" }, h("strong", { textContent: g }), h("span", { textContent: text })), h("small", { class: "br-used", textContent: inCat(g).length }), svg(UI.chev)))));
       const c = b.checked;
-      fill(state_, h("span", { textContent: `${all.length} ways to work. ${[c.version ? `Matched to your Claude Code ${c.version}` : "Claude Code hasn’t answered yet", c.docs ? `Anthropic’s list read ${agoWords(c.docs)}` : c.updates ? "Anthropic’s list not read yet" : "Anthropic’s list is off with update checks"].join(", ")}.` }), " ",
+      fill(state_, h("span", { textContent: c.version ? `${all.length} ways to work, for your version of Claude Code.` : `${all.length} ways to work.` }), " ",
         h("button", { type: "button", class: "rv-link br-link", "data-key": "book-refresh", textContent: c.looking ? "Checking…" : "Refresh", disabled: c.looking, onclick: guard(async () => { await api("/api/brief/refresh", {}); c.looking = true; drawBook(); watch(); }) }));
+      readWhen.textContent = `${c.version ? `You have Claude Code ${c.version}.` : "Claude Code hasn’t said its version yet."} ${c.docs ? `Anthropic’s list of commands was read ${agoWords(c.docs)}.` : c.updates ? "Anthropic’s list of commands hasn’t been read yet." : "Anthropic’s list of commands is off with update checks."}`;
       if (!all.some((t) => t.id === shown)) shown = (worth[0] || all[0] || {}).id || "";
       light();
       if (tab === "playbook") { const t = all.find((x) => x.id === shown); if (t && (!slim || drawer.hidden)) explainWay(t); }
@@ -502,7 +503,7 @@
     const sync = () => {
       const at = route().tab || "", next = at === "playbook" ? "playbook" : "write", turned = next !== tab;
       if (turned) {
-        tab = next; queueMicrotask(drawStatus); slide(false); drawTabs_(); told = "";
+        tab = next; queueMicrotask(drawStatus); slide(false); drawTabs_(); told = ""; if (tabs.isConnected) inSight(tabs, tabs.querySelector("[aria-selected=true]"));
         write.hidden = tab !== "write"; book.hidden = tab !== "playbook";
         root.classList.toggle("docked", tab === "write" && stage.startsWith("brief:"));
         place(); view.scrollTop = 0;
@@ -527,7 +528,8 @@
     const seen = new ResizeObserver(() => { if (!here()) return; const was = slim; place(); fit(); if (was !== slim) { if (data) drawBook(); if (stage.startsWith("brief:")) drawWays(); } });
     page.update = () => { take(); sync(); const moved = settleProject(); if (stage === "ask") { drawAsk(); drawRecent(); } if (moved || loadedFor !== name) { loadedFor = name; loadBook(); } };
     page.leave = () => { clearTimeout(timer); seen.disconnect(); document.removeEventListener("pointerdown", outside, true); };
-    setTop([tail("Brief")]);
+    setTop([tail("Brief"), tabs], [], true);
+    edgeCue(tabs)();
     bind(() => stage === "ask" && tab === "write" ? [["⌘↩", "write the brief"]] : []);
     const given = !!handed;
     take(); sync(); seen.observe(root);
