@@ -173,20 +173,34 @@ pane, and pointing at a row outlines it. The same map leads the pane's head. Wit
 the project's mark stands for its name.
 
 **The shell.** Drag the sidebar's right edge to make it 180 to 420px wide. Drag it past the narrow end, press ⌘B or use
-the button at its foot, and it folds to a 48px rail: each project's mark and an orb for every session still running
+the button at its foot, and it folds to a 56px rail: each project's mark and an orb for every session still running
 under it. The right panel of a session resizes the same way from its left edge (240 to 560px), and
 dragging it shut closes it. Each session keeps its own panel, open or shut and how wide; one you haven't opened yet takes
 the last choice you made. All of this is kept per browser (`localStorage`), so a phone and the Mac each keep their own.
 
-**Icons only.** In the rail a session is its orb and two letters from its title, never the same two twice in a project, and
-a project's sessions share one ground. Projects with nothing running fold into **+n** when there are more than three.
-Point at a mark, or reach it with the keyboard, and its name slides out of it as a pill: the title, the project and what
-it is doing. The pill is clickable, and follows you from row to row. Icons elsewhere name themselves the same way, with
-their key (`#tip` in `ui/app.js`); the browser's own title is held back while ours shows and put back after.
+**The list.** Projects with something open come first. Once more than eight projects sit in no folder, those with nothing
+open stand under **Quiet**, with how many; its row folds them away (kept per browser), all but the one you are in. A
+shorter list, and what is inside a folder, stays in your order. An open project's own mark only says what its sessions
+don't (a dream, a proposal); folded, it says what they roll up to and how many are open. While the pointer is over the
+list nothing in it changes height or half, so a row can't move from under a click; it settles when the pointer leaves.
 
-Every session row in the sidebar has its orb and, while it is live, a second line in its state's colour: the tool and
+**Icons only.** In the rail a session is its orb and one word of its title, never the same one twice in a project while
+its title has another, and a project's sessions share one ground. Projects with nothing running fold into **+n** when
+there are more than three. The rail itself never widens on hover: that would cover the terminal.
+
+**Hover cards** (`#tip` in `ui/app.js`). Pointing at a row opens one card, joined to it and outside the panel, so it
+never covers the list. A session's has the whole title, its project, its state and for how long, what it asks or does, and
+one action: Answer, Mark as read, Resume or Peek. A project's counts what is open in it, or names the sessions while it is
+folded, with New session. An icon's is a label: its name and its key. In the rail they come at once; in the open panel
+after a moment, so running down the list shows nothing. Then the card follows from row to row, and waits while the
+pointer is on its way to it. A click on it is a click on its row. Esc, a scroll, a key or a click puts it away, and after
+a click or Esc it stays away until you have pointed elsewhere. A poll updates it in place. Focus by keyboard brings it too. The
+browser's own title is held back while ours shows and put back after. `tests/side_check.py` checks the panel and the cards.
+
+Every session row in the sidebar has its orb and, while it has something to tell you, a second line: the tool and
 target it is on with the turn's elapsed time (from `activity` and `turn` in `/api/state`, when the server sends them),
-the question it asks, or what it said last. A finished turn you haven't read keeps its orb's top lit; once read it goes
+the question it asks, or what a finish you haven't read said. Read, idle and plain terminals are one line, and the rest is
+in the hover card; on a phone, which has none, the line stays. A finished turn you haven't read keeps its orb's top lit; once read it goes
 faint. A project row, and a folder that is shut, show one orb for what is under them: needs you, then a finish you
 haven't read, then working, then dreaming. The tab's title leads with the counts, `(1 waiting, 3 done, 2 working)`,
 and its icon gains a rose diamond, a blue check or a jade square. The status bar ends with the same numbers as buttons:
@@ -261,7 +275,7 @@ quotes those words sits higher up and can't pass for them. A picker you opened y
 change from working to finished is held until a later poll still sees it (`Settle`, at least 0.7 s), so the state
 doesn't blink between tool calls; a finish the Stop hook reports, with no spinner on screen, shows at once. Each
 session says why it is in its state (`why`: `hook: Stop at 14:02`, `screen: permission prompt`, `screen: spinner`,
-`status file: idle since the last hook`), in its row's tooltip and in Peek.
+`status file: idle since the last hook`), in Peek.
 
 While a Claude session runs, the poll stamps `alive_at` (in `alive.json` in the state folder, at most once a minute).
 A session whose stamp is older than the Mac's last start, or the tmux server's, was running when it went down: Home
@@ -436,6 +450,11 @@ name, and the projects under it. Rows glide to their new place when the order ch
 Between those changes a poll updates rows in place, so a working session's line changes without the list being redrawn,
 and hover, focus and scroll stay put.
 
+**The card at the foot.** A session that needs you has its row. Only while that row is out of sight (scrolled away, or in
+a folded project) does a card stand over the foot of the list: one at a time, with **+n** for the others. Home, Sessions
+and the list sorted by what needs you show them all, so there it stays away. In the rail and on a phone it is a bar
+under the top bar.
+
 **Notices.** `notify_needs` (default `system`) and `notify_done` (default `off`) each take `system`, `banner` or `off`.
 `system` is the browser's notification while the hub isn't in front, and a card in the hub while it is (for needs, the
 sidebar's card already says it, or the question itself, when it lies over its terminal in a pane you can see); `banner` is only ever the card in the hub. A state is told only once it has held for two
@@ -479,7 +498,8 @@ same ones; whether a folder is open is kept per browser (`foldersShut` in localS
   and Move down, which is how it's done on a phone. The order is one list of names, `project_order` in the settings, so
   every device agrees; a project it doesn't name yet comes after those it does. It orders the projects inside each folder
   and those in none, the rail, and what the prefix's `j` and `k` walk. Sorted by what needs you, the sessions keep their
-  attention order and the project list under them follows this one.
+  attention order and the project list under them follows this one. While the quiet projects stand apart, a move stays
+  among those with something open, or among the quiet ones.
 - **Hidden projects** (`feature_hide_projects`, `hidden_projects`). A project's `⋯` menu hides it, or Settings › Sidebar
   ticks it. It leaves the sidebar and the rail, and **Hidden (n)** at the foot of the list opens to show it; Go to still
   lists it, marked Hidden, with its sessions. It still tells you when it needs you, as every project does: the alert card,
@@ -1418,6 +1438,7 @@ cost usage and also appear on the phone while they run).
     /usr/bin/python3 tests/settings_check.py <folder-for-screenshots>
     /usr/bin/python3 tests/navigation_check.py <folder-for-screenshots>
     /usr/bin/python3 tests/nav_check.py <folder-for-screenshots>
+    /usr/bin/python3 tests/side_check.py <folder-for-screenshots>
     /usr/bin/python3 tests/hubwide_check.py <folder-for-screenshots>
     /usr/bin/python3 tests/theme_check.py <folder-for-screenshots>
     /usr/bin/python3 tests/mobile_check.py <folder-for-screenshots>
