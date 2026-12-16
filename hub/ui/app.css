@@ -992,17 +992,6 @@ dialog #toast.sticky { margin-top: 16px; }
 .row-orb.s-finished { color: var(--done); }
 .row-orb.s-closed { color: var(--soft); }
 
-/* a project's tabs, in the top bar: the underline sits on the bar's own bottom line */
-.crumbs .crumb-home { flex: 0 1 auto; color: var(--soft); }
-.crumbs .crumb-home .t { color: inherit; }
-.crumbs .ptabs { display: flex; align-self: stretch; margin-inline-start: 16px; flex: none; }
-.crumbs .ptab { position: relative; display: inline-flex; align-items: center; gap: 8px; padding: 0 8px; min-width: 0; overflow: visible; flex: none; color: var(--soft); font-size: calc(13 * var(--tp)); transition: color .1s; }
-.crumbs .ptab b { font: 400 calc(12 * var(--tp)) var(--mono); color: var(--faint); font-variant-numeric: tabular-nums; }
-.crumbs .ptab b.hot { color: var(--trouble); }
-.crumbs .ptab.on { color: var(--ink); }
-.crumbs .ptab.on::after { content: ""; position: absolute; inset-inline: 8px; bottom: 0; height: 2px; background: var(--accent-ink); }
-@media (hover: hover) { .crumbs .ptab:hover { color: var(--ink); } }
-
 /* Home: the triage queue leads */
 .panel.triage { padding: 0 0 4px; }
 .qtabs { display: flex; height: 40px; padding: 0; box-shadow: inset 0 -1px 0 var(--line); }
@@ -1120,8 +1109,6 @@ dialog #toast.sticky { margin-top: 16px; }
 .applybar .btn.primary { min-width: 160px; justify-content: center; }
 .callout h2 { font-size: calc(14 * var(--tp)); }
 .page.narrow.form { max-width: 560px; }
-.page > .search { max-width: 200px; }
-@media (max-width: 760px), (pointer: coarse) and (max-height: 500px) { .page > .search { max-width: none; } }
 .check.folder { margin-top: 0; min-height: 28px; }
 @media (max-width: 980px) { .dream-tail { margin-inline-start: 0; } }
 @media (max-width: 760px), (pointer: coarse) and (max-height: 500px) {
@@ -1153,7 +1140,6 @@ dialog #toast.sticky { margin-top: 16px; }
   .history { grid-template-columns: auto minmax(0, 1fr); }
   .h-row .why { grid-column: 1 / -1; }
 }
-#top .crumbs:has(> .ptabs) { align-self: stretch; }
 /* ── B: previews ── */
 /* The viewer: the whole screen, dark, the image the only bright thing on it. */
 dialog.viewer { width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; box-shadow: none; overflow: hidden; color: var(--ink);
@@ -2781,12 +2767,6 @@ body.rail .foot-row.rail-foot .side-toggle { margin: 0; }
   .notify-ask p { flex-basis: calc(100% - 32px); }
   .notify-ask-acts { margin-inline-start: auto; }
   .notify-ask-acts .btn { min-height: 40px; }
-  /* A project's pages keep its name on a phone: the tabs take a row of their own under it, the width of the screen. */
-  #top:has(.ptabs) { height: auto; flex-wrap: wrap; row-gap: 0; }
-  #top:has(.ptabs) > .crumbs { display: contents; }
-  #top:has(.ptabs) .crumbs > .tail, #top:has(.ptabs) .crumbs > .crumb-home { flex: 1 1 0; min-width: 0; min-height: 44px; display: flex; align-items: center; }
-  #top:has(.ptabs) .crumbs .ptabs { order: 9; flex: 1 0 100%; margin: 0 -8px; padding-inline: 8px; height: 40px; overflow-x: auto; scrollbar-width: none; box-shadow: inset 0 1px 0 var(--line); }
-  #top:has(.ptabs) .crumbs .ptab { padding: 0 12px; }
   .foot-row > .nav.side-settings { min-height: 48px; }
 }
 /* The phone's bottom bar: four places in thumb reach. Ink for the one you're on, faint for the rest; no fill. */
@@ -3033,9 +3013,6 @@ html { touch-action: manipulation; }
   #top .crumbs > a:has(> .mark) { min-width: 44px; justify-content: center; margin-inline: -4px -8px; }
   #top .crumbs > a:has(> .mark) > .t { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   #top .crumbs > a:has(> .mark) + .sep { display: none; }
-  /* A project's tabs: a row of 44px tabs, the first word on the gutter. */
-  #top:has(.ptabs) .crumbs .ptabs { margin: 0; padding-inline: 4px; height: 44px; }
-  #top:has(.ptabs) .crumbs .ptab { font-size: calc(15 * var(--tp)); }
   /* The drawer: wide enough to read, with the page still in sight to tap shut. */
   #side { width: min(320px, calc(100vw - 56px)); padding-left: max(8px, env(safe-area-inset-left)); padding-right: 8px; --row: 44px; --row2: 56px; }
   .brand { min-height: 44px; font-size: calc(17 * var(--tp)); }
@@ -3597,7 +3574,6 @@ dialog.pick-sheet[open] { display: flex; flex-direction: column; }
 .start-here h2 { font-weight: 500; }
 .start-here p { margin: 0; color: var(--soft); max-width: 72ch; }
 /* The Code map tab: a line that says how the map is, the look-up, and two lists. */
-.page.code-map { max-width: 1040px; }
 .code-map [hidden] { display: none !important; }
 .map-start { max-width: 60ch; padding: 16px 0; }
 .map-start h2 { font-size: calc(16 * var(--tp)); font-weight: 500; }
@@ -3644,9 +3620,7 @@ dialog.pick-sheet[open] { display: flex; flex-direction: column; }
 .g-legend i { width: 8px; height: 8px; border-radius: 50%; flex: none; }
 .g-cut { flex-basis: 100%; }
 @media (forced-colors: active) { .g-face { forced-color-adjust: none; } .g-line { stroke: CanvasText; } }
-.code-map .panel + .panel, .map-lists + .map-lists, .panel + .map-lists { margin-top: 8px; }
 .map-lists { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-.map-lists .panel + .panel { margin-top: 0; }
 .map-item, .map-hit summary { display: flex; align-items: center; gap: 12px; width: calc(100% + 16px); margin: 0 -8px; padding: 6px 8px; min-height: 36px; text-align: start; cursor: pointer; transition: background-color .1s; }
 @media (hover: hover) { .map-item:hover, .map-hit summary:hover { background: var(--field); } }
 .map-hit summary { list-style: none; }
@@ -3792,6 +3766,156 @@ a.k:hover { color: var(--ink); }
   .br-why { display: none; position: fixed; inset: auto 0 0; z-index: 30; max-height: 64dvh; background: var(--raise); box-shadow: 0 -1px 0 var(--edge), 0 -12px 32px var(--shadow); padding: 16px 16px calc(16px + env(safe-area-inset-bottom)); }
   .br-why.open { display: block; }
   .br-shut { display: inline-flex; float: inline-end; min-width: 44px; min-height: 44px; margin: -8px -8px 0 8px; }
+}
+
+/* ── Revamp: the head of a project's pages, Memory, and the dress of Code map and Artifacts ── */
+/* The head: the mark, the name and a line on how the project stands, then the tabs on the bar's bottom line. It is the
+   same box on every tab, set to the page's own edges (.rv-page: 1180px, 32px in, and the 8px the page keeps for its
+   scrollbar), so nothing moves when you change tabs. */
+#content:has(> #view) > #top:has(.ptabs) { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0 16px; height: auto; margin: 0; padding: 12px max(32px, calc((100% - 1188px) / 2 + 32px)) 0; padding-inline-end: max(40px, calc((100% - 1188px) / 2 + 40px)); background: none; box-shadow: inset 0 -1px 0 var(--line); }
+#top:has(.ptabs) > .crumbs { display: contents; }
+#top:has(.ptabs) > .actions-top { grid-column: 2; grid-row: 1; }
+.proj-id { grid-column: 1; grid-row: 1; display: flex; align-items: center; gap: 12px; min-width: 0; }
+.proj-id > .mark { flex: none; }
+.proj-lines { min-width: 0; }
+.crumbs .proj-name.proj-name { display: block; width: fit-content; max-width: 100%; min-width: 0; color: var(--ink); font-size: calc(28 * var(--tp)); line-height: calc(32 * var(--tp)); font-weight: 600; letter-spacing: -.015em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; unicode-bidi: plaintext; }
+.proj-says { margin: 0; min-height: calc(20 * var(--tp)); color: var(--soft); font-size: calc(14 * var(--tp)); line-height: calc(20 * var(--tp)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.proj-says b { color: var(--trouble); font-weight: 500; }
+.crumbs .ptabs { grid-column: 1 / -1; grid-row: 2; display: flex; gap: 24px; height: 40px; margin-top: 4px; min-width: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; overscroll-behavior-x: contain; }
+.crumbs .ptabs::-webkit-scrollbar { display: none; }
+.crumbs .ptab { position: relative; display: inline-flex; align-items: center; gap: 8px; min-width: 0; overflow: visible; flex: none; color: var(--soft); font-size: calc(14 * var(--tp)); transition: color .1s; }
+.crumbs .ptab b { font: 400 calc(12 * var(--tp)) var(--mono); color: var(--faint); font-variant-numeric: tabular-nums; }
+.crumbs .ptab b.hot { color: var(--trouble); }
+.crumbs .ptab.on { color: var(--ink); }
+.crumbs .ptab:focus-visible { outline-offset: -2px; }
+.crumbs .ptab::after { content: ""; position: absolute; inset-inline: 0; bottom: 0; height: 2px; background: transparent; }
+.crumbs .ptab.on::after { background: var(--accent-ink); }
+@media (hover: hover) { .crumbs .ptab:hover { color: var(--ink); } .crumbs .ptab:not(.on):hover::after { background: var(--line2); } .crumbs a.proj-name:hover { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 4px; } }
+@media (forced-colors: active) { .crumbs .ptab.on::after { background: Highlight; } }
+/* A row that scrolls sideways fades at the edge that has more. */
+.edge-cue.more-right { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 48px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 48px), transparent); }
+.edge-cue.more-left { -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 48px), transparent); mask-image: linear-gradient(to left, #000 calc(100% - 48px), transparent); }
+.edge-cue.more-left.more-right { -webkit-mask-image: linear-gradient(to right, transparent, #000 48px, #000 calc(100% - 48px), transparent); mask-image: linear-gradient(to right, transparent, #000 48px, #000 calc(100% - 48px), transparent); }
+/* A low window keeps its height for the page: the line moves up beside the name. */
+@media (min-width: 761px) and (max-height: 640px) {
+  #content:has(> #view) > #top:has(.ptabs) { padding-top: 8px; }
+  .proj-id > .mark { width: 25px !important; height: 25px !important; }
+  .proj-id { min-height: 32px; }  /* as tall as a button, so Dreams' own one adds nothing */
+  .proj-lines { display: flex; align-items: baseline; gap: 12px; }
+  .crumbs .proj-name.proj-name { flex: 0 1 auto; font-size: calc(20 * var(--tp)); line-height: calc(28 * var(--tp)); }
+  .proj-says { flex: 1 1 0; }
+  .crumbs .ptabs { margin-top: 0; height: 36px; }
+}
+@media (max-width: 760px), (pointer: coarse) and (max-height: 500px) {
+  #content:has(> #view) > #top:has(.ptabs) { grid-template-columns: 44px minmax(0, 1fr) auto; gap: 0; padding: env(safe-area-inset-top) 0 0; }
+  #top:has(.ptabs) > .menu-btn { grid-column: 1; grid-row: 1; }
+  #top:has(.ptabs) > .actions-top { grid-column: 3; }
+  .proj-id { grid-column: 2; gap: 8px; min-height: 44px; }
+  .proj-id > .mark { width: 20px !important; height: 20px !important; }
+  .proj-says { display: none; }
+  .crumbs .proj-name.proj-name { font-size: calc(17 * var(--tp)); line-height: 44px; letter-spacing: 0; }
+  .crumbs .ptabs { height: 44px; margin: 0; padding-inline: 4px; gap: 0; box-shadow: inset 0 1px 0 var(--line); }
+  .crumbs .ptab { padding: 0 12px; font-size: calc(15 * var(--tp)); }
+  .crumbs .ptab::after { inset-inline: 12px; }
+}
+/* Memory: the kinds beside the lessons, and each lesson a row that opens where it is. */
+.mem-bar { display: flex; align-items: center; gap: 12px; }
+.mem-bar .search { flex: 1; min-width: 0; max-width: none; height: 36px; }
+.mem-bar .seg { flex: none; display: inline-flex; flex-wrap: nowrap; }
+.mem-bar .seg button { height: 36px; }
+.mem { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 40px; align-items: start; margin-top: 24px; }
+.mem-kinds { position: sticky; top: 24px; display: flex; flex-direction: column; min-width: 0; }
+.mem-kinds a { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 32px; padding: 4px 8px; color: var(--soft); font-size: calc(14 * var(--tp)); line-height: calc(20 * var(--tp)); transition: background-color .1s, color .1s; }
+.mem-kinds a span { min-width: 0; overflow-wrap: anywhere; }
+.mem-kinds a b { flex: none; font: 400 calc(12 * var(--tp)) var(--mono); color: var(--faint); font-variant-numeric: tabular-nums; }
+.mem-kinds a.on { background: var(--accent-wash); color: var(--ink); box-shadow: inset 2px 0 0 var(--accent-ink); }
+.mem-kinds a.on b { color: var(--soft); }
+.mem-kinds a:focus-visible { outline-offset: -2px; }
+@media (hover: hover) { .mem-kinds a:not(.on):hover { background: var(--field); color: var(--ink); } }
+.mem-by { padding: 16px 8px 4px; color: var(--faint); font-size: calc(13 * var(--tp)); line-height: calc(18 * var(--tp)); }
+.mem-main { min-width: 0; }
+.mem-start p { margin: 0; color: var(--ink); font-size: calc(15 * var(--tp)); line-height: calc(22 * var(--tp)); text-wrap: pretty; }
+.mem-size { color: var(--soft); }
+.mem-meter { height: 2px; margin-top: 8px; background: var(--line); }
+.mem-meter i { display: block; height: 100%; background: var(--accent-ink); }
+.mem-meter.over i { background: var(--trouble); }
+.mem-start[hidden] + .sr-only + .mem-list > .mem-sec:first-child { margin-top: 0; }
+.mem-sec > header { min-height: 32px; align-items: center; margin-bottom: 4px; }
+.mem-sec > header .retry { min-height: 32px; }
+.mem-item { transition: background-color .12s; }
+.mem-item.open { background: var(--field); }
+.mem-item .mem-row { align-items: flex-start; padding: 10px 8px; font: inherit; }
+.mem-row.sel { box-shadow: inset 2px 0 0 var(--accent-ink), inset 0 1px 0 var(--line); background: var(--field); }
+.mem-row:focus-visible { outline-offset: -2px; }
+.mem-row .chev-s { flex: none; width: 10px; height: calc(20 * var(--tp)); align-items: center; }
+.mem-row[aria-expanded=true] .chev-s { transform: rotate(90deg); }
+.mem-said { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.mem-t { font-size: calc(14 * var(--tp)); line-height: calc(20 * var(--tp)); font-weight: 500; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.mem-why { color: var(--soft); font-size: calc(13 * var(--tp)); line-height: calc(20 * var(--tp)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mem-item.open .mem-t { display: block; overflow: visible; }
+.mem-item.open .mem-why { display: none; }
+.mem-said code { font-size: .92em; }
+.mem-said mark, .mem-more mark { background: var(--accent-wash); color: var(--accent-ink); }
+.mem-meta { flex: none; display: flex; align-items: center; gap: 4px; min-height: calc(20 * var(--tp)); color: var(--faint); font-size: calc(13 * var(--tp)); line-height: calc(20 * var(--tp)); }
+.mem-meta .pin-mark { margin: 0; vertical-align: 0; }
+.mem-more { padding: 0 8px 16px 30px; animation: mem-in .16s var(--out); }
+@keyframes mem-in { from { opacity: 0; transform: translateY(-4px); } }
+.mem-more dl { display: grid; gap: 8px; margin: 0; max-width: 76ch; }
+.mem-more dl > div { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 16px; }
+.mem-more dt { color: var(--faint); font-size: calc(13 * var(--tp)); line-height: calc(22 * var(--tp)); }
+.mem-more dd { margin: 0; color: var(--ink); line-height: calc(22 * var(--tp)); overflow-wrap: anywhere; }
+.mem-more dd > .doc > :first-child, .mem-more dd > .doc > ul > li:first-child { margin-top: 0; }
+.mem-more pre { margin: 0; font: calc(12 * var(--tp))/calc(20 * var(--tp)) var(--mono); white-space: pre-wrap; }
+.mem-all, .mem-files { display: inline-flex; align-items: center; min-height: 36px; padding: 0 8px; }
+.mem-list > .mem-files { margin-top: 16px; }
+.mem-ask { display: flex; align-items: center; justify-content: space-between; gap: 12px 24px; padding: 16px 8px; box-shadow: inset 0 1px 0 var(--line); }
+.mem-ask > div { min-width: 0; }
+.mem-ask .btn { flex: none; }
+.mem-ask h3 { font-size: calc(14 * var(--tp)); line-height: calc(20 * var(--tp)); font-weight: 500; }
+.mem-ask p, .mem-none { margin: 0; max-width: 64ch; color: var(--soft); font-size: calc(14 * var(--tp)); line-height: calc(20 * var(--tp)); text-wrap: pretty; }
+.mem-fresh { position: sticky; bottom: 16px; display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 16px; padding: 12px 16px; }
+.memory .split { margin-top: 24px; gap: 40px; }
+@media (prefers-reduced-motion: reduce) { .mem-more { animation: none; } }
+:root[data-motion-set=on] .mem-more { animation: none; }
+@container rv (max-width: 720px) {
+  .mem { grid-template-columns: minmax(0, 1fr); gap: 16px; margin-top: 16px; }
+  .mem-kinds { position: static; flex-direction: row; gap: 4px; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; box-shadow: inset 0 -1px 0 var(--line); }
+  .mem-kinds::-webkit-scrollbar { display: none; }
+  .mem-kinds a { flex: none; min-height: 44px; padding: 0 12px; gap: 8px; }
+  .mem-kinds a span { white-space: nowrap; }
+  .mem-kinds a.on { background: none; box-shadow: inset 0 -2px 0 var(--accent-ink); }
+  .mem-by { flex: none; display: flex; align-items: center; padding: 0 4px 0 12px; box-shadow: inset 1px 0 0 var(--line); }
+}
+@container rv (max-width: 520px) {
+  .mem-bar { flex-wrap: wrap; }
+  .mem-bar .search { flex: 1 1 100%; }
+  .mem-bar .seg { flex: 1; }
+  .mem-bar .seg button { flex: 1; }
+  .mem-more { padding-inline-start: 30px; }
+  .mem-more dl > div { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .mem-more dt { line-height: calc(18 * var(--tp)); }
+  .mem-ask { flex-direction: column; align-items: stretch; }
+  .mem-ask .btn { justify-content: center; }
+  .mem-fresh { flex-wrap: wrap; }
+}
+@media (max-width: 760px), (pointer: coarse) and (max-height: 500px) {
+  .mem-bar .search, .mem-bar .seg button, .mem-all, .mem-files, .mem-sec > header .retry { min-height: 44px; }
+  .mem-row { min-height: 52px; }
+  .mem-why { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+}
+/* Code map and Artifacts, on the same edges. */
+.code-map > .map-find { margin-bottom: 0; }
+.code-map .rv-sec { min-width: 0; }
+.code-map .map-lists { gap: 0 40px; }
+.code-map .map-item, .code-map .map-hit { width: 100%; margin-inline: 0; padding-inline: 8px; box-shadow: inset 0 1px 0 var(--line); }
+.code-map .g-top { margin-top: 24px; }
+.code-map .map-start { padding: 0; }
+.code-map .map-start h2 { font-size: calc(20 * var(--tp)); line-height: calc(26 * var(--tp)); }
+.code-map .map-head b { font-size: calc(15 * var(--tp)); line-height: calc(20 * var(--tp)); }
+@media (min-width: 761px) and (min-height: 501px), (min-width: 761px) and (pointer: fine), (min-width: 761px) and (pointer: none) {
+  .art-page { padding-inline-start: max(0px, calc((100% - 1188px) / 2)); }  /* the list starts under the project's name; the viewer runs to the edge */
+  .art-page .art-tools { padding: 16px 16px 8px 32px; }
+  .art-page .art-list { padding: 0 8px 16px 24px; }
 }
 
 /* ── Revamp: shared (docs/design/2026-12-revamp.md) ──

@@ -10,6 +10,8 @@ terminals are doing is laid over /api/state in the page, so no Claude runs.
 - The sidebar folds subagents and two or more idle terminals; the card for a session that needs you names its project.
 - Settings has a Terminal section; the leave-the-terminal key is under Keyboard; the custom accent is a quiet square.
 - One date format: under a day relative, then "21 Nov"; a dream's file stem as "21 Nov, 2nd".
+- The head of a project's pages is the same box on every tab. Memory opens as lessons by kind: what the store says as text,
+  each opening to how it is known and its file; a line written meanwhile moves nothing; rules go to their own editor.
 - A phone: Memory's files are one 44px picker in named groups, and the prompt's Start is 44px tall.
 
 Runs against a second instance (the six HUB_* variables, see tests/instance.py).
@@ -312,10 +314,72 @@ try:
     want = ["21 Nov", "21 Nov, 2nd", "21 Nov, 3rd", "21 Nov, 11th"] if year == "2026" else ["21 Nov 2026", "21 Nov 2026, 2nd", "21 Nov 2026, 3rd", "21 Nov 2026, 11th"]
     check("one date format: relative under a day, then the day; a dream's stem as its day", dates == ["3h", *want], dates)
 
+    # ── the head of a project's pages ──
+    head = "(() => ['.proj-id > .mark', '.proj-name', '.proj-says', '.ptabs', '[data-key=project-more]'].map(s => { const r = document.querySelector('#top ' + s).getBoundingClientRect(); return [r.left, r.top, s === '.proj-name' ? 0 : r.width, r.height].map(Math.round); }).concat([document.querySelector('#top').offsetHeight]))()"
+    for wide, high in ((1440, 900), (1024, 768), (1440, 600)):
+        c.call("Emulation.setDeviceMetricsOverride", width=wide, height=high, deviceScaleFactor=1, mobile=False)
+        heads = {}
+        for tab in ("", "/memory", "/memory/ORG.md", "/dreams", "/map", "/artifacts"):
+            c.js(f"location.hash = '#/p/{NAME}{tab}'"); time.sleep(0.9)
+            heads[tab] = c.js(head)
+        steady = [{k: v[i] for k, v in heads.items()} for i in range(6) if i != 2]  # the line's own width gives way to Dream now
+        check(f"the head is the same on every tab at {wide} by {high}, so nothing moves", all(len({str(v) for v in part.values()}) == 1 for part in steady) and len({str(v[2][:2]) for v in heads.values()}) == 1, heads)
+    c.call("Emulation.setDeviceMetricsOverride", width=1440, height=900, deviceScaleFactor=1, mobile=False)
+    says = c.js("document.querySelector('.proj-says').textContent")
+    check("it says in one line how the project stands", says.startswith("1 session needs you, 1 working") and "2 dream questions to answer." in says, says)
+
+    # ── Memory as lessons ──
+    shelf = hub.store_of(NAME) / "project"
+    (shelf / "gotchas.md").write_text("# Gotchas\n\n" + "".join(f"- [2026-11-{i + 1:02d}] Symptom number {i} → cure number {i} (checked: ran it {i} times)\n" for i in range(8))
+                                      + "- [2026-10-01] <img src=x onerror=\"window.hurt=1\"> breaks the page → escape it (pin)\n\nA loose paragraph, in no list.\n")
+    (shelf / "decisions.md").write_text("# Decisions\n\n- [2026-12-01] Decision: one queue for payments. Why: refunds are matched on it. (by the person)\n")
+    c.open(f"#/p/{NAME}/memory", 0)
+    waited(lambda: c.js("document.querySelectorAll('.mem-row').length > 5"), 10)
+    kinds = c.js("[...document.querySelectorAll('.mem-sec')].map(s => [s.querySelector('h2').textContent, s.querySelectorAll('.mem-row').length, (s.querySelector('.mem-all') || {}).textContent || ''])")
+    check("Memory opens as lessons by kind, five of each with the rest one click away", kinds == [["Your rules", 0, ""], ["Decisions", 1, ""], ["Traps", 5, "Show all 9"], ["Other notes", 1, ""]] or kinds == [["Your rules", 0, ""], ["Decisions", 1, ""], ["Traps", 5, "Show all 10"]], kinds)
+    check("rules still to write are offered as that, with no lesson made of the kit's placeholders", "<" not in c.js("document.querySelector('.mem-sec[data-kind=rule]').textContent") and c.js("!!document.querySelector('[data-key=\"write-ORG.md\"]')"))
+    start = c.js("document.querySelector('.mem-start').textContent")
+    real = api("GET", f"/api/p/{NAME}/lessons")["start"]
+    check("what a session starts with is the kit's own count", real and f"{real['wanted']:,} of {real['limit']:,} characters" in start and real["wanted"] == real["used"], [start, real])
+    first = c.js("(() => { const r = document.querySelector('.mem-sec[data-kind=trap] .mem-row'); return [r.querySelector('.mem-t').textContent, !!r.querySelector('.pin-mark'), r.getAttribute('aria-expanded')]; })()")
+    check("pinned first, and a lesson's markup is text", first == ['<img src=x onerror="window.hurt=1"> breaks the page', True, "false"] and c.js("!document.querySelector('.mem img') && !window.hurt"), first)
+    c.js("document.querySelectorAll('.mem-sec[data-kind=trap] .mem-row')[1].focus()"); c.press("Enter", text="\r"); time.sleep(0.4)
+    whole = c.js("(() => { const i = document.querySelector('.mem-item.open'); return [i.querySelector('.mem-t').textContent, i.querySelector('.mem-more').innerText, i.querySelector('.mem-more a').getAttribute('href')]; })()")
+    check("a lesson opens to what to do, how it is known, its date and its file", whole[0] == "Symptom number 7" and all(w in whole[1] for w in ("Cure number 7", "Checked: ran it 7 times", "line 10", "8 Nov")) and whole[2] == f"#/p/{NAME}/memory/project/gotchas.md", whole)
+    c.js("window.was = document.querySelector('.mem-item.open'); document.querySelector('#view').scrollTop = 120; window.at = document.querySelector('#view').scrollTop")
+    with (shelf / "gotchas.md").open("a") as f:
+        f.write("- [2026-12-15] A line written while you read → see it when you ask (checked: here)\n")
+    grown = waited(lambda: c.js("tick(); !document.querySelector('.mem-fresh').hidden"), 15)
+    check("a line written while you read says so and moves nothing", grown and c.js("window.was.isConnected && document.querySelector('#view').scrollTop === window.at && document.activeElement.classList.contains('mem-row')"))
+    c.js("document.querySelector('.mem-fresh .btn').click()"); time.sleep(1)
+    check("and comes in when you ask, with what you had open still open", c.js("document.querySelector('.mem-fresh').hidden && document.querySelector('.mem-item.open .mem-t').textContent") == "Symptom number 7" and "A line written while you read" in c.js("document.querySelector('.mem-list').textContent"))
+    c.js("document.querySelector('[data-key=\"all:trap\"]').click()"); time.sleep(0.6)
+    check("a kind has its own address, with all of its lines", c.hash() == f"#/p/{NAME}/memory/lessons/trap" and c.js("document.querySelectorAll('.mem-row').length") == 10, c.hash())
+    c.js(f"location.hash = '#/p/{NAME}/memory'"); time.sleep(0.6)
+    c.press("/", "Slash"); c.call("Input.insertText", text="refunds"); time.sleep(0.4)
+    check("search looks through every part of a lesson and marks the words", c.js("[...document.querySelectorAll('.mem-row')].length === 1 && document.querySelector('.mem-row mark').textContent") == "Refunds")
+    c.js("document.querySelector('[data-key=search-files]').click()"); waited(lambda: c.js("document.querySelectorAll('a.hit').length > 0"), 8)
+    check("and goes on to every file with the same words", c.js("document.querySelectorAll('a.hit').length") > 0 and c.js("document.querySelector('input.search').value") == "refunds")
+    c.js("document.querySelector('[data-key=memory-lessons]').click()"); time.sleep(0.8)
+    c.js("(() => { const s = document.querySelector('input.search'); s.value = 'no such words'; s.dispatchEvent(new Event('input')); })()"); time.sleep(0.3)
+    check("a search that finds nothing says so, and clears", "no such words" in c.js("document.querySelector('.results-none').textContent") and c.js("(() => { document.querySelector('.results-none button').click(); return document.querySelectorAll('.mem-row').length; })()") > 5)
+    c.js("document.querySelector('[data-key=\"write-ORG.md\"]').click()"); waited(lambda: c.js("!!document.querySelector('textarea.edit')"), 8)
+    check("Write your rules opens your file's own editor, with the keyboard in it", c.hash() == f"#/p/{NAME}/memory/ORG.md" and c.js("document.activeElement.matches('textarea.edit')"), c.hash())
+    c.js("[...document.querySelectorAll('.edit-acts button')].find(b => b.textContent === 'Cancel').click()"); time.sleep(0.4)
+    c.js("document.querySelector('.list a[data-nav=\"project/gotchas.md\"]').click()"); time.sleep(0.8)
+    check("a lesson's file has no Edit: only an agent or a dream writes it", c.js("!document.querySelector('[data-key=edit]') && document.querySelector('.doc').textContent.includes('Symptom number 3')"))
+    c.shot("02b-memory")
+
     # ── a phone ──
     c.call("Emulation.setDeviceMetricsOverride", width=390, height=844, deviceScaleFactor=2, mobile=True)
     c.call("Emulation.setTouchEmulationEnabled", enabled=True)
-    c.open(f"#/p/{NAME}/memory", 0); time.sleep(1.5)
+    c.open(f"#/p/{NAME}/artifacts", 0); time.sleep(0.8)
+    strip = c.js("(() => { const s = document.querySelector('.ptabs'), on = s.querySelector('.on').getBoundingClientRect(); return [s.classList.contains('more-left') || s.scrollWidth <= s.clientWidth, on.right <= innerWidth, on.height]; })()")
+    check("on a phone the tab you're on is in sight, 44px tall, and the strip fades where there is more", strip[0] and strip[1] and strip[2] >= 44, strip)
+    c.open(f"#/p/{NAME}/memory", 0); waited(lambda: c.js("!!document.querySelector('.mem-row')"), 10)
+    small = c.js("[...document.querySelectorAll('.memory button, .memory a, .memory input')].filter(e => e.offsetParent && e.getBoundingClientRect().height < 43.5 && !e.closest('.mem-more')).map(e => e.textContent)")
+    check("Memory's lessons have 44px targets there, and nothing scrolls sideways", small == [] and c.js("document.documentElement.scrollWidth <= innerWidth && document.querySelector('#view').scrollWidth <= document.querySelector('#view').clientWidth"), small)
+    c.open(f"#/p/{NAME}/memory/ORG.md", 0); time.sleep(1.5)
     pick = c.js("(() => { const p = document.querySelector('.picker'); if (!p) return null; const s = p.querySelector('select'); return [Math.round(p.getBoundingClientRect().height), [...s.querySelectorAll('optgroup')].map(g => g.label), s.value.endsWith('/memory/ORG.md'), document.querySelector('.split > .list').offsetParent === null]; })()")
     check("on a phone Memory's files are one 44px picker, in named groups, in place of a chip row", pick and pick[0] >= 44 and pick[1][:2] == ["Principles", "Project"] and pick[2] and pick[3], pick)
     c.shot("03-phone-memory")
