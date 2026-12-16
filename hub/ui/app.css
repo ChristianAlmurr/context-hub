@@ -1464,6 +1464,11 @@ time.tick.long { color: var(--faint); }
 .peek-pop { position: fixed; z-index: 55; width: 380px; max-height: min(520px, calc(100dvh - 48px)); display: flex; flex-direction: column; background: var(--raise); box-shadow: 0 0 0 1px var(--line2), 0 12px 32px var(--shadow); animation: peek-in .15s var(--out); }
 .peek-pop:focus { outline: none; }
 @keyframes peek-in { from { opacity: 0; transform: translateX(-4px); } }
+.peek-pop.under { animation-name: peek-under; }  /* from a page's list it opens under its row */
+@keyframes peek-under { from { opacity: 0; transform: translateY(-4px); } }
+.peek-pop.swap { animation: none; }  /* Next: the same box goes on, and only what it says fades in */
+.peek-pop.swap .peek-body { animation: peek-fade .12s var(--out); }
+@keyframes peek-fade { from { opacity: 0; } }
 .peek-pop[aria-busy] { opacity: .8; }
 .peek-pop header { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 4px 0 12px; box-shadow: inset 0 -1px 0 var(--line); }
 .peek-pop header .orb-slot { color: var(--faint); }
@@ -1494,7 +1499,12 @@ time.tick.long { color: var(--faint); }
 .peek-reply[hidden] { display: none; }
 .peek-reply textarea { display: block; width: 100%; resize: none; min-height: 32px; max-height: 120px; padding: 6px 8px; background: var(--ground); border: 0; box-shadow: inset 0 0 0 1px var(--line2); font: calc(13 * var(--tp))/calc(20 * var(--tp)) var(--sans); color: var(--ink); }
 .peek-reply textarea:focus { outline: none; box-shadow: inset 0 0 0 1px var(--accent-ink); }
-.peek-keys { display: flex; gap: 12px; padding: 4px 12px 8px; font-size: calc(12 * var(--tp)); color: var(--faint); }
+.peek-foot { display: flex; align-items: center; gap: 12px; padding: 0 12px; min-height: 0; }
+.peek-answered { font-size: calc(12 * var(--tp)); color: var(--soft); }
+.peek-answered:empty { display: none; }
+.peek-next { margin: 4px -4px 8px auto; min-height: 28px; padding: 0 10px; font-size: calc(13 * var(--tp)); flex: none; }
+.peek-next[hidden] { display: none; }
+.peek-keys { display: flex; gap: 12px; padding: 4px 0 8px; font-size: calc(12 * var(--tp)); color: var(--faint); }
 .peek-keys[hidden] { display: none; }
 .peek-keys kbd { color: var(--soft); }
 .peek-pop.sheet { left: 0; right: 0; bottom: 0; top: auto; width: auto; max-height: 75dvh; padding-bottom: env(safe-area-inset-bottom); animation-name: sheet-in; }
@@ -1511,10 +1521,11 @@ time.tick.long { color: var(--faint); }
   .line-note, .line-note-edit { margin-left: 12px; margin-right: 12px; }
   .line-note-edit textarea, .peek-reply textarea { font-size: calc(16 * var(--tp)); }
   .peek-keys { display: none; }
+  .peek-next { min-height: 44px; padding: 0 16px; margin-right: 0; }
   .peek-reply { padding-bottom: 8px; }
   .peek-choice { min-height: 44px; align-items: center; }
 }
-@media (prefers-reduced-motion: reduce) { .review, .peek-pop { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .review, .peek-pop, .peek-pop.swap .peek-body { animation: none; } }
 
 /* Dreams: the Summary as a verdict and one labelled row per finding, not one block of prose */
 .summary { max-width: 88ch; }
@@ -3360,7 +3371,7 @@ dialog.tour.centred .tour-pop { left: 50%; top: 50%; transform: translate(-50%, 
 .sess-proj { display: inline-flex; align-items: center; gap: 8px; color: inherit; }
 @media (hover: hover) { .sess-proj:hover { text-decoration: underline; text-underline-offset: 3px; } }
 .sess-row .q-line [class^=st-]:not(.st-working, .st-needs, .st-error, .st-closing) { color: inherit; }
-.sess-row .sess-answer { min-height: 28px; padding: 0 10px; font-size: calc(13 * var(--tp)); }
+.sess-answer { min-height: 28px; padding: 0 10px; font-size: calc(13 * var(--tp)); }
 .sess-row .sess-more { width: 28px; height: 28px; }
 .sess-row time { min-width: 5ch; text-align: end; font-variant-numeric: tabular-nums; }
 .sess-crew { display: inline-flex; align-items: center; gap: 3px; color: var(--go); font-size: calc(12 * var(--tp)); }
@@ -3483,8 +3494,8 @@ dialog.pick-sheet[open] { display: flex; flex-direction: column; }
   .proj-chips { padding-inline: 8px; }
   .sess-row { min-height: 60px; }
   .sess-row .sess-more { width: 44px; height: 44px; margin-inline-end: -8px; }
-  #view .sess-row .sess-answer { min-height: 36px; position: relative; }
-  #view .sess-row .sess-answer::before { content: ""; position: absolute; inset: -4px 0; }
+  #view .sess-answer { min-height: 36px; position: relative; }
+  #view .sess-answer::before { content: ""; position: absolute; inset: -4px 0; }
   .sess-row .q-meta { gap: 8px; }
   .sess-row.asks { align-items: start; padding-block: 8px; }
   .sess-row.asks > .row-orb { margin-top: 3px; }

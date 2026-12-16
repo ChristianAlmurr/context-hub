@@ -2465,6 +2465,8 @@ const projectTop = (p, at, actions) => setTop([
 // verdicts. Each is the same row as Home's queue: a mark, the question, and a line that says what it is and whose.
 const questionsWord = (n) => `${n} dream ${n === 1 ? "question" : "questions"}`;
 const changesWord = (n) => `${n} memory ${n === 1 ? "change" : "changes"}`;
+// Answer, on any list's row for a session that asks: it opens the peek at that row.
+const answerButton = (id) => h("button", { type: "button", class: "btn sess-answer", "data-key": `answer:${id}`, onclick: (e) => window.hubPeek(id, e.currentTarget) }, "Answer");
 const askRow = ({ nav, href, state = "needs", title, line, lineCls = "", p, extra, meta, acts, closed, cls = "", tag = "span" }) => h("div", { class: `qrow ask-row ${cls} ${closed ? "closed" : ""}`, "data-nav": nav,
   onclick: href ? (e) => { if (!e.target.closest("a, button, input, details")) go(href); } : undefined },
   rowOrb(closed ? "ended" : state, ROW_ORB),
@@ -2494,7 +2496,7 @@ function pageNow() {
   const pick = (key) => { chosen = key; everything = false; navKey = ""; last = ""; draw(); const b = root.querySelector(`[data-key="tab:${key}"]`); if (b && root.contains(document.activeElement)) b.focus(); };
   const selected = () => { const el = navItems().find((e) => e.classList.contains("sel")); return el && rows[shown].find((r) => r.nav === el.dataset.nav); };
   const toggleRead = (row) => { if (!row || !row.sid) return; setRead([row.sid], !row.read); toast(row.read ? "Marked unread" : "Marked read"); last = ""; draw(); };
-  bind(() => [["1 2 3", "queue"], ["j k", "move"], ["↵", "open"], ...(shown === "done" ? [["e", "read"]] : []), ["n", "new session"]], {
+  bind(() => [["1 2 3", "queue"], ["j k", "move"], ["↵", "open"], ["space", "peek"], ...(shown === "done" ? [["e", "read"]] : []), ["n", "new session"]], {
     n: () => newSession(), N: () => go("#/new"), 1: () => pick("needs"), 2: () => pick("working"), 3: () => pick("done"),
     e: () => { if (shown === "done") toggleRead(selected()); },
     " ": () => { const row = selected(); if (row && row.sid && window.hubPeek) window.hubPeek(row.sid); },
@@ -2518,7 +2520,7 @@ function pageNow() {
   const qRow = (row) => h("div", { class: `qrow ${row.read ? "read" : ""}`, "data-nav": row.nav, "data-drag-sid": row.sid && session(row.sid) ? row.sid : undefined, onclick: (e) => { if (!e.target.closest("a, button")) go(row.href); } },
     rowOrb(row.state, ROW_ORB),
     h("span", { class: "q-main" }, h("a", { class: "q-t", href: row.href, dir: "auto", textContent: row.title }), row.line ? h("span", { class: "q-line", dir: "auto", title: row.line }, row.lineP ? [mark(row.lineP, 12), " "] : null, row.asks ? asksTag() : null, row.line) : null),
-    h("span", { class: "q-meta" }, row.p ? [mark(row.p, 15), h("span", { class: "q-p", dir: "auto", textContent: row.p.display })] : null, row.from ? ticking(row.from) : row.at ? h("time", { textContent: ago(row.at) }) : null),
+    h("span", { class: "q-meta" }, row.p ? [mark(row.p, 15), h("span", { class: "q-p", dir: "auto", textContent: row.p.display })] : null, row.from ? ticking(row.from) : row.at ? h("time", { textContent: ago(row.at) }) : null, row.sid && row.state === "needs" ? answerButton(row.sid) : null),
     row.sid && shown === "done" ? h("button", { class: "q-act", type: "button", "data-key": `read:${row.sid}`, textContent: row.read ? "Mark unread" : "Mark read", onclick: () => toggleRead(row) }) : null);
   const queue = () => {
     const p = (name) => project(name);
@@ -2689,11 +2691,11 @@ function pageHome(name) {
     if (differs(setupBox, p.setup)) fill(setupBox, p.setup.length ? panel("Finish setting up", null, p.setup.map((item, i) => h("a", { class: "notice", href: item.go === "sessions" || item.go === "commit" ? `#/p/${P(name)}` : `#/p/${P(name)}/${item.go}`, "data-nav": `setup:${i}`,
         onclick: item.go === "sessions" ? (e) => { e.preventDefault(); openClaude(name); } : item.go === "commit" ? guard(async (e) => { e.preventDefault(); const { ignored } = await api(`/api/p/${P(name)}/commit-kit`, { repo: item.repo }); toast(ignored && ignored.length ? `Committed, but for ${countOf(ignored.length, "file")} your git ignores` : "Committed"); await tick(); }) : undefined }, dot(), h("span", { class: "t", textContent: item.text }), item.go === "commit" ? h("span", { class: "go", textContent: "Commit" }) : null))) : null);
     // What needs you here: its sessions that ask, then what its dreams left, in Home's own rows.
-    const needRows = [...byAttention([...asking, ...hubAsking]).map((s) => ({ nav: s.id, href: `#/s/${s.id}`, state: s.state, title: bareTitle(s), line: `${s.project === HUB ? "Hub-wide · " : ""}${s.state === "error" ? s.error || "Stopped with an error" : oneLine(s.asking) || "Needs your input"}`, at: changedAt(s) })),
+    const needRows = [...byAttention([...asking, ...hubAsking]).map((s) => ({ nav: s.id, sid: s.id, href: `#/s/${s.id}`, state: s.state, title: bareTitle(s), line: `${s.project === HUB ? "Hub-wide · " : ""}${s.state === "error" ? s.error || "Stopped with an error" : oneLine(s.asking) || "Needs your input"}`, at: changedAt(s) })),
       ...dreamRows(p, true)];
     if (differs(needsBox, needRows, needRows.map((row) => row.at && ago(row.at)))) fill(needsBox, needRows.length ? h("section", { class: "panel needs-here", "aria-labelledby": "needs-here-t" },
       h("header", {}, h("h2", { id: "needs-here-t" }, "Needs you", h("span", { class: "h-n need", textContent: String(needRows.filter((r) => !r.nav.endsWith(":more")).length) }))),
-      h("div", { class: "qlist" }, needRows.map((row) => askRow({ ...row, p: row.lineP, meta: row.at ? h("time", { textContent: ago(row.at) }) : null })))) : null);
+      h("div", { class: "qlist" }, needRows.map((row) => askRow({ ...row, p: row.lineP, meta: row.at ? h("time", { textContent: ago(row.at) }) : null, acts: row.sid && row.state === "needs" ? answerButton(row.sid) : null })))) : null);
     if (differs(boardBox, ages, endedOpen)) fill(boardBox, active.length || (ended.length && endedOpen) ? h("section", { class: "panel board" },
       h("header", {}, h("h2", {}, "Sessions", working ? h("span", { class: "h-n", textContent: `${working} working` }) : null), active.some((s) => s.trace && s.trace.length) ? legend() : null),
       active.map((s) => strip(s)),
@@ -4272,23 +4274,48 @@ function questionPanel(id, { compact = false, onSent = () => {}, tools = null } 
   };
 }
 
-// ── Peek: the last reply or question beside the sidebar row, with a reply box. Space on a row opens it. ──
+// ── Peek: the last reply or question beside the row that opened it, with a reply box. Space on a row opens it, and so
+// does Answer. From the sidebar (a row, a rail mark, an On screen row) it opens beside; from a page's list, under the row. ──
 const reviewNotes = new Map();  // line comments not yet sent, per session, kept while the page is open
 let peekOpen = null;
+// Where a peek was opened from. Lists are drawn again while it is open, so this is what finds the row, never the row itself.
+const sideRowOf = (id) => side.querySelector(`[data-sid="${CSS.escape(id)}"]`);
+const screenRowOf = (id) => screenBox.querySelector(`[data-screen="${CSS.escape(id)}"]`);
+const peekOrigin = (id, from) => {
+  const at = from || document.activeElement;
+  if (at && at.closest(`[data-screen="${CSS.escape(id)}"]`)) return { id, where: "screen" };
+  if (at && at.closest(`#side [data-sid="${CSS.escape(id)}"]`)) return { id, where: "side" };
+  const held = at && view.contains(at) ? at.closest(`[data-nav="${CSS.escape(id)}"]`) : null;
+  const row = held || (navKey === id ? view.querySelector(`[data-nav="${CSS.escape(id)}"].sel`) : null);
+  if (row) return { id, where: "view", key: (held && at.dataset.key) || null };
+  const listed = sideRowOf(id);
+  return { id, where: (!listed || !listed.offsetParent) && screenRowOf(id) ? "screen" : "side" };
+};
+const originRow = (o) => o.where === "screen" ? screenRowOf(o.id) : o.where === "side" ? sideRowOf(o.id) : view.querySelector(`[data-nav="${CSS.escape(o.id)}"]`);
 const closePeek = (refocus = true) => {
   if (!peekOpen) return;
-  const { box, id, timer, away, onkey } = peekOpen;
+  const { box, origin, timer, away, onkey } = peekOpen;
   peekOpen = null;
   clearInterval(timer);
   document.removeEventListener("mousedown", away, true);
   document.removeEventListener("keydown", onkey, true);
   box.remove();
-  const row = side.querySelector(`[data-sid="${CSS.escape(id)}"] a`);
-  if (refocus && row && row.offsetParent) row.focus({ preventScroll: true });
+  if (!refocus) return;
+  // Back to what opened it. A selected row isn't a control, so the page takes the keys again and j and space go on from it.
+  const row = originRow(origin);
+  const to = origin.where === "screen" ? row : origin.where === "side" ? row && row.querySelector("a") : (origin.key && view.querySelector(`[data-key="${CSS.escape(origin.key)}"]`)) || view;
+  if (to && to.offsetParent) to.focus({ preventScroll: true });
 };
-window.hubPeek = (id) => {
+const SWAP_CALM = 250;  // ms after Next in which a key or a click still meant for the last question does nothing
+window.hubPeek = (id, from) => {
   if (peekOpen && peekOpen.id === id) { closePeek(); return; }
+  const origin = peekOrigin(id, from);
   closePeek(false);
+  if (origin.where === "view") { navKey = id; markNav(); }
+  openPeek(id, origin, null);
+};
+// was: the box Next was pressed in. The new one takes its place, and every answer is bound to the box it was given in.
+const openPeek = (id, origin, was) => {
   const s0 = session(id);
   if (!s0) return;
   const orb = newOrb(orbState(s0), 16);
@@ -4299,19 +4326,57 @@ window.hubPeek = (id) => {
   const choices = h("div", { class: "peek-choices", role: "group" });
   const input = h("textarea", { rows: 1, placeholder: "Reply", "aria-label": `Reply to ${s0.title}`, enterkeyhint: "send" });
   const hint = h("div", { class: "peek-keys" });
+  const answered = h("span", { class: "peek-answered", role: "status" });
+  const next = h("button", { type: "button", class: "btn peek-next", hidden: true, title: "Next session that needs you (n)", onclick: () => swap() });
+  const foot = h("div", { class: "peek-foot" }, hint, answered, next);
   const form = h("div", { class: "peek-reply" }, input);
   const open = h("a", { class: "icon", href: `#/s/${id}`, title: "Open session", "aria-label": "Open session", onclick: () => closePeek(false) }, uiIcon("corner"));
   const box = h("div", { class: "peek-pop", role: "dialog", "aria-label": `Peek: ${s0.title}`, tabindex: "-1" },
     h("header", {}, orb, h("span", { class: "peek-title" }, title, when, why), open, h("button", { class: "icon", title: "Close", "aria-label": "Close", onclick: () => closePeek() }, uiIcon("close"))),
-    body, choices, form, hint);
+    body, choices, form, foot);
+  if (was) { box.classList.add("swap"); box.style.cssText = was.css; box.style.minHeight = `${was.height}px`; }
   document.body.append(box);
-  let data = null, sending = false, shownKey = "";
-  const panel = questionPanel(id, { compact: true, onSent: async () => { await tick(); await load(true); setTimeout(() => peekOpen && peekOpen.box === box && load(true), 700); } });
+  let data = null, sending = false, shownKey = "", replied = false, lastAt = 0, calm = was ? Infinity : 0;
+  // The others that ask, the one after this first. An answered one has left the list, so its old place says who follows.
+  const waiting = () => {
+    const list = forYou().filter((s) => s.state === "needs"), at = list.findIndex((s) => s.id === id);
+    if (at >= 0) lastAt = at;
+    const start = at >= 0 ? at + 1 : lastAt;
+    return list.map((_, i) => list[(start + i) % list.length]).filter((s) => s.id !== id);
+  };
+  const swap = () => {
+    const to = waiting()[0];
+    if (!to || !peekOpen || peekOpen.box !== box) return;
+    const from_ = { css: `left:${box.style.left};top:${box.style.top}`, height: box.offsetHeight };
+    closePeek(false);
+    openPeek(to.id, origin, from_);
+  };
+  const drawNext = (s) => {
+    const more = waiting().length;
+    next.hidden = !more;
+    next.textContent = `Next · ${more} more`;
+    const landed = replied && s.state !== "needs" && !(data && data.dialog);
+    if (landed && !answered.textContent) {
+      answered.textContent = "Answered";
+      if (more && !phone.matches && !input.value && (box.contains(document.activeElement) || document.activeElement === document.body)) next.focus({ preventScroll: true });
+    } else if (!landed) answered.textContent = "";
+  };
+  const panel = questionPanel(id, { compact: true, onSent: async () => { replied = true; await tick(); await load(true); setTimeout(() => peekOpen && peekOpen.box === box && load(true), 700); } });
   const place = () => {
-    const row = side.querySelector(`[data-sid="${CSS.escape(id)}"]`);
-    box.classList.toggle("sheet", phone.matches || !row || !row.offsetParent);
+    if (!box.isConnected) return;
+    const found = originRow(origin), row = found && found.offsetParent ? found : null;
+    const settled = !row && origin.where === "view" && !phone.matches && box.style.left;  // its row was answered and left the list: the peek stays where it is
+    box.classList.toggle("sheet", phone.matches || (!row && !settled));
     if (box.classList.contains("sheet")) { box.style.left = box.style.top = ""; return; }
+    if (settled) { box.style.top = `${Math.round(Math.max(8, Math.min(parseFloat(box.style.top) || 8, window.innerHeight - box.offsetHeight - 32)))}px`; return; }
     const r = row.getBoundingClientRect();
+    if (origin.where === "view") {
+      const tall = box.offsetHeight, under = window.innerHeight - 32 - r.bottom - 4, over = r.top - 4 - 8, up = under < tall && over > under;
+      box.classList.add("under");
+      box.style.left = `${Math.round(Math.max(8, r.right - box.offsetWidth))}px`;
+      box.style.top = `${Math.round(Math.max(8, Math.min(up ? r.top - 4 - tall : r.bottom + 4, window.innerHeight - tall - 32)))}px`;
+      return;
+    }
     box.style.left = `${Math.round(sidebarAt() === "right" ? r.left - 8 - box.offsetWidth : r.right + 8)}px`;
     box.style.top = `${Math.round(Math.max(8, Math.min(r.top - 8, window.innerHeight - box.offsetHeight - 32)))}px`;
   };
@@ -4319,8 +4384,10 @@ window.hubPeek = (id) => {
     if (sending) return;
     sending = true; box.setAttribute("aria-busy", "true");
     try {
+      const asked = (session(id) || s0).state === "needs";
       await api(`/api/sessions/${id}/answer`, payload);
       toast(label);
+      replied = replied || asked;
       input.value = ""; fit();
       await tick();
       await load(true);
@@ -4339,7 +4406,9 @@ window.hubPeek = (id) => {
     const word = s.state === "working" ? (s.activity && /using|searching/.test(s.orb || "") ? "Working" : ORB_WORDS[s.orb] || "Working") : s.state === "error" ? "Error" : asksYou(s) ? "Done · asks you" : DOT_WORDS[shownState(s)] || "";
     fill(when, word, s.state === "working" && s.turn && s.turn.since ? [" · ", turnClock(s.turn.since)] : null);
     why.textContent = s.why ? `Why: ${s.why}` : ""; why.title = why.textContent; why.hidden = !s.why;
+    drawNext(s);
     if (!data) return;
+    box.style.minHeight = "";
     const key = JSON.stringify([data.text, data.dialog, data.options, data.error, data.live, s.state, s.asking, s.activity]);
     if (key === shownKey) return;
     shownKey = key;
@@ -4376,12 +4445,18 @@ window.hubPeek = (id) => {
     place();
   };
   const load = async (quiet) => {
-    try { data = await api(`/api/sessions/${id}/peek`); shownKey = quiet ? shownKey : ""; draw(); }
-    catch (error) { if (!data) { fill(body, retryLine("This session didn't load.", () => load())); place(); } }
+    try { data = await api(`/api/sessions/${id}/peek`); shownKey = quiet ? shownKey : ""; if (calm === Infinity) calm = Date.now() + SWAP_CALM; draw(); }
+    catch (error) { if (!data) { calm = 0; fill(body, retryLine("This session didn't load.", () => load())); place(); } }
   };
-  const away = (e) => { if (!box.contains(e.target) && !e.target.closest?.(`[data-sid="${CSS.escape(id)}"]`)) closePeek(false); };
+  const away = (e) => { if (!box.contains(e.target) && !e.target.closest?.(`[data-sid="${CSS.escape(id)}"], [data-screen="${CSS.escape(id)}"], [data-key="answer:${CSS.escape(id)}"]`)) closePeek(false); };
+  const settling = () => Date.now() < calm;
+  box.addEventListener("click", (e) => { if (settling() && e.target.closest(".peek-body, .peek-choices")) { e.preventDefault(); e.stopPropagation(); } }, true);
   const onkey = (e) => {
     if (!box.contains(document.activeElement) && document.activeElement !== document.body) return;
+    const inField = isTyping(document.activeElement), plain = !e.metaKey && !e.ctrlKey && !e.altKey;
+    if (e.key === "n" && plain && !inField && !next.hidden) { e.preventDefault(); e.stopPropagation(); if (!e.repeat) swap(); return; }
+    if (settling() && plain && !["Escape", "Tab", "Shift"].includes(e.key)) { e.preventDefault(); e.stopPropagation(); return; }
+    if (document.activeElement === next && (e.key === "Enter" || e.key === " ")) { e.stopPropagation(); if (e.repeat) e.preventDefault(); return; }  // the button's own press, not the question's
     if (e.key !== "Escape" && data && data.dialog && panel.key(e)) { e.preventDefault(); e.stopPropagation(); return; }
     if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closePeek(); return; }
     if (data && data.dialog) return;
@@ -4392,12 +4467,12 @@ window.hubPeek = (id) => {
   };
   document.addEventListener("mousedown", away, true);
   document.addEventListener("keydown", onkey, true);
-  peekOpen = { box, id, away, onkey, draw, timer: setInterval(() => { if (document.activeElement !== input || !input.value) load(true); }, 3000) };
+  peekOpen = { box, id, origin, away, onkey, draw, timer: setInterval(() => { if (document.activeElement !== input || !input.value) load(true); }, 3000) };
   draw(); place();
   box.focus({ preventScroll: true });
   load().then(() => {
     if (!peekOpen || peekOpen.box !== box) return;
-    if (data && data.dialog) { if (!phone.matches) panel.focus(); }
+    if (data && data.dialog) { if (!phone.matches && !(was && document.activeElement !== box)) panel.focus(); }
     else if (!(data && data.options && data.options.length) && !form.hidden) input.focus({ preventScroll: true });
   });
 };
@@ -9575,6 +9650,7 @@ window.addEventListener("keydown", (e) => {
   // In the sidebar the arrows walk the rows too, and space peeks at the session on the row.
   if (inSide && (key === "ArrowDown" || key === "ArrowUp")) { e.preventDefault(); moveSide(key === "ArrowDown" ? 1 : -1); return; }
   if (key === " " && inSide && e.target.closest("[data-sid]") && e.target.matches("a.nav")) { e.preventDefault(); peekSession(e.target.closest("[data-sid]").dataset.sid); return; }
+  if (key === " " && inSide && e.target.matches("[data-screen]")) { e.preventDefault(); peekSession(e.target.dataset.screen); return; }
   // Letters work wherever the keyboard isn't typing. On a control, Enter, Space and arrows stay that control's own.
   const control = e.target.closest && e.target.closest("a[href], button, summary, label, input, [role=button], [role=radio], [role=menuitem], [role=separator]");
   if (control && (key === "Enter" || key === " " || key.startsWith("Arrow"))) return;
@@ -10394,7 +10470,7 @@ function pageSessions() {
         s.pinned && by === "project" ? pinMark() : null,
         crew ? h("span", { class: "sess-crew", title: countOf(crew, "subagent running", "subagents running") }, uiIcon("crew"), String(crew)) : null,
         from ? ticking(from) : h("time", { textContent: ago(closed ? s.closedAt || s.created : changedAt(s) || s.created) }),
-        asks && !picking ? h("button", { type: "button", class: "btn sess-answer", "data-key": `answer:${s.id}`, onclick: () => window.hubPeek(s.id) }, "Answer") : null,
+        asks && !picking ? answerButton(s.id) : null,
         closed && canResume(s) && !picking ? h("button", { type: "button", class: "btn sess-answer", "data-key": `resume:${s.id}`, onclick: once("Resuming…", () => resumeSession(s)) }, "Resume") : null,
         picking ? null : h("button", { type: "button", class: "icon sess-more", title: `Actions for ${bareTitle(s)}`, "aria-haspopup": "menu", "data-key": `smore:${s.id}`, onclick: (e) => sessionMenu(e.currentTarget, s) }, uiIcon("dots"))));
   };
