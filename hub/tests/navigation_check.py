@@ -335,7 +335,8 @@ try:
     def search(text):
         c.js(f"(() => {{ const i = document.querySelector('dialog.palette input'); i.value = {json.dumps(text)}; i.dispatchEvent(new Event('input')); }})()")
         time.sleep(0.15)
-        return c.js("[...document.querySelectorAll('dialog.palette .opt')].map(o => o.querySelector('.t').firstChild.textContent)")
+        rows = c.js("[...document.querySelectorAll('dialog.palette .opt')].map(o => o.querySelector('.t').firstChild.textContent)")
+        return [r for r in rows if not r.startswith("New session: “")]  # the words as a new task, always the last row (queue_check.py): not a match
     check("words match the branch", search("fix-login") == ["Pane E"], search("fix-login"))
     check("every word must match, across the question it asks and its name", search("preview pane") == ["Pane C"], search("preview pane"))
     check("is:working filters as the chip does", search("is:working") == ["Pane E"] and c.js("document.querySelector('.goto-chip.on').dataset.filter") == "working", search("is:working"))

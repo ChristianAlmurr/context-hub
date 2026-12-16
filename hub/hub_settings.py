@@ -135,6 +135,8 @@ SCHEMA = [
     _s("worktree_path", "sessions", "Where worktrees go", "worktree", "",
        help="Empty keeps them in the repo's .claude/worktrees. Use {repo}, {project}, {name} and {branch}; {parent} is the folder the repo is in."),
     _s("feature_title_sync", "features", "Names in step with Claude", "switch", True, help="A rename reaches Claude once its input is empty, and a /rename in Claude reaches the hub."),
+    _s("feature_auto_title", "features", "Titles that follow the work", "switch", True,
+       help="Claude titles each session in a few words and changes it when the scope does. A session you rename keeps your name."),
     _s("feature_subagents", "features", "Subagents in the sidebar", "switch", True, help="A session's subagents, nested under its row with their state."),
     # ── end of features ──
 

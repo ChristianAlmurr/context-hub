@@ -4,7 +4,7 @@ and what it is doing: the tool running now (or last this turn), when the turn st
 
 It runs on every tool call, so it reads and writes one small file and never fails the session: anything it can't do
 it leaves undone."""
-import fcntl, json, os, sys, time
+import fcntl, json, os, shlex, sys, time
 
 STATES = {"UserPromptSubmit": "working", "PreToolUse": "working", "PostToolUse": "working", "PostToolUseFailure": "working",
           "PreCompact": "working", "PostCompact": "working", "Stop": "finished", "StopFailure": "error",
@@ -36,6 +36,28 @@ def target_of(tool: str, given: dict, cwd: str) -> str:
         home = os.path.expanduser("~")
         return ("~" + path[len(home):] if path.startswith(home + "/") else path)[:200]
     return ""
+
+
+def title_note(home: str, sid: str, event: dict) -> dict:
+    """What goes back to Claude with your message: the session's name, when the hub's is newer, and a word on keeping it
+    true. The session that does the work knows its scope best, so it writes its own title (hub_title.py); one you gave
+    is yours, and nothing is asked."""
+    with open(os.path.join(home, "sessions", f"{sid}.json")) as f:
+        meta = json.load(f)
+    out, title = {}, str(meta.get("title", ""))
+    if meta.get("kind") != "claude" or meta.get("catcher") or meta.get("closing") or meta.get("closed") or str(event.get("prompt", "")).lstrip().startswith("/"):
+        return out
+    had = str(event.get("session_title") or "")
+    if meta.get("titled") and had and had != title and had == meta.get("claudeTitle"):  # else it was renamed in Claude, and the hub hasn't looked yet
+        out["sessionTitle"] = title
+    if meta.get("named") is False and not os.path.exists(os.path.join(home, "auto-title-off")):
+        run = "/usr/bin/python3 " + shlex.quote(os.path.join(os.path.dirname(os.path.abspath(__file__)), "hub_title.py")) + " '<title>'"
+        now = meta.get("short") or title
+        out["additionalContext"] = (f"Context Hub: the session's title is \"{now}\". Only if this message changes what the session as a whole is for, run {run}. Otherwise leave it, and don't mention it."
+            if meta.get("titled") else
+            f"Context Hub: the person runs several sessions and tells them apart by title. Once it is clear what this session is for, run once, beside your first step: {run}. "
+            "2 to 6 words, 48 characters at most, that name the thing and the outcome and cover the whole session, such as 'Rate limit returns 429'. No project name, no status, no quotes inside. If it isn't clear yet, leave it. Don't mention it.")
+    return out
 
 
 def main():
@@ -174,6 +196,10 @@ def main():
         with open(tmp, "w") as f:
             json.dump(record, f)
         os.replace(tmp, path)
+    if name == "UserPromptSubmit":
+        note = title_note(home, sid, event)
+        if note:
+            print(json.dumps({"hookSpecificOutput": {"hookEventName": name, **note}}))
 
 
 if __name__ == "__main__":
