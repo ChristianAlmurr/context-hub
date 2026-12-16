@@ -3025,11 +3025,21 @@ function composer({ name, full, splitWith }) {
 }
 
 // ── New session ──
+// The project a new session goes to when none is named: the page's, else the newest live session's, else the first.
+const projectForNew = () => {
+  const r = route(), alive = S.sessions.find((s) => s.alive && project(ownerName(s)));  // a hub-wide one counts as its home project's
+  return r.project && project(r.project) ? r.project : alive ? ownerName(alive) : S.projects[0].name;
+};
+// New session with these words as its task. Nothing starts: they wait in the box, before any draft already there.
+const newSessionWith = (name, text) => {
+  carried = { texts: [text], from: name };
+  if (route().name === "project" && route().project === name && route().tab === "new") page.key = "";  // already there: the page is made again with the words
+  newSession(name);
+  render();
+};
 function newSession(projectName, thenSplitWith) {
   if (!S.projects.length && projectName !== HUB) return toast("Create a project first.");
-  const r = route();
-  const alive = S.sessions.find((s) => s.alive && project(ownerName(s)));  // a hub-wide one counts as its home project's
-  const name = projectName || (r.project && project(r.project) ? r.project : alive ? ownerName(alive) : S.projects[0].name);
+  const name = projectName || projectForNew();
   go(`#/p/${P(name)}/new${thenSplitWith ? `/${thenSplitWith}` : ""}`);
 }
 function pageNewSession(name, splitWith) {
@@ -8830,7 +8840,7 @@ function openPalette() {
   const chips = h("div", { class: "goto-chips", role: "group", "aria-label": "Show" });
   const results = h("div", { class: "results", id: "palette-results", role: "listbox", "aria-label": "Matches" });
   const foot = h("div", { class: "palette-foot" });
-  let chosen = 0, matches = [], jumpable = [];
+  let chosen = 0, matches = [], found = 0, jumpable = [];
   const option = (o, i) => h("div", { class: `opt ${o.line ? "two" : ""} ${o.closed ? "past" : ""} ${i === chosen ? "on" : ""}`, id: `palette-${i}`, role: "option", "aria-selected": i === chosen ? "true" : "false", style: colourEdge(o.orb ? o.orb.project : o.mark ? o.mark.name : ""),
     onclick: (e) => { if (!e.target.closest(".opt-act")) pick(o); }, onmousemove: () => { if (chosen !== i) { chosen = i; mark_(); } } },
     h("span", { class: "slot" }, o.mark ? mark(o.mark, 15) : o.orb ? orbOf(`pal:${o.orb.id}`, orbState(o.orb)) : o.icon ? uiIcon(o.icon) : null),
@@ -8851,7 +8861,7 @@ function openPalette() {
     const o = matches[chosen];
     fill(foot, h("span", { class: "foot-keys", "aria-hidden": "true" }, h("kbd", { textContent: "↑↓" }), h("kbd", { textContent: "↵" }), o && o.resume ? [h("kbd", { textContent: "⌘↵" }), "resume"] : null, h("kbd", { textContent: "esc" })),
       h("span", { class: "foot-place", dir: "auto", textContent: o && o.place ? o.place : "" }),
-      h("span", { class: "foot-n", role: "status", textContent: `${matches.length} ${matches.length === 1 ? "result" : "results"}` }));
+      h("span", { class: "foot-n", role: "status", textContent: `${found} ${found === 1 ? "result" : "results"}` }));
   };
   const paint = () => {
     const { only, words } = query();
@@ -8863,7 +8873,11 @@ function openPalette() {
     live.forEach((o) => { o.jump = jumpable.indexOf(o) + 1 || 0; });
     const past = sessionsIn(closed), pastShown = past.slice(0, words.length || only !== "all" ? 40 : 6);
     const cmds = only === "all" ? commands.filter(fits) : [];
-    matches = [...acts, ...now, ...pastShown, ...cmds];
+    // The words as a task, always last and never counted: chosen at once only when nothing else fits them.
+    const typed = input.value.split(/\s+/).filter((w) => w && !/^is:(all|needs|working|done)$/i.test(w)).join(" "), into = S.projects.length ? held && project(ownerName(held)) ? ownerName(held) : projectForNew() : null;
+    const fresh = only === "all" && typed && into ? [{ text: `New session: “${typed}”`, where: project(into).display, icon: "plus", run: () => newSessionWith(into, typed) }] : [];
+    matches = [...acts, ...now, ...pastShown, ...cmds, ...fresh];
+    found = matches.length - fresh.length;
     chosen = Math.min(chosen, Math.max(matches.length - 1, 0));
     fill(chips, GOTO_FILTERS.map(([key, word]) => {
       const n = key === "all" ? 0 : S.sessions.filter((s) => filterOf(s) === key).length;
@@ -8879,6 +8893,7 @@ function openPalette() {
       now.length ? [acts.length ? h("div", { class: "pal-rule", role: "presentation" }) : null, rows(now)] : null,
       pastShown.length ? [h("div", { class: "pal-sep", role: "presentation" }, h("span", { textContent: "Closed" }), past.length > pastShown.length ? h("span", { class: "faint", textContent: `${pastShown.length} of ${past.length}, type to find the rest` }) : null), rows(pastShown)] : null,
       cmds.length ? [acts.length || now.length || pastShown.length ? h("div", { class: "pal-rule", role: "presentation" }) : null, rows(cmds)] : null,
+      fresh.length ? [found ? h("div", { class: "pal-rule", role: "presentation" }) : h("div", { class: "empty-line", role: "presentation", textContent: "No matches" }), rows(fresh)] : null,
     ] : h("div", { class: "empty-line", textContent: only === "all" ? "No matches" : `Nothing ${{ needs: "needs you", working: "is working", done: "is done" }[only]}${words.length ? " with those words" : ""}` }));
     mark_();
   };
