@@ -1600,6 +1600,13 @@ const alerts = { seen: null, dismissed: new Set(), native: new Map(), key: "" };
 // You're watching a session when you're in its pane, or, on a phone, when it's the page in front of you.
 const watching = (id) => (document.hasFocus() && !!(document.activeElement && document.activeElement.closest(`.pane[data-sid="${id}"]`)))
   || (phone.matches && document.visibilityState === "visible" && route().name === "session" && route().ids.includes(id));
+// Its question already lies over its terminal, in a pane you can see: a card in the sidebar would say it twice. Only the
+// card is held back, never a notification, and it comes once you leave the pane or hide the question.
+const askedInView = (id) => {
+  const r = route();
+  return document.visibilityState === "visible" && r.name === "session" && r.ids.includes(id) && (!r.zoom || r.zoom === id)
+    && !!view.querySelector(`.pane[data-sid="${CSS.escape(id)}"] .ask-over:is(:not([hidden]), [data-loading])`);
+};
 const openWaiting = (id) => {
   window.focus();
   const r = route();
@@ -1618,10 +1625,10 @@ const oneLine = (text) => (text || "").replace(/\s+/g, " ").trim();
 const cardRoom = () => Math.max(0, Math.min(3, Math.floor((side.clientHeight - 8 - sideEnd.offsetHeight - 36 - 160) / 86)));
 const drawAlerts = () => {
   placeAlerts();
-  const waiting = S.sessions.filter((s) => s.state === "needs" && !alerts.dismissed.has(s.id) && !watching(s.id));
-  const count = waiting.length;
-  const line = count ? `${count} ${count === 1 ? "session needs" : "sessions need"} you` : "";
-  if (alertsSay.textContent !== line) alertsSay.textContent = line;
+  const told = S.sessions.filter((s) => s.state === "needs" && !alerts.dismissed.has(s.id) && !watching(s.id));
+  const line = told.length ? `${told.length} ${told.length === 1 ? "session needs" : "sessions need"} you` : "";
+  if (alertsSay.textContent !== line) alertsSay.textContent = line;  // a screen reader hears of each one, card or not
+  const waiting = told.filter((s) => !askedInView(s.id)), count = waiting.length;
   // Home and Sessions lead with them, and so does a sidebar sorted by what needs you: never the same session twice.
   const onHome = ["now", "sessions"].includes(route().name) || (!barred() && sideOrder() === "attention");
   const cards = onHome ? [] : waiting.slice(0, barred() ? 1 : cardRoom());
@@ -5461,9 +5468,9 @@ function pageSession(startLayout) {
   const askKey = (s) => `${s.id}|${s.asking || ""}|${(s.turn || {}).since || 0}`;
   const drawAskOver = (entry, s) => {
     const wanted = s && s.state === "needs" && !entry.chat && !phone.matches && entry.body && entry.askHid !== askKey(s);
-    if (!wanted) { if (entry.askOver) { entry.askOver.remove(); entry.askOver = null; entry.head.classList.remove("asked"); clearInterval(entry.askTimer); } return; }
+    if (!wanted) { if (entry.askOver) { entry.askOver.remove(); entry.askOver = null; entry.head.classList.remove("asked"); clearInterval(entry.askTimer); drawAlerts(); } return; }
     if (entry.askOver) return;
-    const id = entry.id, over = h("div", { class: "ask-over", role: "group", "aria-label": "Claude asks", hidden: true });
+    const id = entry.id, over = h("div", { class: "ask-over", role: "group", "aria-label": "Claude asks", hidden: true, "data-loading": "" });
     let shown = "", busy = false, open = false;
     const hide = () => { const now = session(id); if (now) entry.askHid = askKey(now); drawAskOver(entry, now); if (entry.terminal) entry.terminal.term.focus(); };
     const panel = questionPanel(id, { compact: true, onSent: () => { shown = ""; open = false; tick(); setTimeout(load, 700); } });
@@ -5474,10 +5481,12 @@ function pageSession(startLayout) {
     };
     const load = async () => {
       if (entry.askOver !== over || busy || document.hidden) return;
-      let data; try { data = await api(`/api/sessions/${id}/peek`); } catch { return; }
+      let data; try { data = await api(`/api/sessions/${id}/peek`); } catch { if (over.hasAttribute("data-loading")) { over.removeAttribute("data-loading"); drawAlerts(); } return; }
       if (entry.askOver !== over || busy) return;
       const d = data && data.dialog;
       over.hidden = !d;
+      over.removeAttribute("data-loading");
+      drawAlerts();  // its card steps aside while the question is here
       entry.head.classList.toggle("asked", !!d);  // the question is said once, over the terminal
       if (!d) { shown = ""; return; }
       const key = JSON.stringify([d, open]);
@@ -5495,6 +5504,7 @@ function pageSession(startLayout) {
     };
     entry.askOver = over;
     entry.body.append(over);
+    drawAlerts();
     load();
     entry.askTimer = setInterval(() => { if (!over.isConnected) { clearInterval(entry.askTimer); return; } load(); }, 2000);
   };
