@@ -2205,6 +2205,7 @@ const placeTip = (el) => {
 const showTip = (el) => {
   const from = tipBox.hidden ? null : tipBox.getBoundingClientRect(), wasSide = tipBox.classList.contains("from-side");
   if (!el.isConnected || !el.offsetParent || phone.matches || document.querySelector(".popup.menu, .peek-pop, #side .side-input")) { hideTip(); return; }
+  if (!tipByKey && !el.matches(":hover")) { hideTip(); return; }  // a timer that outlived its moment: the pointer is elsewhere by now
   if (tipFor && tipFor !== el) dropTipped();
   tipFor = el; tipNext = null;
   const inSide = !!el.closest("#side");
