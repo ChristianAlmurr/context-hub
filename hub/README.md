@@ -156,7 +156,8 @@ other notes, each with its own address (`memory/lessons/<kind>`, or `memory/less
 lines come first, then the newest. A line opens to its reason or its fix, how it is known, its date and its file. The
 hub reads the kit's own line shapes (`lessons_in` in `hub_data.py`, `GET /api/p/<name>/lessons`); whatever isn't in one
 is shown as it is. The line at the top, with its meter, is what a session starts with and how much of the kit's limit
-that uses, counted by the kit's own code (`start_of` in `hub_kit.py`); when the kit can't say, it isn't shown. Lessons
+that uses, in words ("About a third of the room is used", the exact count on hover), counted by the kit's own code
+(`start_of` in `hub_kit.py`); when the kit can't say, it isn't shown. Lessons
 are read only. **Files** is the second view: every file as it is, its history, and the editor for `ORG.md` and
 Steering, where **Edit rules** (`e`) and **Write your rules** lead too. Lines written while you read wait behind a
 notice at the foot of the page. `tests/guards_check.py` checks the reading, `tests/pages_check.py` the page.
