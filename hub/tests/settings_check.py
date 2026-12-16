@@ -230,7 +230,7 @@ try:
         check("Cancel puts back the values from before", wait("SETTINGS.theme === 'dark'") and "theme" not in on_disk().get("settings", {}), on_disk().get("settings"))
         # The terminal's settings have a section of their own (round 4), and its sliders preview like Appearance's did.
         c.js("location.hash = '#/settings/terminal'")
-        check("Terminal lists the terminal's settings", wait("document.querySelector('.set-title').textContent === 'Terminal'") and c.js("[...document.querySelectorAll('.set-row')].map(r => r.dataset.setting).join()") == "term_font_size,term_renderer,term_park_after,copy_on_select,term_triggers",
+        check("Terminal lists the terminal's settings", wait("document.querySelector('.set-title').textContent === 'Terminal'") and c.js("[...document.querySelectorAll('.set-row')].map(r => r.dataset.setting).join()") == "term_font,term_font_size,term_weight,term_line_height,term_letter_spacing,term_scheme,term_background,term_foreground,term_cursor_colour,term_contrast,term_cursor,term_cursor_blink,term_padding,term_link_marks,term_link_click,term_images,copy_on_select,term_triggers,term_renderer,term_park_after",
               c.js("[...document.querySelectorAll('.set-row')].map(r => r.dataset.setting).join()"))
         c.js("(() => { const r = document.querySelector('#set-term_font_size'); r.value = 16; r.dispatchEvent(new Event('input')); })()")
         check("a slider previews while it moves, without saving", c.js("SETTINGS.term_font_size") == 16 and "term_font_size" not in on_disk().get("settings", {}))

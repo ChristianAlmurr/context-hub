@@ -305,7 +305,7 @@ try:
 
     # ── Settings ──
     rows = c.js("[...document.querySelectorAll('.set-row')].map(r => r.dataset.setting)")
-    check("Settings has a Terminal section with the terminal's settings", c.js("document.querySelector('.set-title').textContent") == "Terminal" and rows == ["term_font_size", "term_renderer", "term_park_after", "copy_on_select", "term_triggers"], rows)
+    check("Settings has a Terminal section with the terminal's settings", c.js("document.querySelector('.set-title').textContent") == "Terminal" and rows[:2] == ["term_font", "term_font_size"] and set(rows) == {i["name"] for i in api("GET", "/api/settings")["schema"] if i["section"] == "terminal" and not i.get("hidden")}, rows)
     check("it sits with Sessions in the list", c.js("[...document.querySelectorAll('.set-group')][1].innerText.includes('Terminal')"))
     c.js("location.hash = '#/settings/keyboard'"); time.sleep(0.8)
     check("the key that leaves a terminal is under Keyboard", c.js("!!document.querySelector('[data-setting=prefix_key]')"))

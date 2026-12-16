@@ -111,6 +111,11 @@ a file holds, who calls a function and what a change reaches. Turning it off rem
 press Start. The session runs in a tmux terminal in your browser; it keeps running if you close the tab. It starts with
 `ORG.md`, Steering and the memory index already loaded, at most 9,500 characters.
 
+**Make the terminal yours** in **Settings › Terminal**: any font on your device, size and spacing, ten colour schemes or
+your own colours, the cursor and the margin. A sample shows each change as you make it. Web links are underlined and open
+on a click, and so does `localhost:5173`. When a session names a picture file, the picture shows beside its name; click it
+to see it full size. **Back to the hub's look** undoes it all.
+
 ![A project's page: the question that needs you, the box to start a session, and what happened](screenshots/project.png)
 
 **Record a lesson.** When an agent hits a trap and finds the fix, the protocol in `CLAUDE.md` tells it to write one

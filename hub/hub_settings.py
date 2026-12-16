@@ -60,7 +60,27 @@ def _s(name, section, label, kind, default, **more):
 SCHEMA = [
     _s("theme", "appearance", "Theme", "choice", "dark", choices=[["dark", "Dark"], ["light", "Light"], ["system", "Match system"]]),
     _s("accent", "appearance", "Accent", "colour", "", help="Buttons, selection and focus. Working and needs-you keep their own colours."),
+    # ── the terminal's look: ui/app.js reads these in termLook() and groups them on the page (TERM_GROUPS) ──
+    _s("term_font", "terminal", "Font", "font", "", help="Any font installed on the device you read on works. Where it's missing, JetBrains Mono stands in."),
     _s("term_font_size", "terminal", "Terminal text size", "number", 13, min=9, max=24, step=1, unit="px"),
+    _s("term_weight", "terminal", "Weight", "choice", "400", choices=[["400", "Regular"], ["500", "Medium"], ["600", "Semibold"]]),
+    _s("term_line_height", "terminal", "Line height", "number", 1.15, min=1, max=1.8, step=0.05),
+    _s("term_letter_spacing", "terminal", "Letter spacing", "number", 0, min=0, max=4, step=1, unit="px"),
+    _s("term_scheme", "terminal", "Scheme", "scheme", "hub", choices=[["hub", "Follows the hub"], ["paper", "Paper"], ["contrast", "High contrast"], ["dracula", "Dracula"], ["nord", "Nord"],
+       ["tokyo", "Tokyo Night"], ["catppuccin", "Catppuccin"], ["gruvbox", "Gruvbox"], ["onedark", "One Dark"], ["solarized", "Solarized Dark"], ["solarized-light", "Solarized Light"]],
+       help="Sets the background, the text and the 16 terminal colours. Claude also draws in colours of its own."),
+    _s("term_background", "terminal", "Background", "tint", "", help="Your own, over the colours above."),
+    _s("term_foreground", "terminal", "Text", "tint", ""),
+    _s("term_cursor_colour", "terminal", "Cursor colour", "tint", ""),
+    _s("term_contrast", "terminal", "Faint text", "choice", "auto", choices=[["auto", "Automatic"], ["off", "As sent"], ["4.5", "Readable"], ["7", "Strong"]],
+       help="Lifts colours too close to the background. Automatic does so on light backgrounds and with your own colours."),
+    _s("term_cursor", "terminal", "Cursor", "choice", "block", choices=[["block", "Block"], ["bar", "Bar"], ["underline", "Underline"]], help="For shells. Claude draws its own cursor in its message box."),
+    _s("term_cursor_blink", "terminal", "Cursor blinks", "switch", True),
+    _s("term_padding", "terminal", "Margin", "number", 16, min=0, max=40, step=2, unit="px"),
+    _s("term_images", "terminal", "Pictures in the terminal", "choice", "medium", choices=[["off", "Off"], ["small", "Small"], ["medium", "Medium"], ["large", "Large"]],
+       help="A picture file named on screen shows beside its name, in empty space and never over text. Click it to open it."),
+    _s("term_link_marks", "terminal", "Underline", "choice", "links", choices=[["hover", "When pointed at"], ["links", "Web links"], ["all", "Links and files"]]),
+    _s("term_link_click", "terminal", "Open a link or file with", "choice", "click", choices=[["click", "A click"], ["mod", "⌘ or Ctrl and a click"]], help="On a touch screen a tap always does."),
     _s("density", "appearance", "Density", "choice", "comfortable", choices=[["comfortable", "Comfortable"], ["compact", "Compact"]]),
     _s("reduce_motion", "appearance", "Reduce motion", "choice", "system", choices=[["system", "Match system"], ["on", "On"], ["off", "Off"]]),
     _s("term_renderer", "terminal", "Terminal drawing", "choice", "auto", choices=[["auto", "Graphics card"], ["dom", "Plain"]],
@@ -215,7 +235,7 @@ def check(name: str, v, others=None):
     """The value as it is kept, or raise Malformed saying what it must be. `others` are the values it is written with."""
     item = BY_NAME[name]
     kind, label = item["kind"], item["label"]
-    if kind == "choice":
+    if kind in ("choice", "scheme"):
         ids = [c[0] for c in item["choices"]]
         if v not in ids:
             raise Malformed(f"{label} must be one of {', '.join(repr(i) for i in ids)}.", name=name)
@@ -238,6 +258,14 @@ def check(name: str, v, others=None):
         if not isinstance(v, str) or (v and not COLOUR.match(v.strip())):
             raise Malformed("Use a colour such as #2f62f5, or leave it empty.", name=name)
         return v.strip()
+    if kind == "tint":
+        if not isinstance(v, str) or (v and not re.match(r"^#[0-9a-fA-F]{6}$", v)):
+            raise Malformed("Use a colour such as #1a1b26, or leave it empty.", name=name)
+        return v.lower()
+    if kind == "font":
+        if not isinstance(v, str) or not re.match(r"^[\w .\-]{0,60}$", v):
+            raise Malformed("Use a font's name, such as Fira Code: letters, numbers, spaces, dots and dashes.", name=name)
+        return " ".join(v.split())
     if kind == "key":
         if not isinstance(v, str) or not KEYNAME.match(v):
             raise Malformed("Use a key such as Control+` or Alt+j: Control, Alt, Shift or Meta, then one key.", name=name)
