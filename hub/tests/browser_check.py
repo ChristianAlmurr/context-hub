@@ -689,7 +689,7 @@ try:
     timing = f"Automatic dreams, checked daily at {hour:02d}:00"
     why = [f"Last dream on {DAY_OF(time.time() - 3 * 86400)}: 27 sessions since 8 Nov", f"Not due when checked 2h ago: {HELD[9:]}"]
     check("the Dreams switch says automatic dreams and the hour of the daily check", c.js("document.querySelector('.dream-meta .switch').title") == "Automatic dreams" and c.js("document.querySelector('.dream-meta .switch').getAttribute('aria-pressed')") == "true" and c.js("document.querySelector('.dream-meta span').textContent") == timing, c.js("document.querySelector('.dream-meta').innerText"))
-    check("the Dreams page says why it last dreamed and what the last check found", c.js("[...document.querySelectorAll('.dream-why')].map(e => e.textContent)") == why, str(c.js("[...document.querySelectorAll('.dream-why')].map(e => e.textContent)")))
+    check("the Dreams page says why it last dreamed and what the last check found", c.js("[...document.querySelectorAll('.dream-raw p')].map(e => e.textContent)") == why, str(c.js("[...document.querySelectorAll('.dream-raw p')].map(e => e.textContent)")))
     left_to_do = c.js("(document.querySelector('.dream-note') || {}).innerText") or ""
     check("with the notes already in the newest dream, Dreams says what is left: tick, apply, turn them off", left_to_do.startswith("The newest dream lists the notes of Claude's own worth keeping. Tick and apply them, then turn them off with") and f"retire-auto-memory.sh {NAME}" in left_to_do and "next dream" not in left_to_do, left_to_do)
     c.shot("dreams")
@@ -697,7 +697,7 @@ try:
     c.go(f"#/p/{project}", 3.5)
     row = lambda: c.js("document.querySelector('.dream-row .k').textContent")
     check("the project page says automatic dreams and the hour of the daily check", row() == timing and c.js("document.querySelector('.dream-row .switch').title") == "Automatic dreams", row())
-    check("the project page says why it last dreamed and what the last check found", c.js("[...document.querySelectorAll('.hm-facts-col .dream-why')].map(e => e.textContent)") == why, str(c.js("[...document.querySelectorAll('.hm-facts-col .dream-why')].map(e => e.textContent)")))
+    check("the project page says why it last dreamed and what the last check found", c.js("[...document.querySelectorAll('.hm-facts-col .dream-raw p')].map(e => e.textContent)") == why, str(c.js("[...document.querySelectorAll('.hm-facts-col .dream-raw p')].map(e => e.textContent)")))
     check("nothing says Sundays or weekly for a daily job", "Sunday" not in body() and "eekly" not in body())
     setup = c.js("[...document.querySelectorAll('.setup-box a.notice')].map(a => [a.innerText.trim(), a.getAttribute('href')])")
     check("moving Claude's own notes is a setup step that leads to Dreams", ["Move Claude's own notes into memory", f"#/p/{NAME}/dreams"] in setup, str(setup))
@@ -716,9 +716,10 @@ try:
     waits = f"not due: the proposal {open_name} (of 9 Nov, open for 3 days) has not been applied or dismissed"
     check_file(NAME).write_text(json.dumps({"last_dream": now - 3 * 86400, "last_reason": "started by hand", "checked": now - 7200, "verdict": waits, "tries": [], "reminded": {"proposal": open_name, "at": now - 86400}, "waiting_said": now - 86400}))
     time.sleep(5)
-    said = c.js("[...document.querySelectorAll('.hm-facts-col .dream-why')].map(e => e.textContent)")
+    said, plain = c.js("[...document.querySelectorAll('.hm-facts-col .dream-raw p')].map(e => e.textContent)"), c.js("[...document.querySelectorAll('.hm-facts-col .dream-why')].map(e => e.textContent)")
     reminded = time.strftime("%-d %b", time.localtime(now - 86400))
     check("an open proposal holding a due dream back is said whole, with when its person was reminded", said == [f"Last dream on {DAY_OF(time.time() - 3 * 86400)}, started by hand", f"Not due when checked 2h ago: {waits[9:]}", f"You were reminded of this proposal on {reminded}", f"You were reminded on {reminded} that approved changes are waiting"], str(said))
+    check("and in one plain sentence above it", plain == ["The next dream waits until you decide the last one's changes."], str(plain))
     changed = c.js("[...document.querySelectorAll('.feed .log-change')].map(e => [(e.querySelector('del') || {}).textContent || '', (e.querySelector('ins') || {}).textContent || ''])")
     check("the activity list shows an edit to memory as the line before and after", [OLD[2:], NEW[2:]] in changed, str(changed))
     check_file(NAME).unlink()
@@ -744,8 +745,9 @@ try:
     took = collect(repo)
     asked = in_repo(repo, "dream_due.py")
     c.go(f"#/p/{project}", 5)
-    said = c.js("[...document.querySelectorAll('.hm-facts-col .dream-why')].map(e => e.textContent)")
+    said, plain = c.js("[...document.querySelectorAll('.hm-facts-col .dream-raw p')].map(e => e.textContent)"), c.js("[...document.querySelectorAll('.hm-facts-col .dream-why')].map(e => e.textContent)")
     check("the kit's own verdict that a dream is running is shown whole, with who and since when", took.returncode == 0 and asked.returncode == 3 and asked.stdout.startswith(f"not due: a dream is running (session {DREAMER}, since ") and said == [f"Not due when checked just now: {asked.stdout.strip()[9:]}"], f"{took.stderr}{asked.stdout}{asked.stderr} {said}")
+    check("and in one plain sentence above it", plain == ["A dream was already running at the last check, just now."], str(plain))
     c.go(f"#/p/{project}/dreams", 3)
     held = c.js("(document.querySelector('.dr-state .dr-lead') || {}).textContent") or ""
     check("the Dreams page says who is dreaming, in the kit's words, and offers to give it up", held.startswith(f"A dream is already running for {NAME}: session {DREAMER}, since ") and c.js("(document.querySelector('[data-key=release]') || {}).textContent") == "Give it up", held)
@@ -796,7 +798,7 @@ try:
     c.shot("phone-platform")
     check_file(NAME).write_text(json.dumps({"last_dream": now - 3 * 86400, "last_reason": "started by hand", "checked": now - 7200, "verdict": SKIPPED, "tries": None, "waiting_said": now - 86400}))
     c.go(f"#/p/{project}", 5)
-    long_line = c.js("[...document.querySelectorAll('.dream-why')].map(e => e.textContent)")
+    long_line = c.js("[...document.querySelectorAll('.dream-raw p')].map(e => e.textContent)")
     check("a verdict that says rows were skipped is shown whole, with the reminder of what waits", long_line == [f"Last dream on {DAY_OF(time.time() - 3 * 86400)}, started by hand", f"Due when checked 2h ago: {SKIPPED[5:]}", f"You were reminded on {reminded} that approved changes are waiting"], str(long_line))
     check("an edit in the activity list fits a phone", c.js("document.querySelectorAll('.feed .log-change').length") >= 1 and c.js("[...document.querySelectorAll('.feed .log-change, .dream-why')].every(e => e.getBoundingClientRect().right <= innerWidth + 1)"))
     c.go(f"#/p/{project}/memory/project/gotchas.md", 3)

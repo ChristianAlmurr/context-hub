@@ -140,10 +140,26 @@ class CDP:
         return self.js(f"(() => {{ const e = document.querySelector({json.dumps(selector)}); if (!e) return null; const r = e.getBoundingClientRect(); return {{x: r.left, y: r.top, w: r.width, h: r.height}}; }})()")
 
 
-def tried(ended, ago=100):
+# Each piece of text on the change with its contrast against what is painted behind it, opacity and washes counted.
+CONTRAST = """(() => {
+  const ctx = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true });
+  const over = (colour, base) => { ctx.globalAlpha = 1; ctx.fillStyle = `rgb(${base})`; ctx.fillRect(0, 0, 1, 1); ctx.fillStyle = colour; ctx.fillRect(0, 0, 1, 1); return [...ctx.getImageData(0, 0, 1, 1).data].slice(0, 3); };
+  const lum = (c) => c.map((v) => v / 255).map((v) => v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4).reduce((n, v, i) => n + v * [.2126, .7152, .0722][i], 0);
+  return [...document.querySelectorAll('.dr-card *')].filter((e) => !e.closest('[aria-disabled=true], svg') && [...e.childNodes].some((n) => n.nodeType === 3 && n.data.trim()) && e.getClientRects().length).map((e) => {
+    const up = []; for (let n = e; n; n = n.parentElement) up.unshift(n);
+    const behind = up.reduce((base, n) => over(getComputedStyle(n).backgroundColor, base), [255, 255, 255]);
+    const faded = up.reduce((n, el) => n * Number(getComputedStyle(el).opacity), 1);
+    const ink = over(getComputedStyle(e).color, behind).map((v, i) => v * faded + behind[i] * (1 - faded));
+    const [a, b] = [lum(ink), lum(behind)].sort((x, y) => y - x);
+    return [e.className || e.tagName, Math.round((a + .05) / (b + .05) * 100) / 100, e.textContent.slice(0, 30)];
+  });
+})()"""
+
+
+def tried(ended, ago=100, verdict="not due: 1 session, 0 memory lines, 3 days"):
     """The kit's record of its last tries, as its scheduler leaves it."""
     now = int(time.time())
-    check_file(NAME).write_text(json.dumps({"last_dream": None, "last_reason": "", "checked": now - 60, "verdict": "not due: 1 session, 0 memory lines, 3 days", "tries": [{"at": now - ago, "ended": ended}], "reminded": None}))
+    check_file(NAME).write_text(json.dumps({"last_dream": None, "last_reason": "", "checked": now - 60, "verdict": verdict, "tries": [{"at": now - ago, "ended": ended}], "reminded": None}))
 
 
 sweep()
@@ -198,6 +214,14 @@ try:
     check("a dream that learnt nothing is a row of its own, and there is nothing to decide", text(".rv-line") == "Nothing to decide" and text(".past-row .past-line") == "Nothing new to learn." and c.js("!!document.querySelector('.dr-side [data-key=dream-now]')"), text(".dreams"))
     write_job(NAME, repo, 7); visit(); waited(lambda: (text(".dr-next") or "").startswith("Next look"), 25)
     check("with the switch on, it says when the next look is", c.js("document.querySelector('.dream-meta .switch').getAttribute('aria-pressed')") == "true" and (text(".dr-next") or "").startswith("Next look t") and "at 07:00" in text(".dr-next"), text(".dr-side"))
+    plain = lambda: c.js("[...document.querySelectorAll('.dr-side .dream-why')].map(e => e.textContent)")
+    raw = lambda: c.js("[...document.querySelectorAll('.dr-side .dream-raw p')].map(e => e.textContent)")
+    check("where things stand is one plain sentence, and the kit's own words wait behind Details", plain() == ["Not enough has happened for a dream yet."] and len(raw()) == 1 and raw()[0].endswith("1 session, 0 memory lines, 3 days") and not c.js("document.querySelector('.dream-raw').open"), (plain(), raw()))
+    click("[data-key=dream-raw]"); tried("failed", verdict="not due: the last try on 15 Dec failed; next try from 18 Dec")
+    waited(lambda: plain() == ["The last try failed. It tries again from 18 Dec."], 25)
+    check("a try holding the next one back says when that is, and not the plain timetable too", plain() == ["The last try failed. It tries again from 18 Dec."] and not c.js("!!document.querySelector('.dr-next')"), text(".dr-side"))
+    check("and Details stay open when the page draws them again", c.js("document.querySelector('.dream-raw').open") and raw()[0].endswith("next try from 18 Dec"), raw())
+    tried("nothing")
     subprocess.run([*TMUX, "new-session", "-d", "-s", f"hub-dream-{NAME}", "sleep 600"], check=True)
     visit(); waited(lambda: text(".rv-line") == "Dreaming now", 25)
     check("while one runs it says so, that nothing changes meanwhile, and offers no second", text(".rv-line") == "Dreaming now" and "It changes nothing" in text(".dr-dreaming") and not c.js("!!document.querySelector('[data-key=dream-now]')"), text(".dreams"))
@@ -219,19 +243,26 @@ try:
     now = int(time.time())
     for file, holds in (("run.json", {"started": now - 60}), ("manifest.json", {"items": [{**i, "held": ""} for i in items], "stores": [], "skipped": []}), ("finished.json", {}), ("settled.json", {"at": now, "auto": False, "waiting": len(items), "problems": []})):
         (run / file).write_text(json.dumps(holds))
-    (run / "results.jsonl").write_text("".join(json.dumps({"key": i["key"], "verdict": "approve", "result": "recommended", "said": "", "reason": "Both files still set it.", "by": "dream-catcher"}) + "\n" for i in items))
+    (run / "results.jsonl").write_text("".join(json.dumps({"key": i["key"], "verdict": "reject" if i is items[1] else "approve", "result": "recommended", "said": "", "reason": "Both files still set it.", "by": "dream-catcher"}) + "\n" for i in items))
     visit("#/catcher", ".catch-row")
     rows = c.js("[...document.querySelectorAll('.catch-row')].map(r => [r.querySelector('.q-t').textContent, r.querySelector('.catch-kind').textContent, [...r.querySelectorAll('.dr-word')].map(e => e.textContent), [...r.querySelectorAll('.need-acts button')].map(b => b.textContent)])")
     choices = ["Approve", "Reject"]
-    check("the Dream Catcher shows each change with the same kind, headline and marks, and its own choices", rows == [["The pay button retry is set in both pay.ts and config.ts", "Add a trap", [], choices],
+    check("the Dream Catcher shows each change with the same kind, headline and marks, and its own choices, Approve first whatever it recommends", rows == [["The pay button retry is set in both pay.ts and config.ts", "Add a trap", [], choices],
           ["The importer needs Python 3.11", "Change a trap", ["nothing newer", "3.12 also"], choices], ["Releases go out on Tuesdays", "Add a decision", [], choices]], rows)
-    check("and what it recommends is told apart from what it did", "It only recommended: 3 to approve, 0 to reject" in text(".dr-sub"), text(".dr-sub"))
+    check("and what it recommends is told apart from what it did", "It only recommended: 2 to approve, 1 to reject" in text(".dr-sub"), text(".dr-sub"))
+    filled = lambda: c.js("[...document.querySelectorAll('#top .btn.primary, #view .btn.primary')].map(b => b.dataset.key)")
+    check("while something waits the one filled button answers it", filled() == ["accept-all"] and c.js("!!document.querySelector('[data-key=catch-now]')"), filled())
     shutil.rmtree(run); run = None
     visit()
     first = c.js("[document.querySelector('.dr-count').textContent, document.querySelector('.dr-kind').textContent, document.querySelector('.dr-title').textContent, document.querySelector('.dr-card .dr-row.add').textContent.includes('change both'), document.querySelector('.dr-from').textContent, [...document.querySelectorAll('.dr-acts .btn span')].map(e => e.textContent)]")
     check("a change says its kind, its lesson as a headline, the line that comes, and where it was seen", first == ["1 of 3", "Add a trap", "The pay button retry is set in both pay.ts and config.ts", True, "Seen in 2 of 6 sessions, cost about 9 turns. From a1b2c3d4", ["Remember it", "No"]], first)
     check("nothing is answered yet, and the page says memory waits for Apply", ticks() == [" "] * 3 and "Memory stays as it is until you apply." in text(".dr-sub") and c.js("document.querySelectorAll('.dr-steps .yes, .dr-steps .no').length") == 0, text(".dr-sub"))
-    check("Dream now waits for the open proposal", not c.js("!!document.querySelector('[data-key=dream-now]')") and text(".dr-next") == "The next dream waits until you apply or dismiss this proposal.")
+    check("Dream now waits for the open proposal", not c.js("!!document.querySelector('[data-key=dream-now]')") and text(".dr-next") == "The next dream waits until you decide these changes.")
+    for look in ("light", "dark"):
+        c.js(f"document.documentElement.dataset.theme = '{look}'"); time.sleep(0.3)
+        weak = [row for row in c.js(CONTRAST) if row[1] < 4.5]
+        check(f"every word on a change stands out enough from what is behind it, {look}", not weak and c.js("document.querySelectorAll('.dr-card .dr-date, .dr-card .btn kbd').length") == 3, weak)
+    c.js("delete document.documentElement.dataset.theme")
     held = dict(key="y", code="KeyY", windowsVirtualKeyCode=89)
     c.call("Input.dispatchKeyEvent", type="keyDown", text="y", **held)
     for _ in range(4):
@@ -325,6 +356,10 @@ try:
         view = c.js("(() => { const v = document.querySelector('#view').getBoundingClientRect(); return [...document.querySelectorAll('.dr-acts .btn')].map(b => { const r = b.getBoundingClientRect(); return [r.height, b.scrollWidth <= b.clientWidth && r.bottom <= v.bottom + 1 && r.right <= innerWidth]; }); })()")
         check(f"40 changes at {width}: every step in its row, the choices whole and in sight, nothing sideways", steps == [40, True] and all(ok and (not mobile or h >= 44) for h, ok in view) and max(sideways()) <= 0, (steps, view, sideways()))
         c.shot(f"02-forty-{width}")
+        arrows = c.js("(() => { const n = document.querySelector('.dr-count').getBoundingClientRect(); return ['back', 'next'].map(k => { const r = document.querySelector(`[data-key=${k}]`).getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height), Math.abs(r.top + r.height / 2 - n.top - n.height / 2) <= 2]; }); })()")
+        check(f"both arrows sit on the count's line at {width}", all(w >= (44 if mobile else 28) and h >= (44 if mobile else 28) and level for w, h, level in arrows), arrows)
+        click("[data-key=next]"); moved = text(".dr-count"); click("[data-key=back]")
+        check(f"and they go on and back without an answer at {width}", moved == "2 of 40" and text(".dr-count") == "1 of 40", moved)
         click("[data-key=see-all]")
         check(f"and as a list at {width}", c.js("document.querySelectorAll('.change input').length") == 40 and max(sideways()) <= 0, sideways())
     c.call("Emulation.setEmulatedMedia", features=[{"name": "prefers-reduced-motion", "value": "reduce"}])
