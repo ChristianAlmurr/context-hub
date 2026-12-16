@@ -2579,6 +2579,7 @@ function pageNow() {
 // ── A project's Overview (feat/polish-pages): what needs you, then the prompt, what runs, how it went, worktrees, agents ──
 // Nothing here is an empty panel: a part with nothing to say is left out, and "Nothing is running" is one line.
 function pageHome(name) {
+  const mine = page;
   const dash = h("div", { class: "dash overview" });
   const compose = composer({ name });
   const ideasBox = h("div", { class: "ideas" });
@@ -2705,6 +2706,7 @@ function pageHome(name) {
   const load = async () => {
     loadTrees();
     try { data = await api(`/api/p/${P(name)}/home`); if (!held()) compose.agents(data.agents); failed = false; } catch { failed = true; }
+    if (page !== mine) return;  // the answer came after you left: its draw would retitle the next page
     if (held()) { owed = true; return; }
     draw();
   };
@@ -6117,6 +6119,7 @@ const fateLine = (fate, act) => !fate ? null : h("div", { class: `fate ${fate.re
 const copyButton = (text) => h("button", { class: "retry", type: "button", textContent: "Copy", onclick: guard(async () => { await navigator.clipboard.writeText(text); toast("Copied"); }) });
 const CARRIED_LEAD = { delete: "Delete", merge: "Merge", split: "Split into", carry: "Carry from" };
 function pageDreams(name, rest) {
+  const mine = page;  // every answer below checks it: one that comes after you left draws nothing, or it would retitle the next page
   const root = h("div", { class: "page" });
   view.append(root);
   const metaBox = h("div", { class: "dream-top" });
@@ -6152,6 +6155,7 @@ function pageDreams(name, rest) {
   const afterDream = guard(async () => {
     const before = data.dreams[0] && data.dreams[0].file;
     const fresh = await api(`/api/p/${P(name)}/dreams`);
+    if (page !== mine) return;
     if ((fresh.dreams[0] && fresh.dreams[0].file) === before) { finished = "Finished with nothing new to review"; say(finished); drawMeta(); return; }
     finished = "";
     say("New dream ready to review");
@@ -6466,7 +6470,7 @@ function pageDreams(name, rest) {
     try { answer = await api(`/api/p/${P(name)}/dream?file=${encodeURIComponent(file)}`); }
     catch { settled(); if (asked === openId) fill(detail, retryLine("That dream didn't load.", () => open(file))); return; }
     settled();
-    if (asked !== openId) return;
+    if (asked !== openId || page !== mine) return;
     current = answer;
     if (current.gone) {  // closed, and its file removed since: there is nothing to read, and saying so is the answer
       fill(detail, h("h2", { class: "gone-title", textContent: current.file.replace("-proposal.md", "") }),
@@ -6527,6 +6531,7 @@ function pageDreams(name, rest) {
     try { data = await api(`/api/p/${P(name)}/dreams`); }
     catch { settled(); fill(detail, retryLine("Dreams didn't load.", loadDreams)); return; }
     settled();
+    if (page !== mine) return;
     // Newest first, in the order the kit's record gives, never by file name: the second proposal of a day is "-2".
     const selected = rest || ((data.dreams.find((d) => d.state === "open") || data.dreams[0] || {}).file);
     fill(list, data.dreams.map((d) => h("a", { class: d.file === selected ? "on" : "", "aria-current": d.file === selected ? "page" : undefined, href: `#/p/${P(name)}/dreams/${d.file}`, title: `${d.file.replace("-proposal.md", "")}, ${d.state}` },
@@ -7129,11 +7134,12 @@ function pageCatcher() {
   view.append(root);
   const head = h("div", { class: "catcher-head" }), body = h("div", { class: "catcher-body" });
   root.append(head, body);
+  const mine = page;
   let data = null, sig = "", loading = false;
   const load = async () => {
     if (loading) return;
     loading = true;
-    try { data = await api("/api/catcher"); draw(); }
+    try { data = await api("/api/catcher"); if (page === mine) draw(); }  // not once you've left: it would retitle the next page
     catch (error) { if (!data) fill(body, retryLine(error.known ? error.message : NO_ANSWER, load)); }
     finally { loading = false; }
   };
@@ -8332,7 +8338,9 @@ function pageSettings() {
     },
   };
 
+  const mine = page;
   const draw = (force) => {
+    if (page !== mine) return;  // a check that answers after you left would put "Settings" over the next page
     if (!settingsData) { fill(body, h("div", { class: "empty-line", role: "status", textContent: "Loading settings…" })); return; }
     const tab = tabNow();
     const problems = (health ? health.config.filter((p) => p.level !== "info").length + health.parts.filter((p) => p.ok === false).length : settingsData.problems.filter((p) => p.level !== "info").length);
