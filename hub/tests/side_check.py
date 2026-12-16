@@ -416,7 +416,7 @@ try:
 
     # ── A project's card, and an icon's ──
     point(proj("s-alder"))
-    check("an open project's card counts what is in it and offers a new session", all(w in said() for w in ("s-alder", "1 needs you", "1 working", "1 done, not read", "New session")), said())
+    check("an open project's card counts what is in it and offers a new session", all(w in said() for w in ("s-alder", "1 needs you", "1 working", "1 finished, not read", "New session")), said())
     c.js("document.querySelector('[data-key=\"chev:s-cedar\"]').click()"); time.sleep(0.5); point(proj("s-cedar"))
     check("a folded one names its sessions", LONG[:20] in said() and "Weekly numbers" in said(), said())
     c.js("document.querySelector('[data-key=\"chev:s-cedar\"]').click()"); time.sleep(0.4)
@@ -450,6 +450,19 @@ try:
     size(1440, 900); time.sleep(0.4)
     check("and it goes when the row is back", card() == [], card())
 
+    # ── An icon's label is under its own icon ──
+    for key in ("side-order", "new-project"):
+        point(f'#side [data-key="{key}"]'); b, i = tip(), c.box(f'#side [data-key="{key}"]')
+        check(f"the label of {key} is under its own icon", up() and abs(b["x"] + b["w"] / 2 - (i["x"] + i["w"] / 2)) <= 2 and 0 <= b["y"] - (i["y"] + i["h"]) <= 8, [b, i, said()])
+
+    # ── A folder ──
+    c.js("window.laidGroups = { folders: [{ id: 'f1', name: 'Clients' }, { id: 'f2', name: 'Later' }], of: { 's-alder': 'f1', 's-cedar': 'f1' } }"); arrived("!!document.querySelector('#side [data-folder=f2]')")
+    point('#side [data-folder="f1"] > .folder-row')
+    check("a folder's card says what is in it, what needs you first", title() == "Clients" and "2 projects, 5 sessions open" in said() and said().index("s-alder") < said().index("s-cedar"), said())
+    point('#side [data-folder="f2"] > .folder-row')
+    check("an empty one says so", title() == "Later" and "No projects in it yet" in said(), said())
+    c.js("window.laidGroups = null"); arrived("!document.querySelector('#side [data-folder]')"); away()
+
     # ── The panel on the right ──
     c.js("SETTINGS = { ...SETTINGS, sidebar_side: 'right' }; applyShell(); sideKey = ''; drawSide()"); time.sleep(0.5)
     point(row(A1)); b, p = tip(), c.box("#side")
@@ -468,6 +481,8 @@ try:
     c.shot("side-rail")
     point('#side [data-key="home"]', 0.35)
     check("a place has its name and how many need you", "Home" in said() and "2 need you" in said(), said())
+    c.js("location.hash = '#/'"); time.sleep(0.8)
+    check("on Home, with the panel a rail, no empty strip is under the header", c.js("document.querySelector('#alerts').offsetHeight") == 0)
     c.js("setRail(false)"); away()
 
     # ── Touch, and less motion ──
@@ -482,6 +497,18 @@ try:
         check(f"and nothing in it runs off the side", c.js("(() => { const w = document.querySelector('#side').getBoundingClientRect(); return [...document.querySelectorAll('#side .side-list :is(a, button)')].filter((e) => e.offsetParent).every((e) => e.getBoundingClientRect().right <= w.right + 1) && document.documentElement.scrollWidth <= innerWidth; })()"))
         c.shot(f"side-phone-{w}")
         c.js("setSide(false)"); time.sleep(0.3)
+    # ── Updated, and the strip on a phone ──
+    c.js("paintUpdate({ state: 'current' }); paintNews({ news: [1] })")
+    news = lambda: c.js("(() => { const b = document.querySelector('.banner.news'); return b.hidden ? null : [b.offsetHeight, b.innerText.replace(/\\s+/g, ' ').trim()]; })()")
+    strip = lambda: c.js("document.querySelector('#alerts .alert-list').innerText")
+    size(390, 844, True)
+    check("on Home the update is one 44px line", news() == [44, "Updated. See what's new"], news())
+    c.js("location.hash = '#/p/s-alder'"); time.sleep(1)
+    check("and nowhere else", news() is None, news())
+    check("a project's Overview lists its own question, so the strip names only another project's", "Port for the preview" in strip() and "Stop the double charge" not in strip(), strip())
+    c.js("location.hash = '#/p/s-alder/memory'"); time.sleep(1)
+    check("on its other tabs the strip names it", "Stop the double charge" in strip(), strip())
+
     size(1440, 900)
     check("no script errors", not c.errors, c.errors[:5])
 except Exception as error:

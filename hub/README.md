@@ -181,7 +181,7 @@ header) zooms one pane to fill the split; the others stay connected and keep the
 sessions above it to switch between them. The right panel starts shut there, whatever the desk chose; opening it on the phone lasts for that page.
 
 **Sessions** (`#/sessions`, `g a`, in the sidebar and a phone's bottom bar) lists every open session of every project: by
-status (pinned, needs you, done, working, idle) or by project, narrowed by the project chips or a search. A row that asks
+status, in Home's words and order (pinned, needs you, working, finished, also open), or by project, narrowed by the project chips or a search. A row that asks
 has Answer, which opens the peek. Select ticks several to pin, or to open together as one split. Closed sessions are
 folded below, with Resume. Keys: `x` selects, `v` changes the grouping, `n` starts one. A **pin** is the session's own
 (`POST /api/sessions/<id>/pin`, `{"on": true}`, kept in its file as `pinned`), so every device has it: pinned sessions
@@ -226,7 +226,8 @@ there are more than three. The rail itself never widens on hover: that would cov
 **Hover cards** (`#tip` in `ui/app.js`). Pointing at a row opens one card, joined to it and outside the panel, so it
 never covers the list. A session's has the whole title, its project, its state and for how long, what it asks or does, and
 one action: Answer, Mark as read, Resume or Peek. A project's counts what is open in it, or names the sessions while it is
-folded, with New session. An icon's is a label: its name and its key. In the rail they come at once; in the open panel
+folded, with New session. A folder's lists its projects, those that need you first. An icon's is a label, its name and its key: under the icon in
+the open panel, beside it in the rail. In the rail they come at once; in the open panel
 after a moment, so running down the list shows nothing. Then the card follows from row to row, and waits while the
 pointer is on its way to it. A click on it is a click on its row. Esc, a scroll, a key or a click puts it away, and after
 a click or Esc it stays away until you have pointed elsewhere. A poll updates it in place. Focus by keyboard brings it too. The
@@ -488,7 +489,11 @@ and hover, focus and scroll stay put.
 **The card at the foot.** A session that needs you has its row. Only while that row is out of sight (scrolled away, or in
 a folded project) does a card stand over the foot of the list: one at a time, with **+n** for the others. Home, Sessions
 and the list sorted by what needs you show them all, so there it stays away. In the rail and on a phone it is a bar
-under the top bar.
+under the top bar, gone when nothing waits; a project's Overview lists its own, so there the bar names only other
+projects'.
+
+**Updates.** After an update Home says so on one line, "Updated. See what's new", until you dismiss it. An update still to
+take shows on Home and in Settings; one that is running or stopped shows everywhere.
 
 **Notices.** `notify_needs` (default `system`) and `notify_done` (default `off`) each take `system`, `banner` or `off`.
 `system` is the browser's notification while the hub isn't in front, and a card in the hub while it is (for needs, the

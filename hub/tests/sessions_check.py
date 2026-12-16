@@ -222,6 +222,8 @@ try:
     check("Sessions lists every open session once", c.js("document.querySelectorAll('.sess-row').length") == c.js("new Set(S.sessions.filter(s => s.alive).map(s => s.id)).size"), c.js("document.querySelectorAll('.sess-row').length"))
     text = c.js("document.querySelector('#view').innerText")
     check("by status, what needs you leads, with what it asks", text.find("Needs you") >= 0 and text.find("Which port should the preview use?") < text.find("Working"), text[:400])
+    check("in Home's words and order", c.js("[...document.querySelectorAll('.sess-group h2')].map((e) => e.textContent).filter((w) => w !== 'Pinned')") in (["Needs you", "Working", "Finished"], ["Needs you", "Working", "Finished", "Also open"]), c.js("[...document.querySelectorAll('.sess-group h2')].map((e) => e.textContent)"))
+    check("on the open page, with no panels", c.js("!!document.querySelector('.rv-page.sessions-page') && !document.querySelector('.sessions-page .panel')"))
     c.shot("01-desk-status")
     click('[data-key="by:project"]'); time.sleep(0.4)
     check("by project, its sessions sit under its name", NAME in c.js("document.querySelector('#view').innerText"))
@@ -287,7 +289,7 @@ try:
     one = "[document.querySelectorAll('.pane-top').length, !!document.querySelector('#top .pane-top')]"
     check("on a session there is one bar, not two", c.js(one) == [1, True], c.js(one))
     click("#top .top-switch"); time.sleep(0.5)
-    check("its name lists the open sessions, what needs you first after your splits", c.js("(() => { const t = document.querySelector('dialog[open]').innerText; return t.indexOf('Splits') < t.indexOf('Needs you') && t.indexOf('Needs you') < t.indexOf('Done'); })()"), c.js("document.querySelector('dialog[open]').innerText"))
+    check("its name lists the open sessions, what needs you first after your splits", c.js("(() => { const t = document.querySelector('dialog[open]').innerText; return t.indexOf('Splits') < t.indexOf('Needs you') && t.indexOf('Needs you') < t.indexOf('Finished'); })()"), c.js("document.querySelector('dialog[open]').innerText"))
     c.shot("07-phone-switch")
     c.js("[...document.querySelectorAll('dialog[open] .pick-row')].find((r) => r.textContent.includes('Pane D')).click()")
     check("and a tap goes there, in the split that holds it", bool(waited(lambda: D in c.hash() and c.js("document.querySelector('#top .top-title').textContent") == "Pane D", 5)), c.hash())

@@ -4357,7 +4357,7 @@ body[dir=rtl] .side-sessions { box-shadow: inset -1px 0 0 var(--line); }
 #alerts.alert-bar .alert-list:not(:empty) { display: flex; }
 #alerts.alert-bar .alert { display: flex; }
 @media (min-width: 761px) {
-  #alerts.alert-bar { min-height: 36px; background: none; box-shadow: inset 0 -1px 0 var(--line); }
+  #alerts.alert-bar:has(.alert) { min-height: 36px; background: none; box-shadow: inset 0 -1px 0 var(--line); }
   #alerts.alert-bar .alert-open { padding-inline-start: 16px; }
   #alerts.alert-bar .alert-text { flex-direction: row; align-items: baseline; gap: 12px; }
   #alerts.alert-bar .alert-text b { flex: none; max-width: 40%; font-size: calc(14 * var(--tp)); line-height: calc(24 * var(--tp)); }
@@ -4401,6 +4401,7 @@ body.rail .rail-item.tipped { background: var(--raise); color: var(--ink); }
 .tip-state + .tip-state { margin-top: 4px; }
 .tip-state > span:not(.row-orb) { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; unicode-bidi: plaintext; }
 .tip-state.st-working { color: var(--go); } .tip-state:is(.st-needs, .st-error) { color: var(--trouble); }
+.tip-state > .mark + span + .row-orb { margin-inline-start: auto; flex: none; }
 .tip-state time { margin-inline-start: auto; flex: none; color: var(--faint); }
 .tip-says { margin: 4px 0 0; color: var(--ink); display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; unicode-bidi: plaintext; }
 .tip-why { margin: 4px 0 0; color: var(--faint); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
@@ -4423,6 +4424,22 @@ body.rail .rail-item.tipped { background: var(--raise); color: var(--ink); }
   .alert-more { min-height: 44px; padding: 0 12px; }
 }
 @media (forced-colors: active) { #tip { outline: 1px solid CanvasText; } }
+
+/* Updated: one line, on Home. */
+.banner.news { flex-wrap: nowrap; justify-content: space-between; min-height: 36px; padding-block: 0; }
+.banner.news .icon { flex: none; }
+/* The Sessions page: open paper in Home's sections. */
+.sessions-page .sess-chips { margin-top: 12px; }
+.sessions-page .sess-lists { display: block; }
+.sessions-page .sess-group > header { align-items: center; min-height: 28px; }
+.sessions-page .qlist { padding-top: 0; }
+.sessions-page .sess-row { min-height: 56px; padding-block: 8px; box-shadow: inset 0 1px 0 var(--line); }
+.sessions-page .sess-past { box-shadow: inset 0 1px 0 var(--line); }
+@media (max-width: 760px), (pointer: coarse) and (max-height: 500px) {
+  .banner.news { min-height: 44px; padding-inline-end: 0; }
+  .banner.news .icon { width: 44px; height: 44px; }
+  .banner.news .retry { display: inline-flex; align-items: center; min-height: 44px; }
+}
 
 /* ── Revamp: shared (docs/design/2026-12-revamp.md) ──
    A page is open paper with hairlines, and one raised sheet for what matters most. Pages use these as they are. */

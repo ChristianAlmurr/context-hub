@@ -239,8 +239,11 @@ try:
     c.js("(() => { window.drawn_.leave(); document.querySelector('#g-test').remove(); })()")
     show = lambda u: c.js("(() => { paintUpdate(" + json.dumps(u) + "); const b = document.querySelector('.banner.update'); return b.hidden ? null : { text: b.textContent, go: [...b.querySelectorAll('button')].filter(x => x.offsetParent).map(x => x.textContent) }; })()")
     old = {"commit": "aaaaaaa", "date": "2026-12-12"}
+    check("away from Home and Settings an update to take says nothing", show({"state": "restart", "remote": "b0", "version": old}) is None)
+    c.js("location.hash = '#/'"); time.sleep(1)
+    check("and on Home it shows", c.js("!document.querySelector('.banner.update').hidden"))
     said = show({"state": "restart", "remote": "b1", "version": old, "now": {"commit": "bbbbbbb", "date": "2026-12-15"}})
-    check("a hub older than its own files offers its restart", said and "still runs aaaaaaa" in said["text"] and "bbbbbbb" in said["text"] and "Restart the hub" in said["go"], said)
+    check("a hub older than its own files offers its restart", said and "Restart the hub to finish the update" in said["text"] and "Restart the hub" in said["go"], said)
     said = show({"state": "available", "remote": "b2", "behind": 1, "commits": [], "version": old, "run": {"state": "failed", "said": "it broke"}})
     check("an update that stopped says why, and can be tried again", said and "it broke" in said["text"] and "Try again" in said["go"], said)
     said = show({"state": "by hand", "remote": "b3", "version": old, "why": "It has commits of its own.", "fix": "git pull --rebase"})
