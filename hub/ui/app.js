@@ -228,7 +228,30 @@ const dreamCheck = (check) => {
 const dayOf = (at) => { const d = new Date(at * 1000); return d.toLocaleDateString("en-GB", d.getFullYear() === new Date().getFullYear() ? { day: "numeric", month: "short" } : { day: "numeric", month: "short", year: "numeric" }); };
 // A dream's file stem, "2026-11-21-2", as that date: "21 Nov, 2nd" for the second dream of a day.
 const stemDay = (stem) => { const m = /^(\d{4}-\d{2}-\d{2})(?:-(\d+))?/.exec(stem || ""); const n = m && Number(m[2]), th = n % 100 > 10 && n % 100 < 14 ? "th" : ["th", "st", "nd", "rd"][n % 10] || "th"; return m ? `${dayOf(Date.parse(`${m[1]}T12:00:00`) / 1000)}${m[2] ? `, ${n}${th}` : ""}` : stem; };
-const dreamWhy = (check) => dreamCheck(check).map((line) => h("div", { class: "dream-why", textContent: line }));
+// The same answer in one plain sentence. The kit's own words (dreamCheck) wait behind Details.
+const TRY_ENDED = { "failed": "The last try failed.", "did not finish": "The last try didn't finish.", "found nothing to propose": "The last dream found nothing new." };
+const dreamHold = (check) => /^not due: the last try on .+? (failed|did not finish|found nothing to propose); next try from (.+)$/.exec((check && check.verdict) || "");
+const dreamSays = (p) => {
+  const check = p.check;
+  if (!check) return "";
+  if (check.problem) return check.problem;
+  if (p.dreaming) return "A dream is running now.";
+  if (openReview(p)) return "The next dream waits until you decide the last one's changes.";
+  const ran = check.reason && check.dreamed ? `The last dream ran ${agoWords(check.dreamed)}.` : "";
+  const verdict = check.checked && !(ran && check.dreamed > check.checked) ? check.verdict || "" : "", hold = verdict && dreamHold(check);
+  if (hold) return `${TRY_ENDED[hold[1]]}${p.schedule ? ` It tries again from ${hold[2]}.` : ""}`;
+  if (/^not due: \d+ session/.test(verdict)) return ran ? "Not enough has happened since the last dream." : "Not enough has happened for a dream yet.";
+  if (verdict.startsWith("not due: a dream is running")) return `A dream was already running at the last check, ${agoWords(check.checked)}.`;
+  if (verdict.startsWith("due: ") && verdict !== check.reason && verdict !== `due: ${check.reason}`) return "Enough has happened for a new dream.";
+  return ran || (check.checked ? `Last checked ${agoWords(check.checked)}.` : "");
+};
+const rawShown = new Set();  // the projects whose Details are open: the next poll redraws them
+const dreamWhy = (p, told) => {
+  const says = dreamSays(p), raw = p.check && !p.check.problem ? dreamCheck(p.check) : [];
+  return [says && !(told && !(p.check && p.check.problem)) ? h("p", { class: "dream-why", textContent: says }) : null,
+    raw.length ? h("details", { class: "dream-raw", open: rawShown.has(p.name), ontoggle: (e) => { if (e.target.open) rawShown.add(p.name); else rawShown.delete(p.name); } },
+      h("summary", { "data-key": "dream-raw", textContent: "Details" }), raw.map((line) => h("p", { textContent: line }))) : null];
+};
 const saved = {
   get(key, fallback) { try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; } },
   set(key, value) { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* the view just resets */ } },
@@ -3350,8 +3373,8 @@ function pageHome(name) {
     if (differs(codeBox, repos)) fill(codeBox, repos && repos.length ? fact("Code", one ? sort(repos[0]) : null, "", one ? h("p", {}, says(repos[0])) : repos.map((r) => h("div", { class: "hm-repo" }, h("p", {}, h("b", { textContent: r.name }), " ", says(r)), sort(r)))) : null);
     if (differs(memoryBox, p.lessons)) fill(memoryBox, fact("Memory", h("a", { class: "rv-link", href: `#/p/${P(name)}/memory`, "data-key": "fact-memory", textContent: p.lessons ? "Read it" : "Open" }), "", h("p", { textContent: p.lessons ? `${countOf(p.lessons, "lesson")}. Every session here starts with them.` : "No lessons yet. Sessions write down what the code can't tell the next one." })));
     const schedule = p.schedule, hour = schedule ? schedule.hour : null;  // none: the kit puts the project on its hourly scheduler
-    if (differs(dreamBox, schedule, dreamCheck(p.check))) fill(dreamBox, fact("Dreams", h("button", { type: "button", class: `switch ${schedule ? "on" : ""}`, title: "Automatic dreams", "aria-label": "Automatic dreams", "data-key": "dreams-switch", "aria-pressed": schedule ? "true" : "false", onclick: guard(async () => { await api(`/api/p/${P(name)}/schedule`, { on: !schedule, hour }); await tick(); }) }), "dream-row",
-      h("p", { class: "k", textContent: schedule ? dreamTiming(schedule, "Dreams ") : "Off. Turned on, Claude rereads the sessions when the project is idle and suggests what to remember." }), dreamWhy(p.check)));
+    if (differs(dreamBox, schedule, dreamSays(p), dreamCheck(p.check))) fill(dreamBox, fact("Dreams", h("button", { type: "button", class: `switch ${schedule ? "on" : ""}`, title: "Automatic dreams", "aria-label": "Automatic dreams", "data-key": "dreams-switch", "aria-pressed": schedule ? "true" : "false", onclick: guard(async () => { await api(`/api/p/${P(name)}/schedule`, { on: !schedule, hour }); await tick(); }) }), "dream-row",
+      h("p", { class: "k", textContent: schedule ? dreamTiming(schedule, "Dreams ") : "Off. Turned on, Claude rereads the sessions when the project is idle and suggests what to remember." }), dreamWhy(p)));
     const agents = data ? data.agents : null;
     if (differs(agentBox, agents, agentsOpen)) fill(agentBox, agents ? fact("Agents", h("button", { type: "button", class: "rv-link", "data-key": "build-agent", textContent: "Build one", onclick: newAgent }), "", agents.length ? [(agentsOpen || agents.length <= 5 ? agents : agents.slice(0, 4)).map((a) => h("button", { type: "button", class: "agent-row", "data-key": `agent:${a.name}`, title: a.description || undefined, onclick: () => showAgent(a) }, h("b", { textContent: a.name }), a.description ? h("span", { textContent: a.description }) : null)),
       agents.length > 5 && !agentsOpen ? foldButton("agents-more", `${agents.length - 4} more`, false, () => { agentsOpen = true; draw(true); }) : null] : h("p", { textContent: "None yet. An agent is Claude with one job and its own instructions." })) : null);
@@ -7213,7 +7236,7 @@ function pageDreams(name, rest) {
     catch (error) { if (!error.held) throw error; await loadDreams(); askRelease(error.message); return; }
     await tick();
   });
-  const WAITS = "The next dream waits until you apply or dismiss this proposal.";
+  const WAITS = "The next dream waits until you decide these changes.";
   const dreamNow = async (byKey) => {
     const p = project(name), b = root.querySelector("[data-key=dream-now]");
     if (!p || p.dreaming || !data) return;
@@ -7311,15 +7334,15 @@ function pageDreams(name, rest) {
     const note = STEP_NOTES[section.kind === "own-notes" && item.facts.length ? "carry" : section.kind];
     return h("section", { class: "rv-sheet dr-card", "data-nav": "dr-step", "aria-label": "One change" },
       stepsRow(),
-      h("div", { class: "dr-meta" }, h("span", { class: "dr-count", textContent: `${at + 1} of ${items.length}` }), h("span", { class: "dr-kind", textContent: changeKind(item, section.name) }),
+      h("div", { class: "dr-meta" }, h("span", { class: "dr-count", style: `min-width: ${String(items.length).length * 2 + 4}ch`, textContent: `${at + 1} of ${items.length}` }),
+        h("span", { class: "dr-moves" }, move(-1, "Back", "back"), move(1, "Next", "next")), h("span", { class: "dr-kind", textContent: changeKind(item, section.name) }),
         said ? h("span", { class: `dr-said ${said}`, textContent: said === "yes" ? "You said yes" : "You said no" }) : null,
         items.length > 1 ? h("button", { type: "button", class: "rv-link dr-all", "data-key": "see-all", textContent: `See all ${items.length}`, onclick: () => seeAll(true) }) : null),
       h("div", { class: `dr-body ${how < 0 ? "back" : how ? "on" : ""}` },
         h("h2", { class: "dr-title", dir: "auto" }, inline(changeHead(item))),
         item.file && verb !== "carry" && verb !== "split" && verb !== "paths" ? h("p", { class: "dr-file" }, h("code", { textContent: item.file })) : null,
         changeDiff(item), factsOf(item, current.fates[item.id]), whyOf(item), note ? h("p", { class: "dr-note", textContent: note }) : null, fateLine(current.fates[item.id])),
-      h("div", { class: "dr-acts" }, choice(true, YES_WORD[verb] || "Do it", "Y"), choice(false, "No", "N"),
-        h("span", { class: "dr-moves" }, move(-1, "Back", "back"), move(1, "Next", "next"))));
+      h("div", { class: "dr-acts" }, choice(true, YES_WORD[verb] || "Do it", "Y"), choice(false, "No", "N")));
   };
   const SIGN = { add: "+", delete: "−", retire: "−", carry: "+" };
   const summaryCard = (how) => {
@@ -7402,13 +7425,14 @@ function pageDreams(name, rest) {
   };
   const drawSide = () => {
     const p = project(name), open = !!openName(), sheetHas = !!sheet_.querySelector("[data-key=dream-now]");
-    if (!differs(side_, p.schedule, p.dreaming, open, sheetHas, dreamCheck(p.check), new Date().getHours())) return;
+    if (!differs(side_, p.schedule, p.dreaming, open, sheetHas, dreamSays(p), dreamCheck(p.check), new Date().getHours())) return;
     const hour = p.schedule ? p.schedule.hour : null;
     fill(side_, h("div", { class: "dream-meta" },
         h("button", { type: "button", class: `switch ${p.schedule ? "on" : ""}`, title: "Automatic dreams", "data-key": "auto-dreams", "aria-pressed": p.schedule ? "true" : "false", onclick: guard(async () => { await api(`/api/p/${P(name)}/schedule`, { on: !p.schedule, hour }); await tick(); }) }),
         h("span", { textContent: dreamTiming(p.schedule, "Dreams ") })),
-      h("p", { class: "dr-next", textContent: open ? WAITS : nextDream(p.schedule) }),
-      dreamWhy(p.check),
+      // A try that is holding the next one back says when that is, so the plain timetable would only contradict it.
+      !open && p.schedule && dreamHold(p.check) ? null : h("p", { class: "dr-next", textContent: open ? WAITS : nextDream(p.schedule) }),
+      dreamWhy(p, open),
       p.dreaming || sheetHas || open ? null : h("div", { class: "dr-run" }, dreamButton(false)));
   };
   const pastLine = (d) => d.gone ? "Its file has been removed since." : d.state === "dismissed" ? "You dismissed it, and its items went to the next dream." : d.state === "open" ? "Waiting for you." : d.total ? `You said yes to ${d.ticked} of ${d.total}.` : "It proposed nothing.";
@@ -8447,7 +8471,6 @@ function pageCatcher() {
     if (item.kind === "inbox") return h("div", { class: "need-acts" }, h("a", { class: "retry", href: `#/p/${P(item.store)}/memory/${item.file}`, textContent: "Read it" }), btn("done", "Leave it to the next dream"), btn("reject", "Reject"));
     const acts = item.kind === "need" && item.who === "you" ? [btn("done", "Done"), btn("reject", "Reject")]
       : [btn("approve", item.kind === "need" ? "Approve fix" : "Approve"), btn("reject", "Reject")];
-    if (item.result === "recommended" && item.verdict === "reject") acts.reverse();  // what it recommends comes first
     return h("div", { class: "need-acts" }, acts);
   };
   // A judged item: the question, a line of what it is and whose, its verdict with why, and the choices.
@@ -8503,9 +8526,10 @@ function pageCatcher() {
   const draw = () => {
     const c = S.catcher || {}, run = data.run;
     const running = c.phase === "running" || (run && run.phase === "running");
-    setTop([tail("Dream Catcher")], [running ? null : h("button", { class: "btn primary", type: "button", "data-key": "catch-now", textContent: "Catch dreams now", onclick: start })].filter(Boolean));
     const groups = waitingNow();
     const total = groups.reduce((n, g) => n + g.n, 0);
+    // One filled button a page: while something waits, that is the answer to it.
+    setTop([tail("Dream Catcher")], [running ? null : h("button", { class: `btn ${total ? "" : "primary"}`, type: "button", "data-key": "catch-now", textContent: "Catch dreams now", onclick: start })].filter(Boolean));
     if (differs(head, running, total, status(), run && run.sid)) fill(head,
       h("h2", { class: "rv-line", textContent: running ? "Catching dreams" : total ? `${total} ${total === 1 ? "waits" : "wait"} for you` : "Nothing waits for you" }),
       h("p", { class: "dr-sub", role: "status" }, h("span", { textContent: status() }), " ", running && run && run.sid ? h("a", { class: "rv-link", href: `#/s/${run.sid}`, textContent: "Watch it" }) : null));

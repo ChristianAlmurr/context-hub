@@ -869,8 +869,9 @@ dream when one is due and nobody has been at work in the project for a while; it
 The switch on a project's page and on Dreams puts the store on the scheduler (`schedule-dream.sh <repo>`, no hour) or
 takes it off (`--remove`), and reads "checked hourly, dreams when idle" from `~/.config/agent-memory/schedule.json`.
 A store still on an older daily job of its own (or one given `--hour` by hand) shows the hour of that daily check, as
-before. Under it, both pages say why the last dream ran and what the last check found, in the kit's own words,
-read from the kit's state file, `~/.local/state/agent-memory/<store>.json`: that a dream is running, with who and since
+before. Under it, both pages say where things stand in one plain sentence (`dreamSays` in app.js): the next dream waits
+for your decision, the last try failed and when it tries again, or not enough has happened yet. **Details** under it holds
+why the last dream ran and what the last check found, in the kit's own words, read from the kit's state file, `~/.local/state/agent-memory/<store>.json`: that a dream is running, with who and since
 when; that an open proposal holds a due dream back, with the day its person was last reminded; that the check is
 holding back after a try that wrote no proposal. Any key of the file may be missing or null (the last check is void
 once a dream finishes), and until the kit has written the file the pages say nothing. A file the kit itself would refuse gets one

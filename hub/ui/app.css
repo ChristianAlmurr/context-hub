@@ -712,7 +712,12 @@ details.carried > summary { color: var(--soft); font-size: calc(13 * var(--tp));
 @media (hover: hover) { .change.kept:hover { background: none; } }
 .change.kept .retry { margin-top: 4px; }
 .kept-acts { display: flex; flex-wrap: wrap; gap: 4px 16px; }
-.dream-why { color: var(--faint); font-size: calc(12 * var(--tp)); line-height: calc(16 * var(--tp)); padding: 2px 0; overflow-wrap: anywhere; }
+.dream-why { color: var(--soft); font-size: calc(13 * var(--tp)); line-height: calc(18 * var(--tp)); padding: 2px 0; overflow-wrap: anywhere; }
+.dream-raw { color: var(--soft); font-size: calc(13 * var(--tp)); line-height: calc(18 * var(--tp)); }
+.dream-raw > summary { width: fit-content; min-height: 28px; line-height: calc(28 * var(--tp)); cursor: pointer; }
+.dream-raw > p { margin: 0 0 8px; overflow-wrap: anywhere; }
+@media (hover: hover) { .dream-raw > summary:hover { color: var(--ink); } }
+@media (max-width: 760px), (pointer: coarse) and (max-height: 500px) { .dream-raw > summary { min-height: 44px; line-height: calc(44 * var(--tp)); } }
 .dream-note { color: var(--soft); font-size: calc(13 * var(--tp)); max-width: 72ch; margin-top: 8px; overflow-wrap: anywhere; }
 .sec-note { color: var(--soft); font-size: calc(13 * var(--tp)); max-width: 72ch; }
 section.sec > .doc { color: var(--soft); font-size: calc(13 * var(--tp)); margin-top: 8px; }
@@ -3896,7 +3901,6 @@ a.k:hover { color: var(--ink); }
 .hm-fact p { margin: 2px 0 0; color: var(--soft); font-size: calc(14 * var(--tp)); line-height: calc(20 * var(--tp)); overflow-wrap: anywhere; }
 .hm-fact .mono { font: calc(13 * var(--tp)) var(--mono); }
 .hm-fact.dream-row { margin-top: 0; }
-.hm-fact .dream-why { font-size: calc(13 * var(--tp)); line-height: calc(18 * var(--tp)); }
 .hm-fact .notice, .hm-fact .agent-row { width: calc(100% + 16px); margin-inline: -8px; }
 .hm-fact .agent-row { padding: 6px 8px; }
 .hm-repo { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
@@ -4013,18 +4017,18 @@ a.k:hover { color: var(--ink); }
 .dr-label { display: block; color: var(--soft); font-size: calc(13 * var(--tp)); line-height: calc(18 * var(--tp)); }
 .dr-word { font-weight: 600; text-decoration: none; background: color-mix(in srgb, var(--go) 18%, transparent); }
 s.dr-word { font-weight: inherit; text-decoration: line-through; background: color-mix(in srgb, var(--trouble) 16%, transparent); }
-.dr-date { color: var(--faint); font: calc(12 * var(--tp)) var(--mono); }
+.dr-date { color: var(--soft); font: calc(12 * var(--tp)) var(--mono); }
 .dr-openings { margin: 2px 0 0; padding-inline-start: 16px; }
 .dr-openings li { padding: 1px 0; }
 /* The choices stay in reach: a long change scrolls under them. */
 .dr-acts { position: sticky; bottom: 0; z-index: 1; display: flex; align-items: center; gap: 8px; margin: auto -24px 0; padding: 12px 24px 24px; background: var(--raise); }
 .dr-card > .applybar { margin: auto -24px 0; padding: 12px 24px 24px; background: var(--raise); box-shadow: none; }
-.dr-acts .btn kbd { font-size: calc(12 * var(--tp)); opacity: .7; }
+.dr-acts .btn kbd { font-size: calc(12 * var(--tp)); }
 .dr-yes { min-width: 144px; justify-content: center; }
 .dr-no { min-width: 72px; justify-content: center; }
 .dr-no[aria-pressed=true] { box-shadow: inset 0 0 0 2px var(--ink); }
-.dr-moves { display: flex; gap: 4px; margin-inline-start: auto; }
-.dr-move { width: 36px; height: 36px; display: inline-flex; align-items: center; justify-content: center; color: var(--soft); }
+.dr-moves { display: flex; margin-inline-start: -8px; }
+.dr-move { width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center; color: var(--soft); }
 .dr-move svg { width: 12px; height: 12px; }
 .dr-move[data-key=back] svg { transform: rotate(180deg); }
 .dr-move[aria-disabled=true] { opacity: .35; pointer-events: none; }
@@ -4049,7 +4053,7 @@ s.dr-word { font-weight: inherit; text-decoration: line-through; background: col
 .dream-meta > span { min-width: 0; }
 .dr-next { margin: 8px 0 0; color: var(--soft); font-size: calc(13 * var(--tp)); line-height: calc(18 * var(--tp)); }
 .dr-run { margin-top: 16px; }
-.dr-side .dream-why { margin-top: 8px; font-size: calc(13 * var(--tp)); line-height: calc(18 * var(--tp)); }
+.dr-side .dream-why { margin: 8px 0 0; }
 .past-row { align-items: baseline; }
 .past-row { font-size: calc(14 * var(--tp)); line-height: calc(20 * var(--tp)); }
 .past-day { flex: none; width: 104px; font-weight: 500; font-variant-numeric: tabular-nums; }
@@ -4103,6 +4107,8 @@ s.dr-word { font-weight: inherit; text-decoration: line-through; background: col
   .dr-no { min-width: 72px; }
   .dr-move, .dr-all { min-height: 44px; }
   .dr-move { width: 44px; height: 44px; }
+  .dr-meta::after { content: ""; order: 1; width: 100%; }
+  .dr-kind, .dr-said { order: 2; }
   .dr-back, .dr-left, .dr-more, .needs .need-more { min-height: 44px; }
   .dr-sub > button.rv-link { min-height: 44px; }
   .dreams details.sec > summary, .catcher details.sec > summary { min-height: 44px; line-height: calc(44 * var(--tp)); }
@@ -4113,8 +4119,6 @@ s.dr-word { font-weight: inherit; text-decoration: line-through; background: col
   .past-row .dr-chev { position: absolute; right: 8px; top: 50%; translate: 0 -50%; }
   .needs .need-acts { gap: 4px 12px; }
 }
-/* The narrowest phones: a tap on the steps goes anywhere, so the arrow forward gives its room to the answer. */
-@media (max-width: 350px) { .dr-move[data-key=next] { display: none; } }
 @media (prefers-reduced-motion: reduce) { .dr-body.on, .dr-body.back { animation: none; } .dr-steps i::before { transition: none; } }
 
 /* ── Revamp: the head of a project's pages, Memory, and the dress of Code map and Artifacts ── */
