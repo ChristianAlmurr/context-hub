@@ -4606,7 +4606,7 @@ const openPeek = (id, origin, was) => {
       box.style.top = `${Math.round(Math.max(8, Math.min(up ? r.top - 4 - tall : r.bottom + 4, window.innerHeight - tall - 32)))}px`;
       return;
     }
-    box.style.left = `${Math.round(sidebarAt() === "right" ? r.left - 8 - box.offsetWidth : r.right + 8)}px`;
+    box.style.left = `${Math.round(sidebarAt() === "right" ? Math.min(r.left, side.getBoundingClientRect().left + 8) - 8 - box.offsetWidth : r.right + 8)}px`;
     box.style.top = `${Math.round(Math.max(8, Math.min(r.top - 8, window.innerHeight - box.offsetHeight - 32)))}px`;
   };
   const answer = async (payload, label) => {

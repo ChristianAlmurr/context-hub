@@ -3757,7 +3757,7 @@ a.k:hover { color: var(--ink); }
 .side-wrap.docks .side-list { scroll-padding-block-end: 64px; }
 .side-wrap.docks .side-list::after { height: 60px; }
 .side-title { color: var(--faint); font-size: calc(13 * var(--tp)); line-height: calc(18 * var(--tp)); padding: 16px 8px 4px; }
-.side-list > .nav { min-height: 32px; }
+.side-list > .nav { min-height: calc(var(--row) + 4px); }
 #side .count { min-width: 0; padding: 0; background: none; color: var(--trouble); font-weight: 500; }
 #side :is(.sessions-nav, .band-title, .folder-row, .side-fold) .fold-n { padding-inline-end: 0; }
 .side-screen .screen-proj { font-size: calc(13 * var(--tp)); }
@@ -3803,6 +3803,7 @@ body[dir=rtl] .side-sessions { box-shadow: inset -1px 0 0 var(--line); }
 @media (hover: hover) and (min-width: 761px) {
   .row-acts { position: absolute; inset-block: 0; inset-inline-end: 0; z-index: 1; align-items: center; padding-inline: 20px 2px; background: inherit; opacity: 0; pointer-events: none; -webkit-mask-image: linear-gradient(to right, transparent, #000 20px); mask-image: linear-gradient(to right, transparent, #000 20px); }
   .side-row.two > .row-acts { inset-block-end: auto; height: 26px; }
+  .side-row:not(.two):has(> .crew-fold) > .row-acts { inset-inline-end: 38px; }  /* clear of the subagents' count, which is pressed too */
   .side-row:is(:hover, :focus-within, .menu-open) > .row-acts { opacity: 1; pointer-events: auto; }
   .side-row:focus-within:not(.on, :hover) { background: var(--field); }
   /* The mark turns into the chevron that folds what hangs from it. */

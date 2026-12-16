@@ -241,7 +241,7 @@ try:
     row = lambda: c.js("Math.round(document.querySelector('#side .nav').getBoundingClientRect().height)")
     roomy = row()
     c.settings(density="compact")
-    check("compact tightens the sidebar's rows", roomy == 28 and row() == 24, [roomy, row()])
+    check("compact tightens the sidebar's rows", roomy == 32 and row() == 28, [roomy, row()])
     c.shot("3-compact")
     c.settings(density="comfortable")
 
