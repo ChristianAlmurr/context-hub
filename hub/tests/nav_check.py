@@ -190,6 +190,8 @@ chrome = subprocess.Popen([CHROME, "--headless=new", "--disable-gpu", f"--user-d
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 ids = []
 try:
+    for word in ("welcome", "tour"):  # Home makes one offer at a time, and these come before the notice
+        api("POST", f"/api/settings/{word}", {})
     made = api("POST", "/api/projects", {"name": NAME})
     check("a throwaway project is created", made.get("name") == NAME, made)
     quiet_alert(NAME)
@@ -234,8 +236,8 @@ try:
     check("it opens Settings and marks itself", c.hash().startswith("#/settings") and c.js(f"document.querySelector('{row}').getAttribute('aria-current')") == "page")
     c.js("location.hash = '#/'"); time.sleep(0.8)
     home_n = c.js("(document.querySelector('#side [data-key=home] .count') || {}).textContent")
-    tab_n = c.js("document.querySelector('[data-key=\"tab:needs\"] b').textContent")
-    check("Home's count is its Needs you tab's count", home_n == tab_n and home_n, [home_n, tab_n])
+    tab_n = c.js("parseInt(document.querySelector('.home .rv-line').textContent) + ''")
+    check("Home's count is the number its first line says", home_n == tab_n and home_n, [home_n, tab_n])
     c.shot("01-desk-home")
     c.js("document.querySelector('#side [data-key=side-order]').click()"); time.sleep(0.8)
     check("sorted by what needs you, the toggle heads the Open section", c.js("document.querySelector('#side [data-key=side-order]').closest('.side-title').firstChild.textContent") == "Open"
@@ -249,11 +251,11 @@ try:
     check("⌘B unfolds it again", not c.js("document.body.classList.contains('rail')"))
 
     # ── Notifications: asked once, on Home ──
-    check("Home asks once about notifications, under the queue", c.js("(() => { const a = document.querySelector('.panel.notify-ask'); return !!a && a.previousElementSibling.classList.contains('triage'); })()"))
+    check("Home asks once about notifications, at its side, never over the questions", c.js("(() => { const a = document.querySelector('.hm-side .notify-ask'), q = document.querySelector('.hm-main .hm-ask'); return !!a && !!q && q.getBoundingClientRect().top < a.getBoundingClientRect().top; })()"))
     c.js("document.querySelector('[data-key=notify-later]').click()"); time.sleep(0.6)
-    check("Not now ends it for this browser", not c.js("!!document.querySelector('.panel.notify-ask')") and c.js("localStorage.getItem('notifyAsked')") is not None, c.js("Object.keys(localStorage)"))
+    check("Not now ends it for this browser", not c.js("!!document.querySelector('.notify-ask')") and c.js("localStorage.getItem('notifyAsked')") is not None, c.js("Object.keys(localStorage)"))
     c.open("#/", panes=0); c.js(ASK); c.js("render()"); time.sleep(0.4)
-    check("and after a reload it stays gone", not c.js("!!document.querySelector('.panel.notify-ask')"))
+    check("and after a reload it stays gone", not c.js("!!document.querySelector('.notify-ask')"))
     c.js("location.hash = '#/settings/notifications'"); time.sleep(1)
     check("Settings › Notifications keeps the browser's own switch", c.js("!!document.querySelector('[data-key=notify-browser]')"))
 
@@ -297,7 +299,7 @@ try:
     c.open("#/", panes=0); time.sleep(0.6)
     bar = c.js("[...document.querySelectorAll('#phone-bar .pb-item')].map(e => e.dataset.key)")
     check("off a session the phone has a bottom bar: Home, Sessions, New, Projects, Settings", bar == ["pb:home", "pb:sessions", "pb:start", "pb:projects", "pb:settings"], bar)
-    same = "(() => { const b = document.querySelector('[data-key=\"pb:home\"] .pb-badge'), t = document.querySelector('[data-key=\"tab:needs\"] b'); return !!b && !!t && b.textContent === t.textContent && b.textContent !== '0'; })()"
+    same = "(() => { const b = document.querySelector('[data-key=\"pb:home\"] .pb-badge'), t = document.querySelector('.home .rv-line'); return !!b && !!t && b.textContent === String(parseInt(t.textContent)) && b.textContent !== '0'; })()"
     check("its Home carries Home's count, and is the page you're on", bool(waited(lambda: c.js(same), 10))
           and c.js("document.querySelector('[data-key=\"pb:home\"]').getAttribute('aria-current')") == "page")
     check("it sits at the foot, inside the screen", abs(c.js("document.querySelector('#phone-bar').getBoundingClientRect().bottom") - 844) < 2)

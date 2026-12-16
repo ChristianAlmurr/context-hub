@@ -154,9 +154,9 @@ try:
     c.size(1440, 900)
     c.call("Page.navigate", url=CFG["origin"] + "/#/")
     drawn = lambda what, seconds=20: next((True for _ in range(seconds * 4) if c.js(what) or time.sleep(0.25)), False)
-    check("Home shows the restart notice", drawn("!!document.querySelector('.panel.lost')"))
+    check("Home shows the restart notice", drawn("!!document.querySelector('.rv-sec.lost')"))
     check("it says how many were running", c.js("document.querySelector('#lost-h').textContent") == "2 sessions were running when the Mac restarted", c.js("(document.querySelector('#lost-h') || {}).textContent"))
-    check("it leads Home, above the queue", c.js("document.querySelector('.dash > .panel').classList.contains('lost')"))
+    check("it comes before what works and what finished", c.js("(() => { const l = document.querySelector('.hm-lost'); return !!(l.compareDocumentPosition(document.querySelector('.hm-working')) & 4) && !!(l.compareDocumentPosition(document.querySelector('.hm-done')) & 4); })()"))
     check("Resume all says how many", c.js("document.querySelector('[data-key=\"lost:all\"]').textContent") == "Resume all 2")
     check("each lost session has its own Resume", c.js("document.querySelectorAll('.lost-row .lost-one').length") == 2)
     c.js(f"document.querySelector('.side-row[data-sid=\"{asks}\"]') || document.querySelector('[data-key=\"chev:{NAME}\"]')?.click()")
@@ -164,8 +164,7 @@ try:
     check("the sidebar row of a finished turn that asks carries the quiet tag", drawn(f"!!document.querySelector('.side-row[data-sid=\"{asks}\"] .asks-tag')", 5))
     tip = c.js(f"(document.querySelector('.side-row[data-sid=\"{asks}\"]') || {{}}).title") or ""
     check("its tooltip says Done · asks you, and why", "Done · asks you: Shall I write the tests next?" in tip and "Why: hook: Stop at" in tip and "reply ends in ?" in tip, tip)
-    c.js("document.querySelector('[data-key=\"tab:done\"]').click()")
-    check("Home's Done tab shows the tag and the question", drawn(f"(document.querySelector('.qrow[data-nav=\"{asks}\"] .q-line') || {{}}).textContent === 'asks youShall I write the tests next?'", 5), c.js(f"(document.querySelector('.qrow[data-nav=\"{asks}\"] .q-line') || {{}}).textContent"))
+    check("Home's Finished list shows the tag and the question", drawn(f"(document.querySelector('.hm-done .qrow[data-nav=\"{asks}\"] .q-line') || {{}}).textContent === 'asks youShall I write the tests next?'", 5), c.js(f"(document.querySelector('.hm-done .qrow[data-nav=\"{asks}\"] .q-line') || {{}}).textContent"))
     c.js("window.scrollTo(0, 0)")
     c.shot("detect-home-desk")
     c.js(f"window.hubPeek('{asks}')")
@@ -174,7 +173,7 @@ try:
     c.js("document.querySelector('.peek-pop [aria-label=Close]').click()")
 
     c.js("document.querySelector('[data-key=\"lost:all\"]').click()")
-    check("after Resume all, the one that failed stays with its error", drawn(f"(document.querySelector('.lost-row[data-sid=\"{bad}\"] .q-line.err') || {{}}).textContent?.includes('folder')", 20), c.js("document.querySelector('.panel.lost')?.innerText"))
+    check("after Resume all, the one that failed stays with its error", drawn(f"(document.querySelector('.lost-row[data-sid=\"{bad}\"] .q-line.err') || {{}}).textContent?.includes('folder')", 20), c.js("document.querySelector('.rv-sec.lost')?.innerText"))
     check("the one that resumed leaves the notice", drawn(f"!document.querySelector('.lost-row[data-sid=\"{good}\"]')", 10))
     check("the notice now counts one", c.js("document.querySelector('#lost-h').textContent") == "1 session was running when the Mac restarted")
     check("the failed one offers Try again", c.js(f"document.querySelector('.lost-row[data-sid=\"{bad}\"] .lost-one').textContent") == "Try again")
@@ -183,9 +182,9 @@ try:
     time.sleep(1.5)
     c.shot("detect-home-phone")
     check("on a phone the notice's buttons are at least 40px tall", c.js("Math.min(...[...document.querySelectorAll('.lost-acts .btn')].map(b => b.getBoundingClientRect().height))") >= 40)
-    check("on a phone nothing in the notice spills sideways", c.js("document.querySelector('.panel.lost').scrollWidth <= document.querySelector('.panel.lost').clientWidth + 1"))
+    check("on a phone nothing in the notice spills sideways", c.js("document.querySelector('.rv-sec.lost').scrollWidth <= document.querySelector('.rv-sec.lost').clientWidth + 1"))
     c.js("document.querySelector('[data-key=\"lost:dismiss\"]').click()")
-    check("Not now hides the notice", drawn("!document.querySelector('.panel.lost')", 10))
+    check("Not now hides the notice", drawn("!document.querySelector('.rv-sec.lost')", 10))
     check("no errors in the page", not c.errors, c.errors)
 finally:
     try:

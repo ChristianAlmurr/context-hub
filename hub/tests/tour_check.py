@@ -328,7 +328,7 @@ try:
     reset({"tour": "open"})
     c.fresh("#/")
     c.tour_shows()
-    c.js("document.head.append(Object.assign(document.createElement('style'), { id: 'no-cards', textContent: '.cards { display: none !important; }' }))")
+    c.js("document.head.append(Object.assign(document.createElement('style'), { id: 'no-cards', textContent: '.hm-projects { display: none !important; }' }))")
     for _ in range(3):
         c.press("ArrowRight"); time.sleep(0.25)
     t = c.tour()

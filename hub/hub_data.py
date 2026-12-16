@@ -3034,22 +3034,22 @@ def home_of(name: str) -> dict:
     activity.sort(key=lambda a: a["at"], reverse=True)
     # Only the numbers: the Dreams page asks the kit who is dreaming and what its check finds, and a homepage that is
     # redrawn every few seconds for every project must not.
-    return {"repos": repos, "activity": activity[:14], "metrics": dream_metrics(store), "dreams": len(kit.record_of(store)["proposals"]),
+    return {"repos": repos, "activity": activity[:40], "metrics": dream_metrics(store), "dreams": len(kit.record_of(store)["proposals"]),
             "files": len(memory_files(name)), "code": has_code(repos_of(store)), "store": str(store), "agents": project_agents(name),
             "pulse": [{"day": d, "n": n} for d, n in pulse_of(repos_of(store), store).items()]}
 
 
 def platform() -> dict:
-    activity, metrics, days = [], {}, {}
+    """Home, for every project at once. Each project's two weeks and last day of work come out of what home_of reads anyway."""
+    activity, metrics, projects = [], {}, {}
     for store in stores():
         data = home_of(store.name)
-        for point in data["pulse"]:
-            days[point["day"]] = days.get(point["day"], 0) + point["n"]
+        projects[store.name] = {"days": [point["n"] for point in data["pulse"]], "last": data["activity"][0]["at"] if data["activity"] else None}
         activity += [{**a, "project": store.name} for a in data["activity"]]
         if data["metrics"]:
             metrics[store.name] = data["metrics"][-1]
     activity.sort(key=lambda a: a["at"], reverse=True)
-    return {"activity": activity[:12], "metrics": metrics, "pulse": [{"day": d, "n": days[d]} for d in sorted(days)]}
+    return {"activity": activity[:12], "metrics": metrics, "projects": projects}
 
 
 # ── what was shared in a session: links, images, audio and files ──

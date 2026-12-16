@@ -1173,11 +1173,11 @@ const lostPanel = () => {
   const lost = lostNow();
   if (!lost.length) return null;
   const n = lost.length;
-  return h("section", { class: "panel lost", "aria-labelledby": "lost-h" },
+  return h("section", { class: "rv-sec lost", "aria-labelledby": "lost-h" },
     h("header", {}, h("h2", { id: "lost-h", textContent: `${n === 1 ? "1 session was" : `${n} sessions were`} running when the Mac restarted` }),
       h("span", { class: "lost-acts" },
-        h("button", { class: "btn", type: "button", "data-key": "lost:dismiss", onclick: once("Hiding…", dismissLost) }, "Not now"),
-        h("button", { class: "btn primary", type: "button", "data-key": "lost:all", onclick: once("Resuming…", () => resumeLost()) }, n === 1 ? "Resume" : `Resume all ${n}`))),
+        h("button", { class: "rv-link", type: "button", "data-key": "lost:dismiss", onclick: once("Hiding…", dismissLost) }, "Not now"),
+        h("button", { class: "btn", type: "button", "data-key": "lost:all", onclick: once("Resuming…", () => resumeLost()) }, n === 1 ? "Resume" : `Resume all ${n}`))),
     h("div", { class: "qlist" }, lost.map((s) => {
       const p = ownerOf(s);
       return h("div", { class: "qrow lost-row", "data-sid": s.id },
@@ -1570,7 +1570,7 @@ const treesPanel = (name, data, reload) => {
         t.path && !running ? h("button", { type: "button", class: "retry", textContent: "Remove", title: t.changed ? `Remove the checkout and lose ${countOf(t.changed, "uncommitted file")}` : "Remove the checkout. The branch is kept.", onclick: () => removeCheckout(name, t.repo, t, reload) }) : null,
         !t.path && !t.missing ? h("button", { type: "button", class: `retry ${t.merged || t.fresh ? "" : "warn"}`, textContent: "Delete", title: t.merged ? "Delete the branch. Its work is merged." : t.fresh ? "Delete the branch. It has no commits." : `Delete the branch and its ${countOf(t.ahead, "unmerged commit")}`, onclick: () => deleteBranch(name, t.repo, t, reload) }) : null));
   };
-  return panel("Worktrees", merged ? h("button", { type: "button", class: "retry", textContent: `Clean up merged (${merged})`, onclick: () => cleanMerged(name, reload) }) : null,
+  return h("section", { class: "hm-fact" }, h("header", {}, h("h2", { textContent: "Worktrees" }), merged ? h("button", { type: "button", class: "rv-link", textContent: `Clean up merged (${merged})`, onclick: () => cleanMerged(name, reload) }) : null),
     rows.map(line),
     off.map((r) => h("p", { class: "close-hint tree-off", textContent: `The hub never runs git in ${r.name} (no_vcs), so its worktrees aren't listed.` })));
 };
@@ -1594,12 +1594,11 @@ const notifyAsk = () => !saved.get("notifyAsked", false) && notifyState() === "d
 const notifyPrompt = () => {
   if (!notifyAsk()) return null;
   const done = () => { saved.set("notifyAsked", true); if (page.update) page.update(); };
-  return h("section", { class: "panel notify-ask", "aria-labelledby": "notify-ask-t" },
-    h("span", { class: "slot", "aria-hidden": "true" }, uiIcon("bell")),
-    h("p", { id: "notify-ask-t", textContent: "Get a notice on this device when a session needs you" }),
+  return h("section", { class: "hm-offer notify-ask", "aria-labelledby": "notify-ask-t" },
+    h("p", { id: "notify-ask-t", textContent: "Get a notice on this device when a session needs you." }),
     h("span", { class: "notify-ask-acts" },
-      h("button", { type: "button", class: "btn", "data-key": "notify-later", textContent: "Not now", onclick: () => { done(); toast("Settings › Notifications turns them on any time"); } }),
-      h("button", { type: "button", class: "btn primary", "data-key": "notify-on", textContent: "Turn on", onclick: async () => { await toggleNotify(); done(); } })));
+      h("button", { type: "button", class: "rv-link", "data-key": "notify-later", textContent: "Not now", onclick: () => { done(); toast("Settings › Notifications turns them on any time"); } }),
+      h("button", { type: "button", class: "btn", "data-key": "notify-on", textContent: "Turn on", onclick: async () => { await toggleNotify(); done(); } })));
 };
 const alerts = { seen: null, dismissed: new Set(), native: new Map(), key: "" };
 // You're watching a session when you're in its pane, or, on a phone, when it's the page in front of you.
@@ -1857,44 +1856,17 @@ const traceTally = (list) => {
   return `${list.length} tool ${list.length === 1 ? "call" : "calls"}: ${Object.entries(n).map(([word, c]) => `${c} ${word}`).join(", ")}`;
 };
 const traceBar = (list) => list && list.length ? h("span", { class: "trace", role: "img", "aria-label": traceTally(list), title: traceTally(list) }, list.map((kind) => h("i", { class: `k-${kind === "!" ? "err" : kind}` }))) : h("span", { class: "trace" });
-const pips = (a) => a && a.total ? h("span", { class: "pips", title: `${a.total} ${a.total === 1 ? "subagent" : "subagents"}, ${a.running} running` }, Array.from({ length: Math.min(a.total, 8) }, (_, i) => h("i", { class: i < a.running ? "on" : "" }))) : null;
-const pip = (kind) => h("span", { class: `pip ${kind}`, role: "img", "aria-label": kind === "memory" ? "Memory write" : "Commit" });
-const strip = (s, showProject) => {
-  const p = ownerOf(s);
-  const said = s.state === "needs" ? oneLine(s.asking) || "Needs your input" : s.state === "ended" && s.alive ? "Claude isn't running" : s.state === "working" ? s.now || s.said || s.task
-    : s.state === "closing" ? "Tidying up and writing a handoff" : s.state === "closed" ? noteLine(s.note) || s.said || s.task : s.said || s.task;
-  const line = said && !said.startsWith((s.title || "").replace(/…$/, "")) ? said : "";
-  return h("div", { class: "strip-wrap" },
-    h("a", { class: "strip", href: `#/s/${s.id}`, "data-nav": s.id, "data-drag-sid": s.id },
-      dot(shownState(s)),
-      h("span", { class: "strip-main" }, h("span", { class: "t", dir: "auto", textContent: bareTitle(s) }), line ? h("span", { class: "line", dir: "auto", title: line, textContent: line }) : null),
-      s.kind === "claude" ? traceBar(s.trace) : h("span", { class: "trace" }),
-      h("span", { class: "strip-facts" },
-        pips(s.agents),
-        showProject && p ? mark(p, 15) : null,
-        s.kind === "claude" ? [h("span", { textContent: s.project === HUB ? "No prompts" : modeName(s.mode) }), h("span", { textContent: modelName(s.model) }), s.code ? h("span", { textContent: "Code Mode" }) : null] : s.title === "Terminal" ? null : h("span", { textContent: "Terminal" }),
-        s.isolate ? h("span", { title: s.tree ? treeTip(s.tree) : "Has its own worktree", class: "tree" }, svg(UI.branch)) : null,
-        h("time", { textContent: ago(s.created) })),
-      h("span"),
-      s.agents && s.agents.doing && s.agents.doing.length ? h("span", { class: "strip-crew" }, s.agents.doing.map((what) => h("div", {}, h("i"), what))) : null),
-    s.phone ? h("button", { class: "icon strip-phone", title: "Open on phone", "data-key": `phone:${s.id}`, onclick: () => openExternal(s.phone) }, uiIcon("phone")) : null);
-};
 // The home project's panel of hub-wide sessions (README, "Hub sessions"): the ones running (those asking you are in Needs
 // you above it), the ended ones folded, and the way to start one, beside the project's own composer.
 const hubPanel = (list, endedOpen, toggle) => {
-  const live = list.filter((s) => !gone(s)).sort((a, b) => b.created - a.created);
-  const ended = list.filter(gone).sort((a, b) => (b.closedAt || b.created) - (a.closedAt || a.created));
-  const working = live.filter((s) => s.state === "working").length;
-  const endedWord = ended.every((s) => s.state === "ended") ? "ended" : "closed";
-  return h("section", { class: "panel board hub-panel", "aria-labelledby": "hub-panel-t" },
-    h("header", {}, h("h2", { id: "hub-panel-t" }, h("span", { class: "hub-mark", "aria-hidden": "true" }, uiIcon("hub")), "Hub-wide sessions", working ? h("span", { class: "h-n", textContent: `${working} working` }) : null),
-      h("button", { class: "btn", type: "button", "data-key": "hub-new", title: "Model and effort only: no mode, no worktree", onclick: () => newSession(HUB) }, uiIcon("plus"), h("span", { textContent: "New hub-wide session" }))),
+  const live = list.filter((s) => !gone(s)).sort((a, b) => b.created - a.created), ended = list.filter(gone).sort((a, b) => (b.closedAt || b.created) - (a.closedAt || a.created));
+  const working = live.filter((s) => s.state === "working").length, endedWord = ended.every((s) => s.state === "ended") ? "ended" : "closed", row = (s) => calmRow({ ...projectRow_(s), hubwide: false });
+  return h("section", { class: "rv-sec hub-panel", "aria-labelledby": "hub-panel-t" },
+    h("header", {}, h("h2", { id: "hub-panel-t" }, "Hub-wide sessions"), working ? h("span", { class: "n", textContent: `${working} working` }) : null,
+      h("button", { class: "rv-link", type: "button", "data-key": "hub-new", title: "Model and effort only: no mode, no worktree", onclick: () => newSession(HUB) }, h("span", { textContent: "New hub-wide session" }))),
     h("p", { class: "hub-note", textContent: "They belong to no project: each works on every project's memory from your home folder, with no permission prompts." }),
-    live.map((s) => strip(s)),
-    ended.length ? h("button", { class: "disclose", "aria-expanded": endedOpen ? "true" : "false", onclick: toggle }, h("span", { class: `chev ${endedOpen ? "open" : ""}` }, svg(UI.chev)), `${ended.length} ${endedWord}`) : null,
-    endedOpen ? ended.map((s) => strip(s)) : null);
+    h("div", { class: "hm-rows" }, live.map(row), ended.length ? foldButton("hub-ended", `${ended.length} ${endedWord}`, endedOpen, toggle) : null, endedOpen ? ended.map(row) : null));
 };
-const legend = () => h("span", { class: "legend" }, [["r", "Read"], ["err", "Error"], ["a", "Agent"], ["x", "Run"], ["e", "Edit"], ["m", "Other"]].map(([kind, word]) => h("span", {}, h("i", { class: `k-${kind}` }), word)));
 
 // A memory write that changed or removed a line says which, as the kit logged it: the line before, and the line after if there is one.
 const logLine = (text) => (text || "").replace(/^- /, "");
@@ -1905,15 +1877,6 @@ const changeLine = (row) => row.was && row.now ? h("span", { class: "log-change"
 const panel = (title, side, ...body) => h("section", { class: "panel" }, title || side ? h("header", {}, title ? h("h2", { textContent: title }) : h("span"), side) : null, body);
 // Fixed order, checked for colour-blind separation: the marks' order never changes with the data.
 const KINDS = [["r", "Read"], ["err", "Error"], ["a", "Agent"], ["x", "Run"], ["e", "Edit"], ["m", "Other tools"]];
-const short = (day) => new Date(`${day}T12:00:00`).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
-function barsChart(days) {
-  const top = Math.max(1, ...days.map((d) => d.n));
-  const total = days.reduce((sum, d) => sum + d.n, 0);
-  return h("div", { class: "chart" },
-    h("div", { class: "bars", role: "img", "aria-label": `${total} commits and memory writes in the last 14 days. ${days.filter((d) => d.n).map((d) => `${short(d.day)}: ${d.n}`).join(", ")}` },
-      days.map((d, i) => h("div", { class: "bar-col", "data-tip": `${short(d.day)}: ${d.n}` }, h("i", { class: i === days.length - 1 ? "today" : "", style: `height:${d.n ? Math.max(4, 100 * d.n / top) : 0}%` })))),
-    h("div", { class: "axis" }, h("span", { textContent: short(days[0].day) }), h("span", { textContent: `Peak ${top}` }), h("span", { textContent: "Today" })));
-}
 function toolMix(sessions) {
   const totals = {};
   sessions.forEach((s) => Object.entries(s.tally || {}).forEach(([k, n]) => { const key = k === "!" ? "err" : k; totals[key] = (totals[key] || 0) + n; }));
@@ -2206,15 +2169,15 @@ const moveRows = (before, list = sideList, { rows, key, ms } = SIDE_ROWS, from =
 // The same for a page's queue (Home, Sessions), where every draw makes the rows again. Call it before the draw, and what
 // it returns after, with what the list shows: a tab, grouping or filter you chose is another list, and nothing moves.
 // Places are measured from the list's own top, so a panel that comes or goes above it moves nothing inside it.
-const queueMotion = (find) => {
+const queueMotion = (find, what = QUEUE_ROWS) => {
   let shown = null, keys = new Set();
   return () => {
-    const was = find(), before = was ? rowsAt(was, QUEUE_ROWS, was.getBoundingClientRect().top) : new Map();
+    const was = find(), before = was ? rowsAt(was, what, was.getBoundingClientRect().top) : new Map();
     return (now) => {
-      const list = find(), rows = list ? [...list.querySelectorAll(QUEUE_ROWS.rows)] : [];
+      const list = find(), rows = list ? [...list.querySelectorAll(what.rows)] : [];
       if (list && shown === now && !stillMotion()) {
-        rows.forEach((row) => { if (!keys.has(row.dataset.nav)) row.classList.add("fresh"); });
-        moveRows(before, list, QUEUE_ROWS, list.getBoundingClientRect().top);
+        rows.forEach((row) => { if (!keys.has(row.dataset.nav)) { row.classList.add("fresh"); row.addEventListener("animationend", () => row.classList.remove("fresh"), { once: true }); } });
+        moveRows(before, list, what, list.getBoundingClientRect().top);
       }
       shown = now; keys = new Set(rows.map((row) => row.dataset.nav));
     };
@@ -2445,27 +2408,9 @@ document.addEventListener("focusout", () => setTimeout(() => { if (!isTyping(doc
 // outside the document, so the line above never hears it. The keyboard going away says the same.
 if (window.visualViewport) visualViewport.addEventListener("resize", () => { if (!isTyping(document.activeElement)) document.body.classList.remove("typing"); });
 phone.addEventListener("change", drawPhoneBar);
-// Activity: a dream writes one log row per item. Consecutive rows of one dream fold into one line you can open.
+// A dream writes one log row per item. Consecutive rows of one dream fold into one line of the story you can open.
 const DREAM_ROW = /^dream (\S+) item (\d+): ([\s\S]*)$/;
 const feedOpen = new Set();
-const feedTail = (a, showProject) => { const p = showProject && project(a.project); return [showProject ? (p ? mark(p, 15) : h("span")) : h("span", { class: "s", textContent: a.who }), h("time", { textContent: ago(a.at) })]; };
-const feed = (rows, showProject) => {
-  const out = [];
-  for (let i = 0; i < rows.length;) {
-    const first = rows[i], m = first.kind === "memory" && first.text.match(DREAM_ROW);
-    let j = i + 1;
-    if (m) while (j < rows.length && rows[j].kind === "memory" && rows[j].who === first.who && rows[j].project === first.project && (rows[j].text.match(DREAM_ROW) || [])[1] === m[1]) j++;
-    if (m && j - i > 1) {
-      const group = rows.slice(i, j), key = `${first.project || ""}:${m[1]}:${first.who}`;
-      out.push(h("details", { class: "feed-group", open: feedOpen.has(key), ontoggle: (e) => { if (e.currentTarget.open) feedOpen.add(key); else feedOpen.delete(key); } },
-        h("summary", { class: "item" }, pip("memory"), h("span", { class: "t" }, h("span", { textContent: `Dream ${m[1]}` }), h("span", { class: "n", textContent: `${group.length} items` }), h("span", { class: "chev-s" }, svg(UI.chev))), feedTail(first, showProject)),
-        h("div", { class: "feed-items" }, group.map((a) => { const [, , n, rest] = a.text.match(DREAM_ROW); return h("div", { class: "item" }, h("span", { class: "n", textContent: n }), h("span", { class: "t" }, rest, changeLine(a))); }))));
-    } else out.push(h("div", { class: "item" }, pip(first.kind), h("span", { class: "t" }, first.text, changeLine(first)), feedTail(first, showProject)));
-    i = j;
-  }
-  return h("div", { class: "feed" }, out);
-};
-const feedLegend = () => h("span", { class: "legend" }, h("span", {}, h("i", { class: "pip commit" }), "Commit"), h("span", {}, h("i", { class: "pip memory" }), "Memory write"));
 // A project's places, as tabs in the top bar. Each says its one fact: how many sessions are open, how many
 // lessons memory holds, and how many things in Dreams wait for you.
 const projectTabs = (p, at) => {
@@ -2507,149 +2452,504 @@ const askRow = ({ nav, href, state = "needs", title, line, lineCls = "", p, extr
 // apply. Outside the project each row names it, and only its first question shows, with how many more.
 const dreamRows = (p, inProject) => {
   const href = `#/p/${P(p.name)}/dreams`, whose = (word) => inProject ? word : `${p.display} · ${word}`, rows = [];
-  if (openReview(p)) rows.push({ nav: `r:${p.name}`, href, title: `Review ${changesWord(p.latest.changes)}`, line: whose("Dream proposal"), lineP: inProject ? null : p, at: p.latest.written });
+  if (openReview(p)) rows.push({ kind: "review", what: "Dream proposal", nav: `r:${p.name}`, href, title: `Review ${changesWord(p.latest.changes)}`, line: whose("Dream proposal"), lineP: inProject ? null : p, at: p.latest.written });
   if (p.needs) {
     const asks = (p.asks || []).slice(0, inProject ? 3 : 1);
-    if (!asks.length) rows.push({ nav: `n:${p.name}`, href, title: questionsWord(p.needs), line: whose("Open Dreams to answer"), lineP: inProject ? null : p });
-    asks.forEach((a, i) => rows.push({ nav: i ? `n:${p.name}:${i}` : `n:${p.name}`, href, title: a.text, lineP: inProject ? null : p, at: a.at,
+    if (!asks.length) rows.push({ kind: "asks", what: "Dream questions", nav: `n:${p.name}`, href, title: questionsWord(p.needs), line: whose("Open Dreams to answer"), lineP: inProject ? null : p });
+    asks.forEach((a, i) => rows.push({ kind: "ask", what: "Dream question", more: !inProject ? p.needs - 1 : 0, nav: i ? `n:${p.name}:${i}` : `n:${p.name}`, href, title: a.text, lineP: inProject ? null : p, at: a.at,
       line: whose(["Dream question", a.state === "stopped" ? "the fixer stopped" : null, !inProject && p.needs > 1 ? `${p.needs - 1} more` : null].filter(Boolean).join(" · ")) }));
-    if (inProject && p.needs > asks.length) rows.push({ nav: `n:${p.name}:more`, href, title: `${p.needs - asks.length} more in Dreams`, line: "Dream questions", state: "needs" });
+    if (inProject && p.needs > asks.length) rows.push({ kind: "asks", what: "Dream questions", nav: `n:${p.name}:more`, href, title: `${p.needs - asks.length} more in Dreams`, line: "Dream questions", state: "needs" });
   }
-  if (p.waits && p.waits.you) rows.push({ nav: `w:${p.name}`, href, title: `${p.waits.you} approved ${p.waits.you === 1 ? "change waits" : "changes wait"} for you`, line: whose("ORG.md or Steering, which only you apply"), lineP: inProject ? null : p });
+  if (p.waits && p.waits.you) rows.push({ kind: "waits", what: "Approved changes", nav: `w:${p.name}`, href, title: `${p.waits.you} approved ${p.waits.you === 1 ? "change waits" : "changes wait"} for you`, line: whose("ORG.md or Steering, which only you apply"), lineP: inProject ? null : p });
   return rows;
 };
 
-function pageNow() {
-  const TABS = [["needs", "Needs you"], ["working", "Working"], ["done", "Done"]];
-  let chosen = homeTabWanted, shown = "needs", rows = { needs: [], working: [], done: [] }, everything = false;
-  homeTabWanted = null;
-  const pick = (key) => { chosen = key; everything = false; navKey = ""; last = ""; draw(); const b = root.querySelector(`[data-key="tab:${key}"]`); if (b && root.contains(document.activeElement)) b.focus(); };
-  const selected = () => { const el = navItems().find((e) => e.classList.contains("sel")); return el && rows[shown].find((r) => r.nav === el.dataset.nav); };
-  const toggleRead = (row) => { if (!row || !row.sid) return; setRead([row.sid], !row.read); toast(row.read ? "Marked unread" : "Marked read"); last = ""; draw(); };
-  bind(() => [["1 2 3", "queue"], ["j k", "move"], ["↵", "open"], ["space", "peek"], ...(shown === "done" ? [["e", "read"]] : []), ["n", "new session"]], {
-    n: () => newSession(), N: () => go("#/new"), tab: pick, 1: () => pick("needs"), 2: () => pick("working"), 3: () => pick("done"),
-    e: () => { if (shown === "done") toggleRead(selected()); },
-    " ": () => { const row = selected(); if (row && row.sid && window.hubPeek) window.hubPeek(row.sid); },
-  });
-  const root = h("div", { class: "dash home" });
-  view.append(root);
-  let last = "", data = null, failed = false;
-  const motion = queueMotion(() => root.querySelector("#qpanel"));
-  const card = (p) => {
-    const open = liveClaude(p.name).length;
-    const repos = p.repos.map((r) => r.split("/").pop()).filter((r) => r !== p.name);
-    const fact = open ? `${open} open` : !p.schedule ? null  // setting up is said on the project's page, not on every card
-      : p.schedule.hourly ? "Dreams when idle"
-      : weekly(p.schedule) ? `Dreams ${WEEKDAYS[p.schedule.weekday % 7].slice(0, 3)} ${clockHour(p.schedule.hour)}` : `Dreams daily ${clockHour(p.schedule.hour)}`;
-    const kind = attention(p.name) ? "needs" : rollupOf(sessionsOf(p.name)), state = kind ? ROLLUP_ORB[kind] : p.dreaming ? "dreaming" : null;  // the mark its row has in the sidebar
-    return h("a", { class: "card", href: `#/p/${P(p.name)}`, "data-nav": `p:${p.name}` },
-      h("div", { class: "card-top" }, mark(p, 30), h("div", { class: "card-name" }, h("b", { dir: "auto", textContent: p.display }), repos.length ? h("span", { textContent: repos.join("  ") }) : null), state ? rowOrb(state) : null),
-      h("div", { class: "card-line" }, h("span", { textContent: fact || "" }), h("span", { textContent: `${p.lessons} lessons` })));
+// ── What Home and a project's Overview share (feat/rv-home) ──
+// Both are pages a poll redraws while somebody reads, types or is about to press. So rows are kept: one whose facts are
+// the same is the same element, and the open question and the start box are never taken out of the page and put back.
+const arrange = (box, ...nodes) => {
+  const want = clean(nodes), keep = new Set(want), at = document.activeElement, held_ = at && box.contains(at) && at.closest("[data-key], [data-nav]");
+  const key = held_ && (held_.dataset.key || held_.dataset.nav);
+  [...box.childNodes].forEach((node) => { if (!keep.has(node)) node.remove(); });
+  want.forEach((node, i) => { if (box.childNodes[i] !== node) box.insertBefore(node, box.childNodes[i] || null); });
+  // Only to the same control: never to whatever took its place.
+  if (key && !box.contains(document.activeElement)) { const same = box.querySelector(`[data-key="${CSS.escape(key)}"], [data-nav="${CSS.escape(key)}"]`); if (same) same.focus({ preventScroll: true }); }
+};
+const rowKeeper = () => {
+  const kept = new Map();
+  return (key, facts, make) => {
+    const sig = JSON.stringify([facts, orbsReady, iconStamp]), had = kept.get(key);
+    if (had && had.sig === sig) return had.el;
+    const el = make();
+    kept.set(key, { sig, el });
+    return el;
   };
-  // One row: what it is and the line under it, then whose and how long ago. Rows are links; Done rows also toggle read.
-  const qRow = (row) => h("div", { class: `qrow ${row.read ? "read" : ""}`, "data-nav": row.nav, "data-drag-sid": row.sid && session(row.sid) ? row.sid : undefined, onclick: (e) => { if (!e.target.closest("a, button")) go(row.href); } },
+};
+// The mouse is moving over something to press: the page waits half a second rather than move it.
+let aimAt = 0;
+view.addEventListener("pointermove", (e) => { if (e.pointerType === "mouse" && e.target.closest(".rv-page :is([data-nav], button, a)")) aimAt = Date.now(); }, { passive: true });
+view.addEventListener("pointerdown", () => { aimAt = 0; }, true);
+const aiming = () => Date.now() - aimAt < 500;
+const calmly = (draw) => {
+  let timer = 0;
+  const run = (now) => {
+    clearTimeout(timer);
+    if (now !== true && aiming()) { timer = setTimeout(run, 520); return; }
+    draw();
+  };
+  run.stop = () => clearTimeout(timer);
+  return run;
+};
+// A titled part of the page that hides itself when it holds nothing.
+const pagePart = (title, cls = "") => {
+  const count = h("span", { class: "n" }), extra = h("span", { class: "hm-extra" }), body = h("div", { class: "hm-rows" });
+  const el = h("section", { class: `rv-sec ${cls}`, "aria-label": title, hidden: true }, h("header", {}, h("h2", { textContent: title }), count, extra), body);
+  return { el, body, set(nodes, { n = 0, side = null } = {}) {
+    const list = clean([nodes]);
+    el.hidden = !list.length;
+    count.textContent = n ? String(n) : "";
+    count.hidden = !n;
+    if (extra.firstChild !== side) { if (side) extra.replaceChildren(side); else extra.replaceChildren(); }
+    extra.hidden = !side;
+    arrange(body, list);
+  } };
+};
+const foldButton = (key, text, open, run) => h("button", { type: "button", class: "hm-fold", "data-key": key, "aria-expanded": open ? "true" : "false", onclick: run }, h("span", { class: `chev ${open ? "open" : ""}` }, svg(UI.chev)), text);
+const whose = (p) => h("span", { class: "hm-whose" }, mark(p, 15), h("span", { class: "q-p", dir: "auto", textContent: p.display }));
+// What a working session is on, in words that read on: "Editing login.py".
+const workLine = (s) => s.state === "closing" ? "Tidying up and writing a handoff" : s.activity ? `${DOING[s.activity.tool] || s.activity.tool} ${s.activity.target || ""}`.trim() : oneLine(s.now) || ORB_WORDS[s.orb] || "Working";
+// One session, or one dream at work, as a calm row: what it is, whose, the line under it, and how long.
+const calmRow = (row) => h("div", { class: `rv-row qrow ${row.read ? "read" : ""}`, "data-nav": row.nav, "data-drag-sid": row.sid && session(row.sid) ? row.sid : undefined,
+  onclick: (e) => { if (!e.target.closest("a, button")) go(row.href); } },
+  rowOrb(row.state, ROW_ORB),
+  h("span", { class: "q-main" },
+    h("span", { class: "hm-head" }, row.hubwide ? h("span", { class: "hub-mark", title: "Hub-wide", "aria-hidden": "true" }, uiIcon("hub")) : null, h("a", { class: "q-t", href: row.href, dir: "auto", title: row.title, textContent: row.title }), row.p ? whose(row.p) : null),
+    row.line ? h("span", { class: "q-line", dir: "auto", title: row.line }, row.asks ? asksTag() : null, row.line) : null,
+    row.crew ? h("span", { class: "q-line hm-crew", dir: "auto", title: row.crew, textContent: row.crew }) : null),
+  row.facts && row.facts.length ? h("span", { class: "hm-facts" }, row.facts.map((f) => f === "tree" ? h("span", { class: "tree", role: "img", "aria-label": "Has its own worktree", title: row.treeTip }, svg(UI.branch)) : h("span", { textContent: f }))) : null,
+  h("span", { class: "q-meta" }, row.from ? ticking(row.from) : row.at ? h("time", { textContent: ago(row.at) }) : null),
+  row.phone ? h("button", { type: "button", class: "icon", title: "Open on phone", "aria-label": "Open on phone", "data-key": `phone:${row.sid}`, onclick: () => openExternal(row.phone) }, uiIcon("phone")) : null,
+  row.onRead ? h("button", { class: "q-act", type: "button", "data-key": `read:${row.sid}`, textContent: row.read ? "Mark unread" : "Mark read", onclick: () => row.onRead() }) : null);
+const calmFacts = (row) => [row.state, row.title, row.line, row.crew, row.facts, row.treeTip, row.p && [row.p.name, row.p.display, row.p.icon], row.from, row.at && ago(row.at), row.read, row.asks, row.phone, row.hubwide, !!row.onRead, !!session(row.sid)];
+// When a finished turn ended. changedAt starts again once you have read it, and a row that turns grey keeps its time.
+const endedAt = new Map();
+const doneSince = (s) => { const key = `${s.id}:${readMark(s)}`; if (!endedAt.has(key)) endedAt.set(key, changedAt(s)); return endedAt.get(key); };
+const rowOf = (s) => {
+  const row = { nav: s.id, sid: s.id, href: `#/s/${s.id}`, state: orbState(s), title: bareTitle(s), at: s.closedAt || (s.state === "finished" ? doneSince(s) : changedAt(s)) };
+  if (s.state === "working" || s.state === "closing") return { ...row, line: workLine(s), from: turnSince(s), at: s.created, crew: s.agents && s.agents.doing && s.agents.doing.length ? `${countOf(s.agents.running || s.agents.doing.length, "subagent")}: ${s.agents.doing.join(", ")}` : null };
+  if (s.state === "closed") return { ...row, state: "closed", line: noteLine(s.note) || s.said || "Closed" };
+  if (s.state === "finished") return { ...row, asks: asksYou(s), line: (asksYou(s) && oneLine(s.asking)) || oneLine(s.said) || "Done" };
+  return { ...row, line: s.state === "ended" && s.alive ? "Claude isn't running" : oneLine(s.said) || (s.kind === "claude" ? oneLine(s.task) : "Terminal") };
+};
+// On the project's own page a row also says what the session runs with.
+const projectRow_ = (s) => ({ ...rowOf(s), hubwide: s.project === HUB, phone: s.phone, treeTip: s.isolate ? (s.tree ? treeTip(s.tree) : "Has its own worktree") : null,
+  facts: [...(s.kind === "claude" ? [s.project === HUB ? "No prompts" : modeName(s.mode), modelName(s.model), s.code ? "Code Mode" : ""] : []), s.isolate ? "tree" : ""].filter(Boolean) });
+
+// ── What needs you, answered where it is read ──
+// A list with one thing open. What a session asks is drawn by the same panel the peek and the chat use, from the same
+// /peek, and answered through the same /answer, which is told which question you were looking at (`seen`): if another one
+// is on Claude's screen by then, nothing is sent. Around that the sheet adds two things of its own: it belongs to one
+// session for as long as it lives, and for a moment after a question appears no key or click on a choice counts, so a
+// press meant for the last one can't answer this one.
+const ASK_CALM = 400;
+const needRow = (s) => ({ nav: s.id, sid: s.id, href: `#/s/${s.id}`, state: s.state, name: bareTitle(s), title: s.state === "error" ? oneLine(s.error) || "Stopped with an error" : oneLine(s.asking) || "Needs your input", p: ownerOf(s), at: changedAt(s), hubwide: s.project === HUB, turn: (s.turn || {}).since || 0 });
+const needRowsOf = (sessions) => byAttention(sessions.filter((s) => s.state === "needs" || s.state === "error")).map(needRow);
+const DREAM_SAYS = {
+  review: ["Review it", "A dream read the latest sessions and suggests this. Nothing changes until you tick it."],
+  ask: ["Answer in Dreams", "A dream wrote this down because only a person can decide it."],
+  asks: ["Open Dreams", "A dream wrote these down because only a person can decide them."],
+  waits: ["Open Dreams", "You approved it, and these files are locked to everyone but you."],
+};
+function askSheet(first, { inProject, changed }) {
+  let row = first, data = null, shown = "", calm = Infinity, replied = null, gone_ = false, sending = false, timer = 0, wantFocus = false, round = 0;
+  const id = row.sid, orb = h("span", { class: "hm-orb" }), head = h("div", { class: "hm-ask-head" }), body = h("div", { class: "hm-ask-body" }), status = h("p", { class: "hm-ask-status", role: "status", hidden: true });
+  const el = h("section", { class: "hm-ask rv-sheet", "data-nav": row.nav, "data-state": row.state, tabindex: "-1", "aria-label": `${row.name || "Dream"}: ${row.title}` }, orb, head, body, status);
+  const inside = () => el.contains(document.activeElement);
+  const tell = (text) => { status.textContent = text; status.hidden = !text; };
+  const settling = () => Date.now() < calm;
+  const drawHead = () => {
+    const s = id && session(id);
+    if (!differs(head, row, row.at && ago(row.at), orbsReady, iconStamp, s && s.title)) return;
+    el.dataset.state = row.state;
+    orb.replaceChildren(rowOrb(row.state, ROW_ORB));
+    const p = !inProject && (row.p || row.lineP);
+    fill(head, h("span", { class: "hm-head" }, row.hubwide ? h("span", { class: "hub-mark", "aria-hidden": "true" }, uiIcon("hub")) : null,
+      h("a", { class: "q-t", href: row.href, dir: "auto", "data-key": `sheet:${row.nav}`, title: s ? s.title : undefined, textContent: id ? row.name : row.what }), p ? whose(p) : null),
+      row.at ? h("time", { title: "Waiting since", textContent: ago(row.at) }) : null);
+  };
+  if (!id) {
+    const draw = () => { drawHead(); const [go_, why] = DREAM_SAYS[row.kind] || DREAM_SAYS.ask; if (differs(body, row.title, row.more)) fill(body, h("p", { class: "qa-q", dir: "auto", textContent: row.title }), h("p", { class: "hm-said", textContent: [why, row.more ? `${row.more} more like it.` : ""].filter(Boolean).join(" ") }), h("div", { class: "hm-acts" }, h("a", { class: "btn", href: row.href, "data-key": `go:${row.nav}`, textContent: go_ }))); };
+    draw();
+    return { el, nav: row.nav, inside, update(next) { row = next; draw(); }, focus() { const a = body.querySelector("a"); if (a) a.focus({ preventScroll: true }); }, press: () => go(row.href), leave() {}, outcome: () => null, asks: () => false };
+  }
+  const openLink = () => h("a", { class: "btn", href: `#/s/${id}`, "data-key": `go:${id}`, textContent: "Open session" });
+  const onSent = async (payload) => {
+    const o = data && data.dialog && (data.dialog.options || []).find((x) => x.n === payload.choice), r = data && data.dialog && (data.dialog.rows || []).find((x) => x.row === payload.row);
+    if (payload.step === undefined) replied = payload.text || (o ? o.label : r ? r.label : "") || "";
+    tell("Sent. Waiting for Claude to go on.");
+    await tick();
+    await load();
+    changed(true);
+    setTimeout(load, 700);
+  };
+  const panel = questionPanel(id, { compact: true, onSent, about: (d) => d.kind === "question" && data.text && fresh() && !data.text.includes(d.question) ? h("div", { class: "hm-said" }, markdown(data.text, { sid: id })) : null });
+  // No choice on Claude's screen: its words, the options they end with, and a field to answer in.
+  const reply = h("textarea", { class: "hm-reply", rows: 1, placeholder: row.state === "error" ? "Tell Claude what to do next" : "Answer in your own words", "aria-label": `Answer ${row.name}`, "data-key": `reply:${id}`, enterkeyhint: "send", maxLength: 20000 });
+  const sendBtn = h("button", { type: "button", class: "btn", "data-key": `send:${id}`, textContent: "Send", onclick: () => { const text = reply.value.trim(); if (text) send({ text }); else reply.focus(); } });
+  const replyRow = h("div", { class: "hm-own" }, reply, sendBtn), words = h("div", { class: "hm-words" });
+  const fit = () => { reply.style.height = "auto"; reply.style.height = `${Math.min(reply.scrollHeight + 2, 160)}px`; };
+  reply.addEventListener("input", fit);
+  reply.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); sendBtn.click(); } });
+  const send = async (payload) => {
+    if (sending) return;
+    sending = true; el.setAttribute("aria-busy", "true"); tell("Sending…");
+    try { await api(`/api/sessions/${id}/answer`, { ...payload, seen: "" }); reply.value = ""; fit(); await onSent(payload); }
+    catch (error) { tell(""); explain(error); load(); }
+    finally { sending = false; el.removeAttribute("aria-busy"); }
+  };
+  const clear = h("button", { type: "button", class: "btn", "data-key": `clear:${id}`, textContent: "Clear the error" });
+  clear.onclick = once("Clearing…", async () => { await api(`/api/sessions/${id}/clear`, {}); replied = "Error cleared"; await tick(); changed(true); }, clear);
+  // Choices side by side while they are short; a long one gets the whole line.
+  const shape = (d) => {
+    const main = d.kind === "menu" ? [] : (d.options || []).filter((o) => !o.apart && o.text !== "type"), long = main.some((o) => o.label.length > 44 || (o.description || "").length > 110);
+    panel.el.dataset.cols = long || main.length < 2 ? 1 : main.length === 3 ? 3 : main.length <= 4 ? 2 : 1;
+  };
+  const fresh = () => data.at && row.turn && Date.parse(data.at) / 1000 >= row.turn;  // said in this turn, so it is about this question
+  const paint = () => {
+    const s = session(id) || {}, d = data.dialog;
+    if (d) {
+      const key = JSON.stringify([d.sign, d.kind, d.step, d.question, d.detail]);
+      const swapped = key !== shown;
+      if (swapped) { shown = key; calm = Date.now() + ASK_CALM; tell(""); replied = null; }  // it asks something else: your last answer wasn't to this
+      shape(d);
+      panel.show(d, s.asking);
+      arrange(body, panel.el, foot);
+    } else {
+      panel.clear();
+      const options = data.options || [], text = (data.text || "").split("\n").filter((line) => !options.some((o) => new RegExp(`^\\s*${o.n}[.)]\\s`).test(line))).join("\n").trim();
+      const key = JSON.stringify(["words", row.title, row.state, text, options, data.live]);
+      if (key === shown) return;
+      if (!shown.startsWith('["words"')) calm = Date.now() + ASK_CALM;
+      shown = key; tell("");
+      fill(words, h("p", { class: `qa-q ${row.state === "error" ? "err" : ""}`, dir: "auto", textContent: row.title }),
+        text && !text.includes(row.title) ? h("div", { class: "hm-said" }, markdown(text, { sid: id })) : null,
+        options.length ? h("div", { class: "hm-choices" }, options.map((o) => h("button", { type: "button", class: "qa-opt", "data-key": `pick:${id}:${o.n}`, onclick: () => send({ choice: o.n }) }, h("span", { class: "qa-n", "aria-hidden": "true", textContent: o.n }), h("span", { class: "qa-text" }, h("span", { class: "qa-label", dir: "auto", textContent: o.label }))))) : null);
+      arrange(body, words, data.live ? replyRow : null, foot);
+    }
+    arrange(foot, openLinkEl, row.state === "error" ? clear : null);
+    if (wantFocus) { wantFocus = false; into(); }
+  };
+  const openLinkEl = openLink(), foot = h("div", { class: "hm-acts" }, openLinkEl);
+  const load = async () => {
+    const mine = ++round;
+    let got;
+    try { got = await api(`/api/sessions/${id}/peek`); }
+    catch { if (!data && !gone_ && mine === round) fill(body, retryLine("What it asks didn't load.", load), h("div", { class: "hm-acts" }, openLink())); return; }
+    if (gone_ || mine !== round) return;
+    if (held()) { setTimeout(load, 300); return; }  // mid-press: the button under the finger stays
+    data = got;
+    paint();
+  };
+  const into = () => {
+    if (!data) { wantFocus = true; el.focus({ preventScroll: true }); return; }
+    if (data.dialog) panel.focus(); else { const first_ = words.querySelector("button"); (first_ || (data.live ? reply : openLinkEl)).focus({ preventScroll: true }); }
+  };
+  // A click or a key on a choice that came up a moment ago is meant for what was there before.
+  el.addEventListener("click", (e) => { if (settling() && e.target.closest(".qa, .hm-choices")) { e.preventDefault(); e.stopPropagation(); } }, true);
+  el.addEventListener("keydown", (e) => {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const typing = isTyping(e.target);
+    if ((settling() || e.repeat) && !typing && (/^[1-9]$/.test(e.key) || (["Enter", " "].includes(e.key) && e.target.closest(".qa, .hm-choices")))) { e.preventDefault(); e.stopPropagation(); return; }
+    if (typing || !data) return;
+    if (data.dialog) { if (!panel.el.contains(e.target) && /^[1-9]$/.test(e.key) && panel.key(e)) { e.preventDefault(); e.stopPropagation(); } return; }
+    const o = /^[1-9]$/.test(e.key) && (data.options || []).find((x) => x.n === Number(e.key));
+    if (o) { e.preventDefault(); e.stopPropagation(); send({ choice: o.n }); }
+  }, true);
+  el.addEventListener("click", (e) => { if (e.detail === 0 && e.target === el) into(); });  // ↵ on the selected sheet
+  drawHead();
+  fill(body, h("p", { class: "qa-q", dir: "auto", textContent: row.title }), h("div", { class: "hm-acts" }, openLinkEl));
+  load();
+  timer = setInterval(() => { if (!document.hidden) load(); }, 3000);
+  return { el, nav: row.nav, inside, focus: into, press: into,
+    update(next) { const moved = next.title !== row.title || next.state !== row.state || next.turn !== row.turn; row = next; drawHead(); if (moved) load(); },
+    asks: () => !!data && !!(data.dialog || (data.options || []).length),
+    outcome: () => replied === null ? null : oneLine(replied),
+    leave() { gone_ = true; clearInterval(timer); } };
+}
+// The list: the open sheet among the others, each a row that opens in its place. New arrivals join at the end of the
+// sessions, so nothing above what you are reading moves.
+const NEEDS_SHOWN = () => phone.matches ? 5 : 8;
+function needsList({ inProject = false, redraw }) {
+  const el = h("div", { class: "hm-needs", role: "group", "aria-label": "Needs you" }), row_ = rowKeeper();
+  let order = [], rows = [], open = null, closed = null, all = false;
+  const openAt = (nav, focus) => {
+    const row = rows.find((r) => r.nav === nav);
+    if (!row) return;
+    if (!open || open.nav !== nav) {
+      if (open) open.leave();
+      open = askSheet(row, { inProject, changed: redraw });
+      if (!stillMotion() && open.el.animate) open.el.animate([{ opacity: 0.4, transform: "translateY(-4px)" }, { opacity: 1, transform: "none" }], { duration: 160, easing: "cubic-bezier(.23, 1, .32, 1)" });
+    }
+    paint();
+    if (focus) { navKey = nav; markNav(); open.focus(); open.el.scrollIntoView({ block: "nearest" }); }
+  };
+  const waitRow = (row) => row_(row.nav, [row.title, row.name, row.line, row.state, row.at && ago(row.at), row.p && [row.p.display, row.p.icon], row.lineP && row.lineP.icon, row.hubwide], () => h("div", { class: "rv-row qrow hm-wait", "data-nav": row.nav, "data-drag-sid": row.sid || undefined, onclick: (e) => openAt(row.nav, e.detail === 0) },
     rowOrb(row.state, ROW_ORB),
-    h("span", { class: "q-main" }, h("a", { class: "q-t", href: row.href, dir: "auto", textContent: row.title }), row.line ? h("span", { class: "q-line", dir: "auto", title: row.line }, row.lineP ? [mark(row.lineP, 12), " "] : null, row.asks ? asksTag() : null, row.line) : null),
-    h("span", { class: "q-meta" }, row.p ? [mark(row.p, 15), h("span", { class: "q-p", dir: "auto", textContent: row.p.display })] : null, row.from ? ticking(row.from) : row.at ? h("time", { textContent: ago(row.at) }) : null, row.sid && row.state === "needs" ? answerButton(row.sid) : null),
-    row.sid && shown === "done" ? h("button", { class: "q-act", type: "button", "data-key": `read:${row.sid}`, textContent: row.read ? "Mark unread" : "Mark read", onclick: () => toggleRead(row) }) : null);
-  const queue = () => {
-    const p = (name) => project(name);
-    const countOf = (n, one, many) => `${n} ${n === 1 ? one : many}`;
-    rows.needs = [
-      ...byAttention(S.sessions.filter((s) => s.state === "needs" || s.state === "error")).map((s) => ({ nav: s.id, sid: s.id, href: `#/s/${s.id}`, state: s.state, title: bareTitle(s), line: s.state === "error" ? s.error || "Stopped with an error" : oneLine(s.asking) || "Needs your input", p: ownerOf(s), at: changedAt(s) })),
-      ...S.projects.flatMap((x) => dreamRows(x, false)).map((row) => ({ ...row, state: "needs" })),
-    ];
-    rows.working = [
-      ...S.sessions.filter((s) => s.state === "working" || s.state === "closing").sort((a, b) => b.created - a.created).map((s) => ({ nav: s.id, sid: s.id, href: `#/s/${s.id}`, state: orbState(s), title: bareTitle(s),
-        line: s.state === "closing" ? "Tidying up and writing a handoff" : s.activity ? `${s.activity.tool} ${s.activity.target || ""}`.trim() : s.now || "Working", p: ownerOf(s), from: turnSince(s), at: s.created })),
-      ...S.projects.filter((x) => x.dreaming).map((x) => ({ nav: `d:${x.name}`, href: `#/p/${P(x.name)}/dreams`, state: "working", title: "Dreaming", line: x.batch ? `Reading ${countOf(x.batch, "session", "sessions")}` : null, p: x })),
-    ];
-    rows.done = S.sessions.filter(isDone).map((s) => ({ nav: s.id, sid: s.id, href: `#/s/${s.id}`, state: orbState(s) === "asks" ? "asks" : s.state, title: bareTitle(s), line: s.state === "closed" ? noteLine(s.note) || "Closed" : asksYou(s) ? oneLine(s.asking) || s.said || "Done" : s.said || "Done", asks: asksYou(s), p: ownerOf(s), at: s.closedAt, read: isRead(s) }))
-      .sort((a, b) => (a.read ? 1 : 0) - (b.read ? 1 : 0) || (b.at || 0) - (a.at || 0));
-    const counts = { needs: rows.needs.length, working: rows.working.length, done: rows.done.filter((r) => !r.read).length };
-    // Whatever has something in it leads; a zero never does.
-    shown = chosen || TABS.map(([k]) => k).find((k) => counts[k]) || "needs";
-    const tabKeys = (e) => {
-      const at = TABS.findIndex(([k]) => k === shown);
-      const step = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
-      if (step) { e.preventDefault(); pick(TABS[(at + step + TABS.length) % TABS.length][0]); }
-    };
-    const atWork = rows.working.length;
-    const empty = { needs: `Nothing needs you.${atWork ? ` ${atWork} ${atWork === 1 ? "is" : "are"} working.` : ""}`, working: "Nothing is running.", done: "Nothing has finished today." };
-    // On a phone a list stops at five, and says how many more there are.
-    const cap = phone.matches && !everything && rows[shown].length > 6 ? 5 : Infinity;
-    return h("section", { class: "panel triage" },
-      h("div", { class: "qtabs", role: "tablist", "aria-label": "Queue", onkeydown: tabKeys }, TABS.map(([k, word]) => h("button", { type: "button", role: "tab", id: `qt-${k}`, "data-key": `tab:${k}`, class: `qtab ${k === shown ? "on" : ""}`,
-        "aria-selected": k === shown ? "true" : "false", "aria-controls": "qpanel", tabIndex: k === shown ? 0 : -1, onclick: () => pick(k) },
-        h("span", { textContent: word }), h("b", { class: counts[k] ? `n-${k}` : "zero", textContent: String(counts[k]) })))),
-      h("div", { class: "qlist", id: "qpanel", role: "tabpanel", "aria-labelledby": `qt-${shown}` },
-        rows[shown].length ? rows[shown].slice(0, cap).map(qRow) : h("div", { class: "empty-line", textContent: empty[shown] }),
-        rows[shown].length > cap ? h("button", { type: "button", class: "disclose q-more", "aria-expanded": "false", onclick: () => { everything = true; last = ""; draw(); } }, h("span", { class: "chev" }, svg(UI.chev)), `${rows[shown].length - cap} more`) : null));
+    h("span", { class: "q-main" }, h("button", { type: "button", class: "q-t", dir: "auto", "aria-expanded": "false", "data-key": `answer:${row.nav}`, title: row.title, textContent: row.title }),
+      row.sid ? h("span", { class: "q-line", dir: "auto" }, !inProject && row.p ? [whose(row.p), h("i", { class: "hm-dot", "aria-hidden": "true" })] : null, row.hubwide && inProject ? "Hub-wide · " : null, h("span", { class: "hm-name", textContent: row.name }))
+        : h("span", { class: "q-line", dir: "auto" }, row.lineP ? [mark(row.lineP, 12), " "] : null, row.line)),
+    h("span", { class: "q-meta" }, row.at ? h("time", { textContent: ago(row.at) }) : null),
+    h("span", { class: "hm-cue", "aria-hidden": "true", textContent: row.state === "error" ? "Look" : row.sid ? "Answer" : "Read" })));
+  const paint = () => {
+    const most = NEEDS_SHOWN(), list = all || rows.length <= most + 1 ? rows : rows.filter((r, i) => i < most || (open && r.nav === open.nav));
+    const nodes = list.map((r) => open && r.nav === open.nav ? open.el : waitRow(r));
+    if (closed) nodes.splice(Math.min(closed.at, nodes.length), 0, closed.el);
+    if (list.length < rows.length) nodes.push(row_("more", [rows.length - list.length], () => foldButton("needs-more", `${rows.length - list.length} more`, false, () => { all = true; paint(); })));
+    arrange(el, nodes);
+    el.hidden = !nodes.length;
+    markNav();
   };
-  const draw = () => {
+  return {
+    el, openAt,
+    sheet: () => open,
+    draw(next) {
+      // What you were answering is gone: say how it went, there, and open the one after it.
+      const was = open, place = was ? rows.findIndex((r) => r.nav === was.nav) : -1, had = !!was && was.inside();
+      const arriving = next.filter((r) => !order.includes(r.nav)), stay = order.filter((nav) => next.some((r) => r.nav === nav));
+      const isSession = (nav) => next.some((r) => r.nav === nav && r.sid), lastOwn = stay.reduce((at, nav, i) => isSession(nav) ? i + 1 : at, 0);
+      order = [...stay.slice(0, lastOwn), ...arriving.filter((r) => r.sid).map((r) => r.nav), ...stay.slice(lastOwn), ...arriving.filter((r) => !r.sid).map((r) => r.nav)];
+      rows = order.map((nav) => next.find((r) => r.nav === nav));
+      if (closed && rows.some((r) => r.nav === closed.nav)) closed = null;
+      let follow = null;
+      if (was && !rows.some((r) => r.nav === was.nav)) {
+        const said = was.outcome(), name = was.el.querySelector(".q-t").textContent, href = was.el.querySelector(".q-t").getAttribute("href");
+        const word = said === null ? "No longer waiting." : said ? "Answered:" : "Answered.";
+        closed = { nav: was.nav, at: Math.max(0, place), el: h("div", { class: "hm-answered", role: "status" }, h("span", { class: "hm-tick", "aria-hidden": "true" }, said === null ? null : uiIcon("check")), h("span", { class: "hm-answered-t", dir: "auto" }, h("b", { textContent: word }), said ? ` ${said}` : ""), h("a", { href, dir: "auto", textContent: name, "data-key": `answered:${was.nav}` })) };
+        was.leave(); open = null;
+        follow = rows[place] || rows[0] || null;
+      }
+      const start = follow || (!open && rows[0]);
+      if (start) {
+        openAt(start.nav);
+        if (had) { navKey = start.nav; open.el.focus({ preventScroll: true }); open.el.scrollIntoView({ block: "nearest" }); }  // its choices wait for a key of their own
+      } else if (open) open.update(rows.find((r) => r.nav === open.nav));
+      paint();
+      if (had && !open) view.focus({ preventScroll: true });
+    },
+    // The page's keys, with the open sheet among them. Esc steps out of the sheet before it leaves the page.
+    space() { if (open && navKey === open.nav) { open.press(); return true; } if (rows.some((r) => r.nav === navKey)) { openAt(navKey, true); return true; } return false; },
+    inside: () => !!open && open.inside(),
+    out() { navKey = open.nav; view.focus({ preventScroll: true }); markNav(); },
+    leave() { if (open) open.leave(); },
+  };
+}
+const askHints = (needs) => [...(needs.sheet().asks() ? [["1–9", "choose"], ["↑ ↓", "move"]] : []), ["esc", "back to the list"]];
+
+// ── What happened: commits, what agents learned, dreams and closed sessions, one story by day ──
+const dayWord = (at) => { const days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(at * 1000).setHours(0, 0, 0, 0)) / 86400000); return days <= 0 ? "Today" : days === 1 ? "Yesterday" : dayOf(at); };
+const closedStory = (sessions) => sessions.filter((s) => s.closedAt).map((s) => ({ kind: "session", text: bareTitle(s), note: noteLine(s.note) || "", href: `#/s/${s.id}`, at: s.closedAt, project: ownerName(s) }));
+const storySays = { commit: "Commit", memory: "Memory", dream: "Dream", session: "Session closed" };
+const story = (rows, { showProject, name, most = 12, more } = {}) => {
+  const items = [];
+  for (let i = 0; i < rows.length;) {
+    const first = rows[i], m = first.kind === "memory" && first.text.match(DREAM_ROW);
+    let j = i + 1;
+    if (m) while (j < rows.length && rows[j].kind === "memory" && rows[j].who === first.who && rows[j].project === first.project && (rows[j].text.match(DREAM_ROW) || [])[1] === m[1]) j++;
+    items.push(m ? { kind: "dream", at: first.at, project: first.project, who: first.who, stem: m[1], group: rows.slice(i, j) } : first);
+    i = j;
+  }
+  const meta = (a) => { const p = showProject && project(a.project); return [p ? p.display : "", a.kind === "commit" && a.who !== (a.project || name) ? a.who : a.kind === "memory" ? (a.who === "human" ? "by you" : `learned by ${a.who}`) : a.kind === "session" ? "closed" : ""].filter(Boolean).join(", "); };
+  const line = (a) => {
+    const when = h("time", { textContent: clockOf(new Date(a.at * 1000)) }), dotted = h("i", { class: `st-mark is-${a.kind}`, role: "img", "aria-label": storySays[a.kind] });
+    if (a.kind === "dream") {
+      const key = `${a.project || ""}:${a.stem}:${a.who}`;
+      return h("li", {}, dotted, h("details", { class: "feed-group", open: feedOpen.has(key), ontoggle: (e) => { if (e.currentTarget.open) feedOpen.add(key); else feedOpen.delete(key); } },
+        h("summary", {}, h("span", { class: "st-t" }, `A dream changed ${countOf(a.group.length, "line")} of memory`, h("span", { class: "chev-s" }, svg(UI.chev)), h("small", { textContent: meta(a) }))),
+        h("ol", { class: "st-items" }, a.group.map((row) => h("li", {}, row.text.match(DREAM_ROW)[3], changeLine(row))))), when);
+    }
+    return h("li", {}, dotted, h("span", { class: "st-t" }, a.href ? h("a", { class: "in-link", href: a.href, dir: "auto", textContent: a.text }) : h("span", { dir: "auto", textContent: a.text }), " ", h("small", { dir: "auto", textContent: meta(a) }), a.note ? h("span", { class: "st-note", dir: "auto", textContent: a.note }) : null, changeLine(a)), when);
+  };
+  const shown = items.slice(0, most), days = [];
+  shown.forEach((a) => { const word = dayWord(a.at), last = days[days.length - 1]; if (last && last.word === word) last.items.push(a); else days.push({ word, items: [a] }); });
+  return h("div", { class: "feed hm-story" }, days.map((d) => [h("h3", { textContent: d.word }), h("ol", {}, d.items.map(line))]),
+    items.length > shown.length && more ? h("button", { type: "button", class: "hm-fold", "data-key": "story-more", onclick: more }, `Show ${items.length - shown.length} more`) : null);
+};
+// Two weeks as fourteen strokes: a quiet day is a dot on the line.
+const pulseMark = (days) => {
+  const top = Math.max(1, ...days), n = days.reduce((a, b) => a + b, 0);
+  return s_("svg", { class: "hm-pulse", viewBox: "0 0 68 20", width: 68, height: 20, role: "img", "aria-label": `${n} commits and memory writes in two weeks` }, s_("path", { d: days.map((d, i) => { const tall = d ? Math.max(3, Math.round(20 * d / top)) : 1; return `M${i * 5} 20v-${tall}h3v${tall}z`; }).join("") }));
+};
+
+let homeFacts = null;  // the last answer of /api/home, so coming back to Home shows it at once
+function pageNow() {
+  const wanted = homeTabWanted;
+  homeTabWanted = null;
+  const root = h("div", { class: "rv-page home" }), main = h("div", { class: "hm-main" }), aside = h("div", { class: "hm-side" });
+  const line = h("h2", { class: "rv-line" }), lostBox = h("div", { class: "hm-lost" }), startBox = h("section", { class: "hm-start compose-panel", "aria-label": "Start a session" }), offers = h("div", { class: "hm-offers" }), boardBox = h("div", { class: "hm-boards" });
+  const work = pagePart("Working", "hm-working"), done = pagePart("Finished", "hm-done"), told = pagePart("What happened", "hm-told"), places = pagePart("Projects", "hm-projects");
+  const firstRun = h("div", { class: "hm-first", hidden: true }, h("p", { textContent: "A project keeps its sessions together with what Claude learned in them. Start with a folder you already work in, or a new one." }), h("a", { class: "btn primary", href: "#/new", textContent: "Create a project" }));
+  const foot = h("p", { class: "hm-foot" });
+  const row_ = rowKeeper(), place_ = rowKeeper(), kept = new Set();  // kept: read here, so they stay where they were until you leave
+  let data = homeFacts, failed = false, readOpen = false, allWork = false, allDone = false, storyMost = 8, compose = null, at = "", order = null, left = false;
+  let rows = { needs: [], working: [], done: [] };
+  const draw = calmly(() => drawNow());
+  const needs = needsList({ redraw: (now) => draw(now) });
+  // Each list on its own: a session that goes from Working to Needs you fades in there, it doesn't fly across the page.
+  const motions = [queueMotion(() => needs.el, { ...QUEUE_ROWS, rows: "[data-nav]" }), queueMotion(() => work.body), queueMotion(() => done.body)];
+  main.append(needs.el, lostBox, work.el, done.el, told.el);
+  aside.append(startBox, offers, boardBox, places.el, foot);
+  root.append(line, firstRun, h("div", { class: "rv-two" }, main, aside));
+  view.append(root);
+  // One column: the start box comes right after what needs you, in the page's order too, not only to the eye.
+  const fold = () => { const one = root.clientWidth < 784, home = one ? needs.el : null; if (one && startBox.previousElementSibling !== needs.el) home.after(startBox); else if (!one && startBox.parentNode !== aside) aside.prepend(startBox); };
+  const watch = new ResizeObserver(fold);
+  watch.observe(root);
+
+  const startIn = (name, focus) => {
+    const words = compose ? compose.take() : "";
+    at = name;
+    saved.set("home.project", name);
+    compose = composer({ name, pick: (to) => startIn(to, true) });
+    fill(startBox, compose.el);
+    if (words) compose.fill(words); else if (focus) compose.focus();
+  };
+  const jump = (key) => {
+    const part = { needs: needs.el, working: work.el, done: done.el }[key], first = part.querySelector("[data-nav]");
+    if (!first) { toast({ needs: "Nothing needs you", working: "Nothing is working", done: "Nothing finished that you haven't read" }[key]); return; }
+    navKey = key === "needs" && needs.sheet() ? needs.sheet().nav : first.dataset.nav;
+    markNav();
+    (view.querySelector("[data-nav].sel") || part).scrollIntoView({ block: "nearest" });
+    part.scrollIntoView({ block: "nearest" });
+  };
+  const byKey = (key) => () => { if (!needs.inside()) jump(key); };  // in the sheet a number is a choice, and the sheet takes it
+  const toggleRead = (row) => { if (!row || !row.onRead) return; kept.add(row.sid); setRead([row.sid], !row.read); toast(row.read ? "Marked unread" : "Marked read"); draw(true); };
+  page.ownSpace = true;
+  bind(() => needs.inside() ? askHints(needs) : [["1 2 3", "needs you, working, finished"], ["j k", "move"], ["↵", "open"], ["space", "answer or peek"], ["e", "read"], ["i", "prompt"], ["n", "new session"]], {
+    n: () => newSession(), N: () => go("#/new"), i: () => compose && compose.focus(), tab: jump, 1: byKey("needs"), 2: byKey("working"), 3: byKey("done"),
+    e: () => toggleRead(rows.done.find((r) => r.nav === navKey)),
+    " ": () => { if (!needs.space() && session(navKey)) peekSession(navKey); },
+    Escape: () => needs.inside() ? needs.out() : goUp(),
+  });
+  ["focusin", "focusout"].forEach((name) => root.addEventListener(name, () => setTimeout(drawStatus)));
+
+  const gather = () => {
+    rows.needs = [...needRowsOf(S.sessions), ...S.projects.flatMap((p) => dreamRows(p, false)).map((row) => ({ ...row, state: "needs" }))];
+    rows.working = [...S.sessions.filter((s) => s.state === "working" || s.state === "closing").sort((a, b) => b.created - a.created).map((s) => ({ ...rowOf(s), p: ownerOf(s) })),
+      ...S.projects.filter((p) => p.dreaming).map((p) => ({ nav: `d:${p.name}`, href: `#/p/${P(p.name)}/dreams`, state: "dreaming", title: "Dreaming", line: p.batch ? `Reading ${countOf(p.batch, "session")}` : "Reading the latest sessions", p }))];
+    rows.done = S.sessions.filter(isDone).map((s) => { const row = { ...rowOf(s), p: ownerOf(s), read: isRead(s) }; row.onRead = () => toggleRead(row); return row; }).sort((a, b) => (b.at || 0) - (a.at || 0));
+  };
+  const lineOf = () => {
+    const n = rows.needs.length, going = rows.working.length, over = rows.done.filter((r) => !r.read).length, lost = lostNow().length;
+    if (n) return n === 1 ? "1 thing needs you" : `${n} things need you`;
+    const rest = [lost ? `${lost} stopped when the Mac restarted` : "", over ? `${over} finished` : "", going ? `${going} ${going === 1 ? "is" : "are"} working` : ""].filter(Boolean);
+    return `Nothing needs you${rest.length ? `. ${rest.join(", ")}.` : ""}`;
+  };
+  const capped = (list, all, most, key, open) => list.length > most + 1 && !all ? [...list.slice(0, most).map(keepRow), row_(key, [list.length - most], () => foldButton(key, `${list.length - most} more`, false, open))] : list.map(keepRow);
+  const keepRow = (row) => row_(row.nav, calmFacts(row), () => calmRow(row));
+
+  // ── Projects: what each is doing and when it was last worked on. The ones in use first, every one behind one press. ──
+  const lastOf = (p) => Math.max(0, ((data && data.projects[p.name]) || {}).last || 0, ...sessionsOf(p.name).map((s) => s.closedAt || (s.turn && s.turn.since) || s.created || 0));
+  const doing = (p) => {
+    const own = sessionsOf(p.name), kind = rollupOf(own), open = own.filter((s) => s.alive).length, last = lastOf(p);
+    if (kind === "needs" || attention(p.name) || dreamRows(p, true).length) return { rank: 0, state: "needs", word: "Needs you" };
+    if (kind === "working") return { rank: 1, state: "working", word: own.filter((s) => s.state === "working").length > 1 ? `${own.filter((s) => s.state === "working").length} working` : "Working" };
+    if (p.dreaming) return { rank: 1, state: "dreaming", word: "Dreaming" };
+    if (kind === "done") return { rank: 2, state: "finished", word: "Finished, not read yet" };
+    const when = last ? (Date.now() / 1000 - last < 86400 ? (ago(last) === "now" ? "Worked on just now" : `Worked on ${ago(last)} ago`) : `Last worked on ${dayOf(last)}`) : data || failed ? "Nothing here yet" : "";
+    return { rank: 3, state: "", word: [open ? `${open} open` : "", when].filter(Boolean).join(", ") };
+  };
+  const placeRow = (p) => {
+    const now = doing(p), days = data && data.projects[p.name] && data.projects[p.name].days;
+    return place_(p.name, [p.display, p.icon, now, p.lessons, p.setup.length, days], () => h("a", { class: "rv-row hm-project", href: `#/p/${P(p.name)}`, "data-nav": `p:${p.name}` },
+      mark(p, 25), h("span", { class: "q-main" }, h("span", { class: "q-t", dir: "auto", title: p.display, textContent: p.display }), h("span", { class: `q-line is-${now.state || "still"}` }, now.word, p.setup.length ? h("span", { class: "hm-lessons", textContent: "Setup isn't finished" }) : p.lessons ? h("span", { class: "hm-lessons", textContent: countOf(p.lessons, "lesson") }) : null)),
+      days && days.some(Boolean) ? pulseMark(days) : null));
+  };
+  const PLACES = 8;
+  const drawPlaces = () => {
+    const list = S.projects, byName = new Map(list.map((p) => [p.name, p])), ranked = () => [...list].sort((a, b) => doing(a).rank - doing(b).rank || lastOf(b) - lastOf(a)).map((p) => p.name);
+    if (!order || (data && !order.sure)) { order = ranked(); order.sure = !!data; }
+    list.forEach((p) => { if (!order.includes(p.name)) order.push(p.name); });
+    const long = list.length > PLACES + 1, all = !long || saved.get("home.allProjects", false);
+    const newLink = row_("new-project", [], () => h("a", { class: "rv-link", href: "#/new", textContent: "New project" }));
+    let nodes;
+    if (!all) {
+      const names = order.filter((name) => byName.has(name)), top = names.slice(0, PLACES);
+      names.slice(PLACES).forEach((name) => { if (doing(byName.get(name)).rank < 2) top.push(name); });  // never folded away while it needs you or works
+      nodes = top.map((name) => placeRow(byName.get(name)));
+    } else {
+      const foldered = groups().map((f) => [f, list.filter((p) => groupOf(p.name) === f.id)]).filter(([, inside]) => inside.length), loose = long || foldered.length ? list.filter((p) => !groupOf(p.name)) : order.filter((name) => byName.has(name)).map((name) => byName.get(name));
+      nodes = [...foldered.flatMap(([f, inside]) => [row_(`f:${f.id}`, [f.name], () => h("h3", { class: "hm-folder" }, uiIcon("folder"), h("span", { dir: "auto", textContent: f.name }))), ...inside.map(placeRow)]),
+        foldered.length && loose.length ? row_("f:", [], () => h("h3", { class: "hm-folder", textContent: "Not in a folder" })) : null, ...loose.map(placeRow)];
+    }
+    if (long) nodes.push(row_("all", [all, list.length], () => foldButton("all-projects", all ? "Show fewer" : `Show all ${list.length}`, all, () => { saved.set("home.allProjects", !all); draw(true); })));
+    places.set(list.length ? nodes : [], { side: newLink });
+  };
+
+  const drawNow = () => {
+    if (left) return;
     if (differs(top_, "home", phone.matches)) dashTop([tail("Home")], [phone.matches ? h("button", { class: "icon", type: "button", "data-key": "home-new", title: "New session", "aria-label": "New session", onclick: () => newSession() }, uiIcon("plus"))
-      : h("button", { class: "btn primary", "data-key": "home-new", textContent: "New session", onclick: () => newSession() }),
+      : h("button", { class: "btn", "data-key": "home-new", textContent: "New session", onclick: () => newSession() }),
       moreButton("More on Home", (anchor) => popover(anchor, [{ name: "New project", icon: "plus", run: () => go("#/new") }, { name: "New folder…", icon: "folderPlus", run: () => newFolder() }]), "home-more")]);
-    const key = JSON.stringify([S.projects, S.groups, S.boards, S.sessions.map((s) => [s.id, s.title, s.state, s.asking, s.error, s.now, s.said, s.note, s.closedAt, s.activity, s.turn, s.tally, s.alive, isDone(s) && isRead(s), s.asks, s.lost]), Math.floor(Date.now() / 60000), data, failed, iconStamp, orbsReady, chosen, everything, phone.matches, welcomeKey(), tourKey(), notifyAsk()]);
-    if (key === last) return;
-    last = key;
-    const metrics = data ? Object.values(data.metrics) : [];
-    const calls = metrics.reduce((n, m) => n + m.tool_calls, 0), errors = metrics.reduce((n, m) => n + m.tool_errors, 0);
-    const health = [`${S.projects.reduce((n, p) => n + p.lessons, 0)} lessons`, calls ? `${(100 * errors / calls).toFixed(1)} errors per 100 tool calls` : null].filter(Boolean).join(" · ");
-    const settleRows = motion();
-    fill(root,
-      lostPanel(),
-      S.projects.length ? queue() : null,
-      S.projects.length ? notifyPrompt() : null,
-      boardsPanel(),
-      tourOffer(),
-      welcomeCard(),
-      S.projects.length ? panel("Projects", h("span", { class: "head-fact", textContent: health }),
-        groups().map((f) => { const inside = S.projects.filter((p) => groupOf(p.name) === f.id); return inside.length ? h("section", { class: "card-folder" }, h("h3", {}, uiIcon("folder"), h("span", { dir: "auto", textContent: f.name })), h("div", { class: "cards" }, inside.map(card))) : null; }),
-        groups().some((f) => S.projects.some((p) => groupOf(p.name) === f.id)) && S.projects.some((p) => !groupOf(p.name)) ? h("h3", { class: "card-folder-loose" }, "Not in a folder") : null,
-        h("div", { class: "cards" }, S.projects.filter((p) => !groupOf(p.name)).map(card)))
-        : panel(null, null, h("div", { class: "empty-line first-run" }, h("span", { textContent: "No projects yet. A project keeps its memory and sessions together." }), h("a", { class: "btn primary", href: "#/new", textContent: "Create a project" }))),
-      failed && !data ? retryLine("Charts and activity didn't load. Retrying in 20 seconds.", load) : null,
-      h("div", { class: "panel-row" },
-        data && data.pulse.length ? panel("Commits and memory writes, 14 days", null, barsChart(data.pulse)) : null,
-        toolMix(S.sessions) ? panel("Tool calls", null, toolMix(S.sessions)) : null),
-      data && data.activity.length ? panel("Activity", feedLegend(), feed(data.activity, true)) : null);
-    settleRows(`${shown}:${everything}`);
+    const any = S.projects.length > 0;
+    firstRun.hidden = any;
+    startBox.hidden = !any;
+    if (!any) { line.textContent = "Nothing here yet"; compose = null; at = ""; fill(startBox); }
+    else if (!compose || !project(at)) { const want = saved.get("home.project", ""); startIn(project(want) ? want : projectForNew()); }
+    gather();
+    if (any) { const text = lineOf(); if (line.textContent !== text) line.textContent = text; }
+    const settled = motions.map((before) => before());
+    // On one column the start box sits under this list: while you write there, the list waits rather than push it down.
+    if (!(startBox.parentNode === main && startBox.contains(document.activeElement))) needs.draw(rows.needs);
+    if (differs(lostBox, lostNow().map((s) => [s.id, s.title, s.lost, s.said]), orbsReady)) fill(lostBox, lostPanel());
+    work.set(capped(rows.working, allWork, 8, "work-more", () => { allWork = true; draw(true); }), { n: rows.working.length });
+    const unread = rows.done.filter((r) => !r.read || kept.has(r.sid)), read = rows.done.filter((r) => r.read && !kept.has(r.sid));
+    done.set([...capped(unread, allDone, phone.matches ? 5 : 8, "done-more", () => { allDone = true; draw(true); }),
+      read.length ? row_("read", [read.length, readOpen], () => foldButton("done-read", `${read.length} you have read`, readOpen, () => { readOpen = !readOpen; draw(true); })) : null, ...(readOpen ? read.map(keepRow) : [])], { n: rows.done.filter((r) => !r.read).length });
+    const acts = data ? [...data.activity, ...closedStory(S.sessions.filter((s) => !isDone(s)))].sort((a, b) => b.at - a.at) : [];
+    if (differs(told.body, any, acts, failed, storyMost, dayWord(Date.now() / 1000), iconStamp)) told.set(!any ? [] : failed && !data ? retryLine("What happened didn't load. Retrying in 20 seconds.", load) : acts.length ? story(acts, { showProject: true, most: storyMost, more: () => { storyMost = 99; draw(true); } }) : []);
+    // One offer at a time, beside the questions and never above them.
+    if (differs(offers, notifyAsk(), welcomeKey(), tourKey(), any)) fill(offers, welcomeCard() || tourOffer() || (any && notifyPrompt()));
+    if (differs(boardBox, S.boards, boards().map((b) => [boardState(b), boardSessions(b).map((s) => [bareTitle(s), s.project])]), phone.matches, orbsReady, iconStamp, prefixSpec().label)) fill(boardBox, boardsPanel());
+    drawPlaces();
+    const metrics = data ? Object.values(data.metrics) : [], calls = metrics.reduce((n, m) => n + m.tool_calls, 0), errors = metrics.reduce((n, m) => n + m.tool_errors, 0), lessons = S.projects.reduce((n, p) => n + p.lessons, 0);
+    foot.textContent = [lessons ? `${countOf(lessons, "lesson")} in all` : "", calls ? `${(100 * errors / calls).toFixed(1)} errors per 100 tool calls` : ""].filter(Boolean).join(", ");
+    settled.forEach((after) => after("home"));
+    fold();
     markNav();
   };
   const load = async () => {
-    try { data = await api("/api/home"); failed = false; } catch { failed = true; }
+    try { data = homeFacts = await api("/api/home"); failed = false; } catch { failed = true; }
     if (!root.isConnected) return;  // the answer came after you left Home: its draw would retitle the next page
     if (held()) { owed = true; return; }
     draw();
   };
-  draw();
+  draw(true);
   load();
+  if (wanted) jump(wanted);
   const timer = setInterval(load, 20000);
   page.update = draw;
-  page.leave = () => clearInterval(timer);
+  page.leave = () => { left = true; clearInterval(timer); draw.stop(); needs.leave(); watch.disconnect(); };
 }
 
-// ── A project's Overview (feat/polish-pages): what needs you, then the prompt, what runs, how it went, worktrees, agents ──
-// Nothing here is an empty panel: a part with nothing to say is left out, and "Nothing is running" is one line.
+// ── A project's Overview: start something, what needs you here, what runs, what finished, and what happened. At the
+// side the facts, each with its one action. A part with nothing to say is left out. ──
 function pageHome(name) {
   const mine = page;
-  const dash = h("div", { class: "dash overview" });
-  const compose = composer({ name });
-  const ideasBox = h("div", { class: "ideas" });
-  view.append(h("div", { class: "workspace" }, dash));
-  const needsBox = h("div", { class: "needs-box" });
-  const composeBox = h("section", { class: "panel compose-panel", "aria-label": "Start a session" }, ideasBox, compose.el);
-  const boardBox = h("div", { class: "board-box" });
-  const hubBox = h("div", { class: "hub-box" });  // the home project's: hub-wide sessions, and the way to start one
-  const setupBox = h("div", { class: "setup-box" });
-  const rail = h("div", { class: "panel-row rail" });
-  const mainRest = h("div", { class: "col-rest" });
-  const chartsBox = h("div", { class: "panel-row charts" });
-  const treesBox = h("div", { class: "trees-box" });  // the project's worktrees: checkouts and left-over branches
-  dash.append(needsBox, composeBox, boardBox, hubBox, chartsBox, mainRest, treesBox, rail, setupBox);
-  let trees = null, treeSig = "";
-  const loadTrees = async () => { try { trees = await api(`/api/p/${P(name)}/worktrees`); } catch { /* the list waits for the next load */ } if (!held()) drawTrees(); };
+  const root = h("div", { class: "rv-page overview" }), main = h("div", { class: "hm-main" }), aside = h("aside", { class: "hm-side hm-facts-col", "aria-label": "About this project" });
+  const compose = composer({ name }), ideasBox = h("div", { class: "ideas" });
+  const composeBox = h("section", { class: "hm-start compose-panel", "aria-label": "Start a session" }, compose.el, ideasBox);
+  const needsPart = pagePart("Needs you", "needs-here"), work = pagePart("Working", "hm-working"), done = pagePart("Finished", "hm-done"), idle = pagePart("Also open", "hm-idle"), told = pagePart("What happened", "hm-told");
+  const quiet = h("div", { class: "board-quiet" }), hubBox = h("div", { class: "hub-box" });  // the home project's: hub-wide sessions, and the way to start one
+  const setupBox = h("div", { class: "setup-box" }), codeBox = h("div"), memoryBox = h("div"), dreamBox = h("div"), agentBox = h("div"), treesBox = h("div", { class: "trees-box" }), mapBox = h("div"), toolBox = h("div");
+  const row_ = rowKeeper(), hubRow_ = rowKeeper(), kept = new Set();
+  let trees = null, treeSig = "", data = null, endedOpen = false, hubEndedOpen = false, failed = false, storyMost = 12, agentsOpen = false, left = false, doneRows = [];
+  const draw = calmly(() => drawNow());
+  const needs = needsList({ inProject: true, redraw: (now) => draw(now) });
+  main.append(needsPart.el, h("div", { class: "board-box" }, work.el, done.el, idle.el, quiet), hubBox, told.el);
+  aside.append(setupBox, codeBox, memoryBox, dreamBox, agentBox, treesBox, mapBox, toolBox);
+  root.append(composeBox, h("div", { class: "rv-two" }, main, aside));
+  view.append(root);
+  const loadTrees = async () => { try { trees = await api(`/api/p/${P(name)}/worktrees`); } catch { /* the list waits for the next load */ } if (!left && !held()) drawTrees(); };
   const drawTrees = () => {
     // A session in a worktree that starts, closes or changes its checkout asks for the list again.
     const sig = JSON.stringify(S.sessions.filter((s) => s.project === name && s.isolate).map((s) => [s.id, s.alive, s.state, s.tree && s.tree.checkout]));
@@ -2657,10 +2957,15 @@ function pageHome(name) {
     treeSig = sig;
     if (differs(treesBox, trees)) fill(treesBox, treesPanel(name, trees, loadTrees));
   };
-  let data = null, last = "", endedOpen = false, hubEndedOpen = false, failed = false;
-  bind([["j k", "move"], ["↵", "open"], ["i", "prompt"], ["n", "new session"], ["m", "memory"], ["d", "dreams"], [",", "project settings"]], {
+  const toggleRead = (row) => { if (!row) return; kept.add(row.sid); setRead([row.sid], !row.read); toast(row.read ? "Marked unread" : "Marked read"); draw(true); };
+  page.ownSpace = true;
+  bind(() => needs.inside() ? askHints(needs) : [["j k", "move"], ["↵", "open"], ["space", "answer or peek"], ["i", "prompt"], ["n", "new session"], ["m", "memory"], ["d", "dreams"], [",", "project settings"]], {
     i: () => compose.focus(), n: () => newSession(name), m: () => go(`#/p/${P(name)}/memory`), d: () => go(`#/p/${P(name)}/dreams`), ",": () => projectSettings(name),
+    e: () => toggleRead(doneRows.find((r) => r.nav === navKey)),
+    " ": () => { if (!needs.space() && session(navKey)) peekSession(navKey); },
+    Escape: () => needs.inside() ? needs.out() : goUp(),
   });
+  ["focusin", "focusout"].forEach((word) => root.addEventListener(word, () => setTimeout(drawStatus)));
 
   const showAgent = (agent) => {
     const dialog = h("dialog", { class: "agent-sheet" });
@@ -2674,16 +2979,10 @@ function pageHome(name) {
         h("button", { class: "btn primary", textContent: "Start with this agent", onclick: () => { dialog.close(); compose.useAgent(agent.name); } }))));
     sheet(dialog);
   };
-
-  const suggestions = () => {
-    if (!data) return [];
-    const ideas = [];
-    for (const r of data.repos) {
-      if (r.dirty) ideas.push({ text: `Review ${r.dirty} uncommitted in ${r.name}`, prompt: `Review the uncommitted changes in ${r.name}. Group them into sensible commits and tell me anything that looks wrong. Don't commit yet.`, mode: "plan" });
-      else if (!["main", "master", "detached"].includes(r.branch)) ideas.push({ text: `Summarise ${r.branch}`, prompt: `Summarise what's on the ${r.branch} branch in ${r.name} compared with the main branch, and what's left before it can merge.`, mode: "plan" });
-    }
-    return ideas.slice(0, 2);
-  };
+  const ideaOf = (r) => r.dirty ? { text: `Sort out ${countOf(r.dirty, "uncommitted file")}${data.repos.length > 1 ? ` in ${r.name}` : ""}`, prompt: `Review the uncommitted changes in ${r.name}. Group them into sensible commits and tell me anything that looks wrong. Don't commit yet.`, mode: "plan" }
+    : r.branch && !["main", "master", "detached", "HEAD"].includes(r.branch) ? { text: `Summarise ${r.branch}`, prompt: `Summarise what's on the ${r.branch} branch in ${r.name} compared with the main branch, and what's left before it can merge.`, mode: "plan" } : null;
+  const suggestions = () => data ? data.repos.map(ideaOf).filter(Boolean).slice(0, 2) : [];
+  const write = (idea) => { compose.fill(idea.prompt, idea.mode); composeBox.scrollIntoView({ block: "nearest" }); };
 
   // Nothing has run here yet: the first useful thing is a session. One over code you have starts by reading it.
   const firstSession = () => data.code
@@ -2691,70 +2990,57 @@ function pageHome(name) {
       h("button", { type: "button", class: "btn", textContent: "Write that request", onclick: () => compose.fill("Read this codebase and tell me how it is laid out, how to run it and how to test it. Don't change anything.", "plan") }))
     : h("div", { class: "start-here" }, h("div", {}, h("h2", { textContent: "Start the first session" }), h("p", { textContent: "The folder is empty and ready. Say what you want to build, and Claude starts there." })),
       h("button", { type: "button", class: "btn", textContent: "Write the first task", onclick: () => compose.focus() }));
+  const newAgent = () => { compose.fill("Create a new subagent in .claude/agents for this project. It should: ", "acceptEdits"); composeBox.scrollIntoView({ block: "nearest" }); };
+  const fact = (title, action, cls, ...body) => h("section", { class: `hm-fact ${cls}` }, h("header", {}, h("h2", { textContent: title }), action), body);
 
-  const newAgent = () => compose.fill("Create a new subagent in .claude/agents for this project. It should: ", "acceptEdits");
-  const buildAgent = () => h("button", { class: "icon", title: "Build a new agent", "aria-label": "Build a new agent", onclick: newAgent }, uiIcon("plus"));
-  const draw = () => {
-    const p = project(name);
-    if (!p) return;
-    // The home project's Overview holds the hub-wide sessions too (README, "Hub sessions"), in a panel of their own.
-    const hubwide = isHubHome(p) ? S.sessions.filter((s) => s.project === HUB) : [];
-    const sessions = S.sessions.filter((s) => s.project === name);
-    const count = (state) => sessions.filter((s) => s.state === state).length;
-    const working = count("working"), waiting = count("needs");
-    if (differs(top_, "project", tabsKey(p))) projectTop(p, "home", []);
-    const ages = sessions.map((s) => ({ ...s, age: Math.round((Date.now() / 1000 - s.created) / 60) }));
-    const hubAges = hubwide.map((s) => ({ ...s, age: Math.round((Date.now() / 1000 - s.created) / 60) }));
-    const key = JSON.stringify([p, ages, hubAges, data, iconStamp, endedOpen, hubEndedOpen, failed, !!hubHome()]);
-    if (key === last) return;
-    last = key;
-    const order = { needs: 0, working: 1, finished: 2, shell: 3 };
-    const gone = (s) => (s.state === "ended" || s.state === "closed") && !s.alive;
-    const asking = sessions.filter((s) => !gone(s) && (s.state === "needs" || s.state === "error"));
-    const hubAsking = hubwide.filter((s) => !gone(s) && (s.state === "needs" || s.state === "error"));
-    const active = sessions.filter((s) => !gone(s) && !asking.includes(s)).sort((a, b) => (order[a.state] ?? 3) - (order[b.state] ?? 3) || b.created - a.created);
-    const ended = sessions.filter(gone).sort((a, b) => (b.closedAt || b.created) - (a.closedAt || a.created));
-    const endedWord = ended.every((s) => s.state === "ended") ? "ended" : "closed";
-    const metric = data && data.metrics[data.metrics.length - 1];
-    const starting = !!data && !sessions.length && !hubwide.length && !p.latest;
-    if (starting !== (composeBox.nextElementSibling === setupBox)) { if (starting) composeBox.after(setupBox); else dash.append(setupBox); }
-    if (differs(setupBox, p.setup)) fill(setupBox, p.setup.length ? panel("Finish setting up", null, p.setup.map((item, i) => h("a", { class: "notice", href: item.go === "sessions" || item.go === "commit" ? `#/p/${P(name)}` : `#/p/${P(name)}/${item.go}`, "data-nav": `setup:${i}`,
-        onclick: item.go === "sessions" ? (e) => { e.preventDefault(); openClaude(name); } : item.go === "commit" ? guard(async (e) => { e.preventDefault(); const { ignored } = await api(`/api/p/${P(name)}/commit-kit`, { repo: item.repo }); toast(ignored && ignored.length ? `Committed, but for ${countOf(ignored.length, "file")} your git ignores` : "Committed"); await tick(); }) : undefined }, dot(), h("span", { class: "t", textContent: item.text }), item.go === "commit" ? h("span", { class: "go", textContent: "Commit" }) : null))) : null);
-    // What needs you here: its sessions that ask, then what its dreams left, in Home's own rows.
-    const needRows = [...byAttention([...asking, ...hubAsking]).map((s) => ({ nav: s.id, sid: s.id, href: `#/s/${s.id}`, state: s.state, title: bareTitle(s), line: `${s.project === HUB ? "Hub-wide · " : ""}${s.state === "error" ? s.error || "Stopped with an error" : oneLine(s.asking) || "Needs your input"}`, at: changedAt(s) })),
-      ...dreamRows(p, true)];
-    if (differs(needsBox, needRows, needRows.map((row) => row.at && ago(row.at)))) fill(needsBox, needRows.length ? h("section", { class: "panel needs-here", "aria-labelledby": "needs-here-t" },
-      h("header", {}, h("h2", { id: "needs-here-t" }, "Needs you", h("span", { class: "h-n need", textContent: String(needRows.filter((r) => !r.nav.endsWith(":more")).length) }))),
-      h("div", { class: "qlist" }, needRows.map((row) => askRow({ ...row, p: row.lineP, meta: row.at ? h("time", { textContent: ago(row.at) }) : null, acts: row.sid && row.state === "needs" ? answerButton(row.sid) : null })))) : null);
-    if (differs(boardBox, ages, endedOpen)) fill(boardBox, active.length || (ended.length && endedOpen) ? h("section", { class: "panel board" },
-      h("header", {}, h("h2", {}, "Sessions", working ? h("span", { class: "h-n", textContent: `${working} working` }) : null), active.some((s) => s.trace && s.trace.length) ? legend() : null),
-      active.map((s) => strip(s)),
-      ended.length ? h("button", { class: "disclose", "aria-expanded": endedOpen ? "true" : "false", onclick: () => { endedOpen = !endedOpen; last = ""; draw(); } }, h("span", { class: `chev ${endedOpen ? "open" : ""}` }, svg(UI.chev)), `${ended.length} ${endedWord}`) : null,
-      endedOpen ? ended.map((s) => strip(s)) : null)
-      : h("div", { class: "board-quiet" }, h("span", { class: "empty-line", textContent: asking.length ? "Nothing else is running." : ended.length ? "Nothing is running." : "Nothing has run here yet." }),
-        ended.length ? h("button", { class: "disclose", "aria-expanded": "false", onclick: () => { endedOpen = true; last = ""; draw(); } }, h("span", { class: "chev" }, svg(UI.chev)), `${ended.length} ${endedWord}`) : null));
-    if (differs(hubBox, hubAges, hubEndedOpen, isHubHome(p))) fill(hubBox, isHubHome(p) ? hubPanel(hubwide.filter((s) => !hubAsking.includes(s)), hubEndedOpen, () => { hubEndedOpen = !hubEndedOpen; last = ""; draw(); }) : null);
+  const drawFacts = (p, sessions) => {
+    if (differs(setupBox, p.setup)) fill(setupBox, p.setup.length ? fact("Finish setting up", null, "", p.setup.map((item, i) => h("a", { class: "notice", href: item.go === "sessions" || item.go === "commit" ? `#/p/${P(name)}` : `#/p/${P(name)}/${item.go}`, "data-nav": `setup:${i}`,
+      onclick: item.go === "sessions" ? (e) => { e.preventDefault(); openClaude(name); } : item.go === "commit" ? guard(async (e) => { e.preventDefault(); const { ignored } = await api(`/api/p/${P(name)}/commit-kit`, { repo: item.repo }); toast(ignored && ignored.length ? `Committed, but for ${countOf(ignored.length, "file")} your git ignores` : "Committed"); await tick(); }) : undefined }, h("span", { class: "t", textContent: item.text }), item.go === "commit" ? h("span", { class: "go", textContent: "Commit" }) : h("span", { class: "chev", "aria-hidden": "true" }, svg(UI.chev))))) : null);
+    const repos = data ? data.repos : null, one = repos && repos.length === 1;
+    const says = (r) => [r.branch ? (r.branch === "detached" ? "On no branch" : ["On ", h("span", { class: "mono", textContent: r.branch })]) : "No commits yet", r.dirty ? `. ${countOf(r.dirty, "file")} ${r.dirty === 1 ? "isn't" : "aren't"} committed.` : r.branch ? ". Everything is committed." : "."];
+    const sort = (r) => { const idea = ideaOf(r); return idea ? h("button", { type: "button", class: "rv-link", "data-key": `code:${r.name}`, title: "Writes the request in the box above. Nothing starts.", textContent: r.dirty ? "Sort it out" : "Summarise it", onclick: () => write(idea) }) : null; };
+    if (differs(codeBox, repos)) fill(codeBox, repos && repos.length ? fact("Code", one ? sort(repos[0]) : null, "", one ? h("p", {}, says(repos[0])) : repos.map((r) => h("div", { class: "hm-repo" }, h("p", {}, h("b", { textContent: r.name }), " ", says(r)), sort(r)))) : null);
+    if (differs(memoryBox, p.lessons)) fill(memoryBox, fact("Memory", h("a", { class: "rv-link", href: `#/p/${P(name)}/memory`, "data-key": "fact-memory", textContent: p.lessons ? "Read it" : "Open" }), "", h("p", { textContent: p.lessons ? `${countOf(p.lessons, "lesson")}. Every session here starts with them.` : "No lessons yet. Sessions write down what the code can't tell the next one." })));
+    const schedule = p.schedule, hour = schedule ? schedule.hour : null;  // none: the kit puts the project on its hourly scheduler
+    if (differs(dreamBox, schedule, dreamCheck(p.check))) fill(dreamBox, fact("Dreams", h("button", { type: "button", class: `switch ${schedule ? "on" : ""}`, title: "Automatic dreams", "aria-label": "Automatic dreams", "data-key": "dreams-switch", "aria-pressed": schedule ? "true" : "false", onclick: guard(async () => { await api(`/api/p/${P(name)}/schedule`, { on: !schedule, hour }); await tick(); }) }), "dream-row",
+      h("p", { class: "k", textContent: schedule ? dreamTiming(schedule, "Dreams ") : "Off. Turned on, Claude rereads the sessions when the project is idle and suggests what to remember." }), dreamWhy(p.check)));
+    const agents = data ? data.agents : null;
+    if (differs(agentBox, agents, agentsOpen)) fill(agentBox, agents ? fact("Agents", h("button", { type: "button", class: "rv-link", "data-key": "build-agent", textContent: "Build one", onclick: newAgent }), "", agents.length ? [(agentsOpen || agents.length <= 5 ? agents : agents.slice(0, 4)).map((a) => h("button", { type: "button", class: "agent-row", "data-key": `agent:${a.name}`, title: a.description || undefined, onclick: () => showAgent(a) }, h("b", { textContent: a.name }), a.description ? h("span", { textContent: a.description }) : null)),
+      agents.length > 5 && !agentsOpen ? foldButton("agents-more", `${agents.length - 4} more`, false, () => { agentsOpen = true; draw(true); }) : null] : h("p", { textContent: "None yet. An agent is Claude with one job and its own instructions." })) : null);
     drawTrees();
-    if (differs(mainRest, data && data.activity, failed)) fill(mainRest,
-      failed && !data ? retryLine("This project's details didn't load. Retrying in 20 seconds.", load) : null,
-      data && data.activity.length ? panel("Activity", feedLegend(), feed(data.activity, false)) : null);
+    if (differs(mapBox, p.map)) fill(mapBox, p.map ? mapRow(name, p.map) : fact("Code map", h("a", { class: "rv-link", href: `#/p/${P(name)}/map`, "aria-label": "Set up the code map", "data-key": "fact-map", textContent: "Set up" }), "map-off", h("p", { textContent: "Off. With it, sessions can look up who calls what." })));
+    const metrics = data ? data.metrics : [], metric = metrics[metrics.length - 1], before = metrics[metrics.length - 2], mix = toolMix(sessions);
+    if (differs(toolBox, sessions.map((s) => s.tally), metric, before)) fill(toolBox, mix || (metric && metric.tool_calls) ? fact("Tools used", null, "", mix, metric && metric.tool_calls ? h("p", { textContent: `${metric.errors_per_100_tool_calls} errors per 100 calls at the last dream${before && before.tool_calls ? `, vs ${before.errors_per_100_tool_calls} the dream before` : ""}.` }) : null) : null);
+  };
+
+  const drawNow = () => {
+    const p = project(name);
+    if (left || !p) return;
+    // The home project's Overview holds the hub-wide sessions too (README, "Hub sessions"), in a part of their own.
+    const hubwide = isHubHome(p) ? S.sessions.filter((s) => s.project === HUB) : [], sessions = S.sessions.filter((s) => s.project === name);
+    if (differs(top_, "project", tabsKey(p))) projectTop(p, "home", []);
+    const asking = (s) => !gone(s) && (s.state === "needs" || s.state === "error"), live = sessions.filter((s) => !gone(s) && !asking(s));
+    const needRows = [...needRowsOf([...sessions, ...hubwide].filter(asking)), ...dreamRows(p, true).map((row) => ({ ...row, state: "needs" }))];
+    needs.draw(needRows);
+    needsPart.set(needs.el.childElementCount ? [needs.el] : [], { n: needRows.filter((r) => !r.nav.endsWith(":more")).length });
+    const busy = live.filter((s) => s.state === "working" || s.state === "closing").sort((a, b) => b.created - a.created);
+    const over = live.filter((s) => s.state === "finished" && (!isRead(s) || kept.has(s.id))), rest = live.filter((s) => !busy.includes(s) && !over.includes(s)).sort((a, b) => b.created - a.created);
+    const ended = sessions.filter(gone).sort((a, b) => (b.closedAt || b.created) - (a.closedAt || a.created)), endedWord = ended.every((s) => s.state === "ended") ? "ended" : "closed";
+    const keepRow = (row) => row_(row.nav, calmFacts(row), () => calmRow(row));
+    doneRows = over.map((s) => { const row = { ...projectRow_(s), read: isRead(s) }; row.onRead = () => toggleRead(row); return row; });
+    work.set(busy.map(projectRow_).map(keepRow), { n: busy.length });
+    done.set(doneRows.map(keepRow), { n: doneRows.filter((r) => !r.read).length });
+    idle.set(rest.map(projectRow_).map(keepRow), { n: rest.length });
+    const running = busy.length + over.length + rest.length;
+    arrange(quiet, running ? null : row_("quiet", [needRows.some((r) => r.sid), ended.length > 0], () => h("span", { class: "empty-line", textContent: needRows.some((r) => r.sid) ? "Nothing else is running." : ended.length ? "Nothing is running." : "Nothing has run here yet." })),
+      ended.length ? row_("ended", [ended.length, endedWord, endedOpen], () => foldButton("ended", `${ended.length} ${endedWord}`, endedOpen, () => { endedOpen = !endedOpen; draw(true); })) : null, endedOpen ? h("div", { class: "hm-rows" }, ended.map(projectRow_).map(keepRow)) : null);
+    if (differs(hubBox, hubwide.map((s) => calmFacts(projectRow_(s))), hubwide.map((s) => [s.id, s.state, s.alive]), hubEndedOpen, isHubHome(p), orbsReady)) fill(hubBox, isHubHome(p) ? hubPanel(hubwide.filter((s) => !asking(s)), hubEndedOpen, () => { hubEndedOpen = !hubEndedOpen; draw(true); }) : null);
+    const acts = data ? [...data.activity, ...closedStory(sessions)].sort((a, b) => b.at - a.at) : [];
+    if (differs(told.body, acts, failed, storyMost, dayWord(Date.now() / 1000))) told.set(failed && !data ? retryLine("This project's details didn't load. Retrying in 20 seconds.", load) : acts.length ? story(acts, { name, most: storyMost, more: () => { storyMost = 99; draw(true); } }) : []);
+    const starting = !!data && !sessions.length && !hubwide.length && !p.latest;
     if (starting) { if (differs(ideasBox, "first", data.code)) fill(ideasBox, firstSession()); }
-    else if (differs(ideasBox, suggestions())) fill(ideasBox, suggestions().map((idea) => h("button", { class: "idea", onclick: () => compose.fill(idea.prompt, idea.mode) }, uiIcon("corner"), h("span", { textContent: idea.text }))));
-    const schedule = p.schedule;
-    const hour = schedule ? schedule.hour : null;  // none: the kit puts the project on its hourly scheduler
-    const mix = toolMix(sessions);
-    const before = data && data.metrics[data.metrics.length - 2];
-    const errorRate = metric && metric.tool_calls ? h("span", { class: "head-fact", textContent: `${metric.errors_per_100_tool_calls} errors per 100 calls at the last dream${before && before.tool_calls ? `, vs ${before.errors_per_100_tool_calls} the dream before` : ""}` }) : null;
-    if (differs(chartsBox, data && data.pulse, mix, metric)) fill(chartsBox,
-      data && data.pulse.length && data.pulse.some((d) => d.n) ? panel("Commits and memory writes, 14 days", null, barsChart(data.pulse)) : null,
-      mix ? panel("Tool calls", errorRate, mix) : null);
-    if (differs(rail, data, schedule, dreamCheck(p.check), p.map)) fill(rail,
-      data ? panel("Agents you can run", data.agents.length ? buildAgent() : null,
-        data.agents.length ? data.agents.map((a) => h("button", { class: "agent-row", onclick: () => showAgent(a) }, h("b", { textContent: a.name }), a.description ? h("span", { textContent: a.description }) : null))
-          : h("div", { class: "empty-line retry-line" }, h("button", { class: "retry", textContent: "Build a new agent", onclick: newAgent }))) : null,
-      panel(data ? "Repositories" : null, null, data ? data.repos.map((r) => h("div", { class: "p" }, h("span", { class: "k", textContent: r.name }), h("span", { class: "v" }, h("span", { class: "mono", textContent: r.branch }), r.dirty ? h("small", { textContent: `${r.dirty} changed` }) : null))) : null,
-        h("div", { class: "p dream-row" }, h("span", { class: "k", textContent: dreamTiming(schedule, "Dreams ") }), h("button", { class: `switch ${schedule ? "on" : ""}`, title: "Automatic dreams", "aria-pressed": schedule ? "true" : "false", onclick: guard(async () => { await api(`/api/p/${P(name)}/schedule`, { on: !schedule, hour }); await tick(); }) })),
-        dreamWhy(p.check), p.map ? mapRow(name, p.map) : h("div", { class: "p map-off" }, h("a", { class: "k", href: `#/p/${P(name)}/map`, textContent: "Code map" }), h("a", { class: "retry", href: `#/p/${P(name)}/map`, "aria-label": "Set up the code map", textContent: "Set up" }))));
+    else if (differs(ideasBox, suggestions())) fill(ideasBox, suggestions().map((idea) => h("button", { type: "button", class: "idea rv-link", title: "Writes the request in the box. Nothing starts.", onclick: () => write(idea) }, h("span", { textContent: idea.text }))));
+    drawFacts(p, sessions);
     markNav();
   };
   const load = async () => {
@@ -2764,11 +3050,11 @@ function pageHome(name) {
     if (held()) { owed = true; return; }
     draw();
   };
-  draw();
+  draw(true);
   load();
   const timer = setInterval(load, 20000);
   page.update = draw;
-  page.leave = () => clearInterval(timer);
+  page.leave = () => { left = true; clearInterval(timer); draw.stop(); needs.leave(); };
 }
 
 // ── Project settings ──
@@ -2873,7 +3159,8 @@ const pill = (text, title, run) => h("button", { type: "button", class: "pill", 
 // ── Composer: the same object on a project's page and on New session ──
 let carried = null;
 const READS_LIKE_A_QUESTION = /^(plan|how|why|what|review|audit|investigate|explain|compare|should|research|look into)\b/i;
-function composer({ name, full, splitWith }) {
+// `pick` puts the project among its choices (Home): choosing another hands it the words.
+function composer({ name, full, splitWith, pick }) {
   const prefs = { ...startPrefs(name), agent: "" };  // the project's own last choice, else the hub's defaults (Settings)
   const keep = () => keepStart(name, prefs);
   const p = project(name);
@@ -2884,7 +3171,7 @@ function composer({ name, full, splitWith }) {
   const keepDraft = () => { const texts = [...boxes.map((b) => b.value), ...later]; saved.set(draftKey, texts.some((t) => t.trim()) ? texts : null); };
 
   const area = () => {
-    const el = h("textarea", { rows: full ? 3 : 1, spellcheck: true, "aria-label": "Task for Claude", placeholder: full ? "Describe the task" : "What should Claude do?",
+    const el = h("textarea", { rows: full ? 3 : 1, spellcheck: true, "aria-label": "Task for Claude", placeholder: full ? "Describe the task" : pick || phone.matches ? "What should Claude do?" : `What should Claude do in ${p.display}?`,
       oninput: () => { size(el); startError = ""; keepDraft(); paint(); } });
     return el;
   };
@@ -2919,6 +3206,10 @@ function composer({ name, full, splitWith }) {
   const modeMenu = (anchor) => popover(anchor, MODES.map((m) => ({ ...m, on: prefs.mode === m.id, run: () => { prefs.mode = m.id; keep(); paint(); } })));
   const modelMenu = (anchor) => popover(anchor, MODELS.map((m) => ({ ...m, on: prefs.model === m.id, run: () => { prefs.model = m.id; keep(); paint(); } })));
   const agentMenu = (anchor) => popover(anchor, [{ name: "Claude", say: "The main agent, with no special role", on: !prefs.agent, run: () => { prefs.agent = ""; paint(); } }, ...agents.map((a) => ({ name: a.name, say: a.description, on: prefs.agent === a.name, run: () => { prefs.agent = a.name; paint(); } }))]);
+  const projectPill_ = () => pick ? h("button", { type: "button", class: "pill pick-project", title: "Project", "aria-label": `Project: ${p.display}`, "aria-haspopup": "menu", "data-key": "start-project", onclick: (e) => popover(e.currentTarget, [{ group: "Project" }, ...projectMenuItems("", pick).map((item) => ({ ...item, on: item.project.name === name }))]) }, mark(p, 15), h("span", { dir: "auto", textContent: p.display }), svg(UI.updown)) : null;
+  // Brief keeps its words and project in this browser (ui/brief.js): handing them over is writing them there. They stay
+  // in this box too, so coming back loses nothing, and an earlier brief steps aside for the new words.
+  const improve = h("button", { type: "button", class: "btn improve", "data-key": "improve", title: "Brief turns your words into the best way to ask, and says why. Nothing starts.", textContent: "Improve it first", onclick: () => { const text = boxes[0].value.trim(); if (text) { saved.set("brief.task", text); saved.set("brief.now", null); } saved.set("brief.project", name); go("#/brief"); } });
   const folderPill = () => p.repos.length > 1 ? pill(repoName(), "Folder", (anchor) => popover(anchor, p.repos.map((r) => ({ name: r.split("/").pop(), on: r === repo, run: () => { repo = r; paint(); } })))) : null;
 
   // Tiles and Effort are radio groups: one Tab stop, and arrows move the choice, as they do in any shell menu.
@@ -2942,10 +3233,10 @@ function composer({ name, full, splitWith }) {
       : !shell && !p.hub && !skipHint && prefs.mode !== "plan" && READS_LIKE_A_QUESTION.test(first) ? [h("span", { textContent: "This reads like a question. Plan keeps it read-only." }), h("button", { type: "button", textContent: "Use Plan", onclick: () => { prefs.mode = "plan"; keep(); paint(); } }), h("button", { type: "button", class: "dim", textContent: "Keep " + modeName(prefs.mode), onclick: () => { skipHint = true; paint(); } })]
       : null);
     if (!full) {
-      fill(toolbar, pill(modeName(prefs.mode), "Mode", modeMenu), pill(modelName(prefs.model), "Model", modelMenu), agents.length ? pill(prefs.agent || "Claude", "Run as", agentMenu) : null, folderPill(),
+      fill(toolbar, projectPill_(), pill(modeName(prefs.mode), "Mode", modeMenu), pill(modelName(prefs.model), "Model", modelMenu), agents.length ? pill(prefs.agent || "Claude", "Run as", agentMenu) : null, folderPill(),
         wantsTree() ? h("span", { class: "tree", title: "Gets its own worktree" }, svg(UI.branch)) : null,
         codeMode() ? h("span", { class: "code-on", title: "Starts in Code Mode" }, "Code Mode") : null,
-        h("a", { class: "more", href: `#/p/${P(name)}/new`, title: "Several agents, effort and worktrees", onclick: () => { carried = { from: name, agent: prefs.agent, isolate, touched }; }, textContent: waitingTasks ? `${waitingTasks} more ${waitingTasks === 1 ? "task" : "tasks"}` : "More options" }), h("span", { class: "grow" }), startBtn);
+        h("a", { class: "more", href: `#/p/${P(name)}/new`, title: "Several agents, effort and worktrees", onclick: () => { carried = { from: name, agent: prefs.agent, isolate, touched }; }, textContent: waitingTasks ? `${waitingTasks} more ${waitingTasks === 1 ? "task" : "tasks"}` : "More options" }), h("span", { class: "grow" }), p.hub ? null : improve, startBtn);
       return;
     }
     fill(choose,
@@ -3031,6 +3322,7 @@ function composer({ name, full, splitWith }) {
     el,
     agents(list) { const changed = JSON.stringify(list) !== JSON.stringify(agents); agents = list; if (changed) paint(); },
     fill(text, mode) { const typed = boxes[0].value; if (typed.trim() && typed !== offered) later.unshift(typed); offered = text; boxes[0].value = text; keepDraft(); if (mode) { prefs.mode = mode; keep(); } size(boxes[0]); paint(); boxes[0].focus(); boxes[0].setSelectionRange(text.length, text.length); },
+    take() { const text = boxes[0].value; boxes[0].value = ""; keepDraft(); return text.trim() ? text : ""; },
     useAgent(id) { prefs.agent = id; paint(); boxes[0].focus(); },
     focus() { boxes[0].focus(); size(boxes[0]); },
     handOver() { const texts = boxes.map((b) => b.value).filter((t) => t.trim()); carried = { texts: texts.length ? texts : null, isolate, touched }; saved.set(draftKey, null); },  // an agent belongs to its project, and an empty composer has nothing to carry
@@ -4127,7 +4419,9 @@ const counts = (c) => [h("span", { class: "n-add", textContent: `+${c.added}` })
 // question is open are read back from it after each answer. Ticks and words wait here until they're sent, so the
 // screen refreshing never loses them.
 const qaDrafts = new Map();  // `${session}|${question}` → { picks: Set | null, words: { n: text } }
-function questionPanel(id, { compact = false, onSent = () => {}, tools = null } = {}) {
+// `about` (Home and Overview): what Claude said before it asked, drawn between the question and its choices. Those
+// pages say in place what was answered, so there it isn't said in a toast too.
+function questionPanel(id, { compact = false, onSent = () => {}, tools = null, about = null } = {}) {
   const el = h("div", { class: `qa${compact ? " compact" : ""}` });
   let dialog = null, asking = "", shown = "", ident = "", busy = false, inflight = false, hold = 0;
   const qid = `qa-q-${id}-${compact ? "p" : "c"}`;
@@ -4137,10 +4431,10 @@ function questionPanel(id, { compact = false, onSent = () => {}, tools = null } 
     if (busy) return;
     busy = inflight = true; el.setAttribute("aria-busy", "true");
     try {
-      await api(`/api/sessions/${id}/answer`, payload);
+      await api(`/api/sessions/${id}/answer`, dialog.sign ? { ...payload, seen: dialog.sign } : payload);
       inflight = false;
       qaDrafts.delete(`${id}|${ident}`);
-      if (said && !(payload.choice && !payload.text && real().length > 1 && dialog.kind === "question")) toast(said);  // of several questions, the steps above already show it
+      if (said && !about && !(payload.choice && !payload.text && real().length > 1 && dialog.kind === "question")) toast(said);  // of several questions, the steps above already show it
       shown = "";
       hold = setTimeout(settle, 2500);  // stays busy until the screen it led to is shown, so a second press can't land on the old one
       onSent(payload);
@@ -4246,7 +4540,7 @@ function questionPanel(id, { compact = false, onSent = () => {}, tools = null } 
       ];
     }
     el.dataset.kind = d.kind;
-    fill(el, nav, count, lead, detail, question, body);
+    fill(el, nav, count, lead, detail, question, about ? about(d) : null, body);
     // The host's own tools (a chat's keys) sit in the row you type in, or with the quiet choices at the end: one place
     // to type, and one send, while Claude asks.
     const kit = tools ? tools().filter(Boolean) : [];
@@ -6717,8 +7011,8 @@ const mapRow = (name, m) => {
     else { const { graphify } = await api("/api/folders"); if (!(await agreeGraphify(graphify, "Install it"))) return; await api(`/api/p/${P(name)}/map`, { on: true, install: true }); }
     await tick();
   }, again);
-  return h("div", { class: "p map-row" }, h("a", { class: "k", href: `#/p/${P(name)}/map`, textContent: "Code map" }), h("span", { class: "v" }, h("span", { textContent: mapWords(m) }), m.why ? h("small", { dir: "auto", textContent: m.why }) : null,
-    m.state === "failed" || m.state === "missing" ? again : null));
+  return h("section", { class: "hm-fact map-row" }, h("header", {}, h("h2", { textContent: "Code map" }), h("a", { class: "rv-link", href: `#/p/${P(name)}/map`, "data-key": "fact-map", textContent: "Open" })),
+    h("p", { textContent: mapWords(m) }), m.why ? h("p", { dir: "auto", textContent: m.why }) : null, m.state === "failed" || m.state === "missing" ? again : null);
 };
 // ── The code map as a graph: dots and the lines between them, drawn as SVG ──
 // Where the dots go is worked out once (springs along the lines, every dot pushing the others off) from the same start
@@ -7517,7 +7811,7 @@ const welcomeCard = () => {
   const steps = [["appearance", "Pick a theme and accent"], ["notifications", "Choose what tells you, and how"], ["sessions", "Set what new sessions start with"], ["health", "Check the hub's health"]];
   const done = (id) => changed(id) || !!seen[id];
   const dismiss = once("…", async () => { settingsData = { ...settingsData, welcome: "done" }; render(); await api("/api/settings/welcome", {}); });
-  return h("section", { class: "panel welcome", "aria-labelledby": "welcome-title" },
+  return h("section", { class: "hm-offer welcome", "aria-labelledby": "welcome-title" },
     h("header", {}, h("h2", { id: "welcome-title", textContent: "Make the hub yours" }), h("button", { class: "icon", type: "button", title: "Dismiss for good", "data-key": "welcome-dismiss", onclick: dismiss }, uiIcon("close"))),
     h("ul", { class: "welcome-list" }, steps.map(([id, text]) => h("li", { class: done(id) ? "done" : "" },
       h("a", { href: `#/settings/${id}`, "data-key": `welcome:${id}` }, h("span", { class: "welcome-tick", "aria-hidden": "true" }, done(id) ? svg(UI.check) : null), h("span", { textContent: text }), done(id) ? h("span", { class: "sr-only", textContent: ", done" }) : null)))),
@@ -7540,7 +7834,7 @@ const TOUR_STEPS = () => [
   { id: "sessions", title: "Sessions", text: "A session is Claude Code in a terminal here, working in a project's folder. Home tells you when one needs you or has finished.",
     at: () => top_.querySelector('[data-key="home-new"]') },
   { id: "memory", title: "Memory and dreams", text: "Open a project for its Memory, what its agents have learned, and its Dreams: proposed changes to that memory. Only what you tick is applied.",
-    at: () => view.querySelector(".cards .card") },
+    at: () => view.querySelector(".hm-project") },
   { id: "settings", title: "Settings", text: "Theme, notifications, what new sessions start with, and every key. Take this tour again from Settings › About or Go to.",
     at: () => phone.matches ? phoneBar.querySelector('[data-key="pb:settings"]') : side.querySelector('[data-key="settings"]') },
   { id: "sync", title: "Sync", text: "Use your memory on your other devices, end-to-end encrypted. Set it up in Settings › Sync when you have a second Mac.",
@@ -7687,10 +7981,10 @@ window.addEventListener("hashchange", () => { if (tourNow && location.hash !== t
 // A hub that was in use before the tour came gets this card on Home once, instead of the tour itself.
 const tourOffer = () => {
   if (!settingsData || settingsData.tour !== "offer" || tourDone()) return null;
-  return h("section", { class: "panel welcome tour-offer", "aria-labelledby": "tour-offer-title" },
+  return h("section", { class: "hm-offer welcome tour-offer", "aria-labelledby": "tour-offer-title" },
     h("header", {}, h("h2", { id: "tour-offer-title", textContent: "A short tour of the hub" }), h("button", { class: "icon", type: "button", title: "Not now. It stays in Settings › About.", "aria-label": "Dismiss the tour", "data-key": "tour-offer-dismiss", onclick: markTourDone }, uiIcon("close"))),
     h("p", { class: "tour-offer-text", textContent: "Six short steps through projects, sessions, memory and dreams, settings and sync." }),
-    h("div", { class: "welcome-end" }, h("button", { class: "btn primary", type: "button", "data-key": "tour-offer-take", textContent: "Take the tour", onclick: () => { markTourDone(); takeTour(); } })));
+    h("div", { class: "welcome-end" }, h("button", { class: "btn", type: "button", "data-key": "tour-offer-take", textContent: "Take the tour", onclick: () => { markTourDone(); takeTour(); } })));
 };
 
 // After an update, once: what changed since the version you last saw. About lists it too.
@@ -8740,7 +9034,7 @@ const boardMenu = (anchor, b) => {
 const boardsPanel = () => {
   if (!boards().length) return null;
   const n = Math.min(9, boards().length), keys = n === 1 ? "⇧1 opens it" : `⇧1–${n} opens one`;
-  return panel("Boards", phone.matches ? null : h("span", { class: "head-fact", textContent: `${prefixSpec().label} then ${keys}` }),
+  return h("section", { class: "rv-sec", "aria-label": "Boards" }, h("header", {}, h("h2", { textContent: "Boards" }), phone.matches ? null : h("span", { class: "head-fact", textContent: `${prefixSpec().label} then ${keys}` })),
     h("div", { class: "board-list" }, boards().map((b, i) => {
       const list = boardSessions(b), places = [...new Set(list.map((s) => s.project))].map(project).filter(Boolean);
       return h("div", { class: "board-row", "data-nav": `b:${b.id}`, onclick: (e) => { if (!e.target.closest("a, button")) openBoard(b); } },
@@ -9711,7 +10005,7 @@ window.addEventListener("keydown", (e) => {
   if (control && (key === "Enter" || key === " " || key.startsWith("Arrow"))) return;
   if (key === "g" && !pageKeys.g) { e.preventDefault(); startChord(); return; }
   if ((key === "j" || key === "k") && (inSide || !navItems().length)) { e.preventDefault(); moveSide(key === "j" ? 1 : -1); return; }
-  if (key === " " && navKey && session(navKey) && view.querySelector(`[data-nav="${CSS.escape(navKey)}"].sel`)) { e.preventDefault(); peekSession(navKey); return; }
+  if (key === " " && !page.ownSpace && navKey && session(navKey) && view.querySelector(`[data-nav="${CSS.escape(navKey)}"].sel`)) { e.preventDefault(); peekSession(navKey); return; }
   if (pageKeys[key]) { e.preventDefault(); if (key === "Enter" && route().name === "session") { enterAt = Date.now(); enterHeld = true; } pageKeys[key](); return; }
   if (key === "/") { e.preventDefault(); openPalette(); }
   else if (key === "?") { e.preventDefault(); openKeys(); }

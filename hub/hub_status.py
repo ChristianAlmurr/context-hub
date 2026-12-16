@@ -6,7 +6,7 @@ Everything here is cheap on the poll. Hook events are one small file. Transcript
 stopped. git and lsof run in the background and the poll takes the last answer they gave, so a slow folder never
 slows the page. What can't be known is left out (null), and never shown as working.
 """
-import calendar, json, os, re, signal, subprocess, threading, time
+import calendar, hashlib, json, os, re, signal, subprocess, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -820,6 +820,18 @@ def screen_of(target: str) -> str:
     return hub.tmux("capture-pane", "-p", "-e", "-t", target).stdout
 
 
+def sign_of(dialog) -> str:
+    """Which question this is, in one short word: what it asks, about what, and the choices it offers. Ticks, typed words
+    and the cursor are left out, since they change while it stays the same question."""
+    if not dialog:
+        return ""
+    plain = lambda text: " ".join(str(text or "").split())
+    said = [dialog.get("kind"), dialog.get("step"), plain(dialog.get("question")), plain(dialog.get("detail")),
+            [[o.get("n"), plain(o.get("label"))] for o in dialog.get("options") or [] if not o.get("text") and not o.get("value")],
+            [plain(r.get("label")) for r in dialog.get("rows") or []]]
+    return hashlib.sha256(json.dumps(said).encode()).hexdigest()[:16]
+
+
 def peek(sid: str, rows: list) -> dict:
     """`rows` are the sessions as the last poll saw them, so a peek costs no more than the poll did."""
     import hub_data as hub
@@ -835,6 +847,8 @@ def peek(sid: str, rows: list) -> dict:
     pane = "\n".join(_plain(screen)[1]) if screen else ""
     if out["state"] == "needs" and screen:
         out["dialog"] = dialog_in(screen) or menu_dialog(screen)
+        if out["dialog"]:
+            out["dialog"]["sign"] = sign_of(out["dialog"])
     if out["dialog"]:
         out["options"] = out["dialog"]["options"]
     elif out["state"] in ("needs", "finished"):
@@ -1113,6 +1127,7 @@ def press(sid: str, body: dict):
 
 # ── answering a choice on screen: the keys a person would press, each checked against the screen it leaves ──
 GONE_CHOICE = "That choice is no longer on screen."
+MOVED_ON = "The question changed before your answer arrived, so nothing was sent. Read it again."
 KEY_GAP, SETTLE = 0.05, 0.25
 
 
@@ -1264,6 +1279,9 @@ def answer(sid: str, body: dict):
         raise Refused("That reply is too long to send from here.")
     asked = any(key in body for key in ("choice", "picks", "step", "row", "next"))
     dialog = _now(target) if asked or text is not None else None
+    # `seen` is the sign of the question the person was looking at ("" for none): another one now on screen is never answered.
+    if "seen" in body and sign_of(dialog) != body["seen"]:
+        raise Refused(MOVED_ON)
     if asked and dialog:
         if "step" in body:
             step = body["step"]

@@ -6,7 +6,7 @@ Runs against a second instance (the six HUB_* variables, see tests/instance.py),
 Makes a throwaway project, hub-test-throwaway-<n>, with three dreams made by the kit's own scripts (two applied, one to
 review), starts two short sessions in it, and removes all of it. Prints what each page rendered.
 """
-import base64, http.client, json, os, plistlib, shutil, socket, struct, subprocess, sys, tempfile, time, urllib.request
+import base64, http.client, json, os, plistlib, re, shutil, socket, struct, subprocess, sys, tempfile, time, urllib.request
 from pathlib import Path
 
 from instance import CFG, DREAMER, HOME, KIT, NAME, PROPOSAL, SMALL, TMUX, WRITE as HEAD, answer_first_run, check_file, collect, in_repo, job_of, launchd_jobs, own_notes, screen as tmux_screen, seen as on_screen, quiet_alert, remove_project, sweep, tell, write_dream, write_job
@@ -169,14 +169,14 @@ try:
     time.sleep(4)
     body = lambda: c.js("document.body.innerText")
     drawn = lambda what, seconds=30: next((True for _ in range(seconds * 4) if c.js(what) or time.sleep(0.25)), False)  # wait for what a page shows, however long its data takes
-    drawn("document.querySelectorAll('.bar-col').length === 14")
+    drawn("!!document.querySelector('.hm-project .hm-pulse')")
     text = body()
-    check("the platform home renders", "Projects" in text and "Needs you" in text and "Working" in text and "lessons" in text, text[:300])
-    check("the platform home is a dashboard with the left sidebar, led by the queue", c.js("getComputedStyle(document.querySelector('#side')).display") != "none" and c.js("[...document.querySelectorAll('.qtab')].map(b => b.firstChild.textContent).join()") == "Needs you,Working,Done"
-          and c.js("document.querySelector('.dash > .panel').classList.contains('triage')") and not c.js("!!document.querySelector('.kpi')") and c.js("document.querySelectorAll('.bar-col').length") == 14)
-    queue_row = lambda nav: c.js(f"(() => {{ const r = document.querySelector('.qrow[data-nav=\"{nav}\"]'); return r ? [r.querySelector('.q-t').textContent, r.querySelector('.q-t').getAttribute('href'), ((r.querySelector('.q-p') || {{}}).textContent || (r.querySelector('.q-line') || {{}}).textContent || '').trim().split(' · ')[0]] : null; }})()")  # a dream's row names its project in its line (round 4)
-    check("what needs you leads, and a zero never does", c.js("document.querySelector('.qtab.on').id") == "qt-needs" and c.js("document.querySelector('.qtab.on b').textContent") != "0")
-    check("the platform home has a card per project", c.js("document.querySelectorAll('a.card').length") >= 2)
+    check("the platform home renders", "Projects" in text and "need" in text and "What happened" in text and "lessons" in text, text[:300])
+    check("the platform home is a dashboard with the left sidebar, led by what needs you", c.js("getComputedStyle(document.querySelector('#side')).display") != "none" and c.js("!!document.querySelector('.hm-main > .hm-needs:first-child > .hm-ask')")
+          and not c.js("!!document.querySelector('.kpi')"))
+    queue_row = lambda nav: c.js(f"(() => {{ const r = document.querySelector('.hm-needs [data-nav=\"{nav}\"]'); if (r && !r.matches('.hm-ask')) {{ r.querySelector('.q-t').click(); }} const a = document.querySelector('.hm-needs .hm-ask[data-nav=\"{nav}\"]'); return a ? [a.querySelector('.qa-q').textContent, a.querySelector('.q-t').getAttribute('href'), (a.querySelector('.q-p') || {{}}).textContent] : r ? [r.querySelector('.q-t').textContent, r.querySelector('.q-t').getAttribute('href'), ((r.querySelector('.q-p') || {{}}).textContent || (r.querySelector('.q-line') || {{}}).textContent || '').trim().split(' · ')[0]] : null; }})()")  # a dream's row names its project in its line (round 4)
+    check("the first line says how many things need you", re.match(r"[1-9]\d* things? needs? you$", c.js("document.querySelector('.rv-line').textContent")), c.js("document.querySelector('.rv-line').textContent"))
+    check("the platform home has a row per project, with its two weeks", c.js("document.querySelectorAll('a.hm-project').length") >= 2 and c.js("[...document.querySelectorAll('.hm-pulse')].every(e => /^\\d+ commits/.test(e.getAttribute('aria-label')))"))
     check("no stray null or object text", "null" not in text.split() and "[object" not in text and "https://" not in text, text[:300])
     check("an approved change that waits for the person is said on Home, with a way to it", queue_row(f"w:{NAME}") == ["1 approved change waits for you", f"#/p/{NAME}/dreams", NAME], str(queue_row(f"w:{NAME}")))
     check("the review count matches the proposal", queue_row(f"r:{NAME}") == ["Review 8 memory changes", f"#/p/{NAME}/dreams", NAME], str(queue_row(f"r:{NAME}")))
@@ -184,39 +184,38 @@ try:
     c.js("document.activeElement.blur()")
     c.call("Input.dispatchKeyEvent", type="keyDown", key="3", code="Digit3", windowsVirtualKeyCode=51, text="3"); c.call("Input.dispatchKeyEvent", type="keyUp", key="3", code="Digit3", windowsVirtualKeyCode=51)
     time.sleep(0.4)
-    unread = lambda: int(c.js("document.querySelector('#qt-done b').textContent"))
+    unread = lambda: int(c.js("(document.querySelector('.hm-done > header .n') || {}).textContent || 0"))
     before = unread()
-    check("the 3 key shows Done, with the finished sessions unread", c.js("document.querySelector('.qtab.on').id") == "qt-done" and before >= 1 and c.js("document.querySelectorAll('.qrow:not(.read)').length") == before, str(before))
-    for name, code, vk in (("j", "KeyJ", 74), ("e", "KeyE", 69)):
+    check("the 3 key goes to Finished, with the sessions there unread", c.js("!!document.querySelector('.hm-done .qrow.sel')") and before >= 1 and c.js("document.querySelectorAll('.hm-done .qrow:not(.read)').length") == before, str(before))
+    for name, code, vk in (("e", "KeyE", 69),):
         c.call("Input.dispatchKeyEvent", type="keyDown", key=name, code=code, windowsVirtualKeyCode=vk, text=name); c.call("Input.dispatchKeyEvent", type="keyUp", key=name, code=code, windowsVirtualKeyCode=vk)
         time.sleep(0.3)
-    check("e marks the selected one read, and Done counts one fewer", unread() == before - 1 and c.js("document.querySelectorAll('.qrow.read').length") == 1, str(unread()))
+    check("e marks the selected one read, and Finished counts one fewer", unread() == before - 1 and c.js("document.querySelectorAll('.qrow.read').length") == 1, str(unread()))
     c.call("Page.reload"); time.sleep(4)
-    c.js("document.querySelector('#qt-done').click()"); time.sleep(0.3)
+    c.js("document.querySelector('[data-key=done-read]').click()"); time.sleep(0.3)
     check("read is kept in this browser across a reload", unread() == before - 1 and c.js("document.querySelectorAll('.qrow.read').length") == 1, str(unread()))
     c.js("document.querySelector('.qrow.read .q-act').click()"); time.sleep(0.3)
     check("Mark unread puts it back", unread() == before, str(unread()))
     c.shot("platform")
 
     c.go(f"#/p/{project}", 3.5)
-    drawn("document.querySelectorAll('.bar-col').length === 14")
+    drawn("!!document.querySelector('.hm-fact .agent-row')")
     text = body()
-    check("the project has a homepage", "Start" in text and "Activity" in text and "Repositories" in text and "Agents" in text and "null" not in text.split(), text[:400])
-    no_right = "!document.querySelector('.shared') && Math.max(...[...document.querySelectorAll('.dash > .panel')].map(p => p.getBoundingClientRect().right)) > innerWidth - 32 && Math.min(...[...document.querySelectorAll('.dash > .panel')].map(p => p.getBoundingClientRect().left)) < 260"
+    check("the project has a homepage", "Start" in text and "What happened" in text and "Code" in text and "Agents" in text and "null" not in text.split(), text[:400])
+    no_right = "!document.querySelector('.shared') && Math.max(...[...document.querySelectorAll('.overview > *')].map(p => p.getBoundingClientRect().right)) > innerWidth - 32 && Math.min(...[...document.querySelectorAll('.overview > *')].map(p => p.getBoundingClientRect().left)) < 260"
     check("the project dashboard keeps the left sidebar and has no right column", c.js("getComputedStyle(document.querySelector('#side')).display") != "none" and c.js(no_right))
     tabs_want = 5 if c.js("feature('artifacts')") else 4  # Artifacts is a tab of its own while its switch is on
-    check("the project dashboard has its tabs and charts, and no number tiles", drawn(f"document.querySelectorAll('#top .ptab').length === {tabs_want} && document.querySelectorAll('.bar-col').length === 14") and not c.js("!!document.querySelector('.kpi')"))
-    check("the charts carry real numbers", c.js("[...document.querySelectorAll('.bar-col')].some(b => !b.dataset.tip.endsWith(': 0'))"))
+    check("the project dashboard has its tabs, and no number tiles", drawn(f"document.querySelectorAll('#top .ptab').length === {tabs_want}") and not c.js("!!document.querySelector('.kpi')"))
     side = c.js("document.querySelector('#side').textContent")
     check("the dropdown holds sessions only", "Memory" not in side and "Dreams" not in side, side[:200])
     check("memory and dreams open from the project's tabs, and the page says which tab it is", c.js("[...document.querySelectorAll('#top .ptab')].map(a => a.firstChild.textContent + ' ' + a.getAttribute('href').split('/').slice(3).join('/')).join()") == "Overview ,Memory memory,Dreams dreams,Code map map" + (",Artifacts artifacts" if tabs_want == 5 else "")
           and c.js("document.querySelector('#top .ptab.on').getAttribute('aria-current')") == "page" and c.js("document.querySelector('#top .ptab.on').textContent").startswith("Overview"))
     check("sidebar icons stay small", c.js("Math.max(...[...document.querySelectorAll('#side svg')].map(s => s.getBoundingClientRect().width))") <= 20)
     check("the menu button is hidden on a desktop", c.js("getComputedStyle(document.querySelector('.menu-btn')).display") == "none")
-    check("session strips say mode and model, not the project", c.js("[...document.querySelectorAll('.board .strip-facts')].every(e => !e.querySelector('.mark') && e.textContent.includes('Auto') && e.textContent.includes('Haiku 5.5'))"))
-    check("a project's agents are listed", "transcript-analyst" in c.js("document.querySelector('.rail').innerText"))
+    check("session rows say mode and model, not the project", c.js("[...document.querySelectorAll('.board-box .hm-facts')].every(e => !e.querySelector('.mark') && e.textContent.includes('Auto') && e.textContent.includes('Haiku 5.5'))"))
+    check("a project's agents are listed", "transcript-analyst" in c.js("document.querySelector('.hm-facts-col').innerText"))
     check("the project page composer offers mode and model", c.js("[...document.querySelectorAll('.composer .pill')].map(b => b.title).join()").startswith("Mode,Model"))
-    check("the prompt comes before what runs (the Overview's order)", c.js("document.querySelector('.compose-panel').getBoundingClientRect().top < document.querySelector('.board').getBoundingClientRect().top"))
+    check("the prompt comes before what runs (the Overview's order)", c.js("document.querySelector('.compose-panel').getBoundingClientRect().top < document.querySelector('.board-box').getBoundingClientRect().top"))
     check("each project has a generated glyph, not a letter", c.js("[...document.querySelectorAll('#side .mark')].every(m => m.querySelector('svg rect') && !m.textContent)"))
     check("glyphs differ between projects", c.js("new Set([...document.querySelectorAll('#side a.nav:not(.session) .mark')].map(m => m.innerHTML)).size") >= 2)
     check("the status line shows this page's keys", all(k in c.js("document.querySelector('#status').innerText") for k in ("memory", "dreams", "prompt")))
@@ -431,10 +430,10 @@ try:
     (repo / "browser-review.md").write_text("one\ntwo\n")
     if c.js("!!document.querySelector('.sp-tab[data-panel=overview]')"):  # the side panel holds the rail in its Overview
         c.js("document.querySelector('.sp-tab[data-panel=overview]').click()")
-    rail = lambda: c.js("(document.querySelector('.rail') || {}).innerText || ''")
+    rail = lambda: c.js("(document.querySelector('.hm-facts-col') || {}).innerText || ''")
     seen_rail = next((r for _ in range(40) if "files" in (r := rail()) or time.sleep(1)), rail())
     check("the right panel says what changed and how full the context is", "Changes" in seen_rail and "files" in seen_rail and "Context" in seen_rail and "%" in seen_rail, seen_rail)
-    c.js("document.querySelector('.rail-link').click()")
+    c.js("document.querySelector('.hm-facts-col-link').click()")
     time.sleep(2)
     check("Changes open as a review over the session, one section per file", c.js("document.querySelectorAll('.review .review-file').length") >= 1 and "browser-review.md" in (c.js("document.querySelector('.review-files').innerText") or ""))
     c.js("(() => { const f = [...document.querySelectorAll('.review-file')].find(s => s.getAttribute('aria-label') === 'browser-review.md'); f.querySelector('.dl .ln').click(); document.querySelector('.line-note-edit textarea').value = 'A line comment'; document.querySelector('.line-note-edit .btn.primary').click(); })()")
@@ -690,7 +689,7 @@ try:
     c.go(f"#/p/{project}", 3.5)
     row = lambda: c.js("document.querySelector('.dream-row .k').textContent")
     check("the project page says automatic dreams and the hour of the daily check", row() == timing and c.js("document.querySelector('.dream-row .switch').title") == "Automatic dreams", row())
-    check("the project page says why it last dreamed and what the last check found", c.js("[...document.querySelectorAll('.rail .dream-why')].map(e => e.textContent)") == why, str(c.js("[...document.querySelectorAll('.rail .dream-why')].map(e => e.textContent)")))
+    check("the project page says why it last dreamed and what the last check found", c.js("[...document.querySelectorAll('.hm-facts-col .dream-why')].map(e => e.textContent)") == why, str(c.js("[...document.querySelectorAll('.hm-facts-col .dream-why')].map(e => e.textContent)")))
     check("nothing says Sundays or weekly for a daily job", "Sunday" not in body() and "eekly" not in body())
     setup = c.js("[...document.querySelectorAll('.setup-box a.notice')].map(a => [a.innerText.trim(), a.getAttribute('href')])")
     check("moving Claude's own notes is a setup step that leads to Dreams", ["Move Claude's own notes into memory", f"#/p/{NAME}/dreams"] in setup, str(setup))
@@ -701,15 +700,15 @@ try:
     write_job(NAME, repo, 7)
     check_file(NAME).write_text("[1, 2]")
     time.sleep(5)
-    refused = c.js("[...document.querySelectorAll('.rail .dream-why')].map(e => e.textContent)")
-    check("a state file the kit would refuse shows one plain line, not a blank panel", len(refused) == 1 and refused[0].startswith("The kit can't read its record of this project's dream checks") and row() == timing and c.js("document.querySelectorAll('.rail .panel').length") >= 2, str(refused))
+    refused = c.js("[...document.querySelectorAll('.hm-facts-col .dream-why')].map(e => e.textContent)")
+    check("a state file the kit would refuse shows one plain line, not a blank panel", len(refused) == 1 and refused[0].startswith("The kit can't read its record of this project's dream checks") and row() == timing and c.js("document.querySelectorAll('.hm-facts-col .hm-fact').length") >= 2, str(refused))
     check_file(NAME).unlink()
     time.sleep(5)
     check("with no check recorded, nothing is said about one", row() == timing and c.js("document.querySelectorAll('.dream-why').length") == 0, row())
     waits = f"not due: the proposal {open_name} (of 9 Nov, open for 3 days) has not been applied or dismissed"
     check_file(NAME).write_text(json.dumps({"last_dream": now - 3 * 86400, "last_reason": "started by hand", "checked": now - 7200, "verdict": waits, "tries": [], "reminded": {"proposal": open_name, "at": now - 86400}, "waiting_said": now - 86400}))
     time.sleep(5)
-    said = c.js("[...document.querySelectorAll('.rail .dream-why')].map(e => e.textContent)")
+    said = c.js("[...document.querySelectorAll('.hm-facts-col .dream-why')].map(e => e.textContent)")
     reminded = time.strftime("%-d %b", time.localtime(now - 86400))
     check("an open proposal holding a due dream back is said whole, with when its person was reminded", said == [f"Last dream on {DAY_OF(time.time() - 3 * 86400)}, started by hand", f"Not due when checked 2h ago: {waits[9:]}", f"You were reminded of this proposal on {reminded}", f"You were reminded on {reminded} that approved changes are waiting"], str(said))
     changed = c.js("[...document.querySelectorAll('.feed .log-change')].map(e => [(e.querySelector('del') || {}).textContent || '', (e.querySelector('ins') || {}).textContent || ''])")
@@ -732,7 +731,7 @@ try:
     took = collect(repo)
     asked = in_repo(repo, "dream_due.py")
     c.go(f"#/p/{project}", 5)
-    said = c.js("[...document.querySelectorAll('.rail .dream-why')].map(e => e.textContent)")
+    said = c.js("[...document.querySelectorAll('.hm-facts-col .dream-why')].map(e => e.textContent)")
     check("the kit's own verdict that a dream is running is shown whole, with who and since when", took.returncode == 0 and asked.returncode == 3 and asked.stdout.startswith(f"not due: a dream is running (session {DREAMER}, since ") and said == [f"Not due when checked just now: {asked.stdout.strip()[9:]}"], f"{took.stderr}{asked.stdout}{asked.stderr} {said}")
     c.go(f"#/p/{project}/dreams", 3)
     held = c.js("(document.querySelector('.dream-note.held span') || {}).textContent") or ""

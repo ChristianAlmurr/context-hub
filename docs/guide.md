@@ -107,7 +107,7 @@ settings. The first time, the hub asks before it downloads Graphify (18 MB, 160 
 background, again when the code changes, and the project page says how it stands. Sessions are told how to look up what
 a file holds, who calls a function and what a change reaches. Turning it off removes the map.
 
-**Start a session.** Open the project in the hub, type a task in "What should Claude do?", pick a mode and a model,
+**Start a session.** Open the project in the hub, type a task in "What should Claude do in …?", pick a mode and a model,
 press Start. The session runs in a tmux terminal in your browser; it keeps running if you close the tab. It starts with
 `ORG.md`, Steering and the memory index already loaded, at most 9,500 characters.
 
