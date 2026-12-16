@@ -6816,7 +6816,7 @@ function pageMemory(name, rest) {
         h("div", { class: "doc-top" }, own ? h("h2", { class: "doc-title", dir: "auto", textContent: own.textContent }) : h("h2", { textContent: titleOf }), file.editable ? h("button", { class: "btn", textContent: "Edit", "data-key": "edit", onclick: edit }) : null),
         doc || h("p", { class: "empty-line", textContent: path === "steering" ? "Tell dreaming what to look for and what to ignore." : "Nothing here yet" }),
         file.history.length ? h("section", { class: "history" }, h("h3", { textContent: "History" }), file.history.map((row) => h("div", { class: "h-row" },
-          h("time", { dateTime: row.when, textContent: `${short(row.when.slice(0, 10))} ${row.when.slice(11, 16)}` }), h("span", { class: "who", textContent: row.agent }), h("span", { class: "why", dir: "auto" }, row.why, changeLine(row))))) : null);
+          h("time", { dateTime: row.when, textContent: `${dayOf(Date.parse(`${row.when.slice(0, 10)}T12:00:00`) / 1000)} ${row.when.slice(11, 16)}` }), h("span", { class: "who", textContent: row.agent }), h("span", { class: "why", dir: "auto" }, row.why, changeLine(row))))) : null);
     };
     const edit = () => {
       const area = h("textarea", { class: "edit", value: file.content, spellcheck: false, "aria-label": `Edit ${titleOf}`, onkeydown: (e) => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") { e.preventDefault(); saveNow(); } } });
