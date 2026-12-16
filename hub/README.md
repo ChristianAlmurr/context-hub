@@ -668,8 +668,8 @@ socket and its tmux client and keeps its last screen. A finger coming down on **
 `ignore-size`, in the moment before the tap's click, so Terminal shows the last screen at once and is live again as soon
 as tmux redraws it. What that costs a phone: a connected, muted terminal carries one screen (about 1 KB for a shell, a
 few KB for Claude) and a ping every 25 seconds. The chat's own poll every 3 seconds keeps the radio awake anyway, so the
-socket adds no wake-ups, and it goes after a minute unseen, or two minutes after the page is hidden. The pane's head doesn't repeat the session's name (the top bar says
-it, and a split's row of sessions names each pane), and its controls, Chat | Terminal included, are 44px tall. The page takes the height the keyboard leaves (`visualViewport`), so the box stays above it.
+socket adds no wake-ups, and it goes after a minute unseen, or two minutes after the page is hidden. On a phone the pane's head doesn't repeat the session's name (the top bar says
+it, with its project as a pill, and a split's row of sessions names each pane), and its controls, Chat | Terminal included, are 44px tall. The page takes the height the keyboard leaves (`visualViewport`), so the box stays above it.
 A session that needs you and is the page in front of you on a phone isn't also shown in the alert bar.
 
 **Sized for a finger.** Every control on a phone takes a 44×44px touch, Apple's minimum: the drawer's rows are 44px
@@ -926,9 +926,27 @@ under that, while agents run, their list: "⏺ main" and a row each, which is no
 above it; `tests/screens/` holds captures from 2.1.330, and of questions from 2.1.346 (`ask-*.ansi`), which writes their
 steps after "Ask" ("Ask  Layout ✔   Parts   Submit"), without boxes, and its key hints in lower case. Both are read.
 
-**The pane strip.** At each Claude pane's foot: orb · tool · target · the turn's time · `esc` Stop (sends Esc). It
-says Needs you with the question, Asks you with the question a finished turn ends on, Error with its sentence and Clear, Idle otherwise, and keeps its height so the
-terminal never resizes as turns start and end. The header's dot stands down while the strip shows.
+**A pane's head.** Two rows. The first says what the session is for: its title and its project as a pill, with Chat |
+Terminal, split and `⋯` at the end. The second, the strip, says what it does now: the orb, what it's doing to which file,
+the turn's time and `esc` Stop (sends Esc). It says Needs you with the question, Asks you with the question a finished
+turn ends on, Error with its sentence and Clear, and Done (Idle once you've seen it) with the last thing Claude said and
+**Review N files**, the uncommitted changes in its folder. It keeps its height, so the terminal never resizes as turns
+start and end, and the dot stands down while it shows. Mode, model, the scratch terminal, Rename and the phone are in
+`⋯`. In a split only the pane you're in, or point at, shows its controls. Below 560px the pill leads the second row and
+splitting moves into `⋯`; below 360px so does Chat | Terminal. A session on its own, with the tabs hidden, has no bar above its head.
+
+**Answering from the head.** In Terminal view at a desk, what Claude asks lies over the top of the terminal with up to
+five choices as buttons; **More…** opens the whole panel (descriptions, several questions, your own words). It lies over
+the terminal and doesn't push it, since a terminal that changes size makes Claude draw everything again. `×` hides it
+until the next question. `tests/header_check.py` checks the head and the titles.
+
+**Titles that follow the work.** A new session is called by the first words of your message until Claude titles it. With
+each message the hook (`hub_event.py`) adds a line to Claude's context: first, to title the session in 2 to 6 words (48
+characters at most) with `hub_title.py`; later, to do so again only if the message changes what the whole session is for.
+That costs a few tokens a message and no extra model call. The script leaves the title in `events/<id>.title`, the hub
+takes it at its next look, and Claude's own name follows with your next message. Those sessions' settings allow that one
+script without asking. A name you give, in the hub or with `/rename`, is kept and the asking stops; **Let Claude keep the
+title current** in `⋯` starts it again. Settings > Features > **Titles that follow the work** turns it all off.
 
 **The right panel's rail.** Changes (`+42 −7 · 5 files`, opening the review), Context (a meter, its share of the window)
 and Ports, each with Open (on this host, in a new tab) and Stop. Stop asks first, then stops only processes in that

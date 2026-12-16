@@ -60,7 +60,9 @@ def prepare():
         folder.mkdir(parents=True, exist_ok=True)
     hook = [{"hooks": [{"type": "command", "command": f"/usr/bin/python3 {shlex.quote(str(APP / 'hub_event.py'))}"}]}]
     names = ("SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "PreCompact", "PostCompact", "PermissionRequest", "Stop", "StopFailure", "SessionEnd", "Notification", "SubagentStart", "SubagentStop", "PostToolBatch")
-    text = json.dumps({"hooks": {name: hook for name in names}})
+    # A session may set its own title (hub_title.py) without asking; nothing else is allowed here.
+    titles = {"permissions": {"allow": [f"Bash(/usr/bin/python3 {shlex.quote(str(APP / 'hub_title.py'))} *)"]}}
+    text = json.dumps({**titles, "hooks": {name: hook for name in names}})
     if not HOOKS.exists() or HOOKS.read_text() != text:  # running sessions read this file, so it is never seen half written
         spare = HOOKS.with_suffix(".tmp")
         spare.write_text(text)
@@ -1432,7 +1434,7 @@ def start_sessions(body: dict) -> dict:
             raise Refused("The session didn't start: " + result.stderr.strip()[:200])
         (META / f"{sid}.json").write_text(json.dumps({"id": sid, "project": project, "repo": repo, "title": title, "kind": kind,
                                                        "isolate": isolate, "created": time.time(), "task": task[:400], "folder": folder,
-                                                       "mode": mode, "model": model, "effort": effort, "agent": agent, "code": code,
+                                                       "mode": mode, "model": model, "effort": effort, "agent": agent, "code": code, "named": index < len(titles),
                                                        **({"tree": {**origin, "branch": f"hub/{Path(folder).name}", **({"placed": True} if Path(folder).parent != Path(repo) / ".claude" / "worktrees" else {})}} if isolate else {})}))
         made.append(sid)
     return {"ids": made}
@@ -1467,6 +1469,37 @@ def _update_meta(sid: str, **changes) -> dict:
     return meta
 
 
+def take_title(meta: dict, row: dict):
+    """The title a session gave itself (hub_title.py), unless the person named it. Claude's own copy of the name follows
+    with the next message (hub_event.py), so nothing is typed into its input."""
+    sid, left = meta["id"], EVENTS / f"{meta['id']}.title"
+    if "named" not in meta:  # from before sessions titled themselves: one still called by its first words is nobody's choice
+        project, task = meta.get("project", ""), str(meta.get("task") or "")
+        first = title_from(task, "hub" if project == HUB_PROJECT else project) if task else f"{'Hub' if project == HUB_PROJECT else project} {sid[:4]}"
+        meta.update(_update_meta(sid, named=meta.get("title") != claude_name(project, first)))
+    if left.exists():
+        try:
+            short = " ".join(str(json.loads(left.read_text()).get("title", "")).split())[:48]
+        except (OSError, ValueError, AttributeError):
+            short = ""
+        left.unlink(missing_ok=True)
+        if short and not meta["named"] and not meta.get("catcher") and hub_setting("feature_auto_title", True) is not False:
+            meta.update(_update_meta(sid, short=short, title=claude_name(meta.get("project", ""), short), titled=True))
+    row.update(title=meta["title"], named=meta["named"], short=meta.get("short", ""))
+
+
+def keep_title(sid: str, body: dict) -> dict:
+    """Let a session keep its own title current again, after you named it, or stop that."""
+    meta = session_meta(sid)
+    on = (body or {}).get("on")
+    if not isinstance(on, bool):
+        raise Refused("Say whether the title follows the work.")
+    if meta.get("kind") != "claude":
+        raise Refused("Only a Claude session can keep its title current.")
+    _update_meta(sid, named=not on, titled=bool(on and meta.get("titled")))
+    return {"ok": True, "named": not on}
+
+
 def sync_title(meta: dict, claude_title: str, row: dict):
     sid = meta["id"]
     claude_title = " ".join(str(claude_title or "").split())[:80]
@@ -1476,6 +1509,8 @@ def sync_title(meta: dict, claude_title: str, row: dict):
             changes["renamePending"] = False
         elif meta.get("claudeTitle") is not None and not meta.get("renamePending"):
             changes["title"] = row["title"] = claude_title  # renamed in Claude itself
+            changes.update(named=True, short="")
+            row.update(named=True, short="")
         meta.update(_update_meta(sid, **changes))
     if meta.get("renamePending") and row.get("alive") and row.get("state") not in ("needs", "closing") and sid not in _renaming:
         _renaming.add(sid)
@@ -1500,7 +1535,7 @@ def rename_session(sid: str, body: dict):
     path = META / f"{sid}.json"
     with write_lock:
         meta = json.loads(path.read_text())
-        meta["title"] = title
+        meta.update(title=title, named=True, short="")  # yours from now on: the session no longer changes it
         spare = path.with_suffix(".tmp")
         spare.write_text(json.dumps(meta))
         os.utime(spare, ns=(path.stat().st_atime_ns, path.stat().st_mtime_ns))  # the sidebar orders by this
@@ -2667,6 +2702,9 @@ def sessions_state() -> list:
     panes = dict(row.split() for row in alive.stdout.splitlines() if len(row.split()) == 2)
     children = status.processes()
     commands = status.commands_of(int(pid) for name, pid in panes.items() if name.startswith("hub-") and pid.isdigit())
+    off = STATE / "auto-title-off"  # the hook reads this, as it can't read the settings
+    if off.exists() != (hub_setting("feature_auto_title", True) is False):
+        off.unlink() if off.exists() else off.write_text("")
     out, now, asks_needs = [], time.time(), hub_setting("asks_as_needs", False) is True
     for path in sorted(META.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True):
         try:
@@ -2686,6 +2724,7 @@ def sessions_state() -> list:
             digest = agents.digest_of(meta["id"], transcript)
             row.update(now=digest["now"], said=digest["said"], trace=digest["trace"][-agents.TRACE_LIMIT:], tally=dict(Counter(digest["trace"])), agents=agents.counts(meta["id"], transcript, row["alive"]), model=digest["model"] or meta.get("model", ""))
             row["mode"] = (mode_in(screen) if row["alive"] else "") or meta.get("mode", "")
+            take_title(meta, row)
         if meta["kind"] == "shell":
             row["state"] = "shell" if row["alive"] else "ended"
         elif row["alive"]:

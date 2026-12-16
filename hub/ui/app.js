@@ -647,6 +647,9 @@ const attention = (name) => S.sessions.filter((s) => s.state === "needs" && (!na
 const liveClaude = (name) => sessionsOf(name).filter((s) => s.alive && s.kind === "claude");
 const go = (hash) => { location.hash = hash; };
 
+// Whose session this is, as a small pill beside its title: the project's mark and name in its colour.
+const projectPill = (p, link = true, low = false) => h(link ? "a" : "span", { class: `proj-pill${low ? " low" : ""}`, href: link ? `#/p/${P(p.name)}` : undefined, title: link ? `Open ${p.display}` : undefined, "data-key": link ? (low ? "project-low" : "project") : undefined,
+  style: `--c:${projectColour(p.name) || IDENTITY[nameHash(p.name) % IDENTITY.length]}` }, mark(p, 15), h("span", { class: "t", dir: "auto", textContent: p.display }));
 const crumbTo = (p) => h("a", { href: `#/p/${P(p.name)}` }, mark(p, 15), h("span", { class: "t", dir: "auto", textContent: p.display }));
 // The phone layout: a narrow screen, or a touch screen too short for the desk's (a phone on its side). app.css asks the same.
 const phone = matchMedia("(max-width: 760px), (pointer: coarse) and (max-height: 500px)");
@@ -793,7 +796,7 @@ const setTop = (crumbs, actions = [], noSeparators) => {
   // On a session at a desk the tabs are this bar's row (polish-session): the page's name stays, for screen readers and the title.
   const merged = tabsMerged(), scrolled = tabsStrip.scrollLeft;
   top_.classList.toggle("with-tabs", merged);
-  top_.classList.remove("on-session");  // a session on a phone puts it back (drawPhoneTop)
+  top_.classList.remove("on-session", "spare");  // a session on a phone puts it back (drawPhoneTop)
   fill(top_,
     markMenu(h("button", { class: "icon menu-btn", title: "Menu", "aria-expanded": sideOpen() ? "true" : "false", onclick: () => setSide(!sideOpen()) }, uiIcon("menu"))),
     merged ? tabsBar : null,
@@ -1206,7 +1209,10 @@ const noticeClosed = () => {
 // The name comes first: on a row, this is how a truncated one is read in full.
 // A session's title starts with its project ("my-app · …"). Where the project is already said just before it (its
 // heading in the sidebar, the crumb before it) the title leaves it out.
+// What a tool does, as a word that reads on: "Editing app.js", "Running npm test".
+const DOING = { Edit: "Editing", MultiEdit: "Editing", Write: "Writing", NotebookEdit: "Editing", Read: "Reading", Bash: "Running", Grep: "Searching for", Glob: "Looking for", WebFetch: "Reading", WebSearch: "Searching the web for", Agent: "Agent:", Task: "Agent:", Skill: "Skill:" };
 const bareTitle = (s) => {
+  if (s.short) return s.short;  // the title the session keeps of itself (hub_title.py)
   const p = project(s.project) || {};
   const lead = [p.display, s.project, s.project === HUB ? "Hub" : ""].filter(Boolean).find((n) => s.title.toLowerCase().startsWith(`${n.toLowerCase()} · `));
   return lead ? s.title.slice(lead.length + 3) : s.title;
@@ -5049,7 +5055,7 @@ function pageSession(startLayout) {
     const tip = down ? "Not connected" : statusLine(s);
     const shown = down ? "offline" : shownState(s);
     const headDot = () => entry.head.querySelector(".dot");
-    if (!differs(entry.head, s.state, s.title, s.mode, s.model, s.kind, s.alive, s.connected, s.phone, s.repo, s.isolate, s.tree, s.project, entry.full, entry.pending, down, ids.length, ids.indexOf(entry.id), !!entry.chat, phone.matches, (project(s.project) || {}).icon, feature("scratch"), scratchLive.has(s.id), scratch.sid === s.id)) { if (headDot()) headDot().title = tip; return; }
+    if (!differs(entry.head, s.state, s.title, s.mode, s.model, s.kind, s.alive, s.connected, s.phone, s.repo, s.isolate, s.tree, s.project, entry.full, entry.pending, down, ids.length, ids.indexOf(entry.id), !!entry.chat, phone.matches, (project(s.project) || {}).icon, feature("scratch"), scratchLive.has(s.id), scratch.sid === s.id, s.named, (ownerOf(s) || {}).display, soloHead(), panelOn())) { if (headDot()) headDot().title = tip; return; }
     entry.pane.setAttribute("aria-label", s.title);
     // Switching can take seconds: the control says so, and a second choice waits for the first.
     const pendingWhile = (what, work) => guard(async () => {
@@ -5070,10 +5076,9 @@ function pageSession(startLayout) {
       if (entry.full || cut(el)) el.setAttribute("aria-expanded", entry.full ? "true" : "false"); else el.removeAttribute("aria-expanded");
     };
     const repoName = (s.repo || "").split("/").pop();
-    // One row, one height (polish-session): the name, mode and model as quiet words, the state the strip says, then
-    // Chat|Terminal (the head's one outlined control), scratch, split and ⋯. Connect phone, Open on phone, Close
-    // session and Delete live in ⋯; below 560px so do mode and model, and below 360px the view too.
-    const narrow = () => entry.pane.clientWidth <= 560;
+    // Two rows. What the session is for: its title and its project's pill, with Chat|Terminal, split and ⋯ at the end.
+    // What it does now: the strip, with the one thing to do about it at its end. Mode, model, the scratch terminal,
+    // renaming, the phone and closing live in ⋯, so the title keeps the room.
     const viewTo = (chat, how) => () => { if (!!entry.chat !== chat) switchView(entry, chat ? "chat" : "terminal", how); };
     // Chat|Terminal is a pair of tabs: the chosen one is filled, bold, in ink, with a bar under it; ← → move between them
     // and show at once. A pointer resting on Chat fetches the conversation, so a first switch finds it drawn; a finger
@@ -5094,8 +5099,12 @@ function pageSession(startLayout) {
       })) : null;
     const menuAnchor = () => entry.head.querySelector('[data-key="more"]') || entry.head;
     const moreItems = () => [
-      ...(narrow() && live && !phone.matches ? [...(s.project === HUB ? [] : [{ group: "Mode" }, ...modeItems]), { group: "Model" }, ...modelItems] : []),
-      narrow() && !phone.matches && feature("scratch") && s.alive ? { name: "Scratch terminal", icon: "scratch", run: () => showScratch(s, stage) } : null,
+      ...(!phone.matches ? [
+        live && s.project !== HUB ? { name: entry.pending === "mode" ? "Switching mode…" : `Mode: ${modeName(s.mode) || "Not known"}`, icon: "gear", run: () => { if (!entry.pending) popover(menuAnchor(), [{ group: "Mode" }, ...modeItems]); } } : null,
+        live ? { name: entry.pending === "model" ? "Switching model…" : `Model: ${modelName(s.model) || "Not known"}`, icon: "hub", run: () => { if (!entry.pending) popover(menuAnchor(), [{ group: "Model" }, ...modelItems]); } } : null,
+        feature("scratch") && s.alive ? { name: "Scratch terminal", icon: "scratch", run: () => showScratch(s, stage) } : null,
+        entry.pane.clientWidth <= 560 ? { name: "Split and arrange…", icon: "split", run: () => paneMenu(menuAnchor(), s.id) } : null,
+      ].filter(Boolean) : []),
       viewSeg && !phone.matches && entry.pane.clientWidth <= 360 ? { name: entry.chat ? "Show the terminal" : "Show as a chat", icon: entry.chat ? "term" : "chat", run: viewTo(!entry.chat) } : null,
       canConnect ? { name: "Connect phone", icon: "phone", run: connect } : null,
       ...(phone.matches ? [
@@ -5113,42 +5122,89 @@ function pageSession(startLayout) {
       ].filter(Boolean) : []),
       phoneLink && !phone.matches ? { name: "Open on phone", icon: "phone", run: () => window.open(s.phone, "_blank", "noopener") } : null,
       { group: "Session" },
+      phone.matches ? null : { name: "Rename", icon: "edit", run: () => renameSession(s) },
+      s.kind === "claude" && s.named && feature("auto_title") ? { name: "Let Claude keep the title current", icon: "sync", say: "It changes when the scope of the work does", run: guard(async () => { await api(`/api/sessions/${s.id}/keep-title`, { on: true }); await tick(); toast("The title follows the work from your next message"); }) } : null,
       closable ? { name: "Close session", icon: "stop", say: "End Claude and keep the conversation", run: () => closeSession(s) } : null,
       phone.matches && s.alive && s.kind !== "claude" ? { name: "Stop terminal…", icon: "stop", run: () => stopTerminal(s) } : null,
       phone.matches && canResume(s) ? { name: "Resume", icon: "history", run: guard(() => resumeSession(s)) } : null,
       { name: "Delete session…", icon: "close", run: () => deleteSession(s) },
     ].filter(Boolean);
-    fill(entry.head,
-      dot(shown, tip), ids.length > 2 ? h("span", { class: "pane-n", textContent: `${ids.indexOf(entry.id) + 1}/${ids.length}` }) : null, ids.length > 1 && ownerOf(s) ? mark(ownerOf(s), 15) : null,
+    entry.head.classList.toggle("solo", soloHead());
+    const chip = s.tree ? treeChip(s) : s.isolate || (repoName && repoName !== s.project) ? h("span", { class: "folder" }, s.isolate ? svg(UI.branch) : null, repoName) : null;
+    const now = [s.project === HUB && live ? h("span", { class: "folder no-prompts", title: "Permissions are skipped in a hub session" }, "No prompts") : null, chip,
+      entry.pending ? h("span", { class: "connect-word", role: "status", textContent: entry.pending === "phone" ? "Connecting…" : `Switching ${entry.pending}…` }) : null,
+      s.state === "closing" ? h("span", { class: "connect-word closing-word", role: "status", textContent: "Closing…" }) : null].filter(Boolean);
+    fill(entry.head, h("div", { class: "head-row" },
+      dot(shown, tip), ids.length > 2 ? h("span", { class: "pane-n", textContent: `${ids.indexOf(entry.id) + 1}/${ids.length}` }) : null,
       h("button", { class: `name ${entry.full ? "full" : ""}`, type: "button", dir: "auto", textContent: bareTitle(s), title: s.title, "data-key": "name",
         onpointerenter: (e) => markName(e.currentTarget), onfocus: (e) => markName(e.currentTarget),
         onclick: (e) => { if (entry.full || cut(e.currentTarget)) { entry.full = !entry.full; drawHead(entry); } else if (entry.terminal && e.detail) entry.terminal.term.focus(); } }),
-      live && s.project !== HUB ? keyed(pill(entry.pending === "mode" ? "Switching…" : modeName(s.mode) || "Mode", "Change mode", (anchor) => { if (!entry.pending) popover(anchor, modeItems); }), "mode") : null,
-      live && s.project !== HUB ? h("span", { class: "pill-sep", "aria-hidden": "true", textContent: "·" }) : null,
-      live && s.project === HUB ? h("span", { class: "folder no-prompts", title: "Permissions are skipped in a hub session" }, "No prompts") : null,
-      live ? keyed(pill(entry.pending === "model" ? "Switching…" : modelName(s.model) || "Model", "Change model for this session", (anchor) => { if (!entry.pending) popover(anchor, modelItems); }), "model") : null,
-      s.tree ? treeChip(s) : s.isolate || (repoName && repoName !== s.project) ? h("span", { class: "folder" }, s.isolate ? svg(UI.branch) : null, repoName) : null,
-      entry.strip || null,
-      entry.pending === "phone" ? h("span", { class: "connect-word", role: "status", textContent: "Connecting…" }) : null,
-      s.state === "closing" ? h("span", { class: "connect-word closing-word", role: "status", textContent: "Closing…" }) : null,
+      ownerOf(s) ? projectPill(ownerOf(s)) : null, h("span", { class: "strip-fill" }),
       viewSeg ? keyed(viewSeg, "view-seg") : null,
-      phone.matches ? null : scratchButton(s, () => showScratch(s, stage)),
+      phone.matches || !scratchLive.has(s.id) ? null : scratchButton(s, () => showScratch(s, stage)),
       phone.matches ? null : keyed(h("button", { class: "icon pane-split", type: "button", title: ids.length > 1 ? "Split, move or close this pane" : "Split this pane", "aria-haspopup": "menu", onclick: (e) => paneMenu(e.currentTarget, s.id) }, uiIcon("split")), "pane-split"),
-      live || closable || phone.matches ? keyed(h("button", { class: "icon pane-more", title: "More: phone, close the session", "aria-label": "More for this session", "aria-haspopup": "menu", onclick: (e) => popover(e.currentTarget, moreItems()) }, uiIcon("dots")), "more") : null,
+      live || closable || phone.matches ? keyed(h("button", { class: "icon pane-more", title: "More: mode, model, rename, close", "aria-label": "More for this session", "aria-haspopup": "menu", onclick: (e) => popover(e.currentTarget, moreItems()) }, uiIcon("dots")), "more") : null,
+      soloHead() ? h("button", { class: `icon ${panelOn() ? "on" : ""}`, title: feature("side_panel") ? "Side panel (p)" : "Agents, images and links", "aria-pressed": panelOn() ? "true" : "false", "data-key": "panel", onclick: togglePanel }, uiIcon("panel")) : null,
       phone.matches ? null : ids.length > 1
         ? h("button", { class: "icon", title: s.alive ? "Close pane. The session keeps running." : "Close pane", "data-key": "close", onclick: () => goLayout(layoutWithout(layout, s.id)) }, uiIcon("close"))
-        : s.alive && s.kind !== "claude" ? h("button", { class: "icon", title: "Stop terminal…", "data-key": "stop", onclick: () => stopTerminal(s) }, uiIcon("stop")) : null);
+        : s.alive && s.kind !== "claude" ? h("button", { class: "icon", title: "Stop terminal…", "data-key": "stop", onclick: () => stopTerminal(s) }, uiIcon("stop")) : null),
+      // In a narrow pane the pill leads the second row, so the title and the project both keep their words.
+      h("div", { class: "head-now" }, ownerOf(s) ? projectPill(ownerOf(s), true, true) : null, entry.strip || null, now));
     const nameEl = entry.head.querySelector(".name");
     if (nameEl) markName(nameEl);
   };
-  // ── C: the strip at the bottom of a pane says what runs now: orb · tool · target · elapsed · esc stop ──
+  // A lone session whose tabs don't show needs no page bar: its own head says it all, and takes the panel's button.
+  const soloHead = () => !phone.matches && ids.length === 1 && !tabsMerged() && !!session(ids[0]);
+  // ── What Claude asks, over the top of the terminal: its question and the choices, so it's answered from the head.
+  // It lies over the terminal rather than pushing it down: a terminal that changes size makes Claude draw it all again. ──
+  const askKey = (s) => `${s.id}|${s.asking || ""}|${(s.turn || {}).since || 0}`;
+  const drawAskOver = (entry, s) => {
+    const wanted = s && s.state === "needs" && !entry.chat && !phone.matches && entry.body && entry.askHid !== askKey(s);
+    if (!wanted) { if (entry.askOver) { entry.askOver.remove(); entry.askOver = null; entry.head.classList.remove("asked"); clearInterval(entry.askTimer); } return; }
+    if (entry.askOver) return;
+    const id = entry.id, over = h("div", { class: "ask-over", role: "group", "aria-label": "Claude asks", hidden: true });
+    let shown = "", busy = false, open = false;
+    const hide = () => { const now = session(id); if (now) entry.askHid = askKey(now); drawAskOver(entry, now); if (entry.terminal) entry.terminal.term.focus(); };
+    const panel = questionPanel(id, { compact: true, onSent: () => { shown = ""; open = false; tick(); setTimeout(load, 700); } });
+    const choose = async (o) => {
+      if (busy) return;
+      busy = true; over.setAttribute("aria-busy", "true");
+      try { await api(`/api/sessions/${id}/answer`, { choice: o.n }); toast(`Chose ${o.label}`); shown = ""; await tick(); } catch (error) { explain(error); } finally { busy = false; over.removeAttribute("aria-busy"); load(); }
+    };
+    const load = async () => {
+      if (entry.askOver !== over || busy || document.hidden) return;
+      let data; try { data = await api(`/api/sessions/${id}/peek`); } catch { return; }
+      if (entry.askOver !== over || busy) return;
+      const d = data && data.dialog;
+      over.hidden = !d;
+      entry.head.classList.toggle("asked", !!d);  // the question is said once, over the terminal
+      if (!d) { shown = ""; return; }
+      const key = JSON.stringify([d, open]);
+      if (key === shown) return;
+      shown = key;
+      const main = (d.options || []).filter((o) => o.text !== "type" && !o.apart), asks = (d.steps || []).filter((x) => !x.submit);
+      const simple = ["question", "permission"].includes(d.kind) && !d.multi && asks.length < 2 && main.length && main.length <= 5;
+      const words = d.kind === "permission" ? (session(id) || {}).asking || d.question : d.question || (session(id) || {}).asking || "Claude asks";
+      const close = h("button", { type: "button", class: "icon", title: "Hide. Answer in the terminal instead.", "aria-label": "Hide the question", onclick: hide }, uiIcon("close"));
+      if (open) { panel.show(d, ""); fill(over, h("div", { class: "ask-top" }, h("span", { class: "strip-fill" }), close), panel.el); return; }
+      const other = h("button", { type: "button", class: "btn ask-more", onclick: () => { open = true; shown = ""; load().then(() => panel.focus()); } }, simple ? "More…" : "Answer…");
+      fill(over, h("div", { class: "ask-top" }, h("p", { class: "ask-q", dir: "auto", textContent: words }), close),
+        h("div", { class: "ask-opts" }, simple ? main.map((o) => h("button", { type: "button", class: "btn", title: o.description ? `${o.label}\n${o.description}` : o.label, onclick: () => choose(o) }, h("span", { dir: "auto", textContent: o.label }))) : null,
+          !simple || main.length < (d.options || []).length || main.some((o) => o.description) ? other : null));
+    };
+    entry.askOver = over;
+    entry.body.append(over);
+    load();
+    entry.askTimer = setInterval(() => { if (!over.isConnected) { clearInterval(entry.askTimer); return; } load(); }, 2000);
+  };
+  // ── C: the strip says what runs now: orb · what it does · to what · elapsed · esc stop ──
   const stripFacts = (s, entry) => {
     const a = s.activity, working = s.state === "working";
     const tool = working && a && /using|searching/.test(s.orb || ""), behind = working && s.orb === "background";
-    const word = working ? (tool ? a.tool : ORB_WORDS[s.orb] || "Working") : s.state === "error" ? "Error" : s.state === "needs" ? "Needs you" : s.state === "finished" ? (s.asks ? "Asks you" : "Idle") : DOT_WORDS[shownState(s)] || "";
+    const word = working ? (tool ? DOING[a.tool] || a.tool : ORB_WORDS[s.orb] || "Working") : s.state === "error" ? "Error" : s.state === "needs" ? "Needs you" : s.state === "finished" ? (s.asks ? "Asks you" : isRead(s) || !s.said ? "Idle" : "Done") : DOT_WORDS[shownState(s)] || "";
     const retry = s.retry && s.orb === "retrying" ? `${s.retry.said || "API error"}${s.retry.attempt ? ` · try ${s.retry.attempt}${s.retry.of ? ` of ${s.retry.of}` : ""}` : ""}` : "";
     // In a chat the question is drawn below, with its choices: the strip names the state and leaves the words to it.
-    const detail = working ? (tool ? a.target : behind && a ? [a.tool, a.target].filter(Boolean).join(" ") : retry) : s.state === "error" ? s.error : (s.state === "needs" || asksYou(s)) && !entry.chat ? s.asking || "" : "";
+    const detail = working ? (tool ? (/^(Read|Edit|Write|MultiEdit|NotebookEdit)$/.test(a.tool) ? String(a.target || "").split("/").pop() : a.target) : behind && a ? [a.tool, a.target].filter(Boolean).join(" ") : retry) : s.state === "error" ? s.error : (s.state === "needs" || asksYou(s)) && !entry.chat ? s.asking || "" : word === "Done" || word === "Idle" ? s.said || "" : "";
     return { word, detail, tool, working };
   };
   const drawStrip = (entry) => {
@@ -5157,10 +5213,13 @@ function pageSession(startLayout) {
     if (!entry.strip || !s) return;
     const live = s.kind === "claude" && s.alive && s.state !== "closing";
     entry.strip.hidden = !live;
+    entry.head.dataset.now = !live ? "" : s.state === "needs" || asksYou(s) ? "needs" : s.state === "error" ? "error" : s.state === "finished" && s.said && !isRead(s) ? "done" : "";
+    drawAskOver(entry, live ? s : null);
     if (!live) return;
     const { word, detail, tool, working } = stripFacts(s, entry);
     const state = orbState(s);
-    if (!differs(entry.strip, s.state, s.orb, word, detail, working && s.turn ? s.turn.since : 0)) { setOrb(entry.stripOrb, state, word); return; }
+    if (!differs(entry.strip, s.state, s.orb, word, detail, working && s.turn ? s.turn.since : 0, s.state === "finished" && (s.changes || {}).files)) { setOrb(entry.stripOrb, state, word); return; }
+    entry.head.dataset.word = word;
     entry.strip.className = `pane-strip is-${s.state}${asksYou(s) ? " is-asks" : ""}`;
     entry.stripOrb = entry.stripOrb || newOrb(state, 16);
     setOrb(entry.stripOrb, state, word);
@@ -5170,6 +5229,7 @@ function pageSession(startLayout) {
       working && s.turn && s.turn.since ? turnClock(s.turn.since, { class: "strip-time", "aria-label": "Time this turn" }) : null,
       h("span", { class: "strip-fill" }),
       working ? h("button", { type: "button", class: "strip-act", title: "Interrupt Claude (Esc)", onclick: stopTurn }, h("kbd", { textContent: "esc" }), "Stop") : null,
+      s.state === "finished" && s.said && s.changes && s.changes.files && !phone.matches ? h("button", { type: "button", class: "strip-act", title: "Review the uncommitted changes in this session's folder", onclick: () => openChanges(s.id) }, `Review ${s.changes.files} ${s.changes.files === 1 ? "file" : "files"}`) : null,
       s.state === "error" ? h("button", { type: "button", class: "strip-act", title: "Mark this session as no longer failed", onclick: once("Clearing…", async () => { await api(`/api/sessions/${s.id}/clear`, {}); await tick(); }) }, "Clear") : null);
   };
 
@@ -5441,7 +5501,7 @@ function pageSession(startLayout) {
     const { word, detail, tool } = stripFacts(s, entry), p = ownerOf(s);
     if (!differs(topState, s.id, s.state, word, detail, s.turn && s.state === "working" ? s.turn.since : 0, p && p.display, iconStamp)) return;
     topState.className = `top-state st-${shownState(s)} ${asksYou(s) ? "st-needs" : ""}`;
-    fill(topState, p ? mark(p, 12) : null, h("span", { class: "top-word", dir: "auto", textContent: s.kind !== "claude" ? `${p ? `${p.display} · ` : ""}Terminal` : [word || DOT_WORDS[shownState(s)] || "", tool || s.state === "error" ? detail : ""].filter(Boolean).join(" ") }),
+    fill(topState, p ? projectPill(p, false) : null, h("span", { class: "top-word", dir: "auto", textContent: s.kind !== "claude" ? "Terminal" : [word || DOT_WORDS[shownState(s)] || "", tool || s.state === "error" ? detail : ""].filter(Boolean).join(" ") }),
       s.state === "working" && s.turn && s.turn.since ? turnClock(s.turn.since, { class: "strip-time", "aria-label": "Time this turn" }) : null);
   };
   const drawPhoneTop = () => {
@@ -5465,6 +5525,8 @@ function pageSession(startLayout) {
       ids.length >= MAX_PANES ? h("span", { class: "top-count", title: `${limitWords()}. Close one to add another.`, textContent: `${ids.length} of ${MAX_PANES}` }) : null,
       h("button", { class: `icon ${panelOn() ? "on" : ""}`, title: feature("side_panel") ? "Side panel (p)" : "Agents, images and links", "aria-pressed": panelOn() ? "true" : "false", onclick: togglePanel }, uiIcon("panel")),
     ], ids.length > 1);
+    top_.classList.toggle("spare", soloHead());
+    entries.forEach((entry) => { if (entry.terminal) drawHead(entry); });
   };
   const agentsOpen = new Set();
   let imagesSeen = null;
@@ -9172,7 +9234,10 @@ const overviewPanel = {
           h("button", { type: "button", class: "icon", title: "Copy the transcript id", "aria-label": "Copy the transcript id", onclick: () => copyText(o.transcript, "Transcript id copied") }, uiIcon("copy"))) : null,
       ];
       const links = (o.links || []).map((l) => h("div", { class: "sp-url" }, webLink(l.url, spShort(l.url), s.id)));
+      const said = now.said ? h("p", { class: "sp-brief", dir: "auto", textContent: now.said }) : null;
+      const asked = now.task ? h("p", { class: "sp-brief", dir: "auto", textContent: now.task }) : null;
       fill(top,
+        section("You asked", asked), section(now.state === "working" ? "Last said" : "Where it got to", said),
         section("Links", repo, pr, folder, branch, memory, noGit),
         ctx.rail ? h("section", { class: "sp-section" }, h("h2", { textContent: "Now" }), ctx.rail) : null,
         section("Session", facts),
