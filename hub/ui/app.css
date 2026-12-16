@@ -3222,6 +3222,12 @@ dialog.pick-sheet[open] { display: flex; flex-direction: column; }
 .more-agents { display: flex; flex-wrap: wrap; gap: 4px 20px; }
 /* Start stays in view however long the choices run. */
 .composer.full .launch { position: sticky; bottom: 0; z-index: 2; background: var(--panel); box-shadow: 0 -1px 0 var(--line); padding-block: 12px; }
+/* Run as goes under Effort where the two do not fit side by side. */
+@media (min-width: 761px) { .composer.full .choice.row { display: flex; flex-wrap: wrap; gap: 24px 16px; } }
+.composer.full .launch.loose { position: static; }
+.composer.full .launch .command { flex: 1; }
+.composer.full .launch .btn { flex: none; }
+.composer.full .launch .btn[hidden] { display: none; }
 .prompt-where > svg { width: 12px; height: 12px; color: var(--faint); flex: none; }
 @media (hover: hover) { .prompt-where:hover { color: var(--ink); } }
 .composer.full .seg[aria-label=Effort] { flex-wrap: nowrap; }
@@ -3318,7 +3324,9 @@ dialog.pick-sheet[open] { display: flex; flex-direction: column; }
   .prompt-where { height: 44px; font-size: calc(15 * var(--tp)); }
   .prompt-row .n { line-height: 44px; }
   .composer.full .launch .command { display: none; }
-  .composer.full .launch .start { width: 100%; justify-content: center; }
+  .composer.full .launch { flex-wrap: wrap; gap: 8px; }
+  .composer.full .launch .btn { flex: 1 0 auto; min-height: 44px; justify-content: center; }
+  .composer.full .launch .start kbd { display: none; }
   .more-agents button { min-height: 44px; }
   /* A notice comes in under the top bar: at the bottom it would lie on the buttons your thumb is using. */
   #toast:not(.sticky), body.has-phone-bar:not(.typing) #toast:not(.sticky) { top: calc(56px + env(safe-area-inset-top)); bottom: auto; transform: translate(-50%, -8px); }
@@ -3481,9 +3489,15 @@ a.k:hover { color: var(--ink); }
 .rv-page.brief.docked { padding-bottom: 0; }
 .rv-page.brief > section:not([hidden]) { flex: 1 0 auto; display: flex; flex-direction: column; min-width: 0; }
 .brief .grow { flex: 1; }
-.br-tabs { flex: none; display: flex; gap: 24px; box-shadow: inset 0 -1px 0 var(--line); margin-bottom: 24px; }
-.br-tabs button { padding: 8px 0 10px; min-height: 36px; color: var(--soft); box-shadow: inset 0 -2px 0 transparent; transition: color .12s; }
+/* Brief's two tabs stand in the top bar, on its bottom line, after the page's name. */
+.crumbs:has(> .br-tabs) { align-self: stretch; gap: 24px; }
+.br-tabs { align-self: stretch; display: flex; gap: 24px; min-width: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; overscroll-behavior-x: contain; }
+.br-tabs::-webkit-scrollbar { display: none; }
+.br-tabs button { flex: none; white-space: nowrap; color: var(--soft); box-shadow: inset 0 -2px 0 transparent; transition: color .12s; }
+.br-tabs button:focus-visible { outline-offset: -2px; }
 .br-tabs [aria-selected=true] { color: var(--ink); box-shadow: inset 0 -2px 0 var(--accent-ink); }
+@media (hover: hover) { .br-tabs button:hover { color: var(--ink); } }
+@media (forced-colors: active) { .br-tabs [aria-selected=true] { box-shadow: none; border-bottom: 2px solid Highlight; } }
 .br-lead { margin: 6px 0 0; color: var(--soft); font-size: calc(15 * var(--tp)); line-height: calc(22 * var(--tp)); text-wrap: pretty; }
 .br-note { margin: 0; color: var(--faint); font-size: calc(13 * var(--tp)); line-height: calc(18 * var(--tp)); }
 .br-k { margin: 0 0 2px; color: var(--accent-ink); font-size: calc(13 * var(--tp)); line-height: calc(18 * var(--tp)); }
@@ -3642,6 +3656,7 @@ a.k:hover { color: var(--ink); }
 /* the playbook */
 .br-fresh { margin: 6px 0 16px; color: var(--soft); }
 .br-fresh .br-link { display: inline; }
+.br-read { margin-top: 32px; }
 .brief #br-book > .br-in { min-height: 44px; font-size: calc(16 * var(--tp)); flex: none; }
 .br-pb { display: grid; grid-template-columns: 192px minmax(0, 1fr) 304px; gap: 32px; margin-top: 24px; align-items: start; }
 .br-pb nav { position: sticky; top: 24px; }
@@ -3680,7 +3695,9 @@ a.k:hover { color: var(--ink); }
   .br-try .br-draw { width: 70px; height: 38px; grid-row: 1 / 3; margin: 0; align-self: center; }
 }
 @media (max-width: 760px), (pointer: coarse) and (max-height: 500px) {
-  .br-tabs { margin-bottom: 16px; }
+  /* The bottom bar already says Brief, so the tabs have the row. */
+  .crumbs:has(> .br-tabs) > .tail { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .br-tabs button { font-size: calc(15 * var(--tp)); }
   .br-tabs button, .br-in, .brief .btn, .br-link, .br-choices .br-a, .br-own .btn, .br-drawer .btn { min-height: 44px; }
   .brief .pill.big { height: 44px; }
   .br-said .br-link, .br-fresh .br-link { display: inline-flex; align-items: center; margin-block: -12px; vertical-align: middle; }
@@ -3819,11 +3836,12 @@ a.k:hover { color: var(--ink); }
 
 /* The start box */
 .hm-start.compose-panel { padding: 0; }
-.hm-start .field-box { background: var(--raise); box-shadow: inset 0 0 0 1px var(--line2), 0 1px 0 var(--line); padding: 12px; }
-.hm-start .field-box:focus-within { box-shadow: inset 0 0 0 1px var(--accent-ink), 0 4px 16px var(--shadow); }
-@media (min-width: 761px) { .hm-start .composer textarea { font-size: calc(15 * var(--tp)); line-height: calc(22 * var(--tp)); } }
-.hm-start .prompts:not(:has(.prompt-row))::before { content: none; }
-.hm-start .prompts:not(:has(.prompt-row)) textarea { padding-left: 4px; }
+/* New session (.composer.full) is the same box, with its choices below it. */
+.hm-start .field-box, .composer.full .field-box { background: var(--raise); box-shadow: inset 0 0 0 1px var(--line2), 0 1px 0 var(--line); padding: 12px; }
+.hm-start .field-box:focus-within, .composer.full .field-box:focus-within { box-shadow: inset 0 0 0 1px var(--accent-ink), 0 4px 16px var(--shadow); }
+@media (min-width: 761px) { .hm-start .composer textarea, .composer.full textarea { font-size: calc(15 * var(--tp)); line-height: calc(22 * var(--tp)); } }
+.hm-start .prompts:not(:has(.prompt-row))::before, .composer.full .prompts:not(:has(.prompt-row))::before { content: none; }
+.hm-start .prompts:not(:has(.prompt-row)) textarea, .composer.full .prompts:not(:has(.prompt-row)) textarea { padding-left: 4px; }
 .hm-start .bar { gap: 4px 8px; margin-top: 12px; }
 .hm-start .pill { box-shadow: none; min-height: 32px; min-width: 0; }
 .hm-start .pill:not(.pick-project, :hover) { color: var(--soft); }

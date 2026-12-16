@@ -2564,7 +2564,8 @@ const markMenu = (button) => {
 };
 const drawStateCounts = () => { const button = top_.querySelector(".menu-btn"); if (button) markMenu(button); };
 // ── The phone's bottom bar: the places in thumb reach, on every page but a session's, whose foot is its chat. Home
-// carries Home's own count and Sessions the sessions that need you; New starts one; Projects opens the drawer's list.
+// carries Home's own count and Sessions the sessions that need you; New starts one; Projects opens the drawer's list,
+// with Settings at its foot; Brief is where words become a good prompt.
 // Go to is in the top bar. A field in use hides the bar, so the keyboard keeps the room. ──
 const phoneBar = h("nav", { id: "phone-bar", "aria-label": "Places", hidden: true });
 view.after(phoneBar);
@@ -2575,7 +2576,7 @@ const drawPhoneBar = () => {
   phoneBar.hidden = !show;
   if (!show) { drawn.delete(phoneBar); return; }
   const r = route(), n = homeNeeds();
-  const at = r.name === "now" ? "home" : r.name === "sessions" ? "sessions" : r.name === "project" && r.tab === "new" ? "start" : r.name === "settings" ? "settings" : r.name === "project" || r.name === "new" ? "projects" : "";
+  const at = r.name === "now" ? "home" : r.name === "sessions" ? "sessions" : r.name === "project" && r.tab === "new" ? "start" : r.name === "brief" ? "brief" : r.name === "project" || r.name === "new" ? "projects" : "";
   const hot = S.sessions.filter((s) => attentionKind(s) === "needs").length;
   if (!differs(phoneBar, at, n, hot, sideOpen())) return;
   const slot_ = (key, word, icon, attrs, badge) => h(attrs.href ? "a" : "button", { ...attrs, type: attrs.href ? undefined : "button", class: `pb-item ${at === key ? "on" : ""}`, "data-key": `pb:${key}`, "aria-current": at === key ? "page" : undefined },
@@ -2586,7 +2587,7 @@ const drawPhoneBar = () => {
     slot_("sessions", "Sessions", "sessions", { href: "#/sessions" }, hot),
     slot_("start", "New", "plus", { onclick: () => newSession() }),
     slot_("projects", "Projects", "folder", { "aria-haspopup": "true", "aria-expanded": sideOpen() ? "true" : "false", onclick: () => { setSide(!sideOpen()); drawPhoneBar(); } }),
-    slot_("settings", "Settings", "gear", { href: "#/settings" }));
+    slot_("brief", "Brief", "brief", { href: "#/brief" }));
 };
 document.addEventListener("focusin", (e) => { if (phone.matches && isTyping(e.target)) document.body.classList.add("typing"); });
 document.addEventListener("focusout", () => setTimeout(() => { if (!isTyping(document.activeElement)) document.body.classList.remove("typing"); }));
@@ -3393,7 +3394,7 @@ function composer({ name, full, splitWith, pick }) {
   const keepDraft = () => { const texts = [...boxes.map((b) => b.value), ...later]; saved.set(draftKey, texts.some((t) => t.trim()) ? texts : null); };
 
   const area = () => {
-    const el = h("textarea", { rows: full ? 3 : 1, spellcheck: true, "aria-label": "Task for Claude", placeholder: full ? "Describe the task" : pick || phone.matches ? "What should Claude do?" : `What should Claude do in ${p.display}?`,
+    const el = h("textarea", { rows: full ? 3 : 1, spellcheck: true, "aria-label": "Task for Claude", placeholder: full || pick || phone.matches ? "What should Claude do?" : `What should Claude do in ${p.display}?`,
       oninput: () => { size(el); startError = ""; keepDraft(); paint(); } });
     return el;
   };
@@ -3416,7 +3417,11 @@ function composer({ name, full, splitWith, pick }) {
   const note = h("div", { class: "note", "aria-live": "polite" });
   const preview = h("code", { class: "command" });
   const startBtn = h("button", { class: "btn primary start", onclick: () => start() }, h("span", { textContent: "Start" }), h("kbd", { textContent: "⌘↩" }));
-  const el = h("div", { class: `composer ${full ? "full" : ""}`, onkeydown: (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); start(); } } }, h("div", { class: "field-box" }, prompts, full ? null : toolbar), note, full ? choose : null, full ? h("div", { class: "launch" }, preview, startBtn) : null);
+  // Brief keeps its words and project in this browser (ui/brief.js): handing them over is writing them there. They stay
+  // in this box too, so coming back loses nothing, and an earlier brief steps aside for the new words.
+  const improve = h("button", { type: "button", class: "btn improve", "data-key": "improve", title: "Brief turns your words into the best way to ask, and says why. Nothing starts.", textContent: "Improve it first", onclick: () => { const text = boxes[0].value.trim(); if (text) { saved.set("brief.task", text); saved.set("brief.now", null); } saved.set("brief.project", name); go("#/brief"); } });
+  const launch = full ? h("div", { class: "launch" }, preview, improve, startBtn) : null;
+  const el = h("div", { class: `composer ${full ? "full" : ""}`, onkeydown: (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); start(); } } }, h("div", { class: "field-box" }, prompts, full ? null : toolbar), note, full ? choose : null, launch);
 
   const tasks = () => boxes.map((b) => b.value.trim()).filter(Boolean);
   const busy = () => p.hub ? 0 : S.sessions.filter((s) => s.alive && s.kind === "claude" && s.repo === repo && !s.isolate && s.state === "working").length;
@@ -3429,9 +3434,6 @@ function composer({ name, full, splitWith, pick }) {
   const modelMenu = (anchor) => popover(anchor, MODELS.map((m) => ({ ...m, on: prefs.model === m.id, run: () => { prefs.model = m.id; keep(); paint(); } })));
   const agentMenu = (anchor) => popover(anchor, [{ name: "Claude", say: "The main agent, with no special role", on: !prefs.agent, run: () => { prefs.agent = ""; paint(); } }, ...agents.map((a) => ({ name: a.name, say: a.description, on: prefs.agent === a.name, run: () => { prefs.agent = a.name; paint(); } }))]);
   const projectPill_ = () => pick ? h("button", { type: "button", class: "pill pick-project", title: "Project", "aria-label": `Project: ${p.display}`, "aria-haspopup": "menu", "data-key": "start-project", onclick: (e) => popover(e.currentTarget, [{ group: "Project" }, ...projectMenuItems("", pick).map((item) => ({ ...item, on: item.project.name === name }))]) }, mark(p, 15), h("span", { dir: "auto", textContent: p.display }), svg(UI.updown)) : null;
-  // Brief keeps its words and project in this browser (ui/brief.js): handing them over is writing them there. They stay
-  // in this box too, so coming back loses nothing, and an earlier brief steps aside for the new words.
-  const improve = h("button", { type: "button", class: "btn improve", "data-key": "improve", title: "Brief turns your words into the best way to ask, and says why. Nothing starts.", textContent: "Improve it first", onclick: () => { const text = boxes[0].value.trim(); if (text) { saved.set("brief.task", text); saved.set("brief.now", null); } saved.set("brief.project", name); go("#/brief"); } });
   const folderPill = () => p.repos.length > 1 ? pill(repoName(), "Folder", (anchor) => popover(anchor, p.repos.map((r) => ({ name: r.split("/").pop(), on: r === repo, run: () => { repo = r; paint(); } })))) : null;
 
   // Tiles and Effort are radio groups: one Tab stop, and arrows move the choice, as they do in any shell menu.
@@ -3461,6 +3463,7 @@ function composer({ name, full, splitWith, pick }) {
         h("a", { class: "more", href: `#/p/${P(name)}/new`, title: "Several agents, effort and worktrees", onclick: () => { carried = { from: name, agent: prefs.agent, isolate, touched }; }, textContent: waitingTasks ? `${waitingTasks} more ${waitingTasks === 1 ? "task" : "tasks"}` : "More options" }), h("span", { class: "grow" }), p.hub ? null : improve, startBtn);
       return;
     }
+    improve.hidden = shell || p.hub || boxes.length > 1;  // a brief is for one task
     fill(choose,
       shell ? null : [
         // More agents belong with the tasks, right under them
@@ -3541,7 +3544,7 @@ function composer({ name, full, splitWith, pick }) {
   paint();
   requestAnimationFrame(() => boxes.forEach((b) => { if (b.value) size(b); }));
   return {
-    el,
+    el, launch,
     agents(list) { const changed = JSON.stringify(list) !== JSON.stringify(agents); agents = list; if (changed) paint(); },
     fill(text, mode) { const typed = boxes[0].value; if (typed.trim() && typed !== offered) later.unshift(typed); offered = text; boxes[0].value = text; keepDraft(); if (mode) { prefs.mode = mode; keep(); } size(boxes[0]); paint(); boxes[0].focus(); boxes[0].setSelectionRange(text.length, text.length); },
     take() { const text = boxes[0].value; boxes[0].value = ""; keepDraft(); return text.trim() ? text : ""; },
@@ -3585,6 +3588,12 @@ function pageNewSession(name, splitWith) {
       live.length ? h("div", { class: "hub-live" }, h("h2", { textContent: "Running now" }), live.map((s) => h("a", { class: "hub-run", href: `#/s/${s.id}` }, rowOrb(shownState(s)), h("span", { class: "t", dir: "auto", title: s.title, textContent: bareTitle(s) }), h("time", { textContent: ago(s.created) })))) : null) : null,
     compose.el);
   view.append(root);
+  // Start stays at the foot while the page has room for two rows of choices above it. With large text on a small screen
+  // it would lie over them, so there it waits at the end of the page.
+  const fit = () => { const tallest = Math.max(0, ...[...compose.el.querySelectorAll(".tile")].map((t) => t.offsetHeight)); compose.launch.classList.toggle("loose", view.clientHeight - compose.launch.offsetHeight < 2 * tallest); };
+  const room = new ResizeObserver(fit);
+  room.observe(view); room.observe(compose.el);
+  page.leave = () => room.disconnect();
   compose.focus();
   if (!p.hub) api(`/api/p/${P(name)}/agents`).then((list) => compose.agents(list), () => {});  // without the list the composer just offers Claude
 }
@@ -8514,10 +8523,10 @@ const TOUR_STEPS = () => [
     at: () => top_.querySelector('[data-key="home-new"]') },
   { id: "memory", title: "Memory and dreams", text: "Open a project for its Memory, what its agents have learned, and its Dreams: proposed changes to that memory. Only what you tick is applied.",
     at: () => view.querySelector(".hm-project") },
-  { id: "settings", title: "Settings", text: "Theme, notifications, what new sessions start with, and every key. Take this tour again from Settings › About or Go to.",
-    at: () => phone.matches ? phoneBar.querySelector('[data-key="pb:settings"]') : side.querySelector('[data-key="settings"]') },
+  { id: "settings", title: "Settings", text: (phone.matches ? "At the foot of the menu. " : "") + "Theme, notifications, what new sessions start with, and every key. Take this tour again from Settings › About or Go to.",
+    at: () => phone.matches ? top_.querySelector(".menu-btn") : side.querySelector('[data-key="settings"]') },
   { id: "sync", title: "Sync", text: "Use your memory on your other devices, end-to-end encrypted. Set it up in Settings › Sync when you have a second Mac.",
-    at: () => phone.matches ? phoneBar.querySelector('[data-key="pb:settings"]') : side.querySelector('[data-key="settings"]'), last: true },
+    at: () => phone.matches ? top_.querySelector(".menu-btn") : side.querySelector('[data-key="settings"]'), last: true },
 ];
 let tourNow = null, tourWanted = false, tourTimer = 0;
 const tourDone = () => saved.get("hub.tour", "") === "done";

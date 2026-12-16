@@ -509,7 +509,7 @@ was due before that, the hub says so once.
 is doing, Chat | Terminal and ⋯. The name opens the other open sessions, and from there Go to; ⋯ is a sheet from the
 bottom with the mode, the model, files and links, pin, rename, the project, and opening another beside. `drawPhoneTop` moves the
 pane's head into the top bar, and back into the pane when the screen becomes a desk's. Every other page has a bottom bar:
-Home (with Home's count), Sessions, New, Projects (the drawer) and Settings, and Go to at its top. Menus are sheets from
+Home (with Home's count), Sessions, New, Projects (the drawer, with Settings at its foot) and Brief, and Go to at its top. Menus are sheets from
 the bottom, and notices come in under the top bar, clear of the buttons under your thumb.
 
 ## Folders of projects
@@ -609,7 +609,8 @@ while it shows. Your changes to the last brief you had open stay in this browser
 `#/brief/<id>`.
 
 **From another page.** `hubBrief.carry({ project, task, write })` opens Brief with these words and this project in its box.
-Nothing is sent until you press **Write my brief**; `write: true` starts at once, for a button that says so.
+Nothing is sent until you press **Write my brief**; `write: true` starts at once, for a button that says so. **Improve it
+first**, beside Start on Home, a project and New session, takes your words there the same way.
 
 **The Playbook** (`#/brief/playbook`) lists every way of working by situation. Each technique has a small line drawing of
 how the work flows (`DRAW` in `ui/brief.js`, named by `draw` in `playbook.json`). The search reads `words` there too, the
@@ -1311,7 +1312,7 @@ A dev app's own sign-in cookies may not stick in that frame either; with the map
 
 ## Settings
 
-**Settings**, the labelled row at the foot of the sidebar (the bottom bar's Settings on a phone, `g ,`, ⌘, or Go to), opens
+**Settings**, the labelled row at the foot of the sidebar (of the drawer on a phone, `g ,`, ⌘, or Go to), opens
 one page, a section at a time, in three groups: You (Appearance, Notifications & sound, Keyboard), Sessions (New
 sessions, Sidebar & navigation, Dream Catcher, Features) and System (Health, Access, About). A count on the row says how
 many problems Health found. On a phone `#/settings` is the list, and each section a page under it with Settings to go

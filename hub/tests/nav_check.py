@@ -11,7 +11,7 @@ the page, so no Claude runs.
   names its project and itself.
 - Notifications: a one-time ask on Home while this browser was never asked, gone for good after Not now.
 - Keys: g , and ⌘, open Settings; , on a project page still opens its settings; ⌘K still opens Go to.
-- A phone: a bottom bar (Home with its count, Projects, Go to, Settings) off a session; the counts row on a session;
+- A phone: a bottom bar (Home with its count, Sessions, New, Projects, Brief) off a session; the counts row on a session;
   a project's name and its tabs on two rows; Settings as a grouped list, a section with Settings to go back.
 
 Runs against a second instance (the six HUB_* variables, see tests/instance.py).
@@ -298,7 +298,7 @@ try:
     c.call("Emulation.setDeviceMetricsOverride", width=390, height=844, deviceScaleFactor=2, mobile=True)
     c.open("#/", panes=0); time.sleep(0.6)
     bar = c.js("[...document.querySelectorAll('#phone-bar .pb-item')].map(e => e.dataset.key)")
-    check("off a session the phone has a bottom bar: Home, Sessions, New, Projects, Settings", bar == ["pb:home", "pb:sessions", "pb:start", "pb:projects", "pb:settings"], bar)
+    check("off a session the phone has a bottom bar: Home, Sessions, New, Projects, Brief", bar == ["pb:home", "pb:sessions", "pb:start", "pb:projects", "pb:brief"], bar)
     same = "(() => { const b = document.querySelector('[data-key=\"pb:home\"] .pb-badge'), t = document.querySelector('.home .rv-line'); return !!b && !!t && b.textContent === String(parseInt(t.textContent)) && b.textContent !== '0'; })()"
     check("its Home carries Home's count, and is the page you're on", bool(waited(lambda: c.js(same), 10))
           and c.js("document.querySelector('[data-key=\"pb:home\"]').getAttribute('aria-current')") == "page")
@@ -309,8 +309,8 @@ try:
     check("Projects opens the drawer", c.js("document.body.classList.contains('side-open')") and c.js("document.querySelector('[data-key=\"pb:projects\"]').getAttribute('aria-expanded')") == "true")
     check("the drawer's foot is Settings, labelled, with no keycap", c.js("document.querySelector('#side .side-end [data-key=settings]').innerText.trim()") == "Settings")
     c.shot("05-phone-drawer")
-    c.js("closeSide()")
-    c.js("document.querySelector('[data-key=\"pb:settings\"]').click()"); time.sleep(0.8)
+    c.js("document.querySelector('#side .side-end [data-key=settings]').click()"); time.sleep(0.8)
+    check("which opens Settings and shuts the drawer", c.hash().startswith("#/settings") and not c.js("document.body.classList.contains('side-open')"), c.hash())
     check("Settings on a phone is a list in groups", c.js("[...document.querySelectorAll('.set-group-t')].map(e => e.textContent)") == ["You", "Sessions", "System"] and c.js("document.querySelector('.set-body').offsetParent === null"))
     c.shot("06-phone-settings")
     c.js("document.querySelector('.set-nav [data-key=\"tab:notifications\"]').click()"); time.sleep(0.8)
@@ -318,6 +318,8 @@ try:
           and c.js("document.documentElement.scrollWidth <= innerWidth"))
     c.press("Escape"); time.sleep(0.6)
     check("Esc goes back to the list", c.hash() == "#/settings", c.hash())
+    c.js("document.querySelector('[data-key=\"pb:brief\"]').click()"); time.sleep(0.8)
+    check("Brief is one tap from the bar, and lit", c.hash() == "#/brief" and c.js("document.querySelector('[data-key=\"pb:brief\"]').getAttribute('aria-current')") == "page", c.hash())
     c.js(f"location.hash = '#/p/{NAME}'"); time.sleep(1.2)
     name = c.box("#top .crumbs .tail"); tabs = c.box("#top .ptabs"); more = c.box("#top [data-key=project-more]")
     check("a project shows its name, and its tabs on a row of their own under it", name and tabs and tabs["y"] >= name["y"] + name["h"] - 1 and tabs["w"] >= 380 and c.js("document.querySelector('#top .crumbs .tail').innerText").strip() == NAME, [name, tabs])
