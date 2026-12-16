@@ -428,7 +428,7 @@
     const preview = r.name === "preview";
     const name = preview ? "Device preview" : "Browser";
     const made = (preview ? makePreview : makeBrowser)({ sid: s ? s.id : "", url: r.url });
-    const crumbs = s ? [h("a", { href: `#/s/${s.id}`, class: "crumb", textContent: s.title || "Session" }), tail(name)] : [tail(name)];
+    const crumbs = s ? [h("a", { href: `#/s/${s.id}`, class: "crumb", textContent: bareTitle(s) }), tail(name)] : [tail(name)];
     const other = preview ? (feature("browser") ? h("a", { class: "btn", href: routeFor("browser", s ? s.id : "", ""), "data-key": "to-browser" }, uiIcon("globe"), "Browser") : null)
       : (feature("preview") ? h("a", { class: "btn", href: routeFor("preview", s ? s.id : "", ""), "data-key": "to-preview" }, uiIcon("devices"), "Devices") : null);
     setTop(crumbs, [other]);

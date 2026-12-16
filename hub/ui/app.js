@@ -992,8 +992,8 @@ const sideRow = (s, r, withProject) => {
       oncontextmenu: (e) => { e.preventDefault(); sessionMenu(e.currentTarget, s); },
       onclick: (e) => { if ((e.metaKey || e.ctrlKey || e.shiftKey) && addable) { e.preventDefault(); beside(); } else if (shown && r.ids.length > 1 && !e.metaKey && !e.ctrlKey && !e.shiftKey) { e.preventDefault(); closeSide(); pageKeys.jump(r.ids.indexOf(s.id)); } else closeSide(); } },
       slot(orbOf(`s:${s.id}`, orbState(s))), sideLines(s, withProject), shown && r.ids.length > 1 ? h("span", { class: "pane-map", "aria-hidden": "true" }, paneMap(r.layout, s.id)) : null),
-    addable && !phone.matches && r.ids.length < MAX_PANES ? h("button", { class: "hover-add", title: `Open ${s.title} beside`, "data-key": `beside:${s.id}`, onclick: beside }, uiIcon("split")) : null,
-    h("button", { class: "hover-add more", title: `Actions for ${s.title}`, "aria-haspopup": "menu", "data-key": `more:${s.id}`, onclick: (e) => sessionMenu(e.currentTarget, s) }, uiIcon("dots")));
+    addable && !phone.matches && r.ids.length < MAX_PANES ? h("button", { class: "hover-add", title: `Open ${bareTitle(s)} beside`, "data-key": `beside:${s.id}`, onclick: beside }, uiIcon("split")) : null,
+    h("button", { class: "hover-add more", title: `Actions for ${bareTitle(s)}`, "aria-haspopup": "menu", "data-key": `more:${s.id}`, onclick: (e) => sessionMenu(e.currentTarget, s) }, uiIcon("dots")));
 };
 // Pinned sessions lead the sidebar, whatever its order, and are listed only there: a row is in one place.
 const pinnedNow = () => S.sessions.filter((s) => s.pinned && !isHiddenProject(ownerName(s))).sort((a, b) => a.pinned - b.pinned);
@@ -1166,10 +1166,10 @@ const lostPanel = () => {
       const p = ownerOf(s);
       return h("div", { class: "qrow lost-row", "data-sid": s.id },
         rowOrb("ended", ROW_ORB),
-        h("span", { class: "q-main" }, h("a", { class: "q-t", href: `#/s/${s.id}`, dir: "auto", textContent: s.title }),
+        h("span", { class: "q-main" }, h("a", { class: "q-t", href: `#/s/${s.id}`, dir: "auto", title: s.title, textContent: bareTitle(s) }),
           s.lost.error ? h("span", { class: "q-line err", dir: "auto", title: s.lost.error, textContent: s.lost.error }) : h("span", { class: "q-line", dir: "auto", textContent: oneLine(s.said) || oneLine(s.task) || "Ready to resume" })),
         h("span", { class: "q-meta" }, p ? [mark(p, 15), h("span", { class: "q-p", dir: "auto", textContent: p.display })] : null,
-          h("button", { class: "btn lost-one", type: "button", "data-key": `lost:${s.id}`, "aria-label": `${s.lost.error ? "Try again" : "Resume"}: ${s.title}`, onclick: once("Resuming…", () => resumeLost([s.id])) }, s.lost.error ? "Try again" : "Resume")));
+          h("button", { class: "btn lost-one", type: "button", "data-key": `lost:${s.id}`, "aria-label": `${s.lost.error ? "Try again" : "Resume"}: ${bareTitle(s)}`, onclick: once("Resuming…", () => resumeLost([s.id])) }, s.lost.error ? "Try again" : "Resume")));
     })));
 };
 const statusLine = (s) => s.state === "error" ? (s.error || "Something went wrong") : s.state === "working" ? `Working${s.now ? `: ${s.now}` : ""}` : s.state === "needs" ? (s.asking || "Needs your input") : s.state === "finished" ? (s.asks ? `Done · asks you${s.asking ? `: ${s.asking}` : ""}` : `Done${s.said ? `: ${s.said}` : ""}`) : s.state === "shell" ? "Terminal"
@@ -1178,7 +1178,7 @@ const statusLine = (s) => s.state === "error" ? (s.error || "Something went wron
 const noteLine = (note) => oneLine((note || "").split("\n").find((line) => line.trim()) || "").replace(/^\**done:?\**\s*/i, "");
 const canClose = (s) => s.kind === "claude" && s.state !== "closing" && s.state !== "closed";
 const canResume = (s) => s.kind === "claude" && !s.alive && s.resumable;
-const resumeSession = (s) => api(`/api/sessions/${s.id}/resume`, {}).then(() => { toast(`Resuming ${s.title}`); return tick(); });
+const resumeSession = (s) => api(`/api/sessions/${s.id}/resume`, {}).then(() => { toast(`Resuming ${bareTitle(s)}`); return tick(); });
 // Closing keeps the conversation and ends the process. A handoff note, asked for first, is what you read when you come back.
 // With uncommitted changes in a git folder it may also ask Claude to commit its own work first; the hub says what came of it when the close ends.
 let closeOpen = false;
@@ -1215,7 +1215,7 @@ const closeSession = guard(async (s) => {
       : `${tree.branch} stays${tree.ahead ? `, with its ${countOf(tree.ahead, "commit")}` : ""}. The session can't be resumed once its checkout is gone.`;
   };
   treeBox.addEventListener("change", syncTree);
-  const dialog = h("dialog", { class: "confirm close-sheet", "aria-label": `Close ${s.title}` });
+  const dialog = h("dialog", { class: "confirm close-sheet", "aria-label": `Close ${bareTitle(s)}` });
   const stay = h("button", { type: "button", class: "btn", textContent: "Keep running", onclick: () => dialog.close() });
   const agree = h("button", { type: "button", class: "btn primary", textContent: "Close session" });
   agree.onclick = once("Closing…", async () => {
@@ -1230,7 +1230,7 @@ const closeSession = guard(async (s) => {
   const files = check.files || [];
   const why = check.changes && !canCommit && live ? (check.noVcs ? "This folder is in the hub's no_vcs list, so Claude isn't asked to commit here." : check.commitWhy) : "";
   fill(dialog,
-    h("h1", {}, "Close “", h("span", { dir: "auto", textContent: s.title }), "”?"),
+    h("h1", {}, "Close “", h("span", { dir: "auto", title: s.title, textContent: bareTitle(s) }), "”?"),
     h("p", { class: "sheet-lead", textContent: "Claude stops and the conversation is kept. Read it here any time, or resume it where it left off." }),
     check.changes ? h("div", { class: "close-warn", role: "note" }, dot("needs"), h("div", { class: "close-warn-body" },
       h("p", {}, h("b", { textContent: `${check.changes} uncommitted ${check.changes === 1 ? "change" : "changes"}` }), ` in ${check.folder}. `, stayNote),
@@ -1279,7 +1279,7 @@ const noticeClosed = () => {
     logNotice({ key: `closed:${s.id}`, kind: "closed", title: `Closed: ${bareTitle(s)}`, line: words || "The conversation is kept.", sid: s.id });
     toast(`Closed “${bareTitle(s)}”. ${words || "The conversation is kept."}`, true);
     if (mode === "system" && notifyState() === "on" && (document.visibilityState !== "visible" || !document.hasFocus())) {
-      const note = postNotification(`Closed: ${s.title}`, { body: words || "The conversation is kept.", tag: `hub-closed-${s.id}` });
+      const note = postNotification(`Closed: ${projectTitle(s)}`, { body: words || "The conversation is kept.", tag: `hub-closed-${s.id}` });
       if (note) note.onclick = () => { note.close(); window.focus(); go(`#/s/${s.id}`); };
     }
   });
@@ -1298,6 +1298,9 @@ const bareTitle = (s) => {
   const lead = [p.display, s.project, s.project === HUB ? "Hub" : ""].filter(Boolean).find((n) => s.title.toLowerCase().startsWith(`${n.toLowerCase()} · `));
   return lead ? s.title.slice(lead.length + 3) : s.title;
 };
+const nameOf = (id, other = "Session") => { const s = session(id); return s ? bareTitle(s) : other; };
+// The same name with its project first, for where nothing else says whose it is: a system notification.
+const projectTitle = (s) => { const p = ownerOf(s); return `${p ? p.display : s.project} · ${bareTitle(s)}`; };
 const rowTip = (s) => [s.title, statusLine(s) === s.title ? "" : statusLine(s), s.why ? `Why: ${s.why}` : ""].filter(Boolean).join("\n");
 const backToRow = (id) => {
   const row = sideList.querySelector(`[data-sid="${id}"]`);
@@ -1343,7 +1346,7 @@ const deleteSession = guard(async (s) => {
   let check;
   try { check = await api(`/api/sessions/${s.id}/deleting`); } catch (error) { deleteOpen = false; throw error; }
   const claude = check.kind === "claude", kit = check.kit;
-  const dialog = h("dialog", { class: "confirm delete-sheet", "aria-label": `Delete ${check.title}` });
+  const dialog = h("dialog", { class: "confirm delete-sheet", "aria-label": `Delete ${bareTitle(s)}` });
   const stay = h("button", { type: "button", class: "btn", textContent: "Keep session", onclick: () => dialog.close() });
   const agree = h("button", { type: "button", class: "btn danger", textContent: "Delete session" });
   agree.onclick = once("Deleting…", async () => {
@@ -1354,7 +1357,7 @@ const deleteSession = guard(async (s) => {
       const rest = layoutWithout(r.layout, s.id);
       if (rest) goLayout(rest); else go(`#/p/${P(check.project)}`);
     }
-    toast(`Deleted “${check.title}”${done.stopped ? " after stopping it" : ""}. ${done.moved.length ? `It's in the Trash, in ${done.trash.split("/").pop()}.` : "There was nothing to move to the Trash."}`);
+    toast(`Deleted “${bareTitle(s)}”${done.stopped ? " after stopping it" : ""}. ${done.moved.length ? `It's in the Trash, in ${done.trash.split("/").pop()}.` : "There was nothing to move to the Trash."}`);
     await tick();
   }, agree);
   const facts = [(project(check.project) || {}).display || check.project, check.last ? `last ran ${whenShort(check.last)}` : null,
@@ -1612,7 +1615,7 @@ const drawAlerts = () => {
   const onHome = ["now", "sessions"].includes(route().name) || (!barred() && sideOrder() === "attention");
   const cards = onHome ? [] : waiting.slice(0, barred() ? 1 : cardRoom());
   const more = onHome ? 0 : count - cards.length;
-  const key = JSON.stringify([cards.map((s) => [s.id, s.title, s.asking]), more, barred()]);
+  const key = JSON.stringify([cards.map((s) => [s.id, bareTitle(s), s.asking]), more, barred()]);
   if (key === alerts.key) return;
   alerts.key = key;
   fill(alertsList, cards.map((s) => h("div", { class: "alert" },
@@ -1632,11 +1635,11 @@ const noticeNeeds = () => {
 };
 const titleNow = () => {
   const r = route(), p = r.project && project(r.project);
-  const name = r.name === "session" ? (r.ids.length > 1 ? "Split" : (session(r.ids[0]) || {}).title || "Not found")
+  const name = r.name === "session" ? (r.ids.length > 1 ? "Split" : nameOf(r.ids[0], "Not found"))
     : r.name === "sessions" ? "Sessions" : r.name === "new" ? "New project"
     : r.name === "catcher" ? "Dream Catcher"
     : r.name === "settings" ? "Settings"
-    : r.name === "artifacts" ? `Artifacts · ${(session(r.sid) || {}).title || "Session"}`
+    : r.name === "artifacts" ? `Artifacts · ${nameOf(r.sid)}`
     : r.name === "browser" ? "Browser" : r.name === "preview" ? "Device preview"
     : r.name === "project" && p && p.hub && hubHome() ? `New hub-wide session · ${hubHome().display}`
     : r.name === "project" && p ? (r.tab === "home" ? p.display : `${{ memory: "Memory", dreams: "Dreams", new: "New session", artifacts: "Artifacts", map: "Code map" }[r.tab]} · ${p.display}`)
@@ -2112,7 +2115,7 @@ const sideLines = (s, withProject) => {
   lines.dataset.sig = linesSig(s, withProject);
   return lines;
 };
-const railLabel = (s) => { const line = rowLine(s); return `${s.title}, ${DOT_WORDS[shownState(s)] || s.state}${line ? `: ${line}` : ""}`; };
+const railLabel = (s) => { const line = rowLine(s); return `${bareTitle(s)}, ${DOT_WORDS[shownState(s)] || s.state}${line ? `: ${line}` : ""}`; };
 const sideNow = () => JSON.stringify([S.sessions.map((s) => [s.id, orbState(s), rowLine(s), turnSince(s), shownState(s), attentionKind(s), s.asks, s.why]), attention(), homeNeeds(), S.projects.map((p) => attention(p.name))]);
 const patchSide = () => {
   const sorted = sideList.classList.contains("by-attention");
@@ -2314,7 +2317,7 @@ const deliver = (s, kind) => {
   const line = kind === "needs" ? oneLine(s.asking) || `Needs your input in ${where}` : asksYou(s) ? `Asks you: ${oneLine(s.asking || s.said)}` : oneLine(s.said) || `Finished in ${where}`;
   const mode = pref(kind === "needs" ? "notify_needs" : "notify_done", kind === "needs" ? "system" : "off");
   // In front, a session that needs you already has its card in the sidebar or the bar; the banner is for "banner".
-  const note = tell(mode, { native: { title: s.title, body: line, tag: `hub-${s.id}`, open }, inFront: kind === "done",
+  const note = tell(mode, { native: { title: projectTitle(s), body: line, tag: `hub-${s.id}`, open }, inFront: kind === "done",
     banner: { key: `s:${s.id}`, kind, orb: kind === "needs" ? "needs" : "finished", title: bareTitle(s), line: `${where} · ${line}`, open } });
   if (note) (kind === "needs" ? alerts.native : notices.native).set(s.id, note);
 };
@@ -3030,7 +3033,7 @@ function pageNewSession(name, splitWith) {
     p.hub ? h("div", { class: "hub-lead" },
       h("p", {}, "A Claude session that belongs to no project. It works on every project's memory store in ", h("code", { textContent: (S.hubwide || {}).stores || "~/agent-memory" }), ", so it can apply memory changes across all of them, and starts in your home folder."),
       h("p", { class: "hub-warn" }, h("b", { textContent: "Permissions are skipped." }), " It won't stop to ask before it edits a file or runs a command. It's told to write memory only through the kit's amk commands and never to unlock ORG.md. Say exactly what you want changed."),
-      live.length ? h("div", { class: "hub-live" }, h("h2", { textContent: "Running now" }), live.map((s) => h("a", { class: "hub-run", href: `#/s/${s.id}` }, rowOrb(shownState(s)), h("span", { class: "t", dir: "auto", textContent: s.title }), h("time", { textContent: ago(s.created) })))) : null) : null,
+      live.length ? h("div", { class: "hub-live" }, h("h2", { textContent: "Running now" }), live.map((s) => h("a", { class: "hub-run", href: `#/s/${s.id}` }, rowOrb(shownState(s)), h("span", { class: "t", dir: "auto", title: s.title, textContent: bareTitle(s) }), h("time", { textContent: ago(s.created) })))) : null) : null,
     compose.el);
   view.append(root);
   compose.focus();
@@ -3978,9 +3981,9 @@ const hideScratch = (focusBack = true) => {
 // Go to or a split, and a scratch shell with a program still running in it.
 const confirmStop = ({ title, running }) => confirmStep({ title: `Stop “${title}”?`, body: running ? `${running} is still running in it, and stops too. Nothing in the terminal is kept.` : "What runs in it stops. Nothing in the terminal is kept.", yes: "Stop", no: "Keep running" });
 const stopTerminal = guard(async (s) => {
-  if (!(await confirmStop({ title: s.title }))) return;
+  if (!(await confirmStop({ title: bareTitle(s) }))) return;
   await api(`/api/sessions/${s.id}/stop`, {});
-  toast(`Stopped ${s.title}`);
+  toast(`Stopped ${bareTitle(s)}`);
   await tick();
 });
 const closeScratch = guard(async (sid) => {
@@ -4001,7 +4004,7 @@ const showScratch = guard(async (s, holder) => {
   const terminal = openTerminal({ ...s, kind: "shell", pop: true });
   terminal.onEnded = () => { scratchLive.delete(s.id); if (scratch.sid === s.id) hideScratch(); say("The scratch terminal ended"); };
   const keys = `${prefixSpec().label} t`;
-  const el = h("section", { class: "scratch", role: "dialog", "aria-label": `Scratch terminal for ${s.title}`, "data-sid": s.id },
+  const el = h("section", { class: "scratch", role: "dialog", "aria-label": `Scratch terminal for ${bareTitle(s)}`, "data-sid": s.id },
     h("header", { class: "scratch-top" },
       uiIcon("term"), h("b", { textContent: "Scratch" }), h("span", { class: "scratch-where", dir: "auto", title: opened.folder, textContent: shortPath(opened.folder) }),
       h("span", { class: "grow" }),
@@ -4325,19 +4328,19 @@ const openPeek = (id, origin, was) => {
   const s0 = session(id);
   if (!s0) return;
   const orb = newOrb(orbState(s0), 16);
-  const title = h("b", { dir: "auto", textContent: bareTitle(s0) });
+  const title = h("b", { dir: "auto", title: s0.title, textContent: bareTitle(s0) });
   const when = h("span", { class: "peek-when" });
   const why = h("span", { class: "peek-why", hidden: true });  // why the session is in its state: a hook, the screen, the status file
   const body = h("div", { class: "peek-body", tabindex: "-1" });
   const choices = h("div", { class: "peek-choices", role: "group" });
-  const input = h("textarea", { rows: 1, placeholder: "Reply", "aria-label": `Reply to ${s0.title}`, enterkeyhint: "send" });
+  const input = h("textarea", { rows: 1, placeholder: "Reply", "aria-label": `Reply to ${bareTitle(s0)}`, enterkeyhint: "send" });
   const hint = h("div", { class: "peek-keys" });
   const answered = h("span", { class: "peek-answered", role: "status" });
   const next = h("button", { type: "button", class: "btn peek-next", hidden: true, title: "Next session that needs you (n)", onclick: () => swap() });
   const foot = h("div", { class: "peek-foot" }, hint, answered, next);
   const form = h("div", { class: "peek-reply" }, input);
   const open = h("a", { class: "icon", href: `#/s/${id}`, title: "Open session", "aria-label": "Open session", onclick: () => closePeek(false) }, uiIcon("corner"));
-  const box = h("div", { class: "peek-pop", role: "dialog", "aria-label": `Peek: ${s0.title}`, tabindex: "-1" },
+  const box = h("div", { class: "peek-pop", role: "dialog", "aria-label": `Peek: ${bareTitle(s0)}`, tabindex: "-1" },
     h("header", {}, orb, h("span", { class: "peek-title" }, title, when, why), open, h("button", { class: "icon", title: "Close", "aria-label": "Close", onclick: () => closePeek() }, uiIcon("close"))),
     body, choices, form, foot);
   if (was) { box.classList.add("swap"); box.style.cssText = was.css; box.style.minHeight = `${was.height}px`; }
@@ -4668,7 +4671,7 @@ function pageSession(startLayout) {
     entries.forEach((entry, id) => { entry.pane.classList.toggle("zoom-on", id === zoomed); entry.pane.inert = !!zoomed && id !== zoomed; });
     if (zoomed && !phone.matches) { const pane = entries.get(zoomed).pane; zoomGhost.style.flex = pane.style.flex; pane.before(zoomGhost); }
     if (zoomed) setActive(zoomed);
-    if (painted) { drawTop(); drawStatus(); say(zoomed ? `${(session(zoomed) || {}).title || "The pane"} fills the split` : "The whole split again"); }
+    if (painted) { drawTop(); drawStatus(); say(zoomed ? `${nameOf(zoomed, "The pane")} fills the split` : "The whole split again"); }
     return true;
   };
   // Panes by direction, from where they are on screen: the nearest one that way, preferring one level with this one.
@@ -4688,7 +4691,7 @@ function pageSession(startLayout) {
       if (score < bestScore) { bestScore = score; best = id; }
     });
     if (!best) { say(`No pane ${{ left: "to the left", right: "to the right", up: "above", down: "below" }[dir]}`); return; }
-    const other = (session(best) || {}).title || "the other pane";
+    const other = nameOf(best, "the other pane");
     if (swap) { go(zoomHash(layoutSwap(layout, activeId, best), zoomed)); say(`Swapped with ${other}`); }
     else if (zoomed) go(zoomHash(layout, best));  // the zoom moves with you
     else focusPane(ids.indexOf(best));
@@ -4735,7 +4738,7 @@ function pageSession(startLayout) {
     const s = session(id);
     if (!(id in saved.get("panelBy", {}))) keepPanel(id, {});  // a pane on screen has been seen: from now on it keeps its own panel
     const head = h("div", { class: "pane-top", "data-drag-sid": id, "data-drag-pane": "" });
-    const pane = h("div", { class: "pane", "data-sid": id, role: "group", "aria-label": s ? s.title : "Session" }, head);
+    const pane = h("div", { class: "pane", "data-sid": id, role: "group", "aria-label": s ? bareTitle(s) : "Session" }, head);
     const entry = { id, head, pane, stopping: false, terminal: null };
     entries.set(id, entry);
     head.addEventListener("click", (e) => { if (entry.terminal && !e.target.closest("button, a")) entry.terminal.term.focus(); });
@@ -5297,7 +5300,7 @@ function pageSession(startLayout) {
     entry.chat = entry.chatKept = null;
     entry.strip = entry.stripOrb = null;
     showEnded(entry);
-    say(`${(session(entry.id) || {}).title || "This session"} has ended.`);
+    say(`${nameOf(entry.id, "This session")} has ended.`);
     const first = entry.pane.querySelector(".record-top button:not(:disabled), .ended-note button");
     if (hadFocus && first) first.focus({ preventScroll: true });
   };
@@ -5310,7 +5313,7 @@ function pageSession(startLayout) {
     next.terminal && next.terminal.start();
     drawHead(next);
     drawStrip(next);
-    say(`${(session(entry.id) || {}).title || "This session"} is running again.`);
+    say(`${nameOf(entry.id, "This session")} is running again.`);
     if (hadFocus && next.terminal) next.terminal.term.focus();
   };
   const leaveAfter = (id) => {
@@ -5328,8 +5331,8 @@ function pageSession(startLayout) {
     const tip = down ? "Not connected" : statusLine(s);
     const shown = down ? "offline" : shownState(s);
     const headDot = () => entry.head.querySelector(".dot");
-    if (!differs(entry.head, s.state, s.title, s.mode, s.model, s.kind, s.alive, s.connected, s.phone, s.repo, s.isolate, s.tree, s.project, entry.full, entry.pending, down, ids.length, ids.indexOf(entry.id), !!entry.chat, phone.matches, (project(s.project) || {}).icon, feature("scratch"), scratchLive.has(s.id), scratch.sid === s.id, s.named, (ownerOf(s) || {}).display, soloHead(), panelOn(), layoutText(layout), zoomed)) { if (headDot()) headDot().title = tip; return; }
-    entry.pane.setAttribute("aria-label", s.title);
+    if (!differs(entry.head, s.state, s.title, s.short, s.mode, s.model, s.kind, s.alive, s.connected, s.phone, s.repo, s.isolate, s.tree, s.project, entry.full, entry.pending, down, ids.length, ids.indexOf(entry.id), !!entry.chat, phone.matches, (project(s.project) || {}).icon, feature("scratch"), scratchLive.has(s.id), scratch.sid === s.id, s.named, (ownerOf(s) || {}).display, soloHead(), panelOn(), layoutText(layout), zoomed)) { if (headDot()) headDot().title = tip; return; }
+    entry.pane.setAttribute("aria-label", bareTitle(s));
     // Switching can take seconds: the control says so, and a second choice waits for the first.
     const pendingWhile = (what, work) => guard(async () => {
       if (entry.pending) return;
@@ -5563,7 +5566,7 @@ function pageSession(startLayout) {
       h("button", { type: "button", class: "icon", title: "Close (Esc)", "aria-label": "Close the changes", onclick: closeChanges }, uiIcon("close")));
     const list = h("nav", { class: "review-files", "aria-label": "Changed files" });
     const scroll = h("div", { class: "review-diff", tabindex: "-1" });
-    const box = h("section", { class: "review", role: "region", "aria-label": `Changes in ${s.title}` }, head, h("div", { class: "review-main" }, list, scroll));
+    const box = h("section", { class: "review", role: "region", "aria-label": `Changes in ${bareTitle(s)}` }, head, h("div", { class: "review-main" }, list, scroll));
     stage.append(box);
     const observer = new IntersectionObserver((seen) => seen.forEach((e) => { if (e.isIntersecting && e.target.dataset.later) { delete e.target.dataset.later; fetchFile(e.target); } }), { root: scroll, rootMargin: "400px" });
     reviewing = { sid, box, observer, loaded: null };
@@ -5759,14 +5762,14 @@ function pageSession(startLayout) {
     const r = target.getBoundingClientRect(), rx = (x - r.left) / r.width, ry = (y - r.top) / r.height;
     if (fromPane && inLayout && Math.abs(rx - 0.5) < 0.2 && Math.abs(ry - 0.5) < 0.2) {
       return { frame: r, rect: { left: r.left, top: r.top, width: r.width, height: r.height }, label: "Swap places", center: true,
-        drop: () => { goLayout(layoutSwap(layout, sid, tid)); say(`Swapped ${title} and ${(session(tid) || {}).title || "the other pane"}`); } };
+        drop: () => { goLayout(layoutSwap(layout, sid, tid)); say(`Swapped ${title} and ${nameOf(tid, "the other pane")}`); } };
     }
     const side = [["left", rx], ["right", 1 - rx], ["top", ry], ["bottom", 1 - ry]].sort((a, b) => a[1] - b[1])[0][0];
     const rect = side === "left" ? { left: r.left, top: r.top, width: r.width / 2, height: r.height } : side === "right" ? { left: r.left + r.width / 2, top: r.top, width: r.width / 2, height: r.height }
       : side === "top" ? { left: r.left, top: r.top, width: r.width, height: r.height / 2 } : { left: r.left, top: r.top + r.height / 2, width: r.width, height: r.height / 2 };
     const words = { left: "Split left", right: "Split right", top: "Split up", bottom: "Split down" }[side];
     return { frame: r, rect, full, label: full ? limitWords() : words,
-      drop: () => { if (full) return toast(`${limitWords()}. Close one to add another.`); goLayout(layoutBeside(layout, tid, sid, side)); say(`${title} opened ${{ left: "to the left of", right: "to the right of", top: "above", bottom: "below" }[side]} ${(session(tid) || {}).title || "the pane"}`); } };
+      drop: () => { if (full) return toast(`${limitWords()}. Close one to add another.`); goLayout(layoutBeside(layout, tid, sid, side)); say(`${title} opened ${{ left: "to the left of", right: "to the right of", top: "above", bottom: "below" }[side]} ${nameOf(tid, "the pane")}`); } };
   };
   // A phone has one bar over a session: the menu, the name (it opens the switcher) with what the session is doing under
   // it, Chat and Terminal, and ⋯. The pane's own head moves up into it, so nothing else stands above the conversation.
@@ -5794,7 +5797,7 @@ function pageSession(startLayout) {
     const s = session(ids[0]);
     const p = s && ownerOf(s);
     const board = ids.length > 1 ? boardFor(layout) : null;
-    setTop(ids.length > 1 ? [tail(board ? board.name : `Split · ${ids.length} sessions`)] : [p ? crumbTo(p) : null, tail(s ? (p ? bareTitle(s) : s.title) : "Session")].filter(Boolean), [
+    setTop(ids.length > 1 ? [tail(board ? board.name : `Split · ${ids.length} sessions`)] : [p ? crumbTo(p) : null, tail(s ? bareTitle(s) : "Session")].filter(Boolean), [
       zoomed ? h("button", { class: "btn zoom-pill", title: "One pane fills the split. z or esc shows them all again.", onclick: () => toggleZoom() }, uiIcon("zoom"), h("span", { textContent: "Zoomed" }), h("span", { class: "faint", textContent: "· Restore" })) : null,
       // Each pane's head splits it (its split menu holds the board, sizes and layout too), so the header has no Split of
       // its own; a full split says so in plain words.
@@ -5999,7 +6002,7 @@ function pageSession(startLayout) {
     entries.forEach((entry) => entry.chat && entry.chat.refresh && entry.chat.refresh());
     drawRail();
     if (reviewing) { if (!entries.get(reviewing.sid)) closeChanges(); else if (reviewing.stale) reviewing.stale(); }
-    const titles = ids.map((id) => (session(id) || {}).title).join() + ((ids.length > 1 && boardFor(layout)) || {}).name;
+    const titles = ids.map((id) => nameOf(id, "")).join() + ((ids.length > 1 && boardFor(layout)) || {}).name;
     if (titles !== shownTitles) { shownTitles = titles; drawTop(); }
     drawSwitcher();
     if (feature("side_panel") !== hostWas) { hostWas = !hostWas; drawShared(true); drawTop(); }
@@ -8516,7 +8519,7 @@ const selectedSid = () => {
   const begin = () => {
     d.active = true;
     const s = session(d.sid);
-    fill(ghost, dot(s ? shownState(s) : "ended"), h("span", { class: "drag-text" }, h("b", { dir: "auto", textContent: s ? s.title : "Session" }), h("small")));
+    fill(ghost, dot(s ? shownState(s) : "ended"), h("span", { class: "drag-text" }, h("b", { dir: "auto", textContent: s ? bareTitle(s) : "Session" }), h("small")));
     frame.hidden = preview.hidden = true;
     document.body.append(frame, preview, ghost);
     document.body.classList.add("session-dragging");
@@ -8583,7 +8586,7 @@ const selectedSid = () => {
 const peekSession = (id) => {
   if (window.hubPeek) return window.hubPeek(id);
   const s = session(id);
-  if (s) toast(`${s.title}: ${statusLine(s)}`);
+  if (s) toast(`${bareTitle(s)}: ${statusLine(s)}`);
 };
 // Rename happens in the row itself, so the sidebar has to be open, and in full, to hold it.
 const editInSide = (s, kind) => { if (phone.matches) setSide(true); else setRail(false); startEdit(s, kind); };
@@ -8779,7 +8782,7 @@ const GOTO_FILTERS = [["all", "All"], ["needs", "Needs you"], ["working", "Worki
 const filterOf = (s) => attentionRank(s) === 0 ? "needs" : s.state === "working" || s.state === "closing" ? "working" : isDone(s) ? "done" : "";
 const folderOf = (s) => (s.repo || "").split("/").pop() || "";
 const placeOf = (s) => { const p = (ownerOf(s) || {}).display || s.project; return [...new Set([p, folderOf(s) !== s.project ? folderOf(s) : "", s.branch].filter(Boolean))].join(" · "); };
-const findText = (s) => [s.title, (ownerOf(s) || {}).display, s.project, folderOf(s), s.branch, s.activity && s.activity.tool, s.activity && s.activity.target,
+const findText = (s) => [s.title, s.short, (ownerOf(s) || {}).display, s.project, folderOf(s), s.branch, s.activity && s.activity.tool, s.activity && s.activity.target,
   s.asking, s.said, s.now, s.note, s.kind === "shell" ? "terminal" : ""].filter(Boolean).join("\n").toLowerCase();
 let gotoFilter = "all";
 function openPalette() {
@@ -8807,7 +8810,7 @@ function openPalette() {
     ...settingsPalette(),
     ...(window.hubBrowser ? window.hubBrowser.palette(held) : []),
   ];
-  const label = held ? `Act on ${held.title}, or go anywhere` : "Go to a session or project";
+  const label = held ? `Act on ${bareTitle(held)}, or go anywhere` : "Go to a session or project";
   const dialog = h("dialog", { class: "palette", "aria-label": label });
   const input = h("input", { type: "text", placeholder: held ? "Act on this session, or go anywhere" : "Go to a session, project or board", "aria-label": label, spellcheck: false, autocomplete: "off", enterkeyhint: "go",
     role: "combobox", "aria-expanded": "true", "aria-autocomplete": "list", "aria-controls": "palette-results" });
@@ -8860,7 +8863,7 @@ function openPalette() {
     const rows = (list) => list.map((o) => option(o, i++));
     // The held session's actions come first, under its name; sessions next; closed ones and the commands each after a line.
     fill(results, matches.length ? [
-      acts.length ? [h("div", { class: "pal-group", role: "presentation", dir: "auto", textContent: held.title }), rows(acts)] : null,
+      acts.length ? [h("div", { class: "pal-group", role: "presentation", dir: "auto", textContent: bareTitle(held) }), rows(acts)] : null,
       now.length ? [acts.length ? h("div", { class: "pal-rule", role: "presentation" }) : null, rows(now)] : null,
       pastShown.length ? [h("div", { class: "pal-sep", role: "presentation" }, h("span", { textContent: "Closed" }), past.length > pastShown.length ? h("span", { class: "faint", textContent: `${pastShown.length} of ${past.length}, type to find the rest` }) : null), rows(pastShown)] : null,
       cmds.length ? [acts.length || now.length || pastShown.length ? h("div", { class: "pal-rule", role: "presentation" }) : null, rows(cmds)] : null,
@@ -9429,7 +9432,7 @@ const sidePanelHost = ({ box, sid, ctx }) => {
     }
     const several = ctx.multi() && s;
     owner.hidden = !several;
-    if (several && differs(owner, s.id, s.title, shownState(s))) fill(owner, dot(shownState(s)), h("span", { class: "name", dir: "auto", textContent: s.title }));
+    if (several && differs(owner, s.id, s.title, s.short, orbState(s), orbsReady)) fill(owner, rowOrb(orbState(s), 12), h("span", { class: "name", dir: "auto", title: s.title, textContent: bareTitle(s) }));
     if (!s || !p) { leave(); fill(body, h("div", { class: "empty-line", textContent: "Nothing to show for this session." })); return; }
     if (force || shown.id !== p.id || shown.sid !== s.id) {
       leave();
@@ -10036,7 +10039,7 @@ function pageArtifacts(where, pick) {
     const now = where.sid ? session(where.sid) : null, p = project(where.sid ? (now ? now.project : "") : where.project);
     if (!differs(top_, "artifacts", where, now && now.title, p && tabsKey(p), phone.matches)) return;
     if (where.project && p) { projectTop(p, "artifacts", []); return; }
-    setTop([p && !phone.matches ? crumbTo(p) : null, now ? h("a", { class: "crumb-session", href: `#/s/${now.id}`, title: "Back to the session" }, h("span", { class: "t", dir: "auto", textContent: p ? bareTitle(now) : now.title })) : null, tail("Artifacts")].filter(Boolean),
+    setTop([p && !phone.matches ? crumbTo(p) : null, now ? h("a", { class: "crumb-session", href: `#/s/${now.id}`, title: "Back to the session" }, h("span", { class: "t", dir: "auto", textContent: bareTitle(now) })) : null, tail("Artifacts")].filter(Boolean),
       [now && !phone.matches ? h("a", { class: "btn", href: `#/s/${now.id}`, title: "Back to the session" }, uiIcon("term"), "Session") : null]);
   };
   drawTop();
@@ -10326,7 +10329,7 @@ function crewOf(s) {
   const word = `${total} ${total === 1 ? "subagent" : "subagents"}${running ? `, ${running} running` : ""}`;
   const chip = h("button", { class: `crew-fold ${running ? "running" : ""} ${open ? "open" : ""}`, type: "button", "aria-expanded": open ? "true" : "false", "data-key": `crew:${s.id}`, "data-crew": s.id, onclick: toggle, title: `${word}. ${open ? "Fold them" : "Show them"}` },
     uiIcon("crew"), h("span", { "aria-hidden": "true", textContent: running || total }), h("span", { class: "crew-word sr-only", textContent: word }));
-  const rows = open ? h("ul", { class: "crew-list", "data-crew": s.id, "aria-label": `Subagents of ${s.title}` }, list.map((a) => h("li", { class: `crew-row c-${a.state}`, title: `${a.type}: ${a.what}` },
+  const rows = open ? h("ul", { class: "crew-list", "data-crew": s.id, "aria-label": `Subagents of ${bareTitle(s)}` }, list.map((a) => h("li", { class: `crew-row c-${a.state}`, title: `${a.type}: ${a.what}` },
     h("span", { class: "crew-mark", role: "img", "aria-label": CREW_WORDS[a.state] || a.state }), h("span", { class: "crew-what", dir: "auto", textContent: a.what }),
     h("span", { class: "crew-state", textContent: CREW_WORDS[a.state] || a.state })))) : null;
   return { chip, rows };
