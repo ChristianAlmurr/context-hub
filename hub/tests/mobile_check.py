@@ -378,7 +378,11 @@ try:
             c.js(f"document.documentElement.style.fontSize = '{root}px'")
         c.go(f"#/p/{NAME}")
         desk = c.js(desk_sizes)
-        check(f"a desk keeps its 28px sidebar rows, 14px names, 40px top bar and 14px composer{' with the root at 24px' if root else ''}", desk == {"row": 28, "top": 40, "font": 14, "composer": 14}, desk)
+        check(f"a desk keeps its 28px sidebar rows, 14px names, 108px project head and 14px composer{' with the root at 24px' if root else ''}", desk == {"row": 28, "top": 108, "font": 14, "composer": 14}, desk)
+        c.go("#/settings")
+        bar = c.js("Math.round(document.querySelector('#top').getBoundingClientRect().height)")
+        check(f"and its 40px top bar on a page that isn't a project's{' with the root at 24px' if root else ''}", bar == 40, bar)
+        c.go(f"#/p/{NAME}")
         if not root:
             c.shot("desk-project")
     # A desk window made short is still a desk (a mouse), and an iPad on its side is a touch screen tall enough for it.
