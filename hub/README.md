@@ -1219,7 +1219,8 @@ something shows it.
 just before the tabs:
 
 - the number of helpers working (a workflow counts once; a timer waiting for its hour is on repeat, not working);
-- the number that failed in the last hour, with the error's X, which also turns the pill's edge rose;
+- the number that failed in the last hour, with the error's X. The pill itself stays calm: rose is for the session to
+  say it needs you, and a helper's failure is the lead's business (helpers raise no notice and no attention of their own);
 - the loop's ring, emptying from its last sleep toward the next wake-up, with its countdown;
 - the goal's checks.
 
@@ -1228,7 +1229,9 @@ countdown and the goal below 560, all but the count below 420 (the sheet keeps t
 count or the ring when nothing works), with a 44 px place to
 tap, and it is marked on while the crew shows.
 
-The pill opens a sheet: working now, on repeat (the loop, timers and the goal), your latest prompts, and done, with
+The pill opens a sheet. It leads with one pill per helper at work and per one that failed in the last hour, failed first
+(the only rose in it), each naming the helper and its state or time, and opening that helper's detail in Crew; on a phone
+these stay rows, failed first. Then: on repeat (the loop, timers and the goal), your latest prompts, and done, with
 Crew and Map buttons below and a Close button at the top. Its counts are the pill's. A line opens that helper in the
 crew, and a prompt takes you back to it. Esc, Close, a click outside or tabbing out closes it, and the keys go back
 to the pill. On a phone it comes up from the bottom. While it is open its updates keep the focus where it was.

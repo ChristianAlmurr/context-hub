@@ -115,7 +115,9 @@
     const m = summary(s);
     if (!m.any || s.kind !== "claude") return null;
     const words = [m.helpers ? `${countOf(m.helpers, "helper")} working` : "", m.failed ? `${m.failed} failed` : "", m.flow ? `workflow ${m.flow.title}` : "", m.loop ? "a loop waiting to wake" : "", m.goal ? `goal checked ${countOf(m.goal.checks, "time")}` : ""].filter(Boolean);
-    const pill = h("button", { type: "button", class: `crew-strip ${m.failed ? "trouble" : ""}`, "aria-haspopup": "dialog", "aria-label": `What Claude runs beside itself: ${words.join(", ")}`, title: "What Claude runs beside itself",
+    // A helper's failure is the lead's business: the strip counts it with its mark, but never turns rose (rose is "you
+    // must act", and only the session itself says that). The sheet's pills say which one.
+    const pill = h("button", { type: "button", class: "crew-strip", "aria-haspopup": "dialog", "aria-label": `What Claude runs beside itself: ${words.join(", ")}`, title: "What Claude runs beside itself",
       onclick: (e) => open && open(e.currentTarget) },
       m.helpers ? h("span", { class: "crew-count" }, uiIcon("crew"), h("b", { textContent: m.helpers }), h("span", { class: "crew-word", textContent: " working" })) : null,
       m.failed ? h("span", { class: "crew-chip fail" }, dot("error"), h("b", { textContent: m.failed }), h("span", { class: "crew-word", textContent: " failed" })) : null,
@@ -160,20 +162,29 @@
       const helpers = data.helpers || [];
       const working = helpers.filter(isWorking);
       const timers = helpers.filter(onRepeat);
-      const done = helpers.filter((x) => x.status !== "running").slice(-8).reverse();
+      // One pill per helper at work, and per one that failed in the last hour, failed first: the only rose in the sheet.
+      // On a phone they stay rows, which carry what each is doing. A pill opens its helper's detail in Crew.
+      const failed = helpers.filter((x) => x.status === "failed" && (x.end || x.at) > now() - 3600).reverse();
+      const pilled = [...failed, ...working];
+      const done = helpers.filter((x) => x.status !== "running" && !pilled.includes(x)).slice(-8).reverse();
       const prompts = (data.prompts || []).filter((p) => p.kind !== "compact").slice(-5).reverse();
-      const row = (x) => h("button", { type: "button", class: `crew-line s-${x.status}`, "data-id": x.id, onclick: () => { closeSheet(false); onView && onView("crew", x.id); } },
+      const row = (x) => h("button", { type: "button", class: `crew-line s-${x.status}`, "data-id": x.id, title: `${x.title}: ${helperNow(x)}`, onclick: () => { closeSheet(false); onView && onView("crew", x.id); } },
         onRepeat(x) ? uiIcon("loop") : dot(DOT[x.status]), h("span", { class: "crew-line-main" }, h("b", { dir: "auto", textContent: x.title }), h("small", { dir: "auto", textContent: `${KIND[x.kind] || x.kind} · ${helperNow(x)}` })),
         isWorking(x) ? h("span", { class: "crew-time", "data-crew-since": x.at, textContent: span(now() - x.at) }) : null);
+      const pill = (x) => h("button", { type: "button", class: `crew-pill s-${x.status}`, "data-id": x.id, title: `${x.title || KIND[x.kind]}: ${STATE[x.status]}. ${helperNow(x)}`,
+        "aria-label": `${KIND[x.kind] || x.kind} ${x.title}: ${STATE[x.status]}. ${helperNow(x)}. Show more`, onclick: () => { closeSheet(false); onView && onView("crew", x.id); } },
+        dot(DOT[x.status]), h("span", { class: "crew-pill-name", dir: "auto", textContent: x.title || KIND[x.kind] }),
+        isWorking(x) ? h("span", { class: "crew-time", "data-crew-since": x.at, textContent: span(now() - x.at) }) : h("span", { class: "crew-pill-state", textContent: STATE[x.status] }));
       refill(body,
-        working.length ? h("section", {}, h("h3", { class: "go", textContent: `Working now · ${working.length}` }), working.map(row)) : null,
+        pilled.length ? h("section", { class: "crew-pills-sec" }, h("h3", { class: working.length ? "go" : "", textContent: working.length ? `Working now · ${working.length}` : "Helpers" }),
+          phone.matches ? pilled.map(row) : h("div", { class: "crew-pills", role: "group", "aria-label": "Helpers" }, pilled.map(pill))) : null,
         data.loop || data.goal || timers.length ? h("section", {}, h("h3", { textContent: "On repeat" }),
           data.loop ? h("div", { class: "crew-line static" }, uiIcon("loop"), h("span", { class: "crew-line-main" }, h("b", { textContent: data.loop.prompt ? `Loop: ${short(data.loop.prompt, 60)}` : "Loop" }),
             h("small", { textContent: data.loop.next ? "Next wake-up in " : `${countOf(data.loop.count, "wake-up")}, none waiting` }, data.loop.next ? h("span", { "data-crew-until": data.loop.next, textContent: until(data.loop.next) }) : null))) : null,
           timers.map(row),
           data.goal ? h("div", { class: "crew-line static" }, uiIcon("goal"), h("span", { class: "crew-line-main" }, h("b", { dir: "auto", textContent: `Goal: ${short(data.goal.text, 80)}` }),
             h("small", { dir: "auto", textContent: data.goal.checks ? `Checked ${countOf(data.goal.checks, "time")}. Last: ${short(data.goal.last, 120)}` : "Not checked yet" }))) : null) : null,
-        prompts.length ? h("section", {}, h("h3", { textContent: "Your latest prompts" }), prompts.map((p) => h("button", { type: "button", class: "crew-line prompt", "data-n": p.n, onclick: () => { closeSheet(false); onJump && onJump(p); } },
+        prompts.length ? h("section", {}, h("h3", { textContent: "Your latest prompts" }), prompts.map((p) => h("button", { type: "button", class: "crew-line prompt", "data-n": p.n, title: short(p.text || PROMPT[p.kind], 300), onclick: () => { closeSheet(false); onJump && onJump(p); } },
           h("span", { class: `crew-pt k-${p.kind}`, "aria-hidden": "true" }), h("span", { class: "crew-line-main" }, h("b", { dir: "auto", textContent: short(p.text || PROMPT[p.kind], 90) }),
             h("small", { textContent: [PROMPT[p.kind], clock(p.at), p.helpers ? countOf(p.helpers, "helper") : ""].filter(Boolean).join(" · ") }))))) : null,
         done.length ? h("section", {}, h("h3", { textContent: "Done" }), done.map(row)) : null,

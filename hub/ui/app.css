@@ -3275,7 +3275,7 @@ dialog.pick-sheet[open] { display: flex; flex-direction: column; }
   #top .pane-top :is(.head-row, .head-now) > .crew-strip { position: relative; display: inline-flex; margin-inline-end: 4px; height: 30px; padding: 0 10px; }  /* what Claude runs beside itself, short: a count and the loop's ring */
   #top .pane-top :is(.head-row, .head-now) > .crew-strip::after { content: ""; position: absolute; inset: -7px -2px; }  /* a 44px place to tap */
   #top .pane-top :is(.head-row, .head-now) > .crew-strip :is([data-crew-until], .crew-word, .crew-chip.goal) { display: none; }
-  #top .pane-top :is(.head-row, .head-now) > .crew-strip > .crew-count ~ * { display: none; }  /* the phone's bar keeps the title's room: the count alone (its edge still turns rose on a failure), the rest in the sheet */
+  #top .pane-top :is(.head-row, .head-now) > .crew-strip > .crew-count ~ * { display: none; }  /* the phone's bar keeps the title's room: the count alone, the rest in the sheet */
   .top-state .proj-pill { height: 18px; max-width: 45%; }
   #top .pane-top .view-seg { box-shadow: none; gap: 0; }
   #top .pane-top .view-seg button { position: relative; width: 44px; height: 44px; padding: 0; display: inline-flex; align-items: center; justify-content: center; background: none; box-shadow: none; color: var(--faint); }
@@ -4524,7 +4524,6 @@ body.rail .rail-item.tipped { background: var(--raise); color: var(--ink); }
 .crew-strip { flex: none; display: inline-flex; align-items: center; gap: 8px; height: 22px; padding: 0 9px 0 8px; border-radius: 11px; background: var(--field); color: var(--soft); font-size: calc(12 * var(--tp)); white-space: nowrap; box-shadow: inset 0 0 0 1px var(--line); transition: background-color .15s var(--out), box-shadow .15s var(--out); }
 @media (hover: hover) { .crew-strip:hover { background: var(--raise); box-shadow: inset 0 0 0 1px var(--line2); color: var(--ink); } }
 .crew-strip:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 1px; }
-.crew-strip.trouble { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--trouble) 55%, transparent); }
 .crew-strip.on { background: var(--accent-wash); box-shadow: inset 0 0 0 1px var(--accent-ink); color: var(--ink); }
 .crew-strip b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
 .crew-count, .crew-chip { display: inline-flex; align-items: center; gap: 4px; font-variant-numeric: tabular-nums; }
@@ -4553,6 +4552,16 @@ body.rail .rail-item.tipped { background: var(--raise); color: var(--ink); }
 button.crew-line:focus-visible { background: var(--accent); color: var(--on-accent); }
 button.crew-line:focus-visible small { color: var(--on-accent); }
 @media (hover: hover) { button.crew-line:hover { background: var(--press); } }
+/* The sheet's helpers, one pill each: name and state, rose only for one that failed (feature_crew) */
+.crew-pills { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 8px 6px; }
+.crew-pill { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-width: 0; height: 28px; padding: 0 10px 0 8px; border-radius: 14px; background: var(--field); color: var(--ink); font-size: calc(12 * var(--tp)); box-shadow: inset 0 0 0 1px var(--line); transition: background-color .15s var(--out), box-shadow .15s var(--out); }
+.crew-pill > svg { flex: none; width: 12px; height: 12px; }
+.crew-pill-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.crew-pill-state { flex: none; color: var(--faint); }
+.crew-pill.s-failed { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--trouble) 55%, transparent); }
+.crew-pill.s-failed .crew-pill-state { color: var(--trouble); }
+.crew-pill:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 1px; }
+@media (hover: hover) { .crew-pill:hover { background: var(--raise); box-shadow: inset 0 0 0 1px var(--line2); } .crew-pill.s-failed:hover { box-shadow: inset 0 0 0 1px var(--trouble); } }
 .crew-time { flex: none; color: var(--faint); font: calc(12 * var(--tp)) var(--mono); font-variant-numeric: tabular-nums; }
 .crew-sheet-acts { position: sticky; bottom: -6px; display: flex; gap: 6px; padding: 8px 2px 2px; background: var(--raise); box-shadow: 0 -1px 0 var(--line); }
 .crew-sheet-acts .btn { flex: 1; justify-content: center; }
