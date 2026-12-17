@@ -352,6 +352,16 @@ Each of these was wrong in a PNG and is fixed in the mock-up and the spec.
      where the gate is seen to open, and on the built page Approve swapped the whole plan for a note in under
      400 ms with nothing moving and focus dropped to the page.
 
+108. **"Run as" lists Claude, then roles, then agent files, and stays out of the toolbar until it is used.** A role
+     runs with its text added; an agent file runs with `--agent`, and the menu says in one faint line that it runs
+     in place of Claude Code's own instructions. The offer "Make it a role" is one soft line under the box, only
+     while a file is chosen, and leads to the button Settings › Roles already has. With roles and no agent files
+     the pill is in More options only. Choosing "With an orchestrator" sets Run as aside by itself. Why: the
+     switches ship on with four drafts, so a pill in everyone's toolbar would make each new session ask a question
+     nobody has; a menu's rows are choices, so the warning and the offer live where the start is decided; and a
+     block that says "set Run as back to Claude first" gives the person the machine's work. (The lead's decision on
+     what each starts; by the designer on where it shows.)
+
 ### Open, with the default taken
 
 - Does the merge (moment 4) read at 460 ms? Three beats, timed but never watched at speed; if not, drop a beat or allow it 600 ms. Default: 460 ms.

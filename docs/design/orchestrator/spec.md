@@ -689,13 +689,83 @@ on an install that has never used any of it (mock-up: States, "Everything on, no
 | Sidebar, a session, its panel, Crew, Map | exactly today's, but for the three corners of 1.3 |
 | A written brief | one quiet line, "Starts as one session. Use an orchestrator instead" (1.1) |
 | Brief's tabs | a third tab, "Templates", with no count; its page is the empty state of 4.1 |
-| Start boxes | one more line inside More options; a `.seg` in the New session form |
+| Start boxes | one more line inside More options; a `.seg` in the New session form; "Run as" in More options, and in the toolbar only as today (1.7) |
 | Settings | "Roles" in the nav with the four drafts; the six switches |
 | Go to, keys | Roles, Templates, Pull requests; `g r`, `g t`, `g p` |
 | Health | no new failing row: a missing `gh` is a note (2.3) |
 | Behind the scenes | nothing: GitHub is asked only while an open pull request is followed; nothing typed is read until projects are ticked and Find patterns is pressed; a dream gets evidence only after a role has run |
 
 Nothing announces any of it: no tour, no "New" tag, no first-run card, on a new install or after an update [83].
+
+### 1.7 New session: "Run as" (today's `agentMenu`; a menu, not a feature) [108]
+
+What it starts: **Claude**, as today. A **role**: a normal session with the role's text added, Claude Code's own
+instructions kept (`POST /api/sessions {role}`). An **agent file**: `claude --agent <name>`, as its author meant,
+which runs in place of Claude Code's own instructions.
+
+**Where the pill is.** In the start box's toolbar only when the person has an agent file (today's rule) or when
+something other than Claude is chosen: what a start will run as is never out of sight. With roles and no agent
+file, "Run as" is a row in More options, beside "How it starts", and the toolbar is today's. With no role that is
+on and no agent file there is no "Run as" anywhere. The pill's value is "Claude", the role's name, or the file's
+name in mono.
+
+**The popover**, the hub's own (as Mode and Model), one list in this order:
+
+1. "Claude" · "The main agent, with no special role" (today's words).
+2. Label "Roles": each role that is on, in the order of Settings › Roles. Its mark (14), its name, its one line
+   (one line, ellipsed). A starter nobody has changed carries the quiet `.tag` "Draft", as in the list. Roles that
+   are off or can't be read aren't listed.
+3. Label "Agent files", and under the label one line, 12 px `--faint`: "Each runs in place of Claude Code's own
+   instructions." Then each file: its name in mono, its description (today's rows).
+
+A label shows only when its group has rows. Rows are choices and nothing else: no buttons, no warnings, no links
+inside the menu. Over about eight rows the list scrolls inside the popover (60% of the window's height at most).
+
+**Under the box**, in the note line that already says "2 sessions are already working…", plain `--soft` text, never
+the warning colour:
+
+- An agent file is chosen: "`reviewer` is an agent file: it runs in place of Claude Code's own instructions. A role
+  adds to them instead. **Make it a role**". The link opens Settings › Roles with focus on that file's "Make it a
+  role" (the same words, the same button); nothing is made from here, and what was typed in the box is still there
+  on the way back. If a role was already made from that file: "… The Reviewer was made from it. **Run as the
+  Reviewer**" switches the choice.
+- A role is chosen and it names skills this project lacks: the plan's own `.or-warn` line, once however many skills:
+  "The Designer names the skill `web-design-guidelines`, which isn't installed for tidepool. It would start without
+  it and say nothing. Open the role". Asked again when the project changes. Start stays possible.
+- A role is chosen and nothing is missing, or Claude: no line.
+
+**The preview line** prints what the hub will really run: `claude … --append-system-prompt-file <the role's file,
+its last two parts>` for a role, `claude … --agent reviewer` for a file, today's line for Claude.
+
+**With an orchestrator.** Choosing "With an orchestrator" sets "Run as" aside by itself: the pill leaves the
+toolbar, the row in More options reads "Run as · The orchestrator hands the work to roles itself. You see its plan
+first.", and `#say` says it once. "One session" brings back what was chosen. No message that sends the person to
+undo a setting before Start.
+
+**Several tasks.** The choice applies to every task in the form; the lines under the box show once.
+
+**States**
+
+| State | What shows |
+|---|---|
+| Feature off | exactly today: the pill only with agent files, "Claude" then the files in one flat list, no labels, no lines, no link, `--agent` in the preview |
+| Roles, no agent files | toolbar as today; "Run as" in More options; the popover is Claude and "Roles" |
+| Agent files, no roles on | pill as today; Claude and "Agent files" with its line |
+| Roles still loading | Claude and the files at once; one `.skel` row under "Roles" |
+| Roles didn't load | under "Roles" one row: "The roles didn't load. Try again" |
+| The chosen one is gone, off or unreadable | the choice is Claude; nothing is said |
+| Very many, long names | names ellipse, the list scrolls, the pill ellipses at 18 characters |
+
+**Keys.** The pill is a button; Enter, Space or ↓ opens the list with focus on the chosen row; ↑ ↓ move through
+every row across the groups (labels aren't stops), Home and End, Enter picks and closes, Esc closes; focus returns
+to the pill. Rows are `menuitemradio` with `aria-checked`; each group has its label as its name, and the line under
+"Agent files" describes that group.
+
+**Phone.** The hub's sheet from the bottom, as Mode and Model; rows 44 px and their one line may wrap to two; the
+link under the box is a 44 px target on its own line.
+
+**Afterwards.** A session started as a role is a normal session. Its panel's Session block says "Run as · Reviewer,
+version 3" (a link to the role); a session run from an agent file says "Run as · `reviewer`, an agent file".
 
 ---
 
