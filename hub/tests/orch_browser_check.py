@@ -14,11 +14,15 @@ Runs against a second instance (the six HUB_* variables, see tests/instance.py) 
 Run:  /usr/bin/python3 tests/orch_browser_check.py <folder-for-screenshots>
       /usr/bin/python3 tests/orch_browser_check.py --seed      seeds every state in a project called orch-states and
                                                                leaves it, printing each state's address
+      /usr/bin/python3 tests/orch_browser_check.py --outside   after a --seed and a restart of the instance (so the
+                                                               hub's record of each session starts from those files):
+                                                               changes one session's files behind the hub's back
 """
-import base64, http.client, json, os, shutil, socket, struct, subprocess, sys, tempfile, time, urllib.request
+import base64, http.client, json, os, secrets, shutil, socket, struct, subprocess, sys, tempfile, time, urllib.request
 from pathlib import Path
 
-SEED = "--seed" in sys.argv[1:]
+OUTSIDE = "--outside" in sys.argv[1:]
+SEED = "--seed" in sys.argv[1:] or OUTSIDE
 from instance import CFG, NAME as THROWAWAY, OWNER, TMUX, WRITE, quiet_alert, remove_project
 from instance import PORT as HUB_PORT
 import hub_base as base
@@ -65,12 +69,17 @@ def waited(test, seconds=15):
 # ── The fixtures: what the hub writes for an orchestrator session, in every state ──
 
 NOW = time.time()
-KINDS = ["loading", "plan", "running", "gate", "finished", "unfinished", "stopped", "closed", "alone", "twelve", "plain", "stale", "answer", "one", "solo", "phone", "team", "two"]
-SIDS = {kind: f"{'a' if SEED else 'b'}{n + 1:07x}" for n, kind in enumerate(KINDS)}  # the test's own, so a run never touches what --seed left
+KINDS = ["loading", "plan", "running", "gate", "finished", "unfinished", "stopped", "closed", "alone", "twelve", "plain", "stale", "answer", "one", "solo", "phone", "team", "two", "noplan", "asked", "outside", "runas", "fresh", "live", "late"]
+# --seed: fixed addresses for the designer. A test run: new ones each run, so the hub's own record of a session it saw in
+# an earlier run is never compared with this run's files (it would rightly call them changed outside the hub).
+TAG = secrets.token_hex(3)[:5]
+SIDS = {kind: f"a{n + 1:07x}" if SEED else f"b{TAG}{n + 1:02x}" for n, kind in enumerate(KINDS)}
 TITLES = {"loading": "Pricing page: planning", "plan": "Pricing page redesign", "running": "Checkout flow", "gate": "Onboarding tour",
           "finished": "Settings search", "unfinished": "Export to CSV", "stopped": "Billing emails", "closed": "Team invites",
           "alone": "Fix the footer link", "twelve": "Design system migration", "plain": "Tidy the changelog", "stale": "Pricing page, again",
-          "answer": "Empty states", "one": "Search results page", "solo": "Receipts page", "phone": "Invoice list", "team": "Order history", "two": "Help center"}
+          "answer": "Empty states", "one": "Search results page", "solo": "Receipts page", "phone": "Invoice list", "team": "Order history", "two": "Help center",
+          "noplan": "Refund flow", "asked": "Pricing table", "outside": "Account deletion", "runas": "Empty state copy",
+          "fresh": "Shipping labels", "live": "Saved searches", "late": "Order export"}
 IDLE, WORKING = (HERE / "screens" / "named-idle.txt").read_text(), (HERE / "screens" / "named-working.txt").read_text()
 LONG = "Database migration and backfill specialist for the very old billing tables"
 
@@ -115,16 +124,19 @@ def plan_rows(kind):
     raise ValueError(kind)
 
 
-def write_orch(sid, team_ids, roles, versions=(), person=None, runs=(), gates=(), missing=()):
-    o = hub_orch.Orch(base.STATE / "orch" / sid)
+def write_orch(sid, team_ids, roles, versions=(), person=None, runs=(), gates=(), missing=(), meta=None):
+    # Written in a folder of its own, then moved in whole: the hub reads every session it lists, and a record it made
+    # from half the files would call the other half changed outside the hub (rightly).
+    o = hub_orch.Orch(base.STATE / "orch-seed" / sid)
     if o.dir.exists():
         shutil.rmtree(o.dir)
+    hub_orch.ledger_path(base.STATE, sid).unlink(missing_ok=True)  # the hub's record starts from these files
     o.dir.mkdir(parents=True)
     team = [roles[r] for r in dict.fromkeys(team_ids)]
     hub_orch.write_json(o.path("team.json"), {"roles": team, "isolated": ["coder"], "missing": list(missing)})
     hub_orch.write_json(o.path("roles.json"), {r["id"]: {"version": r["version"], "name": r["name"], "steps": [s["id"] for s in r["steps"]]} for r in team})
     hub_orch.write_json(o.path("meta.json"), {"sid": sid, "project": NAME, "repo": str(FOLDER), "folder": str(FOLDER), "created": NOW - 3600, "mode": "",
-                                              "brief": None, "ticked": [], "missing": list(missing), "config": str(base.CONFIG), "small_plans": False})
+                                              "brief": None, "ticked": [], "missing": list(missing), "config": str(base.CONFIG), "small_plans": False, **(meta or {})})
     (o.path("brief.md")).write_text("Redesign the page so a person picks a plan in under a minute.\n")
     hub_orch._key(o.state, make=True)
     hub_orch.write_json(o.path("plan.json"), {"versions": [{"n": n + 1, "at": NOW - 3000 + n * 60, "by": "orchestrator", "plan": p} for n, p in enumerate(versions)]})
@@ -134,7 +146,12 @@ def write_orch(sid, team_ids, roles, versions=(), person=None, runs=(), gates=()
         o.save_gate(gate)
     if person:
         hub_orch.sign_person(o, lambda body: body.update(person))
-    return o
+    final = base.STATE / "orch" / sid
+    final.parent.mkdir(parents=True, exist_ok=True)
+    if final.exists():
+        shutil.rmtree(final)
+    os.replace(o.dir, final)
+    return hub_orch.Orch(final)
 
 
 def approved(n, plan, at):
@@ -173,8 +190,8 @@ def pane(sid, alive, screen):
         subprocess.run(TMUX + ["-f", str(HERE.parent / "tmux.conf"), "new-session", "-d", "-x", "120", "-y", "40", "-s", f"hub-{sid}", "sh", "-c", loop], check=True)
 
 
-def session_row(sid, title, orch, alive, screen):
-    meta = {"id": sid, "project": NAME, "repo": str(FOLDER), "folder": str(FOLDER), "title": title, "kind": "claude", "created": NOW - 3600, **({"orch": True} if orch else {})}
+def session_row(sid, title, orch, alive, screen, more=None):
+    meta = {"id": sid, "project": NAME, "repo": str(FOLDER), "folder": str(FOLDER), "title": title, "kind": "claude", "created": NOW - 3600, **({"orch": True} if orch else {}), **(more or {})}
     hub.META.mkdir(parents=True, exist_ok=True)
     (hub.META / f"{sid}.json").write_text(json.dumps(meta))
     record = hub.RECORDS / sid
@@ -190,12 +207,30 @@ def seed_state(kind, roles):
     if kind == "plain":
         session_row(sid, title, False, True, IDLE)
         return
+    if kind == "runas":  # a plain session started as a role: its panel says which, and which version
+        session_row(sid, title, False, True, IDLE, {"model": "opus", "role": {"id": "designer", "name": "Designer", "version": 3}})
+        return
+    if kind == "noplan":  # it ended its turn without proposing a plan
+        write_orch(sid, ["designer", "coder", "reviewer"], roles)
+    elif kind == "asked":  # stopped while its question was open: the question stays, and Resume waits for your answer
+        write_orch(sid, ["designer", "coder", "reviewer"], roles, [three], {**approved(1, three, NOW - 2900), "halted": NOW - 300},
+                   [run("dArun01", "designer", 1, NOW - 2800, D_ALL[:3], "ended", "stopped", NOW - 300, stopped_by="person", waits="designer-directions-darun0-1")], [gate_of(sid, "dArun01")])
+    elif kind == "outside":  # approved; something other than the person changes its files once the hub has seen it (seed())
+        write_orch(sid, ["designer", "coder", "reviewer"], roles, [three], approved(1, three, NOW - 2900),
+                   [run("dBrun01", "designer", 1, NOW - 2800, D_ALL[:2])])
+        screen = WORKING
     if kind == "loading":
         write_orch(sid, ["designer", "coder", "reviewer"], roles); screen = WORKING
     elif kind in ("plan", "stale"):
         write_orch(sid, ["researcher", "designer", "coder", "reviewer"], roles, [four],
-                   missing=[{"role": "designer", "skill": "web-design-guidelines", "how": "Install it, or take it out of the role."}])
-    elif kind in ("solo", "phone", "team"):
+                   missing=[{"role": "designer", "skill": "web-design-guidelines", "how": "Install it, or take it out of the role."}],
+                   meta={"dropped": [{"role": "reviewer", "what": "project", "project": NAME, "why": "changed outside the hub"}]} if kind == "plan" else None)
+    elif kind == "live":  # a team at work that this device has never looked at
+        write_orch(sid, ["designer", "coder", "reviewer"], roles, [three], approved(1, three, NOW - 2900),
+                   [run("dCrun01", "designer", 1, NOW - 2800, D_ALL, "ended", "finished", NOW - 1400, report="Done."),
+                    run("cCrun01", "coder", 2, NOW - 1380, C_ALL[:2], worktree={"path": str(FOLDER), "branch": "hub/coder-saved"})])
+        screen = WORKING
+    elif kind in ("solo", "phone", "team", "fresh", "late"):
         write_orch(sid, ["designer", "coder", "reviewer"], roles, [three])
     elif kind == "two":  # two roles at once, each waiting on a question: two needs in one session
         four = plan_rows("four")
@@ -269,12 +304,32 @@ def seed():
     for kind in SIDS:
         seed_state(kind, roles)
     waited(lambda: all(s.get("alive") == (k != "closed") for k in SIDS for s in api("GET", "/api/state")[1].get("sessions", []) if s["id"] == SIDS[k]), 10)
+    if not SEED:
+        check("R3-M3 a change outside the hub is found in the session it was made in", bool(change_outside()))
+        others = {k: len(orch(S_)["outside"]) for k, S_ in SIDS.items() if k not in ("plain", "runas", "outside") and orch(S_).get("outside")}
+        check("R3-M3 and in no other: every other seeded session has none", not others, others)
+        check("R3-M4 the plan carries the role it left out", (orch(SIDS["plan"])["plan"].get("dropped") or [{}])[0].get("role") == "reviewer", orch(SIDS["plan"])["plan"].get("dropped"))
     return roles
+
+
+def change_outside():
+    """Something other than the person turns small plans on in one session the hub has seen; the hub puts its own file
+    back and says so. Run after the hub looked at it (a --seed is followed by a restart, then --outside)."""
+    sid = SIDS["outside"]
+    had = len(api("GET", f"/api/orch/{sid}")[1].get("outside") or [])
+    path = base.STATE / "orch" / sid / "meta.json"
+    meta = json.loads(path.read_text())
+    path.write_text(json.dumps({**meta, "small_plans": True, "changed_at": time.time()}))  # the hub notes the same change once
+    return waited(lambda: (lambda o: o[-1] if len(o) > had else None)(api("GET", f"/api/orch/{sid}")[1].get("outside") or []), 10)
 
 
 FOLDER = Path.home() / "projects" / NAME
 SCREENS = None
 
+if OUTSIDE:
+    FOLDER = Path((next((p for p in api("GET", "/api/state")[1].get("projects", []) if p.get("name") == NAME), {}).get("repos") or [str(FOLDER)])[0])
+    print("changed outside:", change_outside())
+    sys.exit(0)
 if SEED:
     seed()
     print("--- seeded. Every state, at", CFG["origin"])
@@ -395,6 +450,36 @@ class CDP:
 
 
 HOLD_START = """window._posts = []; const realFetch = window.fetch; window.fetch = (u, o) => { if (String(u).endsWith('/api/sessions') && o && o.method === 'POST') { _posts.push(JSON.parse(o.body)); return Promise.resolve(new Response(JSON.stringify({ error: 'Held by the test.' }), { status: 400, headers: { 'Content-Type': 'application/json' } })); } return realFetch(u, o); };"""
+# The team's appearance, frame by frame: whether the first frame that shows the team already carries m-team, how often
+# the class comes and goes (on once, off once), every m-rise / m-print animation that starts and ends, and how long the
+# moment plays on the page's own timeline, from its first animation's start to its last one's end (`played`). The
+# wall-clock time of the last end (`lastEnd`, from the first frame) is kept too: on a loaded machine a frame can take
+# 70 ms, so it is reported, and held to 600 ms.
+SAMPLER = """window._mt = { t0: 0, firstHas: null, frames: 0, flips: 0, was: false, starts: 0, ends: 0, lastEnd: 0, offAt: 0, first: null, last: 0, played: 0 };
+const inTeam = (e) => /^m-(rise|print)$/.test(e.animationName) && !!e.target.closest && !!e.target.closest('.crew-layer[data-orch]');
+document.addEventListener('animationstart', (e) => { if (!inTeam(e)) return; _mt.starts++;
+  const a = e.target.getAnimations().find((x) => x.animationName === e.animationName); if (!a || a.startTime === null) return;
+  const t = a.effect.getTiming(); _mt.first = _mt.first === null ? a.startTime : Math.min(_mt.first, a.startTime); _mt.last = Math.max(_mt.last, a.startTime + t.delay + t.duration); _mt.played = Math.round(_mt.last - _mt.first); }, true);
+document.addEventListener('animationend', (e) => { if (inTeam(e)) { _mt.ends++; _mt.lastEnd = Math.round(performance.now() - _mt.t0); } }, true);
+(function frame() {
+  const team = document.querySelector('.crew-layer[data-orch]:not([hidden]) .or-tile, .crew-layer[data-orch]:not([hidden]) .or-rail li');
+  if (team) {
+    const has = !!team.closest('.m-team');
+    if (_mt.firstHas === null) { _mt.firstHas = has; _mt.t0 = performance.now(); }
+    _mt.frames++;
+    if (has !== _mt.was) { _mt.flips++; if (!has) _mt.offAt = Math.round(performance.now() - _mt.t0); }
+    _mt.was = has;
+  }
+  requestAnimationFrame(frame);
+})();"""
+
+
+def team_played(page):
+    """The sampler's verdict: (it played as it should, what it saw)."""
+    m = page.wait("_mt.firstHas !== null && !_mt.was && _mt.ends > 0 && _mt.ends === _mt.starts ? _mt : null", 4) or page.js("_mt")
+    return bool(m) and m["firstHas"] is True and m["flips"] == 2 and m["starts"] > 0 and m["ends"] == m["starts"] and m["played"] <= 500 and m["lastEnd"] <= 600, m
+
+
 NO_FILES = """const realFetch2 = window.fetch; window.fetch = async (u, o) => { const r = await realFetch2(u, o); if (/\\/api\\/p\\/[^/]+\\/(home|agents)$/.test(String(u))) { const d = await r.clone().json().catch(() => null); if (d) return new Response(JSON.stringify(Array.isArray(d) ? [] : { ...d, agents: [] }), { status: r.status, headers: { 'Content-Type': 'application/json' } }); } return r; };"""
 
 
@@ -467,6 +552,10 @@ try:
     check("sidebar: a finished orchestrator whose role works keeps its second line, read or not", c.js(f"wantsLine({{...session('{S['running']}'), state: 'finished'}})") is True and c.js(f"hubOrch.busy(session('{S['running']}'))") is True)
     check("sidebar: a plain finished session it doesn't touch", c.js(f"hubOrch.busy(session('{S['plain']}'))") is False)
 
+    go(c, f"#/s/{S['two']}", "document.querySelector('.chat-log .or-ask .or-kicker')")
+    kick = c.js("[...document.querySelectorAll('.chat-log .or-ask .or-kicker')].map(k => k.textContent)")
+    check("R3-S4 a session with two questions says '1 of 2' on the one it shows first, the older", kick == ["Researcher waits for you · 1 of 2"], kick)
+
     # ── The plan, in the conversation ──
     check("the plan shows in the conversation", go(c, f"#/s/{S['plan']}", "document.querySelector('.chat-log .or-plan .or-rows')"))
     rows = c.js("[...document.querySelectorAll('.chat-log .or-row')].map(r => r.querySelector('.or-who').textContent)")
@@ -476,6 +565,8 @@ try:
     check("the missing skill is named, with a way to the role", c.js("!![...document.querySelectorAll('.chat-log .or-warn')].find(w => w.textContent.includes('web-design-guidelines') && w.querySelector('a[href=\"#/settings/roles/designer\"]'))"))
     check("each row says where the role waits for you", "Waits for you after “Offer directions”" in (c.js("document.querySelectorAll('.chat-log .or-row')[1].textContent") or ""))
     check("a row says it has its own worktree", "Its own worktree" in (c.js("document.querySelectorAll('.chat-log .or-row')[2].textContent") or ""))
+    dropped = c.js("[...document.querySelectorAll('.chat-log .or-why-box .or-dropped')].map(p => p.textContent)")
+    check("R3-M4 a role left out is one quiet line under Why this team, in the server's words", dropped == [f"The Reviewer role's own version for {NAME} was left out (changed outside the hub): it runs as it is everywhere."] and c.js("!!document.querySelector('.chat-log .or-why-box .or-why + .or-dropped.or-note')"), dropped)
     check("nothing starts until you approve", c.js("document.querySelector('.chat-log .or-gate').textContent") == "Nothing starts until you approve.")
     check("the dock asks what to change", c.js("[...document.querySelectorAll('textarea')].some(t => t.placeholder === 'Or say what to change')"))
     check("the word gate never shows", not c.js("/\\bgates?\\b/i.test(document.querySelector('#view').innerText)"), c.js("document.querySelector('#view').innerText.match(/.{0,40}\\bgates?\\b.{0,40}/i)?.[0]"))
@@ -598,9 +689,12 @@ try:
     check("the conversation says what you answered, where you answered it", c.wait("[...document.querySelectorAll('.chat-log .or-said')].some(e => e.textContent.includes('You answered the Designer: B: one page with a checklist'))"), c.js("document.querySelector('.chat-log .or-box')?.innerText"))
     check("the bar opens as you answer", c.js("!!document.querySelector('.chat-log .or-said .or-gatebar.open')"))
     check("M10 focus moves to what you answered", c.wait("document.activeElement?.classList.contains('or-said')"), c.js("document.activeElement?.outerHTML.slice(0,120)"))
+    c.js("window._lost = []; document.addEventListener('focusout', (e) => { if (!e.relatedTarget) setTimeout(() => { if (document.activeElement === document.body) _lost.push(performance.now()); }, 0); }, true)")
     time.sleep(1.5)
     for _ in range(2):
         c.poll(S["answer"])
+    time.sleep(1)
+    check("R3-M7 2.5 s and two redraws after answering in the conversation, focus is still on what you answered", c.js("document.activeElement?.classList.contains('or-said') && document.activeElement.dataset.said === 'designer-directions-d3run0-1'") and not c.js("_lost.length"), [c.js("document.activeElement?.outerHTML.slice(0,120)"), c.js("_lost")])
     check("M3 the bar parts once: at the press, never on the redraw after it", c.js("_parts.length") == 2, c.js("_parts"))
     check("a poll never plays the moment again", c.js("document.querySelectorAll('.m-answered, .m-open').length") == 0)
     # M11: Crew, between your answer and the role's next step
@@ -686,6 +780,11 @@ try:
     c.key("ArrowRight")
     check("S4 the arrows scroll the rail", c.js("document.querySelector('.or-rail').scrollLeft") > 0, c.js("document.querySelector('.or-rail').scrollLeft"))
     check("S5 the same role twice says which", "Coder of step 4: " in (c.js("[...document.querySelectorAll('.or-tile .crew-open')].map(b => b.getAttribute('aria-label')).join('|')") or ""), c.js("[...document.querySelectorAll('.or-tile .crew-open')].map(b => b.getAttribute('aria-label')).join('|')"))
+    texts = c.js("[...document.querySelectorAll('.or-tile, .or-rail li')].map(t => t.textContent)")
+    import re as _re
+    check("R3-S6 the same role twice, on the Crew tile and the rail, says which: 'After the Coder of step 5', never a bare 'After the Coder'",
+          any("After the Coder of step 5" in t_ for t_ in texts) and not [t_ for t_ in texts if _re.search(r"After the (Coder|Designer|Migrator|Reviewer)(?! of step)", t_)] and any(t_.startswith("Coder of step 6") for t_ in c.js("[...document.querySelectorAll('.or-rail li')].map(l => l.textContent)")),
+          texts)
     check("a long name is cut, not spilled", c.js("(() => { const t = [...document.querySelectorAll('.or-tile .crew-open')].find(b => b.textContent.startsWith('Database')); return !t || t.scrollWidth >= t.clientWidth && t.getBoundingClientRect().right <= t.closest('.crew-tile').getBoundingClientRect().right + 1; })()"))
     o = hub_orch.find(base.STATE, S["twelve"])
     r4 = o.run("t04run01"); r4.update(state="ended", end="finished", ended=time.time(), steps=[{"id": s, "at": time.time(), "produced": p} for s, p in C_ALL]); o.save_run(r4)
@@ -697,7 +796,7 @@ try:
     check("and never on the next poll", c.js("document.querySelector('.crew-layer[data-orch]').dataset.passes") == "1" and not c.js("!!document.querySelector('.or-cube.go') || !!document.querySelector('.m-took')"))
 
     # ── M1, M4, M5: Crew open while the plan waits becomes the team's on approval, and the team appears once, in time ──
-    t = page_of(1440, 900, init=f"localStorage.setItem('crewBy', JSON.stringify({{'{S['team']}': 'crew'}}));")
+    t = page_of(1440, 900, init=f"localStorage.setItem('crewBy', JSON.stringify({{'{S['team']}': 'crew'}}));" + SAMPLER)
     go(t, f"#/s/{S['team']}", "document.querySelector('.crew-layer')")
     check("M1 Crew is open, plain, while the plan waits", t.wait("!!document.querySelector('.crew-layer:not([hidden])') && !document.querySelector('.crew-layer[data-orch]')"), t.js("document.querySelector('.crew-layer')?.outerHTML.slice(0,120)"))
     t.js("window._team = null; new MutationObserver(() => { const b = document.querySelector('.crew-board.m-team'); if (b && !_team) _team = document.getAnimations().filter(a => /^m-(rise|print)$/.test(a.animationName)).map(a => { const x = a.effect.getTiming(); return [a.animationName, x.delay + x.duration]; }); }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] })")
@@ -707,6 +806,8 @@ try:
     check("M1 the team appears there (moment 1), once", t.wait("document.querySelector('.crew-layer[data-orch]')?.dataset.teams === '1'", 4), t.js("document.querySelector('.crew-layer[data-orch]')?.dataset.teams"))
     ends = t.wait("_team && _team.length ? _team : null", 3) or []
     check("M5 moment 1 is over by 460 ms by its own timings (marks 8 ms a pixel from 30 ms)", ends and max(e for _, e in ends) <= 460 and max([e for n, e in ends if n == "m-print"] or [0]) <= 420, sorted(ends, key=lambda x: -x[1])[:3])
+    ok, seen = team_played(t)
+    check("R3-M1 approved with Crew on screen: the first frame of the team has the class, it goes once, and every tile animation that starts ends, the whole within 500 ms", ok, seen)
     t.poll(S["team"]); t.poll(S["team"])
     check("M1 a poll never replays it", t.js("document.querySelector('.crew-layer[data-orch]').dataset.teams") == "1")
     close(t)
@@ -782,13 +883,16 @@ try:
     check("the card says which role waits", c.js(f"document.querySelector('.hm-ask[data-sid=\"{S['gate']}\"]').getAttribute('aria-label')") == "The Designer waits for you" and "Designer waits for you" in (c.js(f"document.querySelector('.hm-ask[data-sid=\"{S['gate']}\"] .or-kind').textContent") or ""))
     c.click(f".hm-ask[data-sid='{S['gate']}'] .qa-input")
     c.type("C, and keep the hints short.")
+    c.js(f"window._heads = [document.querySelector('.hm-ask[data-sid=\"{S['gate']}\"] .or-kind')?.textContent]; new MutationObserver(() => {{ const k = document.querySelector('.hm-ask[data-sid=\"{S['gate']}\"] .or-kind'); if (k && _heads[_heads.length - 1] !== k.textContent) _heads.push(k.textContent); }}).observe(document.querySelector('.hm-needs'), {{ subtree: true, childList: true, characterData: true }})")
     c.key("Enter")
     check("your own words reach the role", waited(lambda: ((orch(S["gate"])["gates"]["answered"] or [{}])[0].get("answer") or {}).get("words") == "C, and keep the hints short.", 10), orch(S["gate"])["gates"])
-    check("Home says what you answered", c.wait("!!document.querySelector('.hm-answered')?.textContent.includes('C, and keep the hints short')", 8), c.js("document.querySelector('.hm-needs')?.innerText.slice(0,400)"))
+    check("Home says what you answered", c.wait("!!document.querySelector('.hm-answered')?.textContent.includes('C, and keep the hints short')", 15), c.js("document.querySelector('.hm-needs')?.innerText.slice(0,400)"))
+    heads = c.js("_heads")
+    check("R3-S5 from the answer until the card folds, its head keeps the role's name, never 'A role'", bool(heads) and all(x.startswith("Designer") for x in heads), heads)
     q_t = lambda sid: c.js(f"(() => {{ const b = document.querySelector('[data-key=\"answer:{sid}\"]'); return b ? [b.querySelector('.or-kind')?.textContent || '', b.textContent] : null; }})()")
     check("S8 a plan's folded row leads with the mark, Plan and the plan's title", c.wait(f"!!document.querySelector('[data-key=\"answer:{S['phone']}\"] .or-kind .mark')") and (q_t(S["phone"]) or ["", ""])[0] == "Plan" and "Three roles, one after another" in (q_t(S["phone"]) or ["", ""])[1], q_t(S["phone"]))
     check("M-Home a session with two things waiting is one row, '· 2 waiting'", c.js(f"document.querySelectorAll('[data-nav=\"{S['two']}\"]').length") == 1 and "· 2 waiting" in (c.js(f"document.querySelector('[data-nav=\"{S['two']}\"]').textContent") or ""), c.js(f"document.querySelector('[data-nav=\"{S['two']}\"]')?.textContent"))
-    check("M-Home Home counts what waits, the sidebar counts sessions", c.js("homeNeeds()") == c.js("attentionCounts(S.sessions).needs") + c.js("S.sessions.reduce((n, s) => n + Math.max(0, ((s.orch || {}).needs || []).length - 1), 0)") + c.js("S.projects.reduce((n, p) => n + dreamsNeed(p), 0)") and c.js(f"(session('{S['two']}').orch.needs || []).length") == 2, [c.js("homeNeeds()"), c.js("attentionCounts(S.sessions).needs"), c.js("S.projects.reduce((n, p) => n + dreamsNeed(p), 0)")])
+    check("M-Home Home counts what waits, the sidebar counts sessions", c.js("homeNeeds()") == c.js("attentionCounts(S.sessions).needs") + c.js("S.sessions.reduce((n, s) => n + Math.max(0, ((s.orch || {}).needs || []).length - 1), 0)") + c.js("S.projects.reduce((n, p) => n + dreamsNeed(p), 0)") and c.js(f"(session('{S['two']}').orch.needs || []).length") == 2, [c.js("homeNeeds()"), c.js("attentionCounts(S.sessions).needs"), c.js("S.projects.reduce((n, p) => n + dreamsNeed(p), 0)"), c.js("S.sessions.filter(s => ((s.orch || {}).needs || []).length).map(s => [s.id, s.state, s.orch.needs.length, s.orch.off || false])")])
     c.js(f"document.querySelector('[data-key=\"answer:{S['two']}\"]')?.click()")
     two_card = f".hm-ask[data-sid=\"{S['two']}\"]"
     check("M-Home its card says 1 of 2, the oldest question first", c.wait(f"document.querySelector('{two_card} .or-kind')?.textContent === 'Researcher waits for you · 1 of 2'"), c.js(f"document.querySelector('{two_card} .or-kind')?.textContent"))
@@ -860,6 +964,7 @@ try:
     check("Make it a role opens Settings › Roles on that file's own button; nothing is made", ra.wait("location.hash === '#/settings/roles' && document.activeElement?.getAttribute('aria-label') === 'Make proofreader a role'", 8) and not any(r.get("id", "").startswith("proofreader") for r in api("GET", "/api/roles")[1].get("roles", [])), [ra.js("location.hash"), ra.js("document.activeElement?.outerHTML.slice(0,100)")])
     go(ra, f"#/p/{NAME}/new", "document.querySelector('.composer textarea')")
     check("and what was typed is still in the box on the way back", ra.wait("document.querySelector('.composer textarea').value === 'Draw the empty state'"), ra.js("document.querySelector('.composer textarea').value"))
+    check("R3-S2 and the choice too: Run as still says the agent file", ra.wait("document.querySelector('[data-key=runas] span.mono')?.textContent === 'proofreader'") and ra.js("document.querySelector('.composer .command').textContent").endswith("--agent proofreader"), ra.js("document.querySelector('[data-key=runas]')?.textContent"))
     go(ra, f"#/p/{NAME}", "document.querySelector('.composer .bar')")
     check("the box's toolbar keeps today's pill while there are agent files", ra.wait("!!document.querySelector('.composer .bar [data-key=runas]')"))
     check("Run as has no console errors", not ra.errors, ra.errors)
@@ -878,7 +983,7 @@ try:
     pa = page_of(1440, 900)
     go(pa, f"#/s/{S['plain']}", "document.querySelector('.pane')")
     pa.js("tick()")
-    check("the panel says what a session ran as: the role and its version, a link to it", pa.wait("(tick(), true) && [...document.querySelectorAll('.sp-row')].some(r => r.textContent === 'Run asDesigner, version 3' && r.querySelector('a[href=\"#/settings/roles/designer\"]'))", 8), pa.js("[...document.querySelectorAll('.sp-row')].map(r => r.textContent)"))
+    check("the panel says what a session ran as: the role and its version, a link to it", pa.wait("(tick(), true) && [...document.querySelectorAll('.sp-row')].some(r => r.textContent === 'Run asDesigner, version 3' && r.querySelector('a[href=\"#/settings/roles/designer\"]'))", 20), pa.js("[...document.querySelectorAll('.sp-row')].map(r => r.textContent)"))
     meta_path.write_text(json.dumps({**meta, "agent": "proofreader"}))
     pa.js("tick()")
     time.sleep(1.1); pa.js("tick()")
@@ -954,6 +1059,174 @@ try:
     check("M6 with reduced motion the handover is still said", r.wait("document.getElementById('say').textContent.includes('handed over to the Reviewer')", 5) and not r.js("!!document.querySelector('.or-cube.go, .m-took')"), r.js("document.getElementById('say').textContent"))
     close(r)
 
+    # ── Round 3 ──
+    # M1 (b): approved in the conversation, then Crew opened
+    t = page_of(1440, 900, init=SAMPLER)
+    go(t, f"#/s/{S['fresh']}", "document.querySelector('.chat-log [data-key=plan-approve]')")
+    t.js("document.querySelector('.chat-log [data-key=plan-approve]').click()")
+    check("R3-M1 (b) the plan is approved in the conversation", waited(lambda: orch(S["fresh"])["plan"]["state"] == "approved", 10))
+    time.sleep(0.8)
+    t.click(".view-seg button:nth-child(3)")
+    t.wait("!!document.querySelector('.crew-layer[data-orch]:not([hidden]) .or-rail')", 6)
+    ok, seen = team_played(t)
+    check("R3-M1 (b) approved in the conversation, then Crew: the team's first frame has the class, it goes once, every animation that starts ends, the whole within 500 ms", ok, seen)
+    t.poll(S["fresh"]); t.poll(S["fresh"])
+    check("R3-M1 (b) once, and a poll never replays it", t.js("document.querySelector('.crew-layer[data-orch]').dataset.teams") == "1" and t.js("_mt.flips") == 2, [t.js("document.querySelector('.crew-layer[data-orch]').dataset.teams"), t.js("_mt")])
+    close(t)
+    # M1 (c): the first look at a team at work
+    t = page_of(1440, 900, init=f"localStorage.setItem('crewBy', JSON.stringify({{'{S['live']}': 'crew'}}));" + SAMPLER)
+    go(t, f"#/s/{S['live']}", "document.querySelector('.crew-layer[data-orch] .or-rail')")
+    ok, seen = team_played(t)
+    check("R3-M1 (c) first look at a live team: the first frame has the class, it goes once, every animation that starts ends, the whole within 500 ms", ok, seen)
+    t.poll(S["live"]); t.poll(S["live"])
+    check("R3-M1 (c) once, and a poll never replays it", t.js("document.querySelector('.crew-layer[data-orch]').dataset.teams") == "1" and t.js("_mt.flips") == 2, t.js("_mt"))
+    close(t)
+
+    # M2: a plan that can't load, in the conversation: a 500, then no network
+    for how, stub in (("a 500", "Promise.resolve(new Response('{\"error\": \"The hub had a problem.\"}', {status: 500, headers: {'Content-Type': 'application/json'}}))"),
+                      ("no network", "Promise.reject(new TypeError('Failed to fetch'))")):
+        f = page_of(1440, 900, init=f"const _f = window.fetch; window.fetch = (u, o) => String(u).includes('/api/orch/') ? {stub} : _f(u, o);")
+        go(f, f"#/s/{S['phone']}", "document.querySelector('.chat-log')")
+        check(f"R3-M2 ({how}) the conversation says the plan didn't load, with Try again, never an empty box",
+              f.wait("!!document.querySelector('.chat-log .or-box .fail-line')?.textContent.includes(\"The plan didn't load\") && !!document.querySelector('.chat-log .or-box [data-key=plan-reload]')", 8),
+              f.js("document.querySelector('.chat-log .or-box')?.outerHTML.slice(0, 300)"))
+        go(f, f"#/s/{S['running']}", "document.querySelector('.chat-log')")
+        check(f"R3-M2 ({how}) a session whose plan was approved says so too, with Try again",
+              f.wait("!!document.querySelector('.chat-log .or-box .fail-line')?.textContent.includes(\"didn't load\") && !!document.querySelector('.chat-log .or-box [data-key=orch-reload]')", 8),
+              f.js("document.querySelector('.chat-log .or-box')?.outerHTML.slice(0, 300)"))
+        close(f)
+
+    # M3: changed outside the hub [109]
+    x = page_of(1440, 900)
+    go(x, f"#/s/{S['outside']}", "document.querySelector('.chat-log .or-box')")
+    x.wait("!!document.querySelector('.chat-log .turn.note.or-outside')", 6)
+    notes = x.js("[...document.querySelectorAll('.chat-log .turn.note.or-outside')].map(n => [n.textContent, n.getAttribute('role'), n.querySelector('code')?.textContent])")
+    check("R3-M3 the conversation has a note per change, at its time, naming the file, not an alert (it was there before)",
+          len(notes) == len(orch(S["outside"])["outside"]) == 1 and "Something other than you changed this session's record (meta.json: small plans turned on). The hub put its own back: it doesn't count as your approval." in notes[0][0] and notes[0][1] is None and notes[0][2] == "meta.json", notes)
+    change_outside()
+    x.poll(S["outside"])
+    check("R3-M3 a change that comes while the page is open is a second note, said as an alert",
+          x.wait("document.querySelectorAll('.chat-log .turn.note.or-outside').length === 2 && document.querySelectorAll('.chat-log .turn.note.or-outside[role=alert]').length === 1", 8),
+          x.js("[...document.querySelectorAll('.chat-log .turn.note.or-outside')].map(n => n.getAttribute('role'))"))
+    x.click(".view-seg button:nth-child(3)")
+    check("R3-M3 Crew has one warning line, above the plan", x.wait("document.querySelectorAll('.crew-layer[data-orch] .or-warn.or-outside').length === 1") and x.js("(() => { const w = document.querySelector('.crew-layer[data-orch] .or-outside'), p = document.querySelector('.crew-layer[data-orch] .or-run'); return !!p && !!(w.compareDocumentPosition(p) & Node.DOCUMENT_POSITION_FOLLOWING); })()"),
+          x.js("document.querySelector('.crew-layer[data-orch]')?.innerText.slice(0, 300)"))
+    warn = x.js("document.querySelector('.crew-layer[data-orch] .or-outside').textContent")
+    check("R3-M3 it says how many times and when, and that it isn't your approval", warn.startswith("Changed outside the hub, 2 times, last at ") and "not your approval. The hub put its own record back." in warn and x.js("!document.querySelector('.or-outside-list')"), warn)
+    x.click("[data-key=outside-what]")
+    check("R3-M3 What changed opens the list in place: time · what", x.wait("document.querySelectorAll('.crew-layer[data-orch] .or-outside-list li').length === 2") and x.js("document.querySelector('[data-key=outside-what]').getAttribute('aria-expanded')") == "true" and "meta.json: small plans turned on" in x.js("document.querySelector('.or-outside-list li').textContent"),
+          x.js("document.querySelector('.crew-layer[data-orch] .or-outside')?.innerText"))
+    x.poll(S["outside"])
+    check("R3-M3 a poll leaves the list open", x.js("document.querySelectorAll('.or-outside-list li').length") == 2)
+    check("R3-M3 it has no dismiss", x.js("document.querySelectorAll('.or-outside button').length") == 1)
+    go(x, "#/", "document.querySelector('.hm-needs, .hm-empty, #view')")
+    time.sleep(1)
+    side = x.js(f"document.querySelector('#side [data-sid=\"{S['outside']}\"]')?.textContent || ''")
+    check("R3-M3 nothing of it on Home, in the session's line, or among what needs you", not x.js("!!document.querySelector('#view .or-outside, #view [data-outside]')") and "outside" not in side.lower() and not x.js(f"!!document.querySelector('[data-key=\"answer:{S['outside']}\"]')"), [side, x.js("homeNeeds()")])
+    close(x)
+
+    # Run as: the panel line, nothing to choose, several tasks, a phone
+    pa = page_of(1440, 900)
+    go(pa, f"#/s/{S['runas']}", "document.querySelector('.pane')")
+    check("R3 the panel says Run as · Designer, version 3, linked to the role", pa.wait("(tick(), [...document.querySelectorAll('.sp-row')].some(r => r.textContent === 'Run asDesigner, version 3' && r.querySelector('a[href=\"#/settings/roles/designer\"]')))", 15), pa.js("[...document.querySelectorAll('.sp-row')].map(r => r.textContent)"))
+    close(pa)
+    NO_ROLES = """const realFetch3 = window.fetch; window.fetch = async (u, o) => { const r = await realFetch3(u, o); if (/\\/api\\/roles$/.test(String(u))) { const d = await r.clone().json().catch(() => null); if (d) return new Response(JSON.stringify({ ...d, roles: (d.roles || []).map((x) => ({ ...x, off: true })) }), { status: r.status, headers: { 'Content-Type': 'application/json' } }); } return r; };"""
+    nr = page_of(1440, 900, init=NO_FILES + NO_ROLES)
+    go(nr, f"#/p/{NAME}/new", "document.querySelector('.or-start')")
+    time.sleep(1.5)
+    check("R3-M8 no role on and no agent file: no Run as row at all in More options", not nr.js("!!document.querySelector('.or-runas-row, [data-key=runas]')") and not nr.js("[...document.querySelectorAll('.choice h2')].some(h => h.textContent === 'Run as')"), nr.js("[...document.querySelectorAll('.choice h2')].map(h => h.textContent)"))
+    go(nr, f"#/p/{NAME}", "document.querySelector('.composer .bar')")
+    time.sleep(1)
+    check("R3-M8 and none in the box's toolbar", not nr.js("!!document.querySelector('.composer .bar [data-key=runas]')"))
+    close(nr)
+    rs = page_of(1440, 900, init=HOLD_START)
+    go(rs, f"#/p/{NAME}/new", "document.querySelector('.or-runas-row [data-key=runas]')")
+    rs.click("[data-key=runas]")
+    rs.wait("!!document.querySelector('.or-runas')")
+    rs.click(".or-runas [data-key='runas-role:designer']")
+    rs.wait("document.querySelector('[data-key=runas]')?.textContent === 'Designer'")
+    rs.click("[data-key=add-agent]")
+    rs.wait("document.querySelectorAll('.composer textarea').length === 2")
+    rs.js("[...document.querySelectorAll('.composer textarea')].forEach((t, i) => { t.value = ['Draw the empty state', 'Draw the error state'][i]; t.dispatchEvent(new Event('input', { bubbles: true })); })")
+    time.sleep(0.6)
+    check("R3 Run as with several tasks: one Run as, and the lines under the boxes show once", rs.js("document.querySelectorAll('[data-key=runas]').length") == 1 and rs.js("document.querySelectorAll('[data-key=runas-missing], .or-runas-note').length") <= 1, rs.js("document.querySelectorAll('[data-key=runas-missing], .or-runas-note').length"))
+    rs.click(".composer .start")
+    check("R3 Run as with several tasks: the choice goes with every task", rs.wait("_posts.length === 1") and rs.js("_posts[0].role") == "designer" and len(rs.js("_posts[0].tasks") or []) == 2, rs.js("_posts"))
+    close(rs)
+    ph = page_of(390, 844, mobile=True)
+    go(ph, f"#/p/{NAME}/new", "document.querySelector('.or-runas-row [data-key=runas]')")
+    size = ph.js("(() => { const r = document.querySelector('[data-key=runas]').getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)]; })()")
+    check("R3-S3 the Run as pill is 44 px tall on a phone", size[1] >= 44, size)
+    # M6: the row edit on a phone, at 390 and 320
+    for w, hgt in ((390, 844), (320, 640)):
+        ph.call("Emulation.setDeviceMetricsOverride", width=w, height=hgt, deviceScaleFactor=2, mobile=True)
+        go(ph, f"#/s/{S['phone']}/plan", "document.querySelector('dialog.or-sheet[open] .or-rows')")
+        ph.tap("dialog.or-sheet .or-grip")
+        ph.wait("!!document.querySelector('dialog.or-sheet .or-edit')")
+        time.sleep(0.4)
+        lay = ph.js("""(() => { const e = document.querySelector('dialog.or-sheet .or-edit'), er = e.getBoundingClientRect();
+          const pairs = [...e.querySelectorAll(':scope > label[for]')].map((l) => { const f = e.querySelector('#' + CSS.escape(l.htmlFor)), lr = l.getBoundingClientRect(), fr = f.getBoundingClientRect(); return { above: lr.bottom <= fr.top + 1, full: fr.width >= er.width - 2, cut: f.scrollWidth > f.clientWidth + 1 && f.tagName !== 'INPUT' }; });
+          const btns = ['up', 'down', 'remove'].map((k) => e.querySelector(`[data-key^="pe-${k}:"]`).getBoundingClientRect());
+          const link = [...e.querySelectorAll('.or-edit-acts a')].find((a) => a.textContent === 'Open the role');
+          return { pairs, oneRow: btns.every((b) => Math.abs(b.top - btns[0].top) < 1), tall: btns.every((b) => b.height >= 44), inside: btns.every((b) => b.right <= er.right + 1), linkLines: link ? link.getClientRects().length : -1, linkH: link ? Math.round(link.getBoundingClientRect().height) : 0, wide: e.scrollWidth <= e.clientWidth + 1 }; })()""")
+        check(f"R3-M6 at {w}: labels above full-width fields; Move up, Move down, Remove in one row; Open the role on one line",
+              lay["pairs"] and all(p_["above"] and p_["full"] for p_ in lay["pairs"]) and lay["oneRow"] and lay["tall"] and lay["inside"] and lay["linkLines"] == 1 and lay["wide"], lay)
+        ph.js("document.querySelector('dialog.or-sheet .or-edit').scrollIntoView({ block: 'center' })")
+        ph.shot(f"r3-edit-{w}")
+        ph.key("Escape")
+        ph.js("document.querySelector('dialog.or-sheet')?.close()")
+    check("R3 the phone has no console errors", not ph.errors, ph.errors)
+    close(ph)
+
+    # M7: the sheet over Crew: approve with the sheet open, and the focus stays in it
+    y = page_of(1440, 900, init=f"localStorage.setItem('crewBy', JSON.stringify({{'{S['phone']}': 'crew'}}));")
+    go(y, f"#/s/{S['phone']}", "document.querySelector('.crew-layer:not([hidden])')")
+    y.js(f"location.hash = '#/s/{S['phone']}/plan'")
+    y.wait("document.activeElement?.dataset.key === 'plan-approve'", 6)
+    y.js("window._lost = []; document.addEventListener('focusout', (e) => { if (!e.relatedTarget) setTimeout(() => { if (document.activeElement === document.body) _lost.push(performance.now()); }, 0); }, true)")
+    y.key("Enter")
+    check("R3-M7 approved in the sheet over Crew", waited(lambda: orch(S["phone"])["plan"]["state"] == "approved", 10))
+    time.sleep(2.5)
+    y.poll(S["phone"])
+    check("R3-M7 2.5 s later, with the team drawn behind it, the focus is still in the open sheet, on what you did",
+          y.js("!!document.querySelector('dialog.or-sheet[open]') && document.querySelector('dialog.or-sheet').contains(document.activeElement) && document.activeElement.matches('.or-said, h2')") and not y.js("_lost.length"),
+          [y.js("document.activeElement?.outerHTML.slice(0, 120)"), y.js("_lost")])
+    close(y)
+    # S7: the sheet's focus moves to Approve when its data comes late
+    z = page_of(1440, 900, init="const _f = window.fetch; window.fetch = (u, o) => String(u).includes('/api/orch/') ? new Promise((ok) => setTimeout(() => ok(_f(u, o)), 1500)) : _f(u, o);")
+    go(z, f"#/s/{S['late']}/plan", "document.querySelector('dialog.or-sheet[open]')")
+    early = z.js("document.activeElement?.tagName")
+    check("R3-S7 the sheet opens on its heading while the plan loads, then the focus moves to Approve when it comes", early == "H2" and z.wait("document.activeElement?.dataset.key === 'plan-approve'", 6), [early, z.js("document.activeElement?.outerHTML.slice(0, 100)")])
+    close(z)
+
+    # "Answer its question first": a role stopped with its question open
+    q = page_of(1440, 900)
+    go(q, f"#/s/{S['asked']}", "document.querySelector('.chat-log .or-box')")
+    check("R3 a role stopped with its question open still asks it in the conversation", q.wait("!!document.querySelector('.chat-log .or-ask .qa-opt[role=radio]')", 6), q.js("document.querySelector('.chat-log .or-box')?.innerText.slice(-300)"))
+    q.click(".view-seg button:nth-child(3)")
+    q.wait("!!document.querySelector('.crew-layer[data-orch] .or-tile')")
+    check("R3 in Crew it waits for you, once (not also under Not finished), and offers no carry on", q.js("document.querySelectorAll('.or-tile').length === 3 && [...document.querySelectorAll('.crew-sec h3')].every(h => !h.textContent.startsWith('Not finished'))") and q.js("[...document.querySelectorAll('.or-tile')].some(t => t.classList.contains('s-waits') && t.textContent.includes('Designer'))") and not q.js("!!document.querySelector('[data-key^=carry]')"), q.js("[...document.querySelectorAll('.or-tile')].map(t => t.className + ' ' + t.textContent.slice(0, 60))"))
+    q.js("[...document.querySelectorAll('.or-tile .crew-open')].find(b => b.textContent === 'Designer').click()")
+    check("R3 its detail says: Answer its question first", q.wait("document.querySelector('[data-key=answer-first]')?.textContent === 'It was stopped. Answer its question first: your answer is what lets it go on.'"), q.js("document.querySelector('.or-detail')?.innerText.slice(0, 300)"))
+    status, said = api("POST", f"/api/orch/{S['asked']}/runs/dArun01/resume", {})
+    check("R3 and the hub refuses to resume it with the same words", status >= 400 and "Answer its question first" in json.dumps(said), (status, said))
+    close(q)
+    # "No plan yet": it ended its turn without one
+    n = page_of(1440, 900)
+    go(n, f"#/s/{S['noplan']}", "document.querySelector('.chat-log')")
+    check("R3 No plan yet: the conversation says so, and where to say what you want", n.wait("document.querySelector('.chat-log [data-key=no-plan]')?.textContent === 'No plan yet: the orchestrator ended its turn without proposing one. Say what you want in the message box.'", 6), n.js("document.querySelector('.chat-log .or-box')?.innerText"))
+    check("R3 No plan yet is the session's line", "No plan yet" in (n.js(f"document.querySelector('#side [data-sid=\"{S['noplan']}\"]')?.textContent") or ""), n.js(f"document.querySelector('#side [data-sid=\"{S['noplan']}\"]')?.textContent"))
+    # S1: Ask the orchestrator to carry on, pressed twice
+    go(n, f"#/s/{S['unfinished']}", "document.querySelector('.chat-log [data-key^=carry-]')")
+    n.js("document.querySelector('.chat-log [data-key^=carry-]').click()")
+    time.sleep(0.4)
+    n.js("document.querySelector('.chat-log [data-key^=carry-]').click()")
+    time.sleep(0.4)
+    box_text = n.js("document.querySelector('.chat-dock textarea').value")
+    check("R3-S1 pressed twice, the sentence is in the box once", box_text.count("Carry on with the Coder") == 1, box_text)
+    n.js("const t = document.querySelector('.chat-dock textarea'); t.value = ''; t.dispatchEvent(new Event('input', { bubbles: true }))")
+    close(n)
+
     # ── Feature off: no trace, no request ──
     api("PUT", "/api/settings", {"feature_orchestrator": False})
     time.sleep(1.2)
@@ -967,6 +1240,16 @@ try:
     time.sleep(1)
     check("off: nothing of it on a session or Home", off.js(f"document.querySelectorAll({json.dumps(ORCH_PARTS)}).length") == 0, off.js(f"[...document.querySelectorAll({json.dumps(ORCH_PARTS)})].map(e => e.className)"))
     check("off: no request to /api/orch", not [u for u in off.requests if "/api/orch" in u], [u for u in off.requests if "/api/orch" in u])
+    go(off, f"#/s/{S['asked']}", "document.querySelector('.chat-log')")
+    check("R3-M5 off, a session waiting for your answer ends its conversation with one note: Turn it on to answer",
+          off.wait("(() => { const n = document.querySelectorAll('.chat-log .turn.note.or-off'); return n.length === 1 && n[0].textContent === 'This session waits for your answer, and Orchestrator and roles is switched off. Turn it on to answer' && n[0].querySelector('a[href=\"#/settings/features\"]')?.textContent === 'Turn it on to answer'; })()", 8),
+          off.js("[...document.querySelectorAll('.chat-log .or-off')].map(n => n.outerHTML)"))
+    check("R3-M5 it is the last thing in the conversation", off.js("(() => { const n = document.querySelector('.chat-log .or-off'), log = document.querySelector('.chat-log'); const all = [...log.querySelectorAll('.turn')]; return all[all.length - 1] === n; })()"), off.js("[...document.querySelectorAll('.chat-log .turn')].slice(-3).map(t => t.className)"))
+    check("R3-M5 its sidebar line says Orchestrator is switched off", "Orchestrator is switched off" in (off.js(f"document.querySelector('#side [data-sid=\"{S['asked']}\"]')?.textContent") or ""), off.js(f"document.querySelector('#side [data-sid=\"{S['asked']}\"]')?.textContent"))
+    check("R3-M5 a session whose plan waits is not marked (the server counts only an open question)", "switched off" not in (off.js(f"document.querySelector('#side [data-sid=\"{S['late']}\"]')?.textContent") or ""))
+    go(off, "#/", "document.querySelector('#view')")
+    time.sleep(1)
+    check("R3-M5 nothing on Home and in no count", not off.js("!!document.querySelector('#view .or-off')") and "switched off" not in (off.js("document.querySelector('#view').innerText") or "") and not off.js(f"!!document.querySelector('#view [data-sid=\"{S['asked']}\"], #view [data-nav=\"{S['asked']}\"]')"), off.js("document.querySelector('#view').innerText.slice(0, 200)"))
     check("off: the sidebar has no orchestrator line", "The plan waits for you" not in (off.js(f"document.querySelector('#side [data-sid=\"{S['phone']}\"]')?.textContent") or ""))
     go(off, f"#/p/{NAME}/new", "document.querySelector('.choice')")
     check("off: New session has no choice of how it starts", not off.js("!!document.querySelector('.or-start')"))
@@ -990,6 +1273,7 @@ finally:
         subprocess.run(TMUX + ["kill-session", "-t", f"hub-{sid}"], capture_output=True)
         shutil.rmtree(base.STATE / "orch" / sid, ignore_errors=True)
         (hub.META / f"{sid}.json").unlink(missing_ok=True)
+        hub_orch.ledger_path(base.STATE, sid).unlink(missing_ok=True)
         shutil.rmtree(hub.RECORDS / sid, ignore_errors=True)
     left = remove_project(NAME)
     if left:

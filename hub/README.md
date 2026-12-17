@@ -1839,9 +1839,17 @@ into the conversation's box, not sent (the spec's choice; the resume route isn't
 `line`. New session's Run as lists Claude, the roles that are on (a role starts with `{role}`: a normal session with
 its text added) and the agent files (`--agent`, as before); the line under the box says what an agent file replaces
 and links to its "Make it a role", or names the skills a role lacks in the project; With an orchestrator sets it
-aside. The panel's Session block says what a session ran as. With the feature off nothing of it is drawn and nothing
-asks `/api/orch`, and Run as is the old flat menu. `tests/orch_browser_check.py` drives all of it in headless
-Chrome against made-up sessions; `--seed` leaves every state in a project called orch-states and prints each address.
+aside; with no role on and no agent file there is no Run as at all, and the choice is kept for the tab
+(sessionStorage) through a reload or the trip to Make it a role. The panel's Session block says what a session ran as.
+What `outside` lists (changed outside the hub) is a note per change in the conversation and one warning line above the
+plan in Crew, with What changed; never on Home or in the line. `plan.dropped` is one line per role under "Why this
+team". A role that ended with its question open still asks it and offers no carry on ("Answer its question first").
+With the feature off nothing of it is drawn and nothing asks `/api/orch` (the page trusts the row's `orch.off` while
+its own copy of the setting loads), Run as is the old flat menu, and a session whose row says "turn it on to answer"
+ends its conversation with "Turn it on to answer" and says "Orchestrator is switched off" in the sidebar, nowhere
+else. `tests/orch_browser_check.py` drives all of it in headless Chrome against made-up sessions; `--seed` leaves
+every state in a project called orch-states and prints each address (restart the instance after it, then `--outside`
+makes the one change outside the hub).
 
 ## Sync between devices
 

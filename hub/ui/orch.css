@@ -68,6 +68,13 @@
   .or-row > .or-warn, .or-row > .or-edit { grid-column: 1 / -1; }
   .or-row > .or-edit { grid-template-columns: minmax(0, 1fr); gap: 4px; }
   .or-edit label { line-height: 18px; margin-top: 6px; }
+  /* one column: the checkbox too (on column 2 it made a second column, and squeezed every field beside its label) */
+  .or-edit .or-together { grid-column: 1 / -1; margin-top: 8px; }
+  /* Move up, Move down, Remove in one row; the link on a line of its own; Done across */
+  .or-edit .or-edit-acts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: 8px; }
+  .or-edit .or-edit-acts .btn { justify-content: center; padding-inline: 8px; min-width: 0; }
+  .or-edit .or-edit-acts .rv-link { grid-column: 1 / -1; white-space: nowrap; min-height: 44px; display: flex; align-items: center; }
+  .or-edit .or-edit-acts .btn.primary { grid-column: 1 / -1; margin-inline-start: 0; }
   .or-facts { flex-direction: column; }
 }
 
@@ -81,6 +88,8 @@
 .turn.note > svg { color: var(--done); }
 .turn.note code { font-size: calc(12 * var(--tp)); color: var(--ink); }
 :is(.chat-log, .record) > .or-box { display: flex; flex-direction: column; gap: 12px; padding: 0 16px 20px; }
+/* With the switch off [110]: the note that ends the conversation sits where the box would */
+:is(.chat-log, .record) > .turn.note.or-off { margin: 0 16px 20px; }
 :is(.chat-log, .record) > .or-box:empty { display: none; }
 .turn.note.or-carry { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
 .turn.note.or-carry > p { margin: 0; }
@@ -214,7 +223,9 @@
   /* while a row is changed the action row lets go of the bottom, so the edit and its Done are never under it */
   .or-plan.editing .or-acts-foot { position: static; box-shadow: none; }
   /* the conversation's jump-to-latest arrow keeps its corner: the buttons stop short of it */
-  .turn-ask .or-acts-foot, .turn-ask .or-edit-acts { padding-inline-end: 56px; }
+  .turn-ask .or-acts-foot { padding-inline-end: 56px; }
+  /* while a row is changed in the conversation the arrow steps aside: the edit's buttons use the whole width */
+  .pane:has(.chat-log .or-plan.editing) .chat-jump { display: none; }
   .or-add { min-height: 44px; }
   .or-edit .inp, .or-ask .qa-input, .or-plan .qa-input { font-size: 16px; }
   .or-edit .btn, .or-run .btn, .or-confirm .btn, .or-detail .btn, .or-tile .btn { min-height: 44px; }
@@ -234,6 +245,7 @@ dialog.or-sheet:not([open]) { display: none; }
 @media (max-width: 760px) {
   .or-runas .menu-text small { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
   .popup.menu.or-runas { max-width: none; max-height: 72dvh; }
+  .or-runas-pill { min-height: 44px; padding-inline: 12px; }
   .or-runas-line { padding: 0 12px 4px; }
   .or-runas-note .rv-link { display: flex; align-items: center; min-height: 44px; }
   dialog.or-sheet { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; margin: 0; padding-top: env(safe-area-inset-top); }
@@ -253,3 +265,13 @@ dialog.or-sheet:not([open]) { display: none; }
 .hm-wait .q-t .or-kind .mark { width: 14px; height: 14px; }
 /* A heading that takes the focus when a detail or the plan opens (so Close's tooltip can't take the first Esc) is not a control. */
 .or-detail h2[tabindex="-1"]:focus, .or-sheet .sheet-head h2[tabindex="-1"]:focus { outline: none; }
+/* Changed outside the hub [109]: the trouble colour, where the decision lives; a role left out [111]: quiet. */
+.or-outside { margin-bottom: 12px; }
+.or-outside .rv-link { white-space: nowrap; }
+.or-outside-list { margin: 8px 0 0; padding: 0; list-style: none; display: grid; gap: 4px; color: var(--soft); }
+.or-outside-list code, .turn.note.or-outside code { font-family: var(--mono); font-size: calc(12 * var(--tp)); overflow-wrap: break-word; }
+.turn.note.or-outside { color: var(--trouble); }
+.turn.note.or-outside svg { color: var(--trouble); }
+.or-why-box { display: grid; gap: 4px; }
+.or-why-box .or-dropped { margin: 0; max-width: 68ch; }
+.or-outside > div { flex: 1; min-width: 0; }

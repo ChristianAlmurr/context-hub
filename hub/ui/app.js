@@ -830,7 +830,7 @@ const pruneOrbs = () => orbsKept.forEach((kept, key) => { if (!kept.el.isConnect
 const orbState = (s) => s.state === "working" ? (s.orb || "working") : s.state === "error" ? "error" : s.state === "finished" && asksYou(s) && !isRead(s) ? "asks" : shownState(s);
 // Line two of a session row: what it is doing or asking, in the state's colour. The orb already says which state.
 const rowLine = (s) => {
-  const orchLine = window.hubOrch && window.hubOrch.line(s);  // an orchestrator's quiet line (ui/orch.js)
+  const orchLine = window.hubOrch && window.hubOrch.line(s, "side");  // an orchestrator's quiet line (ui/orch.js)
   if (orchLine) return orchLine;
   const state = shownState(s);
   if (state === "working") return s.activity ? [s.activity.tool, s.activity.target].filter(Boolean).join(" ") : oneLine(s.now) || "Working";

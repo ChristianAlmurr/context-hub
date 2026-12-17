@@ -8,7 +8,8 @@
 // the end); each of their hooks is one line that falls back to what they did before.
 (() => {
   const on = () => feature("orchestrator");
-  const has = (s) => !!(s && s.orch) && on();
+  // The server says itself when the switch is off (orch.off): the page's own copy of the setting may still be loading.
+  const has = (s) => !!(s && s.orch) && !s.orch.off && on();
   const SID = /^[a-f0-9]{8}$/;
 
   // ── Marks and icons ──
@@ -116,7 +117,13 @@
   const answerWords = (g) => { const a = (g && g.answer) || {}; return [a.choice, a.words].filter(Boolean).join(". "); };
 
   // ── A run, in words: its rail cell's class, its short word, and its now-line ──
+  // A role that ended (stopped, not finished) with its question still open: the server refuses to resume it until you
+  // answer ("Answer its question first"), so it shows as waiting for you, with its question.
+  const openAskOf = (v, run) => run && run.end ? ((v.gates || {}).open || []).find((g) => g.run === run.id || (run.waits && g.id === run.waits.gate)) || null : null;
+  const FIRST = "Answer its question first: your answer is what lets it go on.";
   const runWords = (v, run, prevName) => {
+    const asked = openAskOf(v, run);
+    if (asked) return { cls: "waits", tile: "s-waits", word: "Waits for you", now: asked.question || "Waits for your answer", ended: run.end };
     if (!run) return { cls: "", tile: "", word: prevName ? `After ${the(prevName)}` : "To come", now: prevName ? `After ${the(prevName)}` : "Not started yet" };
     const step = run.step;
     const told = answeredFor(v, run);
@@ -229,7 +236,11 @@
   const focusSaid = (key, from) => setTimeout(() => requestAnimationFrame(() => {
     const a = document.activeElement;
     if (from && a && a !== document.body && from.isConnected && !from.contains(a)) return;
-    const el = [...document.querySelectorAll(`.or-said[data-said="${CSS.escape(key)}"]`)].find((x) => x.offsetParent);
+    // Where it was answered first (the sheet over Crew, over a conversation that also draws it); an open sheet is
+    // modal, so nothing behind it can take the focus.
+    const scope = (from && from.isConnected && from) || document.querySelector("dialog.or-sheet[open]") || document;
+    const all = [...scope.querySelectorAll(`.or-said[data-said="${CSS.escape(key)}"]`), ...document.querySelectorAll(`.or-said[data-said="${CSS.escape(key)}"]`)];
+    const el = all.find((x) => x.offsetParent && !x.closest("[inert]") && (!document.querySelector("dialog[open]:modal") || x.closest("dialog[open]")));
     if (el) el.focus({ preventScroll: false });
   }), 0);
   // Bring a block fully into view in whatever scrolls it, above anything stuck over that scroller's foot (the composer,
@@ -253,9 +264,14 @@
   // Keep a box's focus when it is refilled, by data-key; and never refill while you type or a confirmation is open.
   const busyIn = (box) => { const a = document.activeElement; return !!(box.contains(a) && (isTyping(a) || a.closest(".or-confirm"))); };
   const refillKeep = (box, ...kids) => {
-    const a = document.activeElement, key = box.contains(a) && a.dataset ? a.dataset.key : "";
+    const a = document.activeElement, mine = box.contains(a) && a.dataset;
+    const key = mine && a.dataset.key ? `[data-key="${CSS.escape(a.dataset.key)}"]` : mine && a.dataset.said ? `[data-said="${CSS.escape(a.dataset.said)}"]` : "";
     fill(box, ...kids);
-    if (key) { const again = box.querySelector(`[data-key="${CSS.escape(key)}"]`); if (again) again.focus({ preventScroll: true }); }
+    const again = key && box.querySelector(key);
+    if (again && again !== document.activeElement) again.focus({ preventScroll: true });
+    // What had the focus is gone (Approve, once the plan is approved; an option, once answered): the newest line that
+    // says what happened takes it, so it never drops to the page [M7].
+    else if (!again && mine && (document.activeElement === document.body || !document.activeElement)) { const said = [...box.querySelectorAll(".or-said[tabindex]")].filter((x) => x.offsetParent).pop(); if (said) said.focus({ preventScroll: true }); }
   };
 
   // ── The plan: what you change stays here while you change it, whatever the polls bring ──
@@ -300,8 +316,9 @@
       h("div", { class: "or-does" }, h("p", { class: r.does ? "" : "empty-does", dir: "auto", textContent: r.does || "Say what it does." }), open ? null : facts),
       grip, warns, edit);
   };
+  let editSeq = 0;
   const editBox = (v, ed, r, i, st) => {
-    const id = `${ed.sid}-${i}`;
+    const id = `${ed.sid}-${i}-${++editSeq}`;  // the same row may be open in the conversation and in the sheet: each label finds its own field
     const set = (key, value) => { ed.rows[i][key] = value; ed.dirty = true; };
     const roleSel = h("select", { class: "inp", id: `pe-r-${id}`, "data-key": `pe-role:${i}`, onchange: (e) => { set("role", e.target.value); changed(ed); } },
       roleChoices(v).map((x) => h("option", { value: x.id, selected: x.id === r.role, textContent: x.name || x.id })));
@@ -502,6 +519,31 @@
     say(ed.note === "offline" ? "You're offline." : ed.note);
   };
 
+  // ── Changed outside the hub [109]: the hub found something other than the person changed this session's decisions
+  // or files, and put its own back. A note per change in the conversation; one warning above the plan in Crew and in
+  // the plan's sheet, with the list behind "What changed". Never on Home or in the session's line. ──
+  const outsideOpen = new Set();  // sessions whose "What changed" list is open: kept across redraws
+  const outsideSeen = new Map();  // sid → how many changes the page knew at its first look; later ones are announced
+  const outsideOf = (v) => (Array.isArray(v && v.outside) ? v.outside : []).filter((x) => x && x.at);
+  const outsideSplit = (x) => { const m = /^([\w.-]+):\s*(.*)$/.exec(x.what || ""); return m ? [m[1], m[2]] : [x.file || "", x.what || ""]; };
+  const outsideWarn = (sid, v, redraw) => {
+    const list = outsideOf(v);
+    if (!list.length) return null;
+    const last = list[list.length - 1], open = outsideOpen.has(sid);
+    return h("div", { class: "or-warn or-outside", "data-key": "outside-warn" }, icon("warn"),
+      h("div", {}, h("span", { textContent: `Changed outside the hub${list.length > 1 ? `, ${countOf(list.length, "time")}, last at` : " at"} ${clockAt(last.at)}: not your approval. The hub put its own record back. ` }),
+        h("button", { type: "button", class: "rv-link", "data-key": "outside-what", "aria-expanded": open ? "true" : "false", textContent: "What changed",
+          onclick: () => { if (open) outsideOpen.delete(sid); else outsideOpen.add(sid); redraw(); focusKey("outside-what"); } }),
+        open ? h("ul", { class: "or-outside-list" }, list.map((x) => { const [file, what] = outsideSplit(x); return h("li", {}, h("span", { class: "mono", textContent: clockAt(x.at) }), " · ", file ? h("code", { textContent: file }) : null, what ? `: ${what}` : ""); })) : null));
+  };
+  // A role left out of the team [111], in the server's own words (hub_orch.dropped_said), one line each.
+  const droppedLines = (v) => (((v && v.plan) || {}).dropped || []).filter((d) => d && d.role).map((d) => {
+    const who = nameOf(v, d.role) || d.role;
+    return h("p", { class: "or-note or-dropped", dir: "auto", textContent: d.what === "project"
+      ? `The ${who} role's own version for ${d.project || "this project"} was left out (${d.why || "no reason given"}): it runs as it is everywhere.`
+      : `The ${who} role was left out: ${d.why || "no reason given"}` });
+  });
+
   // The plan's body: the same in Home's card, under the orchestrator's turn, and in its own sheet. `where`: "home",
   // "chat" or "sheet". Returns { el, draw(force), stop }.
   const planBody = (sid, where) => {
@@ -523,7 +565,7 @@
       const said = answeredNow.get(`plan:${sid}`);
       // In the conversation an answer folds the rows into one line, which stays while the page is open [107].
       const folded = where === "chat" && !can && (said || sawApproved.has(sid));
-      const key = JSON.stringify([v.plan, v.runs && v.runs.map((r) => [r.id, r.state, r.name]), ed.rows, ed.open, ed.lifted, ed.note, ed.stale, ed.newer, ed.said, ed.sending, offline(), phone.matches, folded]);
+      const key = JSON.stringify([v.plan, v.runs && v.runs.map((r) => [r.id, r.state, r.name]), where === "sheet" ? [outsideOf(v).length, outsideOpen.has(sid)] : 0, ed.rows, ed.open, ed.lifted, ed.note, ed.stale, ed.newer, ed.said, ed.sending, offline(), phone.matches, folded]);
       if (!force && key === sig) return;
       if (!force && busyIn(el)) { owed = true; return; }
       sig = key; owed = false;
@@ -542,6 +584,7 @@
       const list = h("ol", { class: "or-rows", "aria-label": "The roles, in order" }, rows.map((r, i) => planRow(sid, v, ed, r, i, can, st, can ? warningsFor(v, ed, i, r) : [])));
       const keys = where !== "chat" && !phone.matches;  // a number is drawn only where it is a key [106]
       refillKeep(el,
+        where === "sheet" ? outsideWarn(sid, v, () => draw(true)) : null,
         h("p", { class: "qa-q", id: `plan-q-${sid}-${where}`, textContent: planTitle(rows) }),
         plan.summary ? h("p", { class: "hm-said", dir: "auto", textContent: plan.summary }) : null,
         ed.stale ? h("div", { class: "fail-line", role: "alert" }, h("span", { textContent: `${ed.stale} This is the new version; what you had changed wasn't sent.` })) : null,
@@ -552,7 +595,7 @@
         ed.note && ed.note !== "offline" && can ? h("div", { class: "fail-line", role: "alert" }, h("span", { textContent: ed.note })) : null,
         list,
         can ? h("button", { type: "button", class: "or-add", "data-key": "plan-add", "aria-disabled": ed.rows.length >= 12 ? "true" : undefined, onclick: () => addRole(ed, v) }, icon("plus"), "Add a role") : null,
-        plan.why ? h("p", { class: "or-why", dir: "auto" }, h("b", { textContent: "Why this team" }), plan.why) : null,
+        plan.why || droppedLines(v).length ? h("div", { class: "or-why-box" }, h("p", { class: "or-why", dir: "auto" }, h("b", { textContent: "Why this team" }), plan.why || ""), droppedLines(v)) : null,
         can ? [
           h("p", { class: "or-gate" }, h("span", { class: "or-gatebar", "aria-hidden": "true" }), "Nothing starts until you approve."),
           h("div", { class: "hm-acts or-acts-foot" },
@@ -691,7 +734,7 @@
     const put = (tries) => {
       const input = pane.querySelector(".chat-dock textarea");
       if (!input || !input.offsetParent) { if (tries < 30) setTimeout(() => put(tries + 1), 100); return; }
-      input.value = input.value.trim() ? `${input.value.replace(/\s+$/, "")}\n${words}` : words;
+      if (!input.value.includes(words)) input.value = input.value.trim() ? `${input.value.replace(/\s+$/, "")}\n${words}` : words;  // pressed twice: once in the box [S1]
       input.dispatchEvent(new Event("input", { bubbles: true }));
       input.focus();
       input.setSelectionRange(input.value.length, input.value.length);
@@ -705,6 +748,8 @@
   // question a role waits on. One box at the end of the log; app.js puts it there. ──
   const chatBox = (sid) => {
     const s = session(sid);
+    if (offWaits(s)) return h("p", { class: "turn note or-off", "data-orch-off": sid }, icon("warn"), "This session waits for your answer, and Orchestrator and roles is switched off. ",
+      h("a", { class: "rv-link", href: "#/settings/features", "data-key": "orch-turn-on", textContent: "Turn it on to answer" }));
     if (!has(s)) return null;
     const box = h("div", { class: "or-box", "data-orch": sid });
     let plan = null, sig = "", owed = false;
@@ -713,8 +758,19 @@
     const draw = (force) => {
       if (!box.isConnected && !force) return;
       const f = feed(sid), v = f.data;
-      if (!v) return;
-      const key = JSON.stringify([v.plan && [v.plan.state, v.plan.at, v.plan.version, v.plan.why], v.runs.map((r) => [r.id, r.state, r.end, r.handed, r.step && r.step.id]), v.gates, v.needs, (session(sid) || {}).alive, [...answeredNow.keys()]]);
+      if (!v) {
+        // Never an empty box: while the plan waits (the row says so) its own body shows the skeleton and then why it
+        // didn't load, with Try again; otherwise a failure says what didn't load [M2].
+        const row = (session(sid) || {}).orch || {};
+        if (row.plan === "waits" || needsOf(row.needs).some((n) => n.kind === "plan")) {
+          if (!plan) plan = planBody(sid, "chat");
+          if (!box.contains(plan.el)) { sig = ""; refillKeep(box, h("section", { class: "turn-ask rv-sheet", "aria-label": "The orchestrator's plan", "data-need": "plan" }, h("p", { class: "or-kicker" }, roleMark("orchestrator", 14), "Plan", h("span", { class: "tag", textContent: "waits for you" })), plan.el)); }
+          plan.draw(true);
+        } else if (f.error) { sig = ""; refillKeep(box, h("div", { class: "fail-line", role: "alert" }, h("span", { textContent: f.error !== NO_ANSWER ? `The orchestrator's plan didn't load: ${f.error.replace(/\.$/, "")}.` : "The orchestrator's plan didn't load: the hub didn't answer." }),
+          h("button", { type: "button", class: "btn", "data-key": "orch-reload", textContent: "Try again", onclick: () => feed(sid).load() }))); }
+        return;
+      }
+      const key = JSON.stringify([v.plan && [v.plan.state, v.plan.at, v.plan.version, v.plan.why], v.runs.map((r) => [r.id, r.state, r.end, r.handed, r.step && r.step.id]), v.gates, v.needs, outsideOf(v).length, (session(sid) || {}).alive, (session(sid) || {}).state === "working", [...answeredNow.keys()]]);
       if (!force && key === sig) return;
       if (!force && busyIn(box)) { owed = true; return; }
       sig = key; owed = false;
@@ -723,7 +779,11 @@
       // The plan: while it waits, and, answered here or seen approved, as its one answered line for as long as the page is
       // open [107]. A page opened later shows the note.
       const keepPlan = answeredNow.has(`plan:${sid}`) || (sawApproved.has(sid) && p.state === "approved");
-      if (p.state === "waits" || (p.state === "none" && alive) || (keepPlan && p.state !== "none")) {
+      const working = (session(sid) || {}).state === "working";
+      if (p.state === "none" && !(alive && working)) {
+        if (plan) { plan.stop(); plan = null; }
+        parts.push(h("p", { class: "turn note", "data-key": "no-plan" }, roleMark("orchestrator", 14), "No plan yet: the orchestrator ended its turn without proposing one. Say what you want in the message box."));
+      } else if (p.state === "waits" || (p.state === "none" && alive) || (keepPlan && p.state !== "none")) {
         if (!plan) plan = planBody(sid, "chat");
         parts.push(h("section", { class: "turn-ask rv-sheet", "aria-label": "The orchestrator's plan", "data-need": p.state === "waits" ? "plan" : undefined },
           h("p", { class: "or-kicker" }, roleMark("orchestrator", 14), "Plan", p.state === "waits" ? h("span", { class: "tag", textContent: "waits for you" }) : null), plan.el));
@@ -745,7 +805,11 @@
           : h("p", { class: "turn note" }, icon("check"), `You answered ${the(g.name)}: ${[a.choice, a.words].filter(Boolean).join(". ")}.`), body: here ? gateOf(g) : null });
       });
       (v.runs || []).filter((r) => r.end === "finished" && (r.handed || []).length).forEach((r) => events.push({ at: r.ended || 0, el: h("p", { class: "turn note" }, icon("file"), ...withFiles(`${The(r.name)} handed over `, r.handed.slice(0, 4), r.handed.length > 4 ? ` and ${r.handed.length - 4} more.` : ".")) }));
-      (v.runs || []).filter((r) => r.end === "not finished").forEach((r) => events.push({ at: r.ended || 0, el: h("div", { class: "turn note or-carry" }, h("p", {}, roleMark(markOf(v, r.role), 14), `${The(r.name)} ended without finishing${r.step ? ` at ${q(r.step.name)}` : ""}. It isn't marked done.`), alive ? carryButton(sid, r, `carry-${r.id}`) : null) }));
+      (v.runs || []).filter((r) => r.end === "not finished").forEach((r) => events.push({ at: r.ended || 0, el: h("div", { class: "turn note or-carry" }, h("p", {}, roleMark(markOf(v, r.role), 14), `${The(r.name)} ended without finishing${r.step ? ` at ${q(r.step.name)}` : ""}. It isn't marked done.`), openAskOf(v, r) ? h("p", { class: "or-note", "data-key": "answer-first", textContent: FIRST }) : alive ? carryButton(sid, r, `carry-${r.id}`) : null) }));
+      const known = outsideSeen.has(sid) ? outsideSeen.get(sid) : outsideOf(v).length;
+      outsideSeen.set(sid, Math.max(known, outsideOf(v).length));
+      outsideOf(v).forEach((x, i) => { const [file, what] = outsideSplit(x); events.push({ at: x.at, el: h("p", { class: "turn note or-outside", role: i >= known ? "alert" : undefined, "data-outside": String(i) }, icon("warn"),
+        `${clockAt(x.at)} · Something other than you changed this session's record (`, file ? h("code", { textContent: file }) : null, `${file && what ? ": " : ""}${what}). The hub put its own back: it doesn't count as your approval.`) }); });
       events.sort((a, b) => a.at - b.at).forEach((e) => { parts.push(e.el); if (e.body) e.body.draw(); });
       const closed = !alive ? (v.runs || []).filter((r) => r.end === "stopped when the session closed") : [];
       if (closed.length) {
@@ -754,12 +818,13 @@
           s_ && canResume(s_) ? h("button", { type: "button", class: "btn", "data-key": "orch-resume", textContent: "Resume the session", onclick: guard(() => resumeSession(s_)) }) : null));
       }
       // The question that waits: the oldest open one, in full.
-      const need = needsOf(v.needs).find((n) => n.kind === "gate");
+      const asks = needsOf(v.needs).filter((n) => n.kind === "gate").sort((a, b) => (a.since || 0) - (b.since || 0));
+      const need = asks[0];
       const open = need ? ((v.gates || {}).open || []).find((g) => g.id === need.gate) : null;
       if (open) {
         const body = gateOf(open);
         parts.push(h("section", { class: "turn-ask rv-sheet or-ask", "aria-label": `${The(open.name)} waits for you`, "data-need": "gate" },
-          h("p", { class: "or-kicker" }, roleMark(markOf(v, open.role), 14), `${open.name} waits for you`), body.el));
+          h("p", { class: "or-kicker" }, roleMark(markOf(v, open.role), 14), `${open.name} waits for you${asks.length > 1 ? ` · 1 of ${asks.length}` : ""}`), body.el));
         body.draw();
       }
       gates.forEach((body, id) => { if (!(open && open.id === id) && !answeredNow.has(id)) { body.stop(); gates.delete(id); } });
@@ -783,18 +848,20 @@
   const homeSheet = (first, { inProject, changed: redraw, auto = false }) => {
     const s = first && first.sid && session(first.sid);
     if (!has(s) || !needsOf(s.orch.needs).length) return null;
-    let row = first, body = null, kind = "", gateId = "", left = false, swapTimer = 0, doneHere = 0;
+    let row = first, body = null, kind = "", gateId = "", left = false, swapTimer = 0, doneHere = 0, headName = "";
     const sid = row.sid;
     const orb = h("span", { class: "hm-orb" }), head = h("div", { class: "hm-ask-head" }), inner = h("div", { class: "hm-ask-body or-ask" });
     const el = h("section", { class: "hm-ask rv-sheet", "data-nav": row.nav, "data-sid": sid, "data-state": "needs", "data-own-digits": "", tabindex: "-1", "aria-label": "The orchestrator's plan" }, orb, head, inner);
     let calm = performance.now() + (auto ? 800 : 400);
     const drawHead = (v) => {
       const p = !inProject && row.p;
-      const gate = kind === "gate" && v ? ((v.gates || {}).open || []).find((g) => g.id === gateId) : null;
+      const gate = kind === "gate" && v ? [...((v.gates || {}).open || []), ...((v.gates || {}).answered || [])].find((g) => g.id === gateId) : null;
       const list = ordered(v ? v.needs : s.orch.needs), at = Math.max(0, list.findIndex((n) => (n.kind === "plan" ? kind === "plan" : n.gate === gateId)));
       const total = doneHere + list.length, nth = doneHere + at + 1;
-      const word = `${kind === "gate" ? `${(gate && gate.name) || "A role"} waits for you` : "Plan"}${total > 1 ? ` · ${nth} of ${total}` : ""}`;
-      el.setAttribute("aria-label", `${kind === "gate" ? `${The((gate && gate.name) || "role")} waits for you` : "The orchestrator's plan"}${total > 1 ? `, ${nth} of ${total}` : ""}`);
+      // The role's name stays while your answer shows, after its question has left the open list [S5].
+      if (gate) headName = gate.name || nameOf(v, gate.role) || headName;
+      const word = `${kind === "gate" ? `${headName || "A role"} waits for you` : "Plan"}${total > 1 ? ` · ${nth} of ${total}` : ""}`;
+      el.setAttribute("aria-label", `${kind === "gate" ? `${The(headName || "role")} waits for you` : "The orchestrator's plan"}${total > 1 ? `, ${nth} of ${total}` : ""}`);
       if (!differs(head, word, row.name, row.at && ago(row.at), p && [p.name, p.display, p.icon], gate && gate.role)) return;
       orb.replaceChildren(rowOrb("needs", ROW_ORB));
       fill(head, h("span", { class: "hm-head" }, h("span", { class: "or-kind" }, roleMark(kind === "gate" && gate ? markOf(v, gate.role) : "orchestrator", 14), word),
@@ -803,7 +870,7 @@
     };
     const show = (v, need, focus) => {
       if (body) body.stop();
-      kind = need.kind; gateId = need.gate || "";
+      kind = need.kind; headName = ""; gateId = need.gate || "";
       const gate = kind === "gate" ? ((v.gates || {}).open || []).find((g) => g.id === gateId) : null;
       body = kind === "gate" && gate ? gateBody(sid, gate, "home") : planBody(sid, "home");
       fill(inner, body.el);
@@ -820,7 +887,7 @@
       if (!v) {  // before the feed: the row says what waits first; a plan shows its own loading (and its failure), a question a skeleton
         if (!body && !inner.firstChild) {
           const n = ordered(s.orch && s.orch.needs)[0] || { kind: "plan" };
-          kind = n.kind; gateId = n.gate || "";
+          kind = n.kind; headName = ""; gateId = n.gate || "";
           drawHead(null);
           if (kind === "plan") { body = planBody(sid, "home"); body.placeholder = true; fill(inner, body.el); }
           else fill(inner, h("div", { "aria-busy": "true" }, h("span", { class: "sr-only", textContent: "Loading the question" }), h("span", { class: "skel", style: "--w:80%;height:20px" }), h("span", { class: "skel", style: "--w:100%;height:96px" })));
@@ -902,7 +969,7 @@
     // Until you move the focus yourself, it goes to Approve as soon as the plan is there to approve.
     let placed = false;
     const place = () => { if (placed) return; const b = dialog.querySelector('[data-key="plan-approve"]'); if (b) { placed = true; b.focus({ preventScroll: true }); } };
-    const wait = watch(sid, () => requestAnimationFrame(() => { const a = document.activeElement; if (!a || a === document.body || a === dialog || a.dataset.key === "plan-close") place(); }));
+    const wait = watch(sid, () => requestAnimationFrame(() => { const a = document.activeElement; if (!a || a === document.body || a === dialog || a.dataset.key === "plan-close" || (a.matches("h2[tabindex='-1']") && dialog.contains(a))) place(); }));
     dialog.addEventListener("keydown", (e) => {
       if (e.key !== "Escape") placed = placed || e.key === "Tab";
       if (body.el.closestKeys) body.el.closestKeys(e);
@@ -945,7 +1012,25 @@
       uiIcon(ic), h("span", { class: "crew-mode-word", textContent: word })))); };
     top.append(rail, seg);
     el.append(top, h("div", { class: "crew-split" }, main, side));
-    let sig = "", owed = false, teamNow = false, passFrom = null, railLeft = 0, railRun = "", holdUntil = 0, holdTimer = 0;
+    let sig = "", owed = false, teamNow = false, passFrom = null, railLeft = 0, railRun = "", heldDraw = false;
+    // Moment 1 [99] plays on the first draw that is on screen, and while it plays nothing redraws the board: a redraw
+    // replaces the tiles and their rise starts over or, without the class, never runs. A draw asked for meanwhile
+    // (a poll, a refresh) is held and done when it ends, as roles.js holds its redraws while a pointer is down.
+    const onScreen = () => el.isConnected && !el.hidden && !!el.offsetParent;
+    // The moment ends when its last tile and mark have finished (about 460 ms by their own timings), never cut short:
+    // the class taken off mid-way would cancel what is still playing. A second, at most, if the browser plays nothing.
+    const momentEnds = () => requestAnimationFrame(() => {
+      const playing = main.getAnimations ? main.getAnimations({ subtree: true }).filter((a) => /^m-(rise|print)$/.test(a.animationName || "")) : [];
+      let ended = false;
+      const end = () => { if (!ended) { ended = true; endMoment(); } };
+      setTimeout(end, 1000);
+      Promise.all(playing.map((a) => a.finished.catch(() => null))).then(() => setTimeout(end, 0));
+    });
+    const endMoment = () => {
+      teamNow = false;
+      main.querySelectorAll(".m-team").forEach((n) => n.classList.remove("m-team"));
+      if (heldDraw) { heldDraw = false; draw("held"); }
+    };
     // A detail opens with the focus on its heading, not on Close: Close's tooltip would take the first Esc [M9].
     const pick = (id) => {
       const was = ctx.picked;
@@ -983,7 +1068,7 @@
         const at = out.find((x) => x.role === r.role && !x.run);
         if (at) at.run = r; else out.push({ key: `run-${r.id}`, role: r.role, name: r.name || nameOf(v, r.role), who: r.name || nameOf(v, r.role), row: null, i: out.length, run: r });
       });
-      out.forEach((x, k) => { x.prev = k ? out[k - 1].name : ""; x.w = runWords(v, x.run, (x.row && (x.row.after || []).length) ? nameOf(v, (rows[x.row.after[x.row.after.length - 1] - 1] || {}).role) : ""); x.mk = markOf(v, x.role); if (x.run) x.run = { ...x.run, who: x.who }; });
+      out.forEach((x, k) => { x.prev = k ? out[k - 1].name : ""; x.w = runWords(v, x.run, (x.row && (x.row.after || []).length) ? whoIn(v, rows, x.row.after[x.row.after.length - 1] - 1, st) : ""); x.mk = markOf(v, x.role); if (x.run) x.run = { ...x.run, who: x.who }; });
       return out;
     };
     const leadWords = (v, team, data) => {
@@ -1001,12 +1086,12 @@
       const count = run ? run.of : steps ? steps.length : 0;
       const label = `${x.who}: ${w.word}${w.now && w.now !== w.word ? `. ${w.now}` : ""}`;
       return h("article", { class: `crew-tile or-tile ${w.tile} ${ctx.picked === id ? "picked" : ""}${passFrom && passFrom.to === id ? " m-took" : ""}`, style: `--i:${k + 1}` },
-        h("header", {}, roleMark(x.mk, 15, k + 1), h("button", { type: "button", class: "crew-open", "data-id": id, "aria-expanded": ctx.picked === id ? "true" : "false", "aria-controls": `crew-detail-${sid}`, "aria-label": label, onclick: () => pick(id) }, x.name),
+        h("header", {}, roleMark(x.mk, 15, k + 1), h("button", { type: "button", class: "crew-open", "data-id": id, "aria-expanded": ctx.picked === id ? "true" : "false", "aria-controls": `crew-detail-${sid}`, "aria-label": label, onclick: () => pick(id) }, x.who),
           run && run.started ? h("span", { class: "crew-meta mono", textContent: clockAt(run.started) }) : null),
         w.now ? h("p", { class: `crew-now${w.cls === "waits" || w.cls === "bad" ? " strong" : ""}`, dir: "auto", textContent: w.now }) : null,
         run && run.end === "finished" && (run.handed || []).length ? h("p", { class: "or-over" }, icon("file"), h("code", { title: run.handed[run.handed.length - 1], textContent: base(run.handed[run.handed.length - 1]) }), run.handed.length > 1 ? ` and ${run.handed.length - 1} more` : null) : null,
         w.cls === "waits" ? h("div", { class: "over" }, h("button", { type: "button", class: "btn primary", "data-key": `answer:${id}`, textContent: "Answer", onclick: () => pick(id) })) : null,
-        run && run.end === "not finished" && (sessionOf(sid) || {}).alive ? h("div", { class: "over" }, carryButton(sid, run, `carry:${id}`)) : null,
+        run && run.end === "not finished" && w.cls !== "waits" && (sessionOf(sid) || {}).alive ? h("div", { class: "over" }, carryButton(sid, run, `carry:${id}`)) : null,
         h("footer", {}, stepLine(v, run, x.role, w.word), h("span", { textContent: run ? w.word : count ? countOf(count, "step") : "To come" })));
     };
     const board = (v, data) => {
@@ -1023,10 +1108,10 @@
         // Over eight roles the rail scrolls inside itself: one tab stop, the arrows scroll it [S4].
         h("ol", { class: `or-rail${many ? " many" : ""}`, "aria-label": many ? "The plan's steps" : "The plan, as it runs", tabindex: many ? "0" : undefined, "data-key": "or-rail",
           onkeydown: many ? (e) => railKeys(e) : undefined }, team.map((x, k) => h("li", { class: `${x.w.cls}${passFrom && passFrom.to === x.key ? " m-took" : ""}`, style: `--i:${k}`, "data-role": x.key },
-          h("span", { class: "who" }, roleMark(x.mk, 10, k), h("span", { class: "t", textContent: x.name })),
+          h("span", { class: "who" }, roleMark(x.mk, 10, k), h("span", { class: "t", title: x.who, textContent: x.who })),
           h("span", { class: "st" }, stepLine(v, x.run, x.role, x.w.word), h("span", { textContent: x.w.word })))),
           h("i", { class: "or-cube", "aria-hidden": "true" })));
-      if (ctx.mode === "map") return h("div", { class: `crew-board${teamNow ? " m-team" : ""}` }, closed && closed.length ? closedLine(closed) : null, head, mapOf(v, team, data));
+      if (ctx.mode === "map") return h("div", { class: `crew-board${teamNow ? " m-team" : ""}` }, closed && closed.length ? closedLine(closed) : null, outsideWarn(sid, v, () => draw(true)), head, mapOf(v, team, data));
       // The lead's edge follows what the orchestrator does: jade while a role works, rose while it waits with a role
       // for you, none when all is done.
       const leadEdge = team.some((x) => x.w.cls === "waits") ? "s-waits" : anyLive || s_.state === "working" ? "s-running" : "";
@@ -1035,8 +1120,8 @@
         h("p", { class: "crew-big", dir: "auto", textContent: leadWords(v, team, data) }),
         h("footer", {}, h("span", { textContent: v.started ? `Started ${clockAt(v.started)}` : "" }), h("span", { textContent: countOf(team.length, "role") }))));
       // Rose for what waits for you, jade only for "Working now"; what didn't finish comes before what is still to come [100].
-      const groups = [["Waits for you", (x) => x.w.cls === "waits", "waits"], ["Working now", (x) => x.w.cls === "run", "go"], ["Not finished", (x) => x.run && x.run.end && x.run.end !== "finished", ""], ["To come", (x) => !x.run, ""], ["Done", (x) => x.run && x.run.end === "finished", ""]];
-      return h("div", { class: `crew-board${teamNow ? " m-team" : ""}` }, closed && closed.length ? closedLine(closed) : null, head, lead,
+      const groups = [["Waits for you", (x) => x.w.cls === "waits", "waits"], ["Working now", (x) => x.w.cls === "run", "go"], ["Not finished", (x) => x.w.cls !== "waits" && x.run && x.run.end && x.run.end !== "finished", ""], ["To come", (x) => !x.run, ""], ["Done", (x) => x.run && x.run.end === "finished", ""]];
+      return h("div", { class: `crew-board${teamNow ? " m-team" : ""}` }, closed && closed.length ? closedLine(closed) : null, outsideWarn(sid, v, () => draw(true)), head, lead,
         groups.map(([title, test, cls]) => { const list = team.filter(test); return list.length ? h("section", { class: "crew-sec" }, h("h3", { class: cls, textContent: `${title} · ${list.length}` }), h("div", { class: "crew-grid" }, list.map((x) => tile(v, x, team.indexOf(x))))) : null; }));
     };
     const railKeys = (e) => {
@@ -1057,7 +1142,7 @@
       h("div", { class: "or-map-roles" }, team.map((x, k) => {
         const next = team[k + 1], run = x.run, handed = run && run.end === "finished" ? run.handed || [] : [];
         return [h("button", { type: "button", class: `map-node ${x.w.cls === "run" ? "s-running" : x.w.cls === "waits" ? "s-waits" : ""} ${ctx.picked === x.key ? "picked" : ""}`, "data-id": x.key, "aria-label": `${x.who}: ${x.w.word}`, onclick: () => pick(x.key) },
-          h("b", {}, roleMark(x.mk, 12), x.name), h("small", {}, stepLine(v, run, x.role, x.w.word), h("span", { textContent: run ? `${x.w.word}${x.w.now && x.w.now !== x.w.word ? ` · ${x.w.now}` : ""}` : x.w.word }))),
+          h("b", {}, roleMark(x.mk, 12), x.who), h("small", {}, stepLine(v, run, x.role, x.w.word), h("span", { textContent: run ? `${x.w.word}${x.w.now && x.w.now !== x.w.word ? ` · ${x.w.now}` : ""}` : x.w.word }))),
           next ? h("div", { class: `or-hand${handed.length ? " go" : ""}` }, ...(handed.length ? withFiles("Handed over ", handed.slice(0, 4), handed.length > 4 ? ` and ${handed.length - 4} more` : "") : [run && run.end ? "Handed over nothing" : `Hands over to ${the(next.name)} when it is done`]),
             run && run.sent_back ? ` · ${countOf(run.sent_back, "finding")} came back` : null) : null];
       })));
@@ -1068,7 +1153,7 @@
       const steps = stepsOf(v, x.role);
       const done = new Map(((run && run.steps) || []).map((s) => [s.id, s]));
       const told = answeredFor(v, run);
-      const gate = run && run.waits && !told ? ((v.gates || {}).open || []).find((g) => g.id === run.waits.gate) : null;
+      const gate = run && !told ? (run.waits && ((v.gates || {}).open || []).find((g) => g.id === run.waits.gate)) || openAskOf(v, run) : null;
       if (gate && (!ctx.gate || ctx.gate.id !== gate.id)) { if (ctx.gate) ctx.gate.body.stop(); ctx.gate = { id: gate.id, body: gateBody(sid, gate, "crew") }; }
       if (!gate && ctx.gate && !answeredNow.has(ctx.gate.id)) { ctx.gate.body.stop(); ctx.gate = null; }
       if (ctx.gate) ctx.gate.body.draw();
@@ -1087,9 +1172,9 @@
       return h("aside", { class: "crew-detail or-detail", id: `crew-detail-${sid}`, "aria-labelledby": `crew-detail-${sid}-h` },
         h("header", {}, roleMark(x.mk, 15), h("h2", { id: `crew-detail-${sid}-h`, tabindex: "-1", "data-key": "detail-head", textContent: x.who }), h("button", { type: "button", class: "icon", "data-key": "detail-close", "aria-label": "Close", title: "Close (esc)", onclick: () => pick(null) }, uiIcon("close"))),
         h("p", { class: "crew-meta" }, version ? `Version ${version} · ` : "", h("a", { class: "rv-link", href: `#/settings/roles/${encodeURIComponent(x.role)}`, textContent: "Open the role" })),
-        (gate || answeredHere) && ctx.gate ? h("div", { class: "crew-block or-ask" }, h("h4", { textContent: gate ? "Waits for you" : "You answered" }), ctx.gate.body.el)
+        (gate || answeredHere) && ctx.gate ? h("div", { class: "crew-block or-ask" }, h("h4", { textContent: gate ? "Waits for you" : "You answered" }), gate && run.end ? h("p", { class: "or-note", "data-key": "answer-first", textContent: `${run.end === "not finished" ? "It ended without finishing" : "It was stopped"}. ${FIRST}` }) : null, ctx.gate.body.el)
           : h("div", { class: "crew-block" }, h("h4", { textContent: run ? (run.end ? "How it ended" : "Now") : "To come" }), h("p", { dir: "auto", textContent: w.now || w.word }),
-            run && run.end === "not finished" && (sessionOf(sid) || {}).alive ? h("div", { class: "hm-acts" }, carryButton(sid, run, `carry-detail:${x.key}`)) : null),
+            run && run.end === "not finished" && !gate && (sessionOf(sid) || {}).alive ? h("div", { class: "hm-acts" }, carryButton(sid, run, `carry-detail:${x.key}`)) : null),
         trail.length ? h("div", { class: "crew-block" }, h("h4", { textContent: "Its steps" }), h("ol", { class: "or-trail" }, trail)) : null,
         run && run.end === "finished" && (run.handed || []).length ? h("div", { class: "crew-block" }, h("h4", { textContent: next ? `Handed over to ${the(next.name)}` : "Handed over" }), run.handed.map((f) => h("p", { class: "or-over" }, icon("file"), h("code", { title: f, textContent: f })))) : null,
         given.length ? h("div", { class: "crew-block" }, h("h4", { textContent: "Was handed" }), given.map((f) => h("p", { class: "or-over" }, icon("file"), h("code", { title: f, textContent: f })))) : null,
@@ -1127,14 +1212,15 @@
         const ended = (v.runs || []).find((r) => r.end === "finished" && before.has(r.id) && !before.get(r.id).end);
         if (started && ended && first(`pass:${started.id}`)) { const team = roster(v); const a = team.find((x) => x.run && x.run.id === ended.id), b = team.find((x) => x.run && x.run.id === started.id); if (a && b) { say(`${The(a.who)} handed over to ${the(b.who)}.`); if (!stillMotion()) passFrom = { from: a.key, to: b.key }; } }
       }
+      // Nothing is drawn off screen: the first draw on screen is the team's first, so it can carry the moment.
+      if (!onScreen()) { sig = ""; return; }
+      if (teamNow && force !== true) { heldDraw = true; return; }  // the moment plays: only your own press redraws
       const team = roster(v);
       if (!teamNow && teamMoment(v, team)) {
         teamNow = !stillMotion(); force = true;
-        if (teamNow) el.dataset.teams = Number(el.dataset.teams || 0) + 1;  // how many times the team appeared here: once
+        if (teamNow) { el.dataset.teams = Number(el.dataset.teams || 0) + 1; momentEnds(); }  // how many times the team appeared here: once
       }
-      // While the team appears nothing is drawn again (a new tile would start its rise over); what came in is drawn after.
-      if (!force && Date.now() < holdUntil) { if (!holdTimer) holdTimer = setTimeout(() => { holdTimer = 0; draw(); }, holdUntil - Date.now() + 20); return; }
-      const key = JSON.stringify([ctx.mode, ctx.picked, [...confirms.keys()], ctx.stopping, v.plan, v.runs, v.gates, v.roles, (sessionOf(sid) || {}).state, (sessionOf(sid) || {}).alive, ctx.crew && ctx.crew.lead, phone.matches]);
+      const key = JSON.stringify([ctx.mode, ctx.picked, [...confirms.keys()], ctx.stopping, v.plan, v.runs, v.gates, v.roles, outsideOf(v).length, outsideOpen.has(sid), (sessionOf(sid) || {}).state, (sessionOf(sid) || {}).alive, ctx.crew && ctx.crew.lead, phone.matches]);
       if (!force && key === sig) return;
       if (!force && busyIn(el)) { owed = true; return; }
       sig = key; owed = false;
@@ -1172,7 +1258,6 @@
         }
         setTimeout(() => main.querySelectorAll(".m-took").forEach((n) => n.classList.remove("m-took")), 600);
       }
-      if (teamNow) { teamNow = false; holdUntil = Date.now() + 600; setTimeout(() => main.querySelectorAll(".m-team").forEach((n) => n.classList.remove("m-team")), 600); }
     };
     const setMode = (m, told) => { if (m !== ctx.mode) { ctx.mode = m; } drawSeg(); draw(true); if (told && onMode) onMode(m); };
     drawSeg();
@@ -1182,10 +1267,10 @@
       if (!stopOrch) stopOrch = watch(sid, () => draw());
       if (!stopCrew) stopCrew = kit.watch(sid, (data) => { if (!data) return; ctx.crew = data; const place = kit.railPlace(rail); kit.refill(rail, kit.timeline(data, { onJump, size: el.dataset.size || "", was: place })); draw(); });
     };
-    const resize = new ResizeObserver(() => { const w = main.clientWidth || el.clientWidth; const size = w >= 1100 ? "xl" : w >= 720 ? "l" : w >= 420 ? "m" : "s"; if (size !== el.dataset.size) el.dataset.size = size; });
+    const resize = new ResizeObserver(() => { if (!sig && onScreen()) draw("sys"); const w = main.clientWidth || el.clientWidth; const size = w >= 1100 ? "xl" : w >= 720 ? "l" : w >= 420 ? "m" : "s"; if (size !== el.dataset.size) el.dataset.size = size; });
     resize.observe(el);
     start();
-    requestAnimationFrame(() => draw(true));  // the first draw that is on screen: where moment 1 can play
+    requestAnimationFrame(() => draw("sys"));  // the first draw that is on screen: where moment 1 can play
     el.addEventListener("focusout", () => setTimeout(() => { if (owed && !busyIn(el)) draw(true); }, 0));
     // The key line says what p does here: the plan, not the panel.
     el.addEventListener("focusin", () => { if (typeof drawStatus === "function") drawStatus(); });
@@ -1197,8 +1282,8 @@
       setMode: (m) => setMode(m, false),
       pick: (id) => { const team = feed(sid).data ? roster(feed(sid).data) : []; const x = team.find((t) => t.key === id || (t.run && t.run.id === id) || t.role === id); ctx.picked = x ? x.key : null; draw(true); },
       pause: () => { if (stopCrew) { stopCrew(); stopCrew = null; } if (stopOrch) { stopOrch(); stopOrch = null; } },
-      resume: () => { start(); requestAnimationFrame(() => draw(true)); },
-      refresh: () => draw(true),
+      resume: () => { start(); requestAnimationFrame(() => draw("sys")); },
+      refresh: () => draw("sys"),
       destroy: () => { if (stopCrew) stopCrew(); if (stopOrch) stopOrch(); if (ctx.gate) ctx.gate.body.stop(); resize.disconnect(); el.remove(); },
     };
   };
@@ -1270,10 +1355,16 @@
   // session with its text added (POST /api/sessions {role}); an agent file runs with --agent, as today. app.js's composer
   // asks this for its pill, its row in More options, the preview's flag, the line under the box and the start's body;
   // with the feature off it isn't asked and the composer is exactly as before. ──
-  const RUN_ROLE = {};  // the role chosen per project, so the box and More options agree, as prefs.agent does
-  let rolesList = null, rolesAsk = null;  // null: not asked; "loading"; "failed"; or the roles that are on, in Settings' order
-  const loadRoles = (then) => {
+  // Kept for this tab (sessionStorage), so a reload or the trip to Settings › Roles and back keeps what was chosen [113].
+  const tabKept = (key) => { let o = {}; try { o = JSON.parse(sessionStorage.getItem(key)) || {}; } catch { o = {}; } return o; };
+  const tabKeep = (key, o) => { try { sessionStorage.setItem(key, JSON.stringify(o)); } catch { /* kept until the page goes */ } };
+  const RUN_ROLE = tabKept("runAs.role");  // the role chosen per project, so the box and More options agree, as prefs.agent does
+  let rolesList = null, rolesAsk = null, rolesAt = 0;  // null: not asked; "loading"; "failed"; or the roles that are on, in Settings' order
+  const RUN_FILE = tabKept("runAs.file");  // the agent file chosen per project: kept on the way to Make it a role and back [S2]
+  const loadRoles = (then, fresh) => {
+    if (fresh && rolesAsk && Date.now() - rolesAt > 3000) rolesAsk = null;  // each new box asks again: a role turned off since isn't offered [M8]
     if (rolesAsk) return rolesAsk.then(then);
+    rolesAt = Date.now();
     rolesList = "loading";
     rolesAsk = api("/api/roles").then((d) => { rolesList = ((d && d.roles) || []).filter((r) => !r.off && !r.broken && r.name); },
       () => { rolesList = "failed"; rolesAsk = null; });
@@ -1285,8 +1376,10 @@
     let aside = false;
     const roles = () => Array.isArray(rolesList) ? rolesList : [];
     const chosenRole = () => { const id = RUN_ROLE[projectName]; if (!id) return null; if (!Array.isArray(rolesList)) return rolesList === "failed" ? null : { id, name: id, pending: true }; return roles().find((r) => r.id === id) || null; };
-    const pickRole = (id) => { if (id) RUN_ROLE[projectName] = id; else delete RUN_ROLE[projectName]; };
-    loadRoles(() => paint());
+    const pickRole = (id) => { if (id) RUN_ROLE[projectName] = id; else delete RUN_ROLE[projectName]; tabKeep("runAs.role", RUN_ROLE); };
+    loadRoles(() => paint(), true);
+    if (RUN_FILE[projectName] && !RUN_ROLE[projectName]) setAgent(RUN_FILE[projectName]);
+    const chooseFile = (name) => { if (name) RUN_FILE[projectName] = name; else delete RUN_FILE[projectName]; tabKeep("runAs.file", RUN_FILE); setAgent(name); };
     const value = (agent) => { const r = chosenRole(); return r ? { kind: "role", text: r.name } : agent ? { kind: "file", text: agent } : { kind: "claude", text: "Claude" }; };
     const isAside = () => !!(orch && orch());
     const watchAside = (agent) => {
@@ -1310,7 +1403,7 @@
         : rolesList === "failed" ? [h("button", { type: "button", role: "menuitem", "data-key": "runas-roles-retry", onclick: (e) => { e.stopPropagation(); loadRoles(() => { close(false); menu(anchor, agent, agents); }); rolesList = "loading"; fill(e.currentTarget, h("span", { class: "menu-text" }, h("b", { textContent: "Loading the roles…" }))); } },
           h("span", { class: "menu-text" }, h("b", { textContent: "The roles didn't load. Try again" })))]
         : roles().map((r) => row(v.kind === "role" && chosenRole().id === r.id, h("b", { dir: "auto" }, r.name, r.draft ? h("span", { class: "tag", textContent: "Draft" }) : null), r.use_when,
-          roleMark(r.mark || r.id, 14), () => { pickRole(r.id); setAgent(""); }, `runas-role:${r.id}`));
+          roleMark(r.mark || r.id, 14), () => { pickRole(r.id); chooseFile(""); }, `runas-role:${r.id}`));
       const hasRoles = rolesList === "loading" || rolesList === "failed" || roles().length > 0;
       popup = h("div", { class: "popup menu or-runas", role: "menu", "aria-label": "Run as", style: `left:${Math.max(8, Math.min(rect.left, window.innerWidth - 340))}px`,
         onkeydown: (e) => {
@@ -1321,10 +1414,10 @@
           const to = e.key === "ArrowDown" ? (at + 1) % rows.length : e.key === "ArrowUp" ? (at - 1 + rows.length) % rows.length : e.key === "Home" ? 0 : e.key === "End" ? rows.length - 1 : -1;
           if (to >= 0) { e.preventDefault(); rows[to].focus(); }
         } },
-        row(v.kind === "claude", h("b", { textContent: "Claude" }), "The main agent, with no special role", null, () => { pickRole(""); setAgent(""); }, "runas-claude"),
+        row(v.kind === "claude", h("b", { textContent: "Claude" }), "The main agent, with no special role", null, () => { pickRole(""); chooseFile(""); }, "runas-claude"),
         hasRoles ? group("runas-roles", "Roles", "", roleRows) : null,
         agents.length ? group("runas-files", "Agent files", "Each runs in place of Claude Code's own instructions.",
-          agents.map((a) => row(v.kind === "file" && agent === a.name, h("b", { class: "mono", dir: "auto", textContent: a.name }), a.description, null, () => { pickRole(""); setAgent(a.name); }, `runas-file:${a.name}`))) : null);
+          agents.map((a) => row(v.kind === "file" && agent === a.name, h("b", { class: "mono", dir: "auto", textContent: a.name }), a.description, null, () => { pickRole(""); chooseFile(a.name); }, `runas-file:${a.name}`))) : null);
       (anchor.closest("dialog") || document.body).append(popup);
       const under = window.innerHeight - rect.bottom - 14, over = rect.top - 14, above = under < Math.min(popup.scrollHeight, window.innerHeight * 0.6) && over > under;
       popup.style.setProperty("--menu-room", `${Math.round(Math.max(120, above ? over : under))}px`);
@@ -1388,10 +1481,15 @@
   };
 
   // ── The quiet line under the session, in the sidebar and on Home ──
-  const line = (s) => has(s) && s.orch.line ? s.orch.line : null;
+  // With the switch off [110] a session that waits for your answer says so in the sidebar (where: "side") and in its
+  // own conversation, and nowhere else. The server's row says it ("… switched off: turn it on to answer").
+  const offWaits = (s) => !!(s && s.orch && s.orch.off && /turn it on to answer/.test(s.orch.line || ""));
+  const line = (s, where) => has(s) && s.orch.line ? s.orch.line : where === "side" && offWaits(s) ? "Orchestrator is switched off" : null;
 
   // The sidebar keeps a finished orchestrator's second line while a role of it works or waits, or something waits for you.
-  const busy = (s) => has(s) && (needsOf(s.orch.needs).length > 0 || (s.orch.roles || []).some((r) => r.state === "working" || r.state === "waits"));
+  // The line takes the place of the last message while there is something to say: what needs you, a role at work, or
+  // that it stopped without a plan ("No plan yet", which would otherwise look like a session that finished).
+  const busy = (s) => offWaits(s) || has(s) && (s.orch.line === "No plan yet" || needsOf(s.orch.needs).length > 0 || (s.orch.roles || []).some((r) => r.state === "working" || r.state === "waits"));
 
   window.hubOrch = { on, has, line, busy, chatBox, placeholder, sheet: homeSheet, needRow, moreNeeds, crew, later, planKey, picker, runAs, runAsRow, mark: roleMark, feed, watch };
 })();
