@@ -10,6 +10,8 @@
   const EFFORT = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" };
   const LATER = ["after", "stuck"], ASIDE = ["setting", "mode", "setup"];
   const STOP = { goal: "Or stop after 20 turns and tell me what is left." };
+  // A table's own entry for a name that came from data (a role, a mark, a technique, a project): never Object.prototype's.
+  const ownOf = (table, key) => typeof key === "string" && Object.prototype.hasOwnProperty.call(table, key) ? table[key] : undefined;
   const BEGIN = [  // where to begin when you don't know how: what it is, what helps to say, the words that go in the box, its drawing
     ["Something is broken", "Say what you see and what you expected", "Something is broken. What I see: … What I expected: …", "redgreen"],
     ["The same change in many places", "A new name, a new library, a new look", "Change … to … everywhere in this project.", "fan"],
@@ -29,14 +31,14 @@
       { key: "outcome", tag: "Outcome", lead, head: lead ? `/${lead.command}` : "", join: " ", text: [lead && tidy(lead.text), tidy(b.outcome)].filter(Boolean).join(" ") },
       ...(b.blanks || []).map((ask, i) => ({ key: `blank${i}`, tag: i ? "" : "Only you know this", blank: i, head: ask, join: "\n", text: tidy((b.known || [])[i]) })),
       ...picked.filter((t) => t.kind === "line").map((t) => ({ key: `way${t.i}`, tag: t.name, way: t.i, head: "", join: "", text: tidy(t.text) })),
-      part("done", [tidy(b.done), lead && !b.noStop && STOP[lead.id]].filter(Boolean).join(" ")), part("limits", tidy(b.limits)), part("report", tidy(b.report)),
+      part("done", [tidy(b.done), lead && !b.noStop && ownOf(STOP, lead.id)].filter(Boolean).join(" ")), part("limits", tidy(b.limits)), part("report", tidy(b.report)),
     ];
   };
   const sent = (row) => row.text ? [row.head, row.text].filter(Boolean).join(row.join) : row.lead ? row.head : "";
   const promptOf = (b, use) => rowsOf(b, use).map(sent).filter(Boolean).join("\n\n");
   // What was typed into a row goes back to where the words came from, so another technique still gets its own.
   const put = (b, row, value) => {
-    const stop = row.lead && row.lead.text ? tidy(row.lead.text) : "", end = STOP[(b.techniques.find((t) => t.on && t.kind === "start") || {}).id];
+    const stop = row.lead && row.lead.text ? tidy(row.lead.text) : "", end = ownOf(STOP, (b.techniques.find((t) => t.on && t.kind === "start") || {}).id);
     if (row.blank !== undefined) { b.known = b.known || []; b.known[row.blank] = value; }
     else if (row.way !== undefined) b.techniques[row.way].text = value;
     else if (row.key === "outcome" && stop) {
@@ -57,8 +59,10 @@
   // A role's mark, as Settings › Roles draws it (roles.js): the starters' own cells, else cells from its name.
   const GLYPH = { orchestrator: "2,0 2,1 0,2 1,2 2,2 3,2 4,2 2,3 2,4", designer: "0,0 1,0 2,0 3,0 4,0 0,2 1,2 3,2 4,2 0,3 1,3 3,3 4,3 0,4 1,4 3,4 4,4",
     coder: "1,1 3,1 0,2 4,2 1,3 3,3 2,0 2,4", researcher: "1,0 2,0 0,1 3,1 0,2 3,2 1,3 2,3 3,3 4,4", reviewer: "4,0 4,1 3,2 0,2 2,3 1,3 1,4" };
+  // Pick one is a ring with a dot, pick many the hub's square checkbox. Drawn in SVG: corners stay square everywhere else.
+  const radioMark = () => { const s = h("span", { class: "br-radio", "aria-hidden": "true" }); s.innerHTML = `<svg viewBox="0 0 16 16"><circle class="ring" cx="8" cy="8" r="7.25"/><circle class="dot" cx="8" cy="8" r="3.5"/></svg>`; return s; };
   const roleMark = (id, size) => {
-    const cells = GLYPH[id] ? GLYPH[id].split(" ").map((c) => c.split(",").map(Number)) : glyphCells(id || "role");
+    const cells = ownOf(GLYPH, id) ? GLYPH[id].split(" ").map((c) => c.split(",").map(Number)) : glyphCells(id || "role");
     const tile = h("span", { class: "mark role", style: `width:${size}px;height:${size}px` });
     tile.innerHTML = `<svg viewBox="0 0 5 5" fill="currentColor" shape-rendering="crispEdges" aria-hidden="true">${cells.map(([x, y]) => `<rect x="${x}" y="${y}" width="1" height="1"/>`).join("")}</svg>`;
     return tile;
@@ -138,7 +142,7 @@
       quick: line("M6 20h62") + to(70, 20) + box(84, 12, 28, 16) + line("M30 46h40M44 54h22M10 46h10") + to(72, 46) + full(84, 38, 28, 16),
     };
   })();
-  const drawing = (id) => { const s = document.createElement("span"); s.innerHTML = DRAW[id] ? `<svg class="br-draw" aria-hidden="true" viewBox="0 0 120 64">${DRAW[id]}</svg>` : ""; return s.firstChild; };
+  const drawing = (id) => { const s = document.createElement("span"); s.innerHTML = ownOf(DRAW, id) ? `<svg class="br-draw" aria-hidden="true" viewBox="0 0 120 64">${DRAW[id]}</svg>` : ""; return s.firstChild; };
 
   // ── finding a way by its problem ──
   const IDLE = new Set("a an the it is are was be to of for and or in on at with my me i you your we our they this that do does did not doesn don isn t s too so very just can could how what when why have has want need make something".split(" "));
@@ -316,18 +320,20 @@
     };
     const lessonWay = (t0) => {
       const t = way(t0);
-      say_(`way:${t.id}`, KIND[t.kind], t.name, drawing(t.draw), words(t.what), under("Why here", words(t.why)), under("Not when", words(t.never)), under("How to say it", t.use ? h("p", {}, h("code", { dir: "auto", textContent: t.use })) : null),
+      say_(`way:${t.id}`, ownOf(KIND, t.kind) || "", t.name, drawing(t.draw), words(t.what), under("Why here", words(t.why)), under("Not when", words(t.never)), under("How to say it", t.use ? h("p", {}, h("code", { dir: "auto", textContent: t.use })) : null),
         h("p", { class: "br-links" }, (data && everything().some((x) => x.id === t.id)) ? link("See it in the Playbook", () => { shown = t.id; cat = "all"; filter = search.value = ""; go("#/brief/playbook"); }) : null, docLink(t.doc)));
     };
     const lessonBlank = (ask) => say_(`blank:${ask}`, "Only you know this", "A fact beats a guess", words("Claude couldn’t find this in your words or in the project’s notes. Answer it and it joins the prompt, right here."), words("Leave it empty and it isn’t sent. The brief still works without it."));
     const MODE_SAY = (id) => (MODES.find((m) => m.id === id) || {}).say || "";
     const SET = {
       model: { label: "Model", value: () => modelName(job.brief.model) || job.brief.model, list: () => MODELS },
-      effort: { label: "Effort", value: () => EFFORT[job.brief.effort], list: () => EFFORTS.map((id) => ({ id, name: EFFORT[id] })) },
+      effort: { label: "Effort", value: () => ownOf(EFFORT, job.brief.effort), list: () => EFFORTS.map((id) => ({ id, name: EFFORT[id] })) },
       mode: { label: "Mode", value: () => modeName(job.brief.mode), list: () => MODES.filter((m) => m.id !== "bypassPermissions") },
     };
     const lessonSet = (key) => say_(`set:${key}:${job.brief[key]}`, SET[key].label, SET[key].value(), words(job.brief[`${key}_why`]), key === "mode" ? words(MODE_SAY(job.brief.mode)) : null);
     const lit = (el) => { root.querySelectorAll(".br-lit").forEach((x) => x !== el && x.classList.remove("br-lit")); if (el) el.classList.add("br-lit"); };
+    // Settings › Features › Orchestrator, only once the hub's settings have arrived: before that it is off, never assumed on.
+    const orchWanted = () => typeof settingsData !== "undefined" && !!settingsData && feature("orchestrator");
     const orchNow = () => orchOn && !!job && !!job.brief && !!job.brief.wayOpen && job.brief.way === "orch";
     const away = () => orchNow() ? COMPETES : [];
     const using = () => solo >= 0 ? [solo] : usedIn(job.brief, away());
@@ -372,7 +378,7 @@
     };
     // Every technique that fits: tick it and its words join the prompt where they'll be sent, or the messages after it.
     const drawWays = () => {
-      const b = job.brief, out = b.techniques.filter((t) => away().includes(t.id));
+      const b = job.brief, out = b.techniques.filter((t) => t.on && away().includes(t.id));
       fill(waysBox, out.length ? h("p", { class: "quiet-line br-left", "data-key": "brief-left-out", dir: "auto" }, `Left out with an orchestrator: ${andList(out.map((t) => t.name))}. It plans its own helpers and its own review. One session brings ${out.length === 1 ? "it" : "them"} back.`) : null,
         b.techniques.map((t, i) => {
         if (away().includes(t.id)) return null;
@@ -434,7 +440,7 @@
       if (!team) { teamBox.setAttribute("aria-busy", "true"); fill(teamBox, h("span", { class: "sr-only", textContent: "Reading the roles" }), [56, 44, 50].map((w) => h("i", { class: "skel", style: `--w:${w}%` }))); return; }
       teamBox.removeAttribute("aria-busy");
       if (team.error) { fill(teamBox, h("div", { class: "fail-line", role: "alert" }, h("span", { dir: "auto", textContent: `The roles couldn’t be read: ${team.error}` }), h("button", { type: "button", class: "btn", textContent: "Try again", onclick: once("Reading…", async () => { team = null; teamFor = ""; drawTeam(); await loadTeam(); if (here()) drawTeam(); }) }))); return; }
-      const names = Object.fromEntries(team.roles.map((r) => [r.id, r.name || r.id])), suggested = new Set(b.roles || []), ticked = new Set(b.wished || []);
+      const names = new Map(team.roles.map((r) => [r.id, r.name || r.id])), suggested = new Set(b.roles || []), ticked = new Set(b.wished || []);
       warned = team.missing.map((m) => `${m.role}:${m.skill}`).join(",");
       // One line a role. The ticked and the suggested first, then others up to six; the rest wait behind "N more roles".
       const first = team.roles.filter((r) => ticked.has(r.id) || suggested.has(r.id)), others = team.roles.filter((r) => !ticked.has(r.id) && !suggested.has(r.id));
@@ -447,9 +453,9 @@
       };
       const lacking = [...new Set(team.missing.map((m) => m.role))];
       const warn = !lacking.length ? null : lacking.length === 1
-        ? h("span", { dir: "auto" }, `The ${names[lacking[0]] || lacking[0]} names the skill${team.missing.length > 1 ? "s " : " "}`, team.missing.map((m, i) => [i ? (i === team.missing.length - 1 ? " and " : ", ") : "", h("code", { textContent: m.skill })]),
+        ? h("span", { dir: "auto" }, `The ${names.get(lacking[0]) || lacking[0]} names the skill${team.missing.length > 1 ? "s " : " "}`, team.missing.map((m, i) => [i ? (i === team.missing.length - 1 ? " and " : ", ") : "", h("code", { textContent: m.skill })]),
           `, which ${team.missing.length > 1 ? "aren’t" : "isn’t"} installed on this Mac. It would start without ${team.missing.length > 1 ? "them" : "it"} and say nothing. `, h("a", { class: "rv-link", href: `#/settings/roles/${P(lacking[0])}`, textContent: "Open the role" }))
-        : h("span", { dir: "auto" }, `${lacking.length} roles name skills that aren’t installed on this Mac: `, lacking.map((id, i) => [i ? ", " : "", `${names[id] || id} (`, team.missing.filter((m) => m.role === id).map((m, j) => [j ? ", " : "", h("code", { textContent: m.skill })]), ")"]),
+        : h("span", { dir: "auto" }, `${lacking.length} roles name skills that aren’t installed on this Mac: `, lacking.map((id, i) => [i ? ", " : "", `${names.get(id) || id} (`, team.missing.filter((m) => m.role === id).map((m, j) => [j ? ", " : "", h("code", { textContent: m.skill })]), ")"]),
           ". Each would start without them and say nothing. ", h("a", { class: "rv-link", href: "#/settings/roles", textContent: "Open Roles" }));
       fill(teamBox, h("h3", { id: "br-team-h", textContent: "Roles you’d like" }), h("p", { class: "quiet-line", textContent: team.roles.length ? "A wish, not a plan: the orchestrator follows it or says why not." : "No role is switched on, so the orchestrator would work alone." }),
         team.roles.length ? h("div", { class: "br-team", role: "group", "aria-labelledby": "br-team-h" }, shown.map(row)) : null,
@@ -467,7 +473,7 @@
       const other = (id) => id === "orch" ? "plain" : "orch";
       const radio = (id, title, words_, tagged) => explains(h("button", { type: "button", class: "rv-row br-go", role: "radio", "aria-checked": b.way === id ? "true" : "false", tabIndex: b.way === id ? 0 : -1, "data-way": id, "data-key": `brief-go-${id}`,
         onclick: () => pick(id), onkeydown: (e) => { if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.key)) { e.preventDefault(); pick(other(id)); } } },
-        h("span", { class: "br-radio", "aria-hidden": "true" }), h("span", { class: "br-two" }, h("strong", {}, h("span", { textContent: title }), tagged ? h("span", { class: "tag", textContent: "Suggested" }) : null), h("small", { dir: "auto", textContent: words_ }))), () => lessonGo(id));
+        radioMark(), h("span", { class: "br-two" }, h("strong", {}, h("span", { textContent: title }), tagged ? h("span", { class: "tag", textContent: "Suggested" }) : null), h("small", { dir: "auto", textContent: words_ }))), () => lessonGo(id));
       teamBox = b.way === "orch" ? h("div", { class: "br-team-box" }) : null;
       fill(startBox, h("section", { class: "rv-sec br-go-sec", "aria-labelledby": "br-go-h" }, h("header", {}, h("h2", { id: "br-go-h", textContent: "How to start" })),
         h("div", { role: "radiogroup", "aria-labelledby": "br-go-h" },
@@ -479,7 +485,7 @@
 
     const drawBrief = (el) => {
       const b = job.brief, out = b.left_out || [];
-      orchOn = feature("orchestrator");
+      orchOn = orchWanted();
       if (orchOn) {  // what this brief said, until the person changes it: kept with their edits in this browser
         if (b.way === undefined) b.way = b.start === "orchestrator" ? "orch" : "plain";
         if (b.wayOpen === undefined) b.wayOpen = b.start === "orchestrator";
@@ -642,7 +648,7 @@
       if (got.write && tidy(box.value)) requestAnimationFrame(() => { if (here()) begin(); });
     };
     const seen = new ResizeObserver(() => { if (!here()) return; const was = slim; place(); fit(); if (was !== slim) { if (data) drawBook(); if (stage.startsWith("brief:")) drawWays(); } });
-    page.update = () => { take(); sync(); const moved = settleProject(); if (stage === "ask") { drawAsk(); drawRecent(); } if (moved || loadedFor !== name) { loadedFor = name; loadBook(); } };
+    page.update = () => { if (stage.startsWith("brief:") && orchWanted() !== orchOn) { stage = ""; drawStage(); } take(); sync(); const moved = settleProject(); if (stage === "ask") { drawAsk(); drawRecent(); } if (moved || loadedFor !== name) { loadedFor = name; loadBook(); } };
     page.leave = () => { clearTimeout(timer); seen.disconnect(); document.removeEventListener("pointerdown", outside, true); };
     setTop([tail("Brief"), tabs], [], true);
     edgeCue(tabs)();

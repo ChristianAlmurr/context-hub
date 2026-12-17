@@ -3,15 +3,19 @@
 Three things live here.
 - The playbook: playbook.json (shipped, with advice written by hand), joined with what Claude Code on this Mac says it
   has and with Anthropic's own list of commands. So a command that came out yesterday is there today, with its official
-  line, before anybody wrote advice for it. Asking Claude Code costs nothing: `/context` answers without a model.
+  line, before anybody wrote advice for it. To ask, the hub runs the Claude Code on this Mac once a day, or when it
+  changed (look(), from page()): `claude -p /context`, and reads the list it prints first. `/context` is one of Claude
+  Code's own commands: it takes no model turn and costs nothing (checked signed out, 2.1.351: it still answers, with
+  0 turns, a cost of 0 and no model usage), though Claude Code itself starts as usual.
 - A brief: one call to Claude with your own sign-in, only when you press. It gets your words, the project's notes, what
   its memory already settles (memory_of: read, never written) and the playbook, and no tools at all, so it can change
   nothing. With the orchestrator on, it also gets the roles and says how to start: one session or an orchestrator, why,
   and which roles it would suggest. Never who does what: that is the orchestrator's.
 - What it wrote: the last ones, kept in this hub's state, with what each cost and what each led to (link()).
 
-Only one thing leaves this Mac besides that call: a plain request for the public command list, which says nothing about
-you. It stops with "updates": false, like the hub's own update check."""
+Besides that call and whatever Claude Code itself sends when it starts, only one thing leaves this Mac: a plain request
+for the public command list, which says nothing about you. It stops with "updates": false, like the hub's own update
+check."""
 import json, os, re, secrets, shutil, signal, subprocess, threading, time
 from pathlib import Path
 
@@ -83,8 +87,9 @@ def _empty() -> Path:
 
 
 def _ask_installed() -> dict:
-    """The commands, skills and agents of the Claude Code on this Mac, in its own words. `/context` is answered by
-    Claude Code itself: no model is called and nothing is charged."""
+    """The commands, skills and agents of the Claude Code on this Mac, in its own words: the real `claude`, started in an
+    empty folder with no session kept and no servers. `/context` is a command Claude Code answers itself: no model turn,
+    nothing charged (signed out it still answers: 0 turns, cost 0). Tests replace _claude with a stand-in."""
     done = subprocess.run([_claude(), "-p", "/context", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--strict-mcp-config"],
                           cwd=_empty(), env=_env(), stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
     for line in done.stdout.splitlines():
