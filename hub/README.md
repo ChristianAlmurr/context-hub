@@ -1191,7 +1191,8 @@ pill's words; below 760px the tabs' words (their icons stay, with their names fo
 below 560px what Claude is doing to which file, the loop's countdown and the goal, the project's width, and splitting
 (into `⋯`); below 420px filling, the turn's time and all of the crew pill but its count, and the chat's message box
 takes the whole width with its buttons under it; below 360px the project's name (its mark stays) and the tabs (into
-`⋯`); below 300px the project moves to the second row. A session on its own, with the tabs hidden, has no bar above its head.
+`⋯`); below 300px the project moves to the second row, and leaves the head where the crew pill shares that row (cut to a
+letter or two it would say nothing; the sidebar has it). A session on its own, with the tabs hidden, has no bar above its head.
 
 **Answering from the head.** In Terminal view at a desk, what Claude asks lies over the top of the terminal with up to
 five choices as buttons; **More…** opens the whole panel (descriptions, several questions, your own words). It lies over

@@ -382,6 +382,8 @@ try:
     narrow = desk.js("(() => { const p = document.querySelector('.pane-strip:not([hidden])'); if (!p) return null; const pane = p.closest('.pane'); return { w: Math.round(pane.getBoundingClientRect().width), word: getComputedStyle(p.querySelector('.strip-word')).display, ring: !!p.querySelector('.ring[aria-label]') }; })()")
     check("a pane under 420 px: the strip's word goes, its ring (named with it) says the state", narrow and narrow["w"] < 420 and narrow["word"] == "none" and narrow["ring"], narrow)
     check("and nothing in the heads is wide or cut", not overflow(desk, ".pane-top *"), overflow(desk, ".pane-top *"))
+    chips = desk.js("[...document.querySelectorAll('.pane .pane-top .proj-pill')].filter((p) => p.offsetParent).map((p) => { const t = p.querySelector('.t'); return !t || !t.offsetParent ? 'mark' : t.scrollWidth <= t.clientWidth + 1 ? 'whole' : t.clientWidth; })")
+    check("four narrow panes: a project chip is whole, its mark alone, or hidden; never cut to a letter or two", all(c in ("mark", "whole") or c >= 48 for c in chips), chips)
     desk.shot("on-four-narrow")
     tabs = desk.js("[document.querySelectorAll('.tab').length, document.querySelectorAll('.tab .ring').length, document.querySelectorAll('.tab svg.orb:not(.ring svg.orb)').length]")
     check("the tabs' marks are rings too", tabs[0] == 0 or (tabs[1] >= 1 and tabs[2] == 0), tabs)

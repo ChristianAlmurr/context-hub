@@ -4929,6 +4929,8 @@ a.crew-what { color: inherit; text-decoration: none; }
 }
 @container pane (max-width: 360px) { .head-row > .proj-pill { padding-inline: 4px; } .head-row > .proj-pill > .t { display: none; } }
 @container pane (max-width: 300px) { .head-row > .proj-pill { display: none; } .head-now > .proj-pill.low { display: inline-flex; } }  /* too narrow for both: the second row, nearly empty by now, takes it */
+/* A chip that would show a letter or two says nothing: where the crew pill shares the second row, the chip goes (the sidebar has the project). */
+@container pane (max-width: 300px) { .head-now:has(> .crew-strip) > .proj-pill.low { display: none; } }
 @container pane (max-width: 420px) {
   .pane-strip .strip-time { display: none; }
   .crew-strip > :not(:first-child):not(.fail) { display: none; }
