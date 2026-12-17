@@ -172,6 +172,59 @@ replaces Claude Code's own instructions and offers to copy it into a role.
 7. **Review and report.** The Reviewer gets the brief, its "done" and the result, not the builder's reasoning, and has
    no write tools. A finding goes back to the same builder, resumed. If code changed, one pull request opens.
 
+### Interfaces between the parts (phase 1)
+
+Three parts are built side by side, so what they share is fixed here. Change it here first.
+
+**Files and owners.** `hub/hub_roles.py` (roles: store, versions, compile, skills, "what it receives", `/api/roles/*`).
+`hub/hub_orch.py`, `hub/hub_plan.py`, `hub/hub_step.py`, `hub/hub_gate.py` (the run: start and resume, plan, steps,
+gates, hooks, evidence, `/api/orch/*`). The kit (`agent-memory-kit/`): role in the archive and the write log, a
+scratchpad per helper. `server.py` already sends `/api/roles/…` and `/api/orch/…` to each module's `route(method,
+parts, query, body)`.
+
+**A role's id** is a lowercase slug (`designer`). It is the agent's name in `--agents`, so hooks see it as `agent_type`.
+
+**`hub_roles`, for the run:**
+
+```
+hub_roles.on() -> bool                                   the feature switch
+hub_roles.snapshot(project, mode) -> {
+  "roles":    [role, …]            each as stored, with its version, the project's differences applied
+  "agents":   {id: {description, prompt, tools?, disallowedTools?, model?, effort?, skills?, isolation?}}
+  "isolated": [id, …]              roles that work in a worktree of their own
+  "missing":  [{role, skill, how: "always"|"may"|"step"}]   named skills that aren't installed
+}
+hub_roles.wish(ids) -> text         the "use it when" lines of the roles the person ticked, for the orchestrator's text
+```
+
+`mode` is the session's permission mode: a role's tools are cut to what it allows. A role with no write tools gets
+`disallowedTools` for Write, Edit and NotebookEdit as well, since a missing `tools` list means "all".
+
+**What a compiled role is told to run** (the scripts are the run's; the role's text names them by absolute path):
+
+```
+python3 <hub>/hub_step.py done <step-id> --run <run> [--produced <a path, or a few words>]
+python3 <hub>/hub_step.py wait <step-id> --run <run> --proposal <file> [--question <text>] [--option <text>]…
+python3 <hub>/hub_plan.py propose <plan.json>            the orchestrator only
+```
+
+`<run>` is handed to the role at its start by the hub's `SubagentStart` hook; a `PreToolUse` hook checks that the
+`--run` a helper passes is its own (hooks are told `agent_id`). A plan is
+`{summary, why, alone, roles: [{role, does, touches: [], done, after: [], worktree}]}`.
+
+**What the hub puts in an orchestrator session's environment:** `HUB_ORCH` (the folder `<state>/orch/<sid>`),
+`HUB_ROLES_FILE` (`<that folder>/roles.json`: `{id: {version, name, steps: [ids]}}`, read by the kit, read-only),
+`HUB_ISOLATED_AGENTS` (phase 0's hook), `HUB_WORKTREE_BASE=head` (already there).
+
+**The kit, with `HUB_ROLES_FILE` set and readable:** a helper's scratchpad is `agents/<role>-<first 8 of its agent id>/`;
+`memwrite.py` takes `--role <id>@<version>` and `--step <id>` and writes them in its log row; the session archive's
+header for a helper's run names its role and version. Without the variable, everything is as today.
+
+**Evidence** is one JSON line per event in `<state>/evidence/<project>.jsonl`, written only by `hub_orch.evidence()`:
+`{at, kind, project, session, brief?, role?, version?, step?, run?, pr?, by: "person"|"hub"|"reviewer"|"outside", text?, more?}`.
+Kinds in phase 1: `plan-approved`, `plan-changed`, `plan-refused`, `gate-answered`, `step-sent-back`, `run-not-finished`,
+`run-finished`, `run-stopped`, `review-finding`. `by: "outside"` marks words the person didn't write.
+
 ### Keeping quality when work changes hands
 
 Written into the orchestrator's text and checked where code can check it: split by what can be built and checked

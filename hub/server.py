@@ -18,8 +18,10 @@ import hub_catcher as catcher
 import hub_codemap
 import hub_data as hub
 import hub_diff
+import hub_orch
 import hub_overview
 import hub_preview as preview
+import hub_roles
 import hub_settings
 import hub_push
 import hub_status
@@ -189,6 +191,10 @@ def route(method, parts, query, body):
     one = lambda key: query.get(key, [""])[0]
     if parts[:2] == ["api", "sync"]:  # encrypted sync between your devices (hub_sync.py)
         return sync_route(method, parts, query, body)
+    if parts[:2] == ["api", "roles"]:  # roles: what an orchestrator's helpers run by (hub_roles.py); a 404 while the feature is off
+        return hub_roles.route(method, parts[2:], query, body)
+    if parts[:2] == ["api", "orch"]:  # an orchestrator's plan, runs and gates (hub_orch.py); a 404 while the feature is off
+        return hub_orch.route(method, parts[2:], query, body)
     if parts[:2] == ["api", "browser"]:  # the built-in browser and device preview (hub_browser.py); a 404 while both are off
         return browser.route(method, parts[2:], query)
     if method == "GET":
