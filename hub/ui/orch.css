@@ -1,0 +1,207 @@
+/* The orchestrator's pages (ui/orch.js): its plan, a role's question, the team in Crew and Map, the motion of its three
+   moments. Lifted from docs/design/orchestrator/mockup/orch.css; what roles.css already has (.tag, .mark.role,
+   .or-warn, .or-note, .fail-line, .skel, .or-steps, .or-edit, .inp) is not repeated. Tokens only, square corners,
+   spacing 4 8 12 16 24 32. Every rule here applies only inside an orchestrator session's own parts. */
+
+/* ── The plan: a short document, answered where a question is answered ── */
+.or-plan { display: flex; flex-direction: column; gap: 12px; min-width: 0; container: orplan / inline-size; }
+.or-plan[aria-busy="true"] .skel { margin: 4px 0; }
+.or-rows { list-style: none; margin: 0; padding: 0; box-shadow: inset 0 -1px 0 var(--line); }
+.or-row { position: relative; display: grid; grid-template-columns: 16px 116px minmax(0, 1fr) 28px; column-gap: 12px; padding: 10px 0; align-items: start; box-shadow: inset 0 1px 0 var(--line); }
+.or-row.tog { box-shadow: inset 0 1px 0 var(--line), inset 2px 0 0 var(--line2); }
+.or-row.tog + .or-row.tog { box-shadow: inset 0 1px 0 var(--line), inset 2px 0 0 var(--line2); }
+.or-n { font: calc(12 * var(--tp))/calc(20 * var(--tp)) var(--mono); color: var(--faint); text-align: end; }
+.or-who { display: flex; align-items: center; gap: 8px; min-height: 20px; min-width: 0; font-weight: 600; color: var(--ink); }
+.or-who .mark { width: 15px; height: 15px; }
+.or-who .t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }
+.or-does { min-width: 0; color: var(--ink); overflow-wrap: anywhere; }
+.or-does > p { margin: 0; }
+.or-does > p.empty-does { color: var(--faint); }
+.or-facts { display: flex; flex-wrap: wrap; gap: 2px 16px; margin: 4px 0 0; color: var(--soft); font-size: calc(13 * var(--tp)); line-height: calc(18 * var(--tp)); }
+.or-facts dt { display: inline; color: var(--faint); margin-inline-end: 6px; }
+.or-facts dd { display: inline; margin: 0; }
+.or-facts div { min-width: 0; overflow-wrap: anywhere; }
+.or-facts .wait dd { color: var(--trouble); }
+.or-facts code { font-size: inherit; color: inherit; }
+.or-row .or-grip { width: 28px; height: 28px; margin-top: -4px; }
+@media (hover: hover) { .or-row .or-grip { opacity: 0; transition: opacity .12s; } .or-row:hover .or-grip, .or-row .or-grip:focus-visible, .or-row .or-grip[aria-expanded="true"], .or-row.lift .or-grip { opacity: 1; } .or-row.can:hover { background: color-mix(in srgb, var(--field) 60%, transparent); } }
+.or-row.lift { background: var(--accent-wash); box-shadow: inset 0 0 0 1px var(--accent-ink); z-index: 1; }
+.or-row.drag { opacity: .5; }
+.or-row.over { box-shadow: inset 0 2px 0 var(--accent-ink); }
+.or-row > .or-warn { grid-column: 2 / -1; margin-top: 8px; }
+.or-row > .or-edit { grid-column: 2 / -1; display: grid; grid-template-columns: 116px minmax(0, 1fr); gap: 8px 12px; margin-top: 10px; align-items: start; }
+.or-edit label { color: var(--faint); font-size: calc(13 * var(--tp)); line-height: 32px; }
+.or-edit .or-edit-acts { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; }
+.or-edit .or-edit-acts .btn:last-child { margin-inline-start: auto; }
+.or-edit textarea.inp { resize: vertical; min-height: 56px; }
+.or-add { align-self: flex-start; display: inline-flex; align-items: center; gap: 8px; min-height: 28px; color: var(--accent-ink); font-size: calc(13 * var(--tp)); }
+.or-add svg { width: 12px; height: 12px; }
+.or-add[aria-disabled="true"] { color: var(--faint); }
+.or-why { margin: 0; color: var(--soft); font-size: calc(13 * var(--tp)); line-height: calc(18 * var(--tp)); max-width: 68ch; }
+.or-why b { color: var(--faint); font-weight: 400; margin-inline-end: 6px; }
+.or-said { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--soft); font-size: calc(13 * var(--tp)); line-height: calc(18 * var(--tp)); }
+.or-said > span:last-child { min-width: 0; }
+.or-said svg { width: 14px; height: 14px; color: var(--done); flex: none; }
+.or-plan .qa-list, .or-ask .qa-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.or-ask .qa-list[data-cols="2"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.or-ask .qa-list > .qa-words { grid-column: 1 / -1; }
+.or-plan .qa-opt, .or-ask .qa-opt { min-height: 44px; padding: 10px 12px; gap: 10px; }
+.or-ask .qa-label { font-weight: 500; }
+.or-plan .qa-words .qa-go, .or-ask .qa-words .qa-go { margin-right: -6px; }
+.or-acts-foot .btn kbd { margin-inline-start: 6px; font-size: calc(11 * var(--tp)); opacity: .7; }
+@container orplan (max-width: 520px) {
+  .or-row { grid-template-columns: 16px minmax(0, 1fr) 28px; }
+  .or-row > .or-does { grid-column: 2 / 3; grid-row: 2; margin-top: 2px; }
+  .or-row > .or-grip { grid-column: 3; grid-row: 1; }
+  .or-row > .or-warn, .or-row > .or-edit { grid-column: 1 / -1; }
+  .or-row > .or-edit { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .or-edit label { line-height: 18px; margin-top: 6px; }
+  .or-facts { flex-direction: column; }
+}
+
+/* in the conversation: the same body as a sheet under the turn that asked, or one line once it is answered */
+.chat-log .turn-ask { display: flex; flex-direction: column; gap: 8px; padding: 12px 16px 16px; }
+.turn-ask > .or-kicker { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--soft); font-size: calc(13 * var(--tp)); }
+.turn-ask > .or-kicker .mark { width: 14px; height: 14px; }
+.turn-ask .qa-q { font-size: calc(20 * var(--tp)); line-height: calc(26 * var(--tp)); padding: 0; }
+:is(.chat-log, .record) .turn.note { display: block; margin: 0; color: var(--soft); font-size: calc(13 * var(--tp)); line-height: calc(20 * var(--tp)); overflow-wrap: anywhere; }
+.turn.note > svg, .turn.note > .mark { display: inline-block; vertical-align: -2px; width: 14px; height: 14px; margin-inline-end: 6px; }
+.turn.note > svg { color: var(--done); }
+.turn.note code { font-size: calc(12 * var(--tp)); color: var(--ink); }
+:is(.chat-log, .record) > .or-box { display: flex; flex-direction: column; gap: 12px; padding: 0 16px 20px; }
+:is(.chat-log, .record) > .or-box:empty { display: none; }
+
+/* ── The rail: the approved plan as the shape of the run, above Tiles and Map ── */
+.or-run { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
+.or-run > header { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; color: var(--soft); font-size: calc(13 * var(--tp)); min-height: 32px; }
+.or-run > header b { color: var(--ink); font-weight: 600; }
+.or-run > header .sp { flex: 1; }
+.or-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px 12px; background: var(--raise); box-shadow: inset 2px 0 0 var(--trouble), 0 0 0 1px var(--line2); color: var(--ink); font-size: calc(13 * var(--tp)); animation: crew-in .16s var(--out); }
+.or-confirm > span { flex: 1 1 200px; min-width: 0; }
+.or-rail { position: relative; display: flex; gap: 2px; list-style: none; margin: 0; padding: 0; overflow-x: auto; scrollbar-width: thin; }
+.or-rail li { position: relative; flex: 1 1 0; min-width: 96px; display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; background: var(--field); color: var(--soft); }
+.or-rail li.run { background: color-mix(in srgb, var(--go) 16%, var(--field)); box-shadow: inset 0 -2px 0 var(--go); color: var(--ink); }
+.or-rail li.done { box-shadow: inset 0 -2px 0 var(--done); }
+.or-rail li.waits { background: linear-gradient(var(--del-wash), var(--del-wash)), var(--field); box-shadow: inset 0 -2px 0 var(--trouble); color: var(--ink); }
+.or-rail li.bad { box-shadow: inset 0 -2px 0 var(--trouble); }
+.or-rail .who { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: calc(13 * var(--tp)); font-weight: 600; }
+.or-rail .who .t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.or-rail .who .mark { width: 10px; height: 10px; }
+.or-rail .st { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: calc(12 * var(--tp)); line-height: calc(16 * var(--tp)); color: var(--faint); white-space: nowrap; overflow: hidden; }
+.or-rail .st span { overflow: hidden; text-overflow: ellipsis; }
+.or-rail li.waits .st span, .or-rail li.bad .st span { color: var(--trouble); }
+.or-rail li.run .st span { color: var(--go); }
+.or-cube { position: absolute; left: 0; top: 0; width: 6px; height: 6px; background: var(--go); opacity: 0; pointer-events: none; z-index: 2; }
+.or-rail.many li { flex: 0 0 136px; }
+@container crewmain (max-width: 419px) { .or-rail { display: none; } }
+
+/* a role's tile, and the lead's */
+.crew-tile.s-waits { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--trouble) 45%, transparent), inset 3px 0 0 var(--trouble); }
+.crew-tile.s-done { box-shadow: inset 0 0 0 1px var(--line), inset 3px 0 0 var(--done); }
+.crew-tile.s-bad { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--trouble) 45%, transparent), inset 3px 0 0 var(--trouble); }
+.crew-tile.s-stop { box-shadow: inset 0 0 0 1px var(--line), inset 3px 0 0 var(--mark); }
+.or-tile header { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.or-tile header .mark { width: 15px; height: 15px; }
+.or-tile header .crew-open { flex: 1; min-width: 0; text-align: start; font-weight: 600; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.or-tile .crew-now { margin: 0; color: var(--soft); overflow-wrap: anywhere; }
+.or-tile .crew-now.strong { color: var(--ink); font-weight: 500; }
+.or-tile footer { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; color: var(--faint); font-size: calc(12 * var(--tp)); }
+.or-tile .over { position: relative; z-index: 1; display: flex; gap: 8px; }
+.or-over { display: flex; align-items: center; gap: 6px; min-width: 0; margin: 0; color: var(--soft); font-size: calc(12 * var(--tp)); }
+.or-over svg { width: 12px; height: 12px; flex: none; color: var(--faint); }
+.or-over code { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--accent-ink); font-size: inherit; }
+.or-lead .crew-big { overflow-wrap: anywhere; }
+.or-lead footer { display: flex; flex-wrap: wrap; gap: 4px 12px; color: var(--faint); font-size: calc(12 * var(--tp)); }
+.or-skel { display: flex; flex-direction: column; gap: 12px; }
+.or-skel .skel { margin: 0; }
+
+/* the detail: a role's run, step by step */
+.or-trail { list-style: none; margin: 0; padding: 0; }
+.or-trail li { position: relative; display: grid; grid-template-columns: 8px minmax(0, 1fr); column-gap: 12px; padding-bottom: 12px; font-size: calc(13 * var(--tp)); line-height: calc(18 * var(--tp)); color: var(--soft); }
+.or-trail li::before { content: ""; position: absolute; left: 3px; top: 12px; bottom: -4px; width: 2px; background: var(--line2); }
+.or-trail li:last-child::before { content: none; }
+.or-trail i { width: 8px; height: 8px; margin-top: 5px; box-shadow: inset 0 0 0 1px var(--mark); background: var(--panel); position: relative; }
+.or-trail li.d i { background: var(--done); box-shadow: none; } .or-trail li.n i { background: var(--go); box-shadow: none; } .or-trail li.w i { background: var(--trouble); box-shadow: none; } .or-trail li.x i { box-shadow: inset 0 0 0 1px var(--trouble); }
+.or-trail b { display: block; color: var(--ink); font-weight: 500; }
+.or-trail li.t b { color: var(--soft); font-weight: 400; }
+.or-trail .wait { color: var(--trouble); }
+.or-trail code { color: var(--ink); font-size: calc(12 * var(--tp)); overflow-wrap: anywhere; }
+.or-detail .crew-block p { overflow-wrap: anywhere; }
+.or-detail header .mark { width: 15px; height: 15px; }
+
+/* the map, for a team: the orchestrator, then each role in the plan's order, joined by what was handed over */
+.or-map { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 28px; align-items: start; }
+.or-map-roles { display: flex; flex-direction: column; min-width: 0; }
+.or-map .map-node { width: 100%; text-align: start; }
+.or-map .map-node b, .or-map .map-node small { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.or-map .map-node .mark { width: 12px; height: 12px; }
+.or-hand { display: block; min-height: 32px; margin: 0 0 0 20px; padding: 7px 0 7px 16px; line-height: calc(18 * var(--tp)); box-shadow: inset 2px 0 0 var(--line2); color: var(--faint); font-size: calc(12 * var(--tp)); overflow-wrap: anywhere; }
+.or-hand.go { box-shadow: inset 2px 0 0 var(--done); color: var(--soft); }
+.or-hand code { color: var(--soft); font-size: inherit; }
+@container crewmain (max-width: 719px) { .or-map { grid-template-columns: minmax(0, 1fr); gap: 12px; } }
+
+/* ── A role's question: the rose bar that waits, and opens when you answer ── */
+.or-gate { display: flex; align-items: flex-start; gap: 10px; margin: 0; color: var(--soft); font-size: calc(13 * var(--tp)); line-height: calc(18 * var(--tp)); }
+.or-gatebar { position: relative; display: inline-block; flex: none; width: 24px; height: 6px; margin-top: 6px; }
+.or-said .or-gatebar { margin-top: 0; }
+.or-gatebar::before, .or-gatebar::after { content: ""; position: absolute; top: 0; bottom: 0; width: 50%; background: var(--trouble); }
+.or-gatebar::before { left: 0; transform-origin: left; } .or-gatebar::after { right: 0; transform-origin: right; }
+.or-gatebar.open::before, .or-gatebar.open::after { background: var(--done); transform: scaleX(.34); }
+
+/* ── New session: how it starts ── */
+.or-start .seg { flex-wrap: wrap; }
+.or-start .or-note { margin-top: 8px; max-width: 64ch; }
+.or-start .or-warn { margin-top: 8px; max-width: 72ch; }
+
+/* ── Motion: the three moments. Each is a "from" only, so the resting style is the end state, and reduced motion
+   gets that end state at once. transform and opacity only, fixed delays, every one over by 500 ms. ── */
+.m-team .crew-tile, .m-team .or-rail li { animation: m-rise .28s var(--out) both; animation-delay: calc(min(var(--i, 0), 3) * 60ms); }
+.m-team .mark.role rect { animation: m-print .01s steps(1) both; animation-delay: calc(min(var(--i, 0), 3) * 60ms + min(var(--p, 0), 25) * 10ms + 50ms); }
+@keyframes m-rise { from { opacity: 0; transform: translateY(8px); } }
+@keyframes m-print { from { opacity: 0; } }
+.or-cube.go { animation: m-pass .3s steps(6, end) both; }
+@keyframes m-pass { 0% { opacity: 1; transform: translate(var(--x0), var(--y0)); } 85% { opacity: 1; } 100% { opacity: 0; transform: translate(var(--x1), var(--y1)); } }
+.m-took { animation: m-took .2s var(--out) .26s both; }
+@keyframes m-took { from { opacity: .4; transform: scale(.98); } }
+.or-gatebar.m-open::before, .or-gatebar.m-open::after { animation: m-part .36s var(--out) both; }
+@keyframes m-part { from { transform: scaleX(1); } }
+.m-answered { animation: m-rise .2s var(--out) .12s both; }
+@media (prefers-reduced-motion: reduce) { .m-team .crew-tile, .m-team .or-rail li, .m-team .mark.role rect, .or-cube.go, .m-took, .or-gatebar.m-open::before, .or-gatebar.m-open::after, .m-answered { animation: none !important; } .or-cube.go { opacity: 0; } }
+[data-motion-set="on"] :is(.m-team .crew-tile, .m-team .or-rail li, .m-team .mark.role rect, .or-cube.go, .m-took, .or-gatebar.m-open::before, .or-gatebar.m-open::after, .m-answered) { animation: none !important; }
+
+/* ── A phone: sheets, a thumb's reach, 44 px targets, the keyboard ── */
+@media (max-width: 760px) {
+  .or-acts-foot { position: sticky; bottom: 0; margin: 0 -16px; padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); background: var(--raise); box-shadow: inset 0 1px 0 var(--line); z-index: 2; flex-wrap: wrap; }
+  .hm-ask .or-acts-foot { margin: 0 -12px -12px; padding: 12px; }
+  .or-sheet .or-acts-foot { margin: 0 -16px; padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); bottom: -16px; }
+  .turn-ask .or-acts-foot { margin: 0 -16px -16px; bottom: 0; }
+  .or-acts-foot .btn { flex: 1 1 auto; min-height: 44px; justify-content: center; }
+  .or-acts-foot .btn kbd { display: none; }
+  .or-row { grid-template-columns: 16px minmax(0, 1fr) 36px; }
+  .or-row .or-grip { width: 44px; height: 44px; margin: -12px -8px 0 0; opacity: 1; }
+  .or-add { min-height: 44px; }
+  .or-edit .inp, .or-ask .qa-input, .or-plan .qa-input { font-size: 16px; }
+  .or-edit .btn, .or-run .btn, .or-confirm .btn, .or-detail .btn, .or-tile .btn { min-height: 44px; }
+  .or-run > header .rv-link { min-height: 44px; display: inline-flex; align-items: center; }
+  .or-ask .qa-list[data-cols="2"] { grid-template-columns: minmax(0, 1fr); }
+  .or-ask .qa-opt, .or-plan .qa-opt { min-height: 48px; }
+  .or-map { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* the plan as its own sheet (#/s/<id>/plan) */
+dialog.or-sheet { width: min(760px, calc(100vw - 48px)); max-height: min(86dvh, 900px); padding: 0; display: flex; flex-direction: column; }
+dialog.or-sheet:not([open]) { display: none; }
+.or-sheet .sheet-head { display: flex; align-items: center; gap: 8px; padding: 12px 12px 12px 20px; box-shadow: inset 0 -1px 0 var(--line); flex: none; }
+.or-sheet .sheet-head h2 { flex: 1; display: flex; align-items: center; gap: 8px; margin: 0; font-size: calc(15 * var(--tp)); font-weight: 600; }
+.or-sheet .sheet-head .mark { width: 15px; height: 15px; }
+.or-sheet .sheet-body { padding: 16px 20px 20px; overflow-y: auto; overscroll-behavior: contain; min-height: 0; }
+@media (max-width: 760px) {
+  dialog.or-sheet { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; margin: 0; padding-top: env(safe-area-inset-top); }
+  .or-sheet .sheet-head .icon { width: 44px; height: 44px; }
+  .or-sheet .sheet-body { padding: 16px; flex: 1; }
+}
+
+/* Home's card for an orchestrator: what waits (the plan, or a role) before the session's name */
+.hm-ask .or-kind { display: inline-flex; align-items: center; gap: 6px; flex: none; color: var(--ink); }
+.hm-ask .or-kind .mark { width: 14px; height: 14px; color: currentColor; }
+.hm-ask .or-kind + .q-t { margin-inline-start: 8px; }

@@ -830,6 +830,8 @@ const pruneOrbs = () => orbsKept.forEach((kept, key) => { if (!kept.el.isConnect
 const orbState = (s) => s.state === "working" ? (s.orb || "working") : s.state === "error" ? "error" : s.state === "finished" && asksYou(s) && !isRead(s) ? "asks" : shownState(s);
 // Line two of a session row: what it is doing or asking, in the state's colour. The orb already says which state.
 const rowLine = (s) => {
+  const orchLine = window.hubOrch && window.hubOrch.line(s);  // an orchestrator's quiet line (ui/orch.js)
+  if (orchLine) return orchLine;
   const state = shownState(s);
   if (state === "working") return s.activity ? [s.activity.tool, s.activity.target].filter(Boolean).join(" ") : oneLine(s.now) || "Working";
   if (state === "needs") return oneLine(s.asking) || "Needs your input";
@@ -2816,7 +2818,8 @@ const calmFacts = (row) => [row.state, row.title, row.line, row.crew, row.facts,
 // When a finished turn ended. changedAt starts again once you have read it, and a row that turns grey keeps its time.
 const endedAt = new Map();
 const doneSince = (s) => { const key = `${s.id}:${readMark(s)}`; if (!endedAt.has(key)) endedAt.set(key, changedAt(s)); return endedAt.get(key); };
-const rowOf = (s) => {
+const rowOf = (s) => { const row = plainRowOf(s), orchLine = window.hubOrch && window.hubOrch.line(s); return orchLine ? { ...row, line: orchLine } : row; };  // an orchestrator's quiet line (ui/orch.js)
+const plainRowOf = (s) => {
   const row = { nav: s.id, sid: s.id, href: `#/s/${s.id}`, state: orbState(s), title: bareTitle(s), at: s.closedAt || (s.state === "finished" ? doneSince(s) : changedAt(s)) };
   if (s.state === "working" || s.state === "closing") return { ...row, line: workLine(s), from: turnSince(s), at: s.created, crew: s.agents && s.agents.doing && s.agents.doing.length ? `${countOf(s.agents.running || s.agents.doing.length, "subagent")}: ${s.agents.doing.join(", ")}` : null };
   if (s.state === "closed") return { ...row, state: "closed", line: noteLine(s.note) || s.said || "Closed" };
@@ -3020,7 +3023,7 @@ function needsList({ inProject = false, redraw }) {
     if (!row) return;
     if (!open || open.nav !== nav) {
       if (open) open.leave();
-      open = askSheet(row, { inProject, changed: redraw, auto });
+      open = (window.hubOrch && window.hubOrch.sheet(row, { inProject, changed: redraw, auto })) || askSheet(row, { inProject, changed: redraw, auto });
       if (!stillMotion() && open.el.animate) open.el.animate([{ opacity: 0.4, transform: "translateY(-4px)" }, { opacity: 1, transform: "none" }], { duration: 160, easing: "cubic-bezier(.23, 1, .32, 1)" });
     }
     paint();
@@ -3538,6 +3541,7 @@ function composer({ name, full, splitWith, pick, unpicked = false }) {
   const keep = () => keepStart(name, prefs);
   const p = project(name);
   let agents = [], shell = false, touched = false, isolate = false, skipHint = false, repo = p.repos[0], startError = "";
+  const orchPick = full && !p.hub && window.hubOrch ? window.hubOrch.picker(name, () => paint()) : null;  // One session | With an orchestrator (ui/orch.js)
   // What you've typed stays with the project until it's started. The dock shows the first task and holds on to the rest.
   const draftKey = `draft:${unpicked ? "" : name}`, later = [];
   let offered = "";  // the last idea placed in the box: replacing it loses nothing you typed
@@ -3626,6 +3630,7 @@ function composer({ name, full, splitWith, pick, unpicked = false }) {
           boxes.length < 8 ? h("button", { type: "button", class: "quiet", "data-key": "add-agent", onclick: () => addAgent() }, uiIcon("plus"), "Add another agent") : null,
           boxes.length < 8 && S.projects.length > 1 ? h("button", { type: "button", class: "quiet", "aria-haspopup": "menu", "data-key": "add-elsewhere", onclick: (e) => projectsMenu(e.currentTarget, "", (to) => addAgent(to)) }, uiIcon("folderPlus"), "Add one in another project") : null),
         p.hub ? null : h("div", { class: "choice" }, h("h2", { textContent: "Mode" }), h("div", { class: "tiles modes", role: "radiogroup", "aria-label": "Mode" }, MODES.map((m) => tile(m, prefs.mode === m.id, () => { prefs.mode = m.id; keep(); paint(); })))),
+        orchPick ? orchPick.el({ tasks: boxes.length, agent: prefs.agent, mode: prefs.mode }) : null,
         h("div", { class: "choice" }, h("h2", { textContent: "Model" }), h("div", { class: "tiles", role: "radiogroup", "aria-label": "Model" }, MODELS.map((m) => tile(m, prefs.model === m.id, () => { prefs.model = m.id; keep(); paint(); })))),
         h("div", { class: "choice row" },
           h("div", {}, h("h2", { textContent: "Effort" }), h("div", { class: "seg", role: "radiogroup", "aria-label": "Effort" }, [["", "Default"], ...EFFORTS.map((e) => [e, e === "xhigh" ? "Extra high" : e[0].toUpperCase() + e.slice(1)])].map(([id, text]) => h("button", { type: "button", class: prefs.effort === id ? "on" : "", role: "radio", "aria-checked": prefs.effort === id ? "true" : "false", tabIndex: prefs.effort === id ? 0 : -1, textContent: text, onclick: () => { prefs.effort = id; keep(); paint(); }, onkeydown: radioKeys })))),
@@ -3655,7 +3660,7 @@ function composer({ name, full, splitWith, pick, unpicked = false }) {
       const here = job.project === name;
       const apart = here && jobs.length === 1 ? wantsTree() : !shell && !p.hub && (touched ? isolate : job.tasks.length > 1 || pref("default_worktree", false));
       try {
-        const done = await api("/api/sessions", { project: job.project, repo: job.repo, tasks: job.tasks, isolate: apart, kind: shell ? "shell" : "claude", mode: prefs.mode, model: prefs.model, effort: prefs.effort, agent: here ? prefs.agent : "", code: codeMode() });
+        const done = await api("/api/sessions", { project: job.project, repo: job.repo, tasks: job.tasks, isolate: apart, kind: shell ? "shell" : "claude", mode: prefs.mode, model: prefs.model, effort: prefs.effort, agent: here ? prefs.agent : "", code: codeMode(), ...(here && orchPick ? orchPick.body() : {}) });
         done.ids.forEach((id, i) => started.push({ id, at: job.at[i] ?? 0 }));
       } catch (error) { failed.push(job); startError = `${jobs.length > 1 ? `${(project(job.project) || {}).display || job.project}: ` : ""}${error.known ? error.message : NO_ANSWER}`; }
     }
@@ -5954,7 +5959,7 @@ function pageSession(startLayout) {
     // What Claude asks right now (a choice on screen, options its reply ends on, a menu) is the conversation's last turn:
     // it sits in the log under what led to it, not in the dock, and scrolls with the rest.
     const ask = h("div", { class: "chat-ask", hidden: true });
-    const log = h("div", { class: "record reader chat-log", role: "log", "aria-label": "Conversation", tabindex: "-1" }, body, ask);
+    const log = h("div", { class: "record reader chat-log", role: "log", "aria-label": "Conversation", tabindex: "-1" }, body, window.hubOrch ? window.hubOrch.chatBox(id) : null, ask);
     const draftKey = `chatDraft:${id}`;
     const input = h("textarea", { rows: 1, placeholder: "Message Claude", "aria-label": "Message Claude", enterkeyhint: "enter", autocapitalize: "sentences", spellcheck: true });
     input.value = saved.get(draftKey, "") || "";
@@ -6056,7 +6061,7 @@ function pageSession(startLayout) {
     const paintSend = () => {
       const stop = stops();
       if (send.classList.contains("stop") !== stop) { send.classList.toggle("stop", stop); fill(send, uiIcon(stop ? "stop" : "send")); send.title = stop ? "Stop Claude" : "Send"; send.setAttribute("aria-label", send.title); }
-      send.disabled = stop ? false : sending || (!input.value.trim() && !ready().length) || attached.some((a) => a.state === "up") || !!blocked(); input.placeholder = blocked() || (sessionWorking() ? "Queue a message" : "Message Claude");
+      send.disabled = stop ? false : sending || (!input.value.trim() && !ready().length) || attached.some((a) => a.state === "up") || !!blocked(); input.placeholder = blocked() || (window.hubOrch && window.hubOrch.placeholder(id)) || (sessionWorking() ? "Queue a message" : "Message Claude");
     };
     const sessionWorking = () => (session(id) || {}).state === "working";
     const say_ = (text) => { note.hidden = !text; note.textContent = text || ""; };
@@ -6226,7 +6231,7 @@ function pageSession(startLayout) {
     const bar = h("div", { class: "record-top" });
     const body = h("div", { class: "record-body" });
     entry.recordBody = body;
-    box.append(bar, body);
+    box.append(bar, body, window.hubOrch ? window.hubOrch.chatBox(id) : null);  // an orchestrator's plan and team, as it was left (ui/orch.js)
     pane.append(box);
     let folder = "";
     const askDelete = () => { const s = session(id); if (s) deleteSession(s); };
@@ -6330,7 +6335,7 @@ function pageSession(startLayout) {
     const tip = down ? "Not connected" : statusLine(s);
     const shown = down ? "offline" : shownState(s);
     const headDot = () => entry.head.querySelector(".dot");
-    if (!differs(entry.head, crewOn() && s.alive ? [s.agents && { ...s.agents, list: (s.agents.list || []).map((a) => a.state) }, entry.crewMode] : 0, s.state, s.title, s.short, s.mode, s.model, s.kind, s.alive, s.connected, s.phone, s.repo, s.isolate, s.tree, s.project, entry.full, entry.pending, down, ids.length, ids.indexOf(entry.id), !!entry.chat, phone.matches, (project(s.project) || {}).icon, feature("scratch"), scratchLive.has(s.id), scratch.sid === s.id, s.named, (ownerOf(s) || {}).display, soloHead(), panelOn(), layoutText(layout), zoomed)) { if (headDot()) headDot().title = tip; return; }
+    if (!differs(entry.head, crewOn() && s.alive ? [s.agents && { ...s.agents, list: (s.agents.list || []).map((a) => a.state) }, entry.crewMode] : 0, s.state, s.orch && s.orch.plan, s.title, s.short, s.mode, s.model, s.kind, s.alive, s.connected, s.phone, s.repo, s.isolate, s.tree, s.project, entry.full, entry.pending, down, ids.length, ids.indexOf(entry.id), !!entry.chat, phone.matches, (project(s.project) || {}).icon, feature("scratch"), scratchLive.has(s.id), scratch.sid === s.id, s.named, (ownerOf(s) || {}).display, soloHead(), panelOn(), layoutText(layout), zoomed)) { if (headDot()) headDot().title = tip; return; }
     entry.pane.setAttribute("aria-label", bareTitle(s));
     // Switching can take seconds: the control says so, and a second choice waits for the first.
     const pendingWhile = (what, work) => guard(async () => {
@@ -6368,7 +6373,7 @@ function pageSession(startLayout) {
     // or pointer coming down on Terminal reconnects a terminal the chat let go, in the moment before the click.
     // One Crew tab beside Chat and Terminal, once the session has a prompt to show; Tiles | Map switch inside it. On a
     // phone it opens from the strip's sheet and the ⋯ menu instead.
-    const crewTabs = crewOn() && !phone.matches && (!!(s.agents && s.agents.prompts) || !!entry.crewMode);
+    const crewTabs = crewOn() && !phone.matches && (!!(s.agents && s.agents.prompts) || !!entry.crewMode || !!(window.hubOrch && window.hubOrch.has(s) && /^(approved|stopped)$/.test(s.orch.plan)));
     const crewLast = () => entry.crewMode || (saved.get("crewModeLast", "crew") === "map" ? "map" : "crew");
     const crewStrip = () => {
       const pill = crewOn() && s.alive && window.hubCrew ? hubCrew.strip(s, { open: (anchor) => hubCrew.sheet(anchor, s.id, { onJump: (p) => jumpTo(entry, p), onView: (mode, pick) => showCrew(entry, mode, pick, "sheet") }) }) : null;
@@ -6979,7 +6984,7 @@ function pageSession(startLayout) {
     ? [...(ids.length > 1 ? [[`⌥1–${ids.length}`, "pane"]] : []), [prefixSpec().label, "leave terminal"], [`${prefixSpec().label} n`, "next for you"]]
     : [["↵", "back to terminal"], ...(ids.length > 1 ? [[`1–${ids.length}`, "pane"], ["z", zoomed ? "restore" : "zoom"]] : []), ...(ids.length < MAX_PANES ? [["s", "split"]] : []), ["p", "panel"], ["esc", zoomed ? "restore" : "project"]], {
     Enter: () => focusPane(Math.max(0, ids.indexOf(activeId))), 1: () => focusPane(0), 2: () => focusPane(1), 3: () => focusPane(2), 4: () => focusPane(3), 5: () => focusPane(4), 6: () => focusPane(5),
-    p: togglePanel,
+    p: () => { if (!(window.hubOrch && window.hubOrch.planKey(document.activeElement))) togglePanel(); },  // in an orchestrator's Crew, p opens its plan (ui/orch.js)
     P: () => { if (!feature("side_panel")) return; if (!panelOn()) togglePanel(); requestAnimationFrame(() => panelHost.focus()); },
     s: () => { const entry = entries.get(activeId), b = (entry && entry.pane.querySelector(".pane-split")) || top_.querySelector(".btn:not(.zoom-pill)"); if (b) splitMenu(b); },
     z: () => toggleZoom(),
@@ -11173,7 +11178,7 @@ window.addEventListener("keydown", (e) => {
     return;
   }
   // This listener runs first (capture). Esc inside something that closes itself on Esc is that thing's, not "go up a page".
-  if (key === "Escape" && e.target.closest && e.target.closest(".review, .peek-pop, .line-note-edit, .side-panel, .ro-line")) return;
+  if (key === "Escape" && e.target.closest && e.target.closest(".review, .peek-pop, .line-note-edit, .side-panel, .ro-line, .or-row.lift, .or-edit, .or-confirm")) return;
   const crewDetail = key === "Escape" && !isTyping(e.target) && !document.querySelector(".crew-sheet") && document.querySelector(".crew-layer.with-detail:not([hidden])");
   if (crewDetail && crewDetail.crewClose) { e.preventDefault(); crewDetail.crewClose(); return; }  // a helper's detail closes before the page goes up
   const crewIn = key === "Escape" && !isTyping(e.target) && !document.querySelector(".crew-sheet") && e.target.closest && e.target.closest(".crew-layer:not([hidden])");

@@ -387,6 +387,9 @@
 
   // ── A pane's crew layer: tiles or the map over the pane's body, sized by the room its tiles have ──
   const view = (sid, mode, { onJump, onMode, session: sessionOf }) => {
+    // An orchestrator's approved team has its own Crew (ui/orch.js); every other session, and the feature off, this one.
+    const team = window.hubOrch && window.hubOrch.crew(sid, mode, { onJump, onMode, session: sessionOf }, { watch, timeline, railPlace, refill });
+    if (team) return team;
     const el = h("div", { class: "crew-layer", role: "tabpanel", id: `crew-${sid}`, "aria-labelledby": `view-${sid}-crew`, tabindex: "-1" });
     const top = h("div", { class: "crew-top" });
     const main = h("div", { class: "crew-main" });

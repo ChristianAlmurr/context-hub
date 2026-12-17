@@ -1707,6 +1707,17 @@ story end to end: a real second hub (`server.py` on port 8670, socket `agent-hub
 answered, the Coder in its worktree, a finding, a close and a resume, stopping one role and everything, a restart of
 the hub, and the evidence (about 25 seconds; `ORCH_STORY_DIR` holds the instance's state).
 
+The pages are `ui/orch.js` and `ui/orch.css`. New session offers One session or With an orchestrator, and names the
+skills the roles lack before it starts. The plan shows under the orchestrator's turn, on Home as a card, and as a sheet
+at `#/s/<id>/plan`: change a row in place (Enter on its handle), move it (Space lifts it, the arrows move it, Space drops
+it, Escape puts it back; Alt and an arrow move it without lifting), take it out with Undo, then Approve and start (1),
+Work alone instead (2) or say what to change (3, or the message box). A role's question is answered the same way, in the
+conversation or on Home, by its number or in your own words. Once approved the plan is the rail above Crew's Tiles and
+Map, where each role shows its step, what it handed over and how it ended; `p` there opens the plan; Enter on a tile
+opens its detail, with Stop this role; Stop everything asks first. The sidebar and Home show `line`. With the feature
+off nothing of it is drawn and nothing asks `/api/orch`. `tests/orch_browser_check.py` drives all of it in headless
+Chrome against made-up sessions; `--seed` leaves every state in a project called orch-states and prints each address.
+
 ## Sync between devices
 
 Sync keeps memory stores the same on each of your Macs. It goes through a place none of them trusts: a private GitHub
