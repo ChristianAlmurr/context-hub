@@ -4,7 +4,7 @@ and the two-notice rule.
 
 - Mark unread and Mark done are kept on the server (POST /api/reads, POST /api/dones), so a second page (a phone)
   agrees. Both sit in a row's menu and a pane's ⋯; e and d do them on a row in the sidebar and on Home.
-- A session marked done folds into "Done" in the sidebar (on Home it stays in Working, quiet, while it works), keeps running, and tells nothing when it
+- A session marked done folds into "Done" in the sidebar (on Home into the Earlier fold, never Working), keeps running, and tells nothing when it
   finishes. A question, a permission prompt or an error brings it back, and lets the mark go. A session that needs you
   now can't be marked done. One you marked unread while on screen stays unread as you leave.
 - The crew sheet leads with one pill per helper at work and per one that failed, failed first and the only rose; a pill
@@ -327,11 +327,18 @@ try:
     check("a working session can be marked done", "Mark done" in items and "Mark unread" not in items, items)
     desk.pick("Mark done")
     check("marked done, it is out of the way", kind(desk, WORK) == "handled")
+    said = desk.js("(() => { const t = document.getElementById('toast'); return t && t.classList.contains('show') ? [t.firstChild.firstChild.textContent, (t.querySelector('.toast-act') || {}).textContent] : null; })()")
+    check("a toast says Marked done, with Undo", said == ["Marked done", "Undo"], said)
+    desk.js("document.querySelector('#toast .toast-act').click()")
+    check("Undo takes the mark back", waited(lambda: kind(desk, WORK) != "handled" and not state_part("dones").get(WORK), 5), [kind(desk, WORK), state_part("dones").get(WORK)])
+    desk.js(f"toggleDone(session('{WORK}'))")
+    check("and marking it again holds", waited(lambda: kind(desk, WORK) == "handled", 4))
+    time.sleep(0.4)
     check("on the server, stamped with when", waited(lambda: str(state_part("dones").get(WORK) or "").replace(".", "").isdigit(), 5), state_part("dones"))
     side = desk.js(f"(() => {{ const f = document.querySelector('#side .handled-fold'); return {{ fold: f && f.textContent, open: f && f.getAttribute('aria-expanded'), row: !!document.querySelector('#side .side-row[data-sid=\"{WORK}\"]') }}; }})()")
     check("the sidebar folds it into Done, out of the way", side["fold"] == "Done1" and side["open"] == "false" and not side["row"], side)
-    home = desk.js(f"(() => {{ const r = document.querySelector('#view .hm-working [data-nav=\"{WORK}\"]'); return {{ row: !!r, quiet: !!r && r.classList.contains('read'), check: !!r && !!r.querySelector('.done-mark[aria-label]'), handled: [...document.querySelectorAll('#view button')].some((b) => /handled/i.test(b.textContent)) }}; }})()")
-    check("Home keeps it in Working while it works, quiet, with its check, and no word Handled", home["row"] and home["quiet"] and home["check"] and not home["handled"], home)
+    home = desk.js(f"(() => {{ const w = document.querySelector('#view .hm-working [data-nav=\"{WORK}\"]'); return {{ working: !!w, handled: [...document.querySelectorAll('#view button')].some((b) => /handled/i.test(b.textContent)) }}; }})()")
+    check("a done session is not in Home's Working, even while it works (the fold has it), and no word Handled", not home["working"] and not home["handled"], home)
     desk.shot("desk-handled")
     desk.js("document.querySelector('#side .handled-fold').focus()")
     desk.key("Enter")

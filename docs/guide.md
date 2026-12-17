@@ -139,7 +139,7 @@ filled rose when it needs you, a check when it finished (faint once you've read 
 until you turn it on.
 
 **Mark done, mark unread.** A session's `⋯` menu (in the sidebar or its pane) has **Mark done**: it keeps running,
-but folds into **Done** and stays quiet until it needs you again; a question or an error always brings it back, even
+but folds into **Done** (with **Undo** in the note that says so) and stays quiet until it needs you again; a question or an error always brings it back, even
 one that came and went while no page was open.
 **Mark unread** puts a finish you have read back in Finished. On Home or a sidebar row, `d` and `e` do the same. Every
 device sees the same marks. **Settings › Features › Mark done** turns it off.

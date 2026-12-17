@@ -134,8 +134,9 @@ to's actions hold both; on Home and on a session's row in the sidebar `e` marks 
 leave, and is read again only when you come back. **Mark done** leaves the session running and folds it out of the way:
 into a **Done** fold under its project in the sidebar (a folded band of its own when the sidebar is sorted by what
 needs you), Home's one quiet fold under Finished ("N earlier", with what you have read; a done row has a check), the idle
-list of its project's Overview and the last section of Sessions. One that is still working stays in Working on Home and
-the Overview, quiet and with its check. A session marked done tells nothing when it finishes, and its pane says "Done".
+list of its project's Overview and the last section of Sessions, working or not: Working never lists it. Its rows close
+up in 150 ms before it leaves (none with still motion), and a toast says "Marked done" with **Undo**; one that needs you
+says "Answer it first". A session marked done tells nothing when it finishes, and its pane says "Done".
 The words are one per state: **Working**, **Needs you**, **Finished** (a turn ended and you haven't looked), **Idle**
 (you have) and **Done** (your own mark). A permission prompt, an error or
 a question in a finish you haven't read always brings it back, and the first page to see that lets the mark go, so

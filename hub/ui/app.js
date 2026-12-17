@@ -2133,13 +2133,23 @@ const setDone = (ids, on) => {
   sendDones(marks);
   sideKey = "";
 };
-const toggleDone = (s) => {
+// Its rows close up in 150 ms before it leaves for the Done fold, so the list doesn't jump (none with still motion).
+const collapseRows = (id, then) => {
+  const rows = stillMotion() ? [] : [...document.querySelectorAll(`#side .side-row[data-sid="${CSS.escape(id)}"], #view [data-nav="${CSS.escape(id)}"]`)].filter((el) => el.offsetParent && el.animate);
+  if (!rows.length) { then(); return; }
+  const runs = rows.map((el) => { el.style.overflow = "hidden"; return el.animate([{ height: `${el.offsetHeight}px`, opacity: 1 }, { height: "0px", opacity: 0, paddingBlock: "0px", marginBlock: "0px" }], { duration: 150, easing: "cubic-bezier(.23, 1, .32, 1)", fill: "forwards" }); });
+  // A row kept by its key may be drawn again in the fold: it must come back whole, so the animation goes before the redraw.
+  setTimeout(() => { runs.forEach((run) => run.cancel()); rows.forEach((el) => { el.style.overflow = ""; }); then(); }, 150);
+};
+const toggleDone = (s, after = () => {}) => {
   if (!s || !markDoneOn()) return;
   const on = !isHandled(s);
-  if (on && !canMarkDone(s)) { toast("It needs you first"); return; }
+  if (on && !canMarkDone(s)) { toast("Answer it first"); return; }
   setDone([s.id], on);
-  toast(on ? "Marked done. It comes back when it needs you" : "Not done any more");
-  render();
+  if (on) toast("Marked done", false, { text: "Undo", run: () => { setDone([s.id], false); render(); } });
+  else toast("Not done any more");
+  const done = () => { render(); after(); };
+  if (on) collapseRows(s.id, done); else done();
 };
 // A session that came back (it asks something new, or failed) lets its mark go, on whichever device sees it first.
 const releaseDones = () => {
@@ -3328,8 +3338,10 @@ function pageNow() {
       const s = session(navKey);
       if (!s || needs.inside()) return;
       const navs = [...view.querySelectorAll("[data-nav]")].map((e) => e.dataset.nav), at = navs.indexOf(navKey);
-      toggleDone(s); draw(true);
-      if (!view.querySelector(`[data-nav="${CSS.escape(s.id)}"]`)) { const next = [...view.querySelectorAll("[data-nav]")].map((e) => e.dataset.nav).find((nav) => navs.indexOf(nav) > at); navKey = next || navKey; markNav(); }
+      toggleDone(s, () => {
+        draw(true);
+        if (!view.querySelector(`[data-nav="${CSS.escape(s.id)}"]`)) { const next = [...view.querySelectorAll("[data-nav]")].map((e) => e.dataset.nav).find((nav) => navs.indexOf(nav) > at); navKey = next || navKey; markNav(); }
+      });
     },
     " ": () => { if (!needs.space() && session(navKey)) peekSession(navKey); },
     Escape: () => needs.inside() ? needs.out() : goUp(),
@@ -3338,11 +3350,11 @@ function pageNow() {
 
   const gather = () => {
     rows.needs = waitingRows();
-    // Marked done: one that still works stays in Working, quiet, with its check; the rest go to the Earlier fold.
+    // Marked done, working or not, goes to the Earlier fold only: Working is what you are waiting on.
     const doneRow = (s) => ({ ...rowOf(s), p: ownerOf(s), read: true, facts: ["done"] });
-    const busy = (s) => s.state === "working" || s.state === "closing";
-    rows.handled = S.sessions.filter((s) => isHandled(s) && !busy(s)).map(doneRow);
-    rows.working = [...S.sessions.filter(busy).sort((a, b) => b.created - a.created).map((s) => isHandled(s) ? doneRow(s) : { ...rowOf(s), p: ownerOf(s) }),
+    const busy = (s) => (s.state === "working" || s.state === "closing") && !isHandled(s);
+    rows.handled = S.sessions.filter(isHandled).map(doneRow);
+    rows.working = [...S.sessions.filter(busy).sort((a, b) => b.created - a.created).map((s) => ({ ...rowOf(s), p: ownerOf(s) })),
       ...S.projects.filter((p) => p.dreaming).map((p) => ({ nav: `d:${p.name}`, href: `#/p/${P(p.name)}/dreams`, state: "dreaming", title: "Dreaming", line: p.batch ? `Reading ${countOf(p.batch, "session")}` : "Reading the latest sessions", p }))];
     rows.done = finishedNow().map((s) => finishedRow(s, toggleRead)).sort((a, b) => (b.at || 0) - (a.at || 0));
   };
@@ -3561,12 +3573,12 @@ function pageHome(name) {
     needs.draw(needRows);
     needsPart.set(needs.el.childElementCount ? [needs.el] : [], { n: needsCount(name) });
     placeNeeds();
-    const busy = live.filter((s) => s.state === "working" || s.state === "closing").sort((a, b) => b.created - a.created);
+    const busy = live.filter((s) => (s.state === "working" || s.state === "closing") && !isHandled(s)).sort((a, b) => b.created - a.created);  // marked done: with the rest, quiet
     const over = live.filter((s) => s.state === "finished" && !isHandled(s) && (!isRead(s) || kept.has(s.id))), rest = live.filter((s) => !busy.includes(s) && !over.includes(s)).sort((a, b) => b.created - a.created);
     const ended = sessions.filter(gone).sort((a, b) => (b.closedAt || b.created) - (a.closedAt || a.created)), endedWord = ended.every((s) => s.state === "ended") ? "ended" : "closed";
     const keepRow = (row) => row_(row.nav, calmFacts(row), () => calmRow(row));
     doneRows = over.map((s) => { const row = { ...projectRow_(s), read: isRead(s) }; row.onRead = () => toggleRead(row); return row; });
-    work.set(busy.map((s) => isHandled(s) ? { ...projectRow_(s), read: true, facts: [...projectRow_(s).facts, "done"] } : projectRow_(s)).map(keepRow), { n: busy.length });
+    work.set(busy.map(projectRow_).map(keepRow), { n: busy.length });
     done.set(doneRows.map(keepRow), { n: doneRows.filter((r) => !r.read).length });
     idle.set(rest.map(projectRow_).map(keepRow), { n: rest.length });
     const running = busy.length + over.length + rest.length;
@@ -11729,8 +11741,7 @@ window.addEventListener("keydown", (e) => {
     const s = session(rowSid);
     if (key === "d") {
       const group = e.target.closest("[data-project]"), where = group && group.dataset.project;
-      toggleDone(s);
-      requestAnimationFrame(() => { const back = sideList.querySelector(`[data-key="s:${CSS.escape(s.id)}"]`) || (where && sideList.querySelector(`[data-project="${CSS.escape(where)}"] .handled-fold`)) || sideList.querySelector(".handled-fold"); if (back) back.focus({ preventScroll: true }); });
+      toggleDone(s, () => requestAnimationFrame(() => { const back = sideList.querySelector(`[data-key="s:${CSS.escape(s.id)}"]`) || (where && sideList.querySelector(`[data-project="${CSS.escape(where)}"] .handled-fold`)) || sideList.querySelector(".handled-fold"); if (back) back.focus({ preventScroll: true }); }));
     } else if (canUnread(s)) markUnread(s);
     else if (isDone(s) && !isRead(s)) { setRead([s.id], true); toast("Marked read"); render(); }
     return;
