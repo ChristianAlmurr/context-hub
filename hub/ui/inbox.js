@@ -24,7 +24,10 @@
   // ── The bell: a quiet glyph; a number only when something waits, rose while anything needs you or failed ──
   const paintBell = (button, c = counts()) => {
     const n = c.badge > 99 ? "99+" : String(c.badge), had = button.querySelector(".inbox-n");
-    button.setAttribute("aria-label", labelOf(c));
+    // On Home (a desk) the bell goes to Home's own list rather than opening it again, and says so.
+    const here = route().name === "now" && !phone.matches;
+    button.setAttribute("aria-label", here && c.all ? `Go to what needs you: ${words(c)}` : labelOf(c));
+    button.dataset.label = here ? "Go to what needs you" : "Inbox";  // its hover tip
     button.setAttribute("aria-expanded", panel ? "true" : "false");
     button.classList.toggle("on", !!panel);
     if (!c.badge) { if (had) had.remove(); return button; }
@@ -108,6 +111,8 @@
     const to = first.querySelector(".q-t, a[href], button") || first;
     if (!to.hasAttribute("tabindex") && !to.matches("a[href], button")) to.setAttribute("tabindex", "-1");
     to.focus({ preventScroll: true });
+    // A brief wash on the row, so the jump reads as meant: nothing moves, and none with still motion.
+    if (!stillMotion()) { first.classList.remove("hm-found"); void first.offsetWidth; first.classList.add("hm-found"); first.addEventListener("animationend", () => first.classList.remove("hm-found"), { once: true }); }
     return true;
   };
   const press = (from) => { if (!panel && route().name === "now" && !phone.matches && toHome()) return; toggle(from); };

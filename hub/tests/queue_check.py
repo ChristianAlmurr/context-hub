@@ -152,18 +152,19 @@ try:
 
     # ── Counts ──
     tally = lambda: c.js("(document.querySelector('#status .need') || {}).textContent")
-    check("the status bar, the tab and Sessions count the same sessions", tally() == "4 sessions need you" and "(4 waiting" in c.js("document.title") and c.js("attentionCounts().needs") == 4, [tally(), c.js("document.title")])
+    check("the tab and Sessions count the same sessions", "(4 waiting" in c.js("document.title") and c.js("attentionCounts().needs") == 4, c.js("document.title"))
+    check("with the inbox on, the status bar has no needs-you count: the bell says it", tally() is None, tally())
     card = c.js(f"(() => {{ const e = document.querySelector('.hm-project[data-nav=\"p:{project}\"] .q-line.is-needs'); return e && e.firstChild.textContent; }})()")
     check("the project's row says so", card == "Needs you", card)
     c.js("document.querySelector('#status .work').click()"); time.sleep(0.4)
     check("working goes to Working on Home", c.js("document.querySelector('.hm-working .qrow.sel')?.dataset.nav") == E, c.js("navKey"))
     first = c.js("forYou()[0].id")
-    c.js("document.querySelector('#status .need').click()"); time.sleep(1)
-    check("need you goes to the first of them", c.js("location.hash") == f"#/s/{first}", c.js("location.hash"))
+    c.js("nextForYou()"); time.sleep(1)
+    check("next for you goes to the first of them", c.js("location.hash") == f"#/s/{first}", c.js("location.hash"))
     for sid in (A, B, C):
         state(sid, state="finished")
     go(f"#/p/{project}")
-    check("one stopped by an error still counts, on the bar and the project's tab", tally() == "1 session needs you" and c.js("!!document.querySelector('.ptab[data-key=\"tab:home\"] b.hot')"), tally())
+    check("one stopped by an error still counts, on the project's tab", c.js("!!document.querySelector('.ptab[data-key=\"tab:home\"] b.hot')"), tally())
     for sid in (A, B, C):
         state(sid, state="needs")
 
@@ -311,7 +312,7 @@ try:
         return json(s); }; return tick(); })()""" % (project, project)); time.sleep(0.6)
     counts = lambda: [c.js("document.querySelector('.rv-line').textContent"), c.js("(document.querySelector('#side [data-key=home] .count') || {}).textContent || String(hubInbox.counts().badge)"), tally()]
     go("#/sessions"); go("#/")
-    check("Home's line, the inbox's bell (Home's row, with it off) and the status line count sessions and dream questions as one, and say so", counts() == ["6 things need you", "6", "6 things need you"], counts())
+    check("Home's line and the inbox's bell (Home's row, with it off) count sessions and dream questions as one, and say so; the status line leaves it to the bell", counts() == ["6 things need you", "6", None], counts())
     go(f"#/p/{project}")
     both = c.js("[document.querySelector('.ptab[data-key=\"tab:home\"] b').textContent, document.querySelector('.needs-here .n').textContent]")
     check("the project's tab and its Needs you say the same number", both == ["6", "6"], both)

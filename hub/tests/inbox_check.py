@@ -286,9 +286,10 @@ try:
     # ── The bell: what needs you, in rose; the finished work only when nothing needs you ──
     check("a bell sits on the sidebar's top row", waited(lambda: desk.js(f"!!document.querySelector('{BELL}')"), 6))
     check("its number is what needs you (a question and an error), rose, not the finished work too", waited(lambda: badge(desk) == ["2", True], 6), badge(desk))
-    check("the bell, Home's heading and the status line say one number", waited(lambda: heading(desk) == 2 and tally(desk) == 2, 6), [badge(desk), heading(desk), tally(desk)])
+    check("the bell and Home's heading say one number", waited(lambda: heading(desk) == 2, 6), [badge(desk), heading(desk)])
+    check("the status bar has no needs-you count with the inbox on", tally(desk) == 0 and desk.js("!document.querySelector('#status .need')"), tally(desk))
     label = desk.js(f"document.querySelector('{BELL}').getAttribute('aria-label')")
-    check("its name says it all, an error counted with what needs you", label == "Inbox, 2 need you, 2 finished", label)
+    check("on Home its name says where it goes and what waits, an error counted with what needs you", label == "Go to what needs you: 2 need you, 2 finished", label)
     check("Home's row has no count of its own: the sidebar has one number", desk.js("!document.querySelector('#side [data-key=\"home\"] .count')"))
     desk.js("document.querySelector('.side-list').scrollTop = 9999"); time.sleep(0.5)
     check("and no card at the foot, even with the row out of sight", desk.js("!document.querySelector('#alerts .alert')"))
@@ -300,6 +301,7 @@ try:
     time.sleep(0.4)
     check("on Home the bell opens no panel", not opened(desk))
     check("it takes the focus to Home's first waiting row", desk.js("!!(document.activeElement && document.activeElement.closest('#view .hm-main .hm-needs > [data-nav]'))"), desk.js("document.activeElement.outerHTML.slice(0, 80)"))
+    check("and the row it lands on gets a brief wash", desk.js("!!document.querySelector('#view .hm-needs > .hm-found')") or desk.js("matchMedia('(prefers-reduced-motion: reduce)').matches"))
 
     # ── The panel (g i on Home still opens it, as anywhere) ──
     desk.js("hubInbox.open()")

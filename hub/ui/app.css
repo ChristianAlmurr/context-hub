@@ -5074,3 +5074,5 @@ a.crew-what { color: inherit; text-decoration: none; }
   .preset-acts .icon { width: 44px; height: 44px; }
   .preset-acts .btn { min-height: 44px; }
 }
+/* The bell on Home lands on Home's first waiting row: a brief wash says that is where it went. */
+.hm-found { animation: crew-found 1.2s var(--out); }

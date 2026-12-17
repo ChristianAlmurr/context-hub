@@ -489,8 +489,8 @@ const bind = (hints, actions = {}) => { pageHints = hints; pageKeys = actions; d
 const inTerminal = () => !!(document.activeElement && document.activeElement.closest && document.activeElement.closest(".xterm"));
 function drawStatus() {
   const { needs: asking, working } = attentionCounts();  // the sessions' own numbers, the same as the browser tab's and Sessions'
-  // With the inbox, the status line says the bell's number (Home's heading's): a dream's question counts too.
-  const needs = inboxOn() ? homeNeeds() : asking, things = needs !== asking;
+  // With the inbox on, the bell carries what needs you, so the status line doesn't say it again.
+  const needs = inboxOn() ? 0 : asking, things = false;
   const hints = chording() ? [["g", "then"], ["h", "home"], ...(inboxOn() ? [["i", "inbox"]] : []), ["d", "dreams"], ["m", "memory"], ["n", "new session"], ["a", "all sessions"], ["s", "sidebar"], [",", "settings"]] : prefix.armed ? prefixHints() : typeof pageHints === "function" ? pageHints() : pageHints;
   fill(status_, hints.map(([keys, word]) => h("span", {}, h("kbd", { textContent: keys }), word)), inTerminal() || prefix.armed ? null : [hints.some(([keys]) => keys === "/") ? null : h("span", {}, h("kbd", { textContent: "/" }), "go to"), h("span", {}, h("kbd", { textContent: "?" }), "keys")],
     h("span", { class: "tally" }, working ? h("button", { type: "button", class: "work", "data-key": "tally-work", title: "Show what is working", textContent: `${working} working`, onclick: () => homeTab("working") }) : null,
