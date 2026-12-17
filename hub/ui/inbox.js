@@ -9,9 +9,10 @@
   const FILTERS = [["all", "All"], ["needs", "Needs you"], ["finished", "Finished"], ["errors", "Errors"]];
   const unread = () => finishedNow().filter((s) => !isRead(s));
   const kindOf = (row) => row.state === "error" ? "errors" : "needs";
+  // Counted as Home counts (homeNeeds: every dream question, though the list shows a project's first with "n more").
   const counts = () => {
-    const waiting = waitingRows(), fin = unread().length, errors = waiting.filter((r) => kindOf(r) === "errors").length;
-    return { all: waiting.length + fin, needs: waiting.length - errors, finished: fin, errors, loud: waiting.length > 0 };
+    const waiting = homeNeeds(), fin = unread().length, errors = waitingRows().filter((r) => kindOf(r) === "errors").length;
+    return { all: waiting + fin, needs: waiting - errors, finished: fin, errors, loud: waiting > 0 };
   };
   const words = (c) => [c.needs ? `${c.needs} ${c.needs === 1 ? "needs" : "need"} you` : "", c.errors ? countOf(c.errors, "error") : "", c.finished ? `${c.finished} finished` : ""].filter(Boolean).join(", ");
   const labelOf = (c) => c.all ? `Inbox, ${words(c)}` : "Inbox, nothing waits on you";
