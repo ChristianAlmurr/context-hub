@@ -272,6 +272,19 @@ out of the plan. Add a role brings it back." (a toast with Undo in the hub).
 edge), ↑ ↓ to move, Space to drop, Esc to put back; or ⌥↑ / ⌥↓ without lifting; or the two buttons in the edit [15].
 A live region says "Lifted. Arrow keys move it, Space drops it, Escape puts it back." and "Coder is now step 1 of 3".
 
+**What a move means [98].** The order on screen is the order that runs: the numbers always rise from top to bottom,
+and a move changes when the role runs, never only where its row sits. A row that lands between two rows of the same
+step joins that step ("At the same time"); anywhere else it becomes a step of its own, and the steps after it count
+on. A row left alone in its step loses the bracket and the words. The title ("Four roles in 3 steps"), the overlap
+warning and the words said ("Researcher is now step 3 of 4": the step, not the row) follow at once. The edit has a
+checkbox "At the same time as the row above" for joining a step without dragging. Removing a row says so in the live
+region: "Took the Researcher out of the plan."
+
+**Number keys [106].** A number drawn on a control is a key that works there: `1` `2` `3` on Home's card and in the
+sheet over Crew; a role's choices by their numbers on Home, in the conversation and in Crew's detail, by the hub's own
+rule for a question (not while typing, not in the moment the card came up). Where the keys can't work, the numbers
+aren't drawn.
+
 **Handle's name:** "Designer, step 1 of 3. Enter changes it, Space lifts it to move". `aria-expanded` when open.
 
 **States**
@@ -286,13 +299,21 @@ A live region says "Lifted. Arrow keys move it, Space drops it, Escape puts it b
 | Two roles overlap | `.or-warn` under the later row: "The Designer and the Coder may both touch `hub/settings/`. Two roles never edit the same files at once: change one of them, or let them run one after another." [17] |
 | Failed to save an edit | `.fail-line` above the rows: "Your change to the Coder's row wasn't saved: the session didn't answer. The row shows what you typed." + Save again |
 | Offline | `.fail-line`: "You're offline. The plan is as it was at 14:01; approving waits until the hub can be reached." + Try again. Approve is `aria-disabled` |
-| Approved | rows stay, without handles or Add; `.or-said` with the open gate marker: "You approved the plan at 14:02. The Designer started." In the conversation the whole sheet folds to a note with "Open the plan" |
+| Approved | rows stay, without handles or Add; `.or-said` with the open gate marker: "You approved the plan at 14:02. The Designer started." In the conversation the rows fold away and the same `.or-said` line stays, with "Open the plan", for as long as the page is open: that line is where moment 3 plays, and focus moves to it (`tabindex="-1"`). A page opened later shows the one-line note. Crew becomes the team's Crew in the same moment, without a reload |
+| Didn't load | `.fail-line` in the plan's place: "The plan didn't load: the hub didn't answer." + Try again. Never an empty box under a head that says "Needs you" |
 | Nobody (works alone) | no sheet. One `.turn.note` with the orchestrator's mark: "Working alone: this is one small change, and a team would cost more than it adds." Nothing on Home [13] |
 | No roles left | Approve says "The plan has no roles. Add one, or choose Work alone instead." |
 
 **Widths.** `.or-plan` is a container. Under 520 px wide: the row becomes `16px 1fr 28px`, the sentence drops under
 the name, the edit's labels sit above their fields. At 1440, 1024 and 900 the three-column row holds. At 320 the facts
 wrap one per line.
+
+**On a phone [105].** The action row is stuck to the bottom of the plan and the conversation's jump-to-latest arrow
+never sits on it. A row's handle is a `⋯` button, 44 px, named "Change the Designer's row"; it opens the edit, which
+scrolls fully into view and unsticks the action row while it is open. A role's name is plain text, not a link (the
+role opens from the edit). No keys are drawn.
+
+**An edit opens in view** at every width: the whole `.or-edit`, its Done button included, above the composer.
 
 **Motion.** Approve: moment 3, the gate marker parts and the answered line rises (`motion.md`). The edit opens with
 `crew-in` 160 ms.
@@ -328,7 +349,7 @@ For a session with an approved plan, `.crew-board` starts with:
 `.crew-now` the step in hand, or (`.strong`) why it waits; when done, `.or-over` a file icon + the file it handed over
 (mono, `--accent-ink`); footer = step line + words ("Step 2 of 6"; for a role still to come, its count: "5 steps",
 so the tile doesn't say "After the Designer" twice). Edges: `.s-running` as today; `.s-waits` 3 px `--trouble`;
-`.s-done` 3 px `--done`. A waiting tile carries a primary **Answer**; a failed one **Resume it**. The tile's name for
+`.s-done` 3 px `--done`. A waiting tile carries a primary **Answer**; a failed one **Ask the orchestrator to carry on** [103]. The tile's name for
 screen readers: "Designer: Step 2 of 6. Research patterns".
 
 **The detail** (`.crew-side`, as today), for a role: header mark + name + close; "Version 3 · Opus 5.5, high · Open
@@ -354,18 +375,34 @@ flex row: as a flex row each file name becomes a column and the sentence breaks 
 
 **Sidebar.** Nothing new [24]. The session's second line (`.sub .what`): "Planning", "The plan waits for you"
 (`.st-needs`), "Designer working", "Designer waits for you", "Coder working · Designer done", "Coder working · 1
-finding", "Done · PR #128 open". The Crew fold lists each role: `.crew-mark` (6 px; jade working, rose `.c-waits`,
-periwinkle done), name, and in `.crew-state` "2/6", "waits", "done".
+finding", "Done · PR #128 open". The session's head in its pane says the same words, not the orchestrator's last
+message. Phase 2 [103]: the Crew fold lists each role: `.crew-mark` (6 px; jade working, rose `.c-waits`, periwinkle
+done), name, and in `.crew-state` "2/6", "waits", "done".
 
-**Home's row** for the session: before the line, a step line with one square per role (`aria-label` "The team: one
-square for each role").
+**Home's row** for the session shows the same line. A plan's row leads with the orchestrator's mark and "Plan", then
+the plan's title ("Four roles in 3 steps"), not its summary alone. Phase 2 [103]: before the line, a step line with
+one square per role (`aria-label` "The team: one square for each role").
+
+**Several needs from one session on Home [102].** One card for a session, never two. The card shows the need that
+blocks the most: the plan before any role's question, then the questions, oldest first. Its head says how many wait:
+"Designer waits for you · 1 of 2". Answering one puts the next in the same card, in place: the answered line shows
+for a moment as it does for one need, the new question is announced, focus goes to its first choice, and no moment
+plays twice. Folded, the session is one row with "· 2 waiting" after its line. The count at the top of Home counts
+needs ("4 things need you"), the sidebar's count counts sessions.
 
 **A role's gate** (on Home, in the conversation, and in Crew's detail), `gateBody` in the mock-up: `.qa-q` the role's
 question · `.hm-said` "Step 3 of 6, 'Offer directions'. Both are drawn in `directions.html`. The Designer would pick
 B: fewer decisions on a phone." (the file is a link) · `.qa-list[data-cols=2]` of the role's options (`role=radio`),
 then the words field · `.or-gate`: "The Designer stops here until you answer. Your words go back to the same
 Designer." Only the person's answer opens a gate. Answered: "You answered the Designer: B, a switch per channel. It
-carries on with that."
+carries on with that." The line stays while the page is open and is a one-line note afterwards; focus moves to it.
+In a column under 420 px (Crew's detail, a phone) the choices are one per row. The question is `--ink`, the file a
+link inside its sentence.
+
+**Between your answer and the role's next step [104]** nothing says "Waits for you" any more, anywhere: the tile
+moves to "Working now" with `.crew-now` "You answered: B, a switch per channel" and the step line's word "Carries
+on", no Answer button and no rose edge; the lead tile reads "Passing your answer to the Designer"; the rail's cell is
+`.run`; the session's line is "Designer carries on".
 
 **States of Crew**
 
@@ -373,8 +410,9 @@ carries on with that."
 |---|---|
 | Working | rail with one `.run`; "Working now" |
 | Waits for you | the rail's cell and the tile in rose; section "Waits for you"; the session's head rose-washed |
-| A role failed | tile `.s-failed`, `.crew-now.strong`: "Ended without a report at 'Test'. Nothing is marked done." + Resume it. Rail `.bad` "Not finished". Never shown as done |
-| Stopped when the session closed | `.fail-line.calm` on top: "The session closed while the Coder worked. Nothing was lost: its commits are on its branch, and the orchestrator can wake the same Coder." + Resume the session. The tile: "Stopped" |
+| A role failed | tile `.s-failed`, `.crew-now.strong`: "Ended without a report at 'Test'. Nothing is marked done." + **Ask the orchestrator to carry on** (opens the conversation with the composer focused and "Carry on with the Coder from 'Test'." typed, not sent) [103]. Rail `.bad` "Not finished". Never shown as done. The section "Not finished" comes after "Working now" and before "To come" [100] |
+| Stopped when the session closed | the session is closed, so it has no Crew: the line is in its conversation [101]. `.fail-line.calm`: "The session closed while the Coder worked. Nothing was lost: its commits are on its branch, and the orchestrator can wake the same Coder." + Resume the session. Once resumed, Crew shows the tile as "Stopped" |
+| Didn't load | "The team didn't load: the hub didn't answer." + Retry |
 | Very many roles | the grid wraps as today (4, 3, 2, 1 columns by container); the rail's cells shrink to their mark and step line, names ellipsed; over 8 roles the rail scrolls sideways inside itself |
 | Finished | every cell `.done`; lead tile "Reported. Pull request #128 is open."; no Stop |
 | Loading | skeleton blocks where the rail and tiles will be; `aria-busy` |
@@ -382,8 +420,21 @@ carries on with that."
 
 **Motion.** Moment 1 when the team first shows; moment 2 on a handover (`motion.md`).
 
-**Keys in Crew.** As today, plus `p` opens the plan; Enter on a tile opens its detail; Esc closes the detail, then
-Crew.
+**Colour in Crew.** The section label "Waits for you" and its tile's edge are rose; jade is only for "Working now".
+The lead tile's edge follows what the orchestrator does: jade while a role works, rose while it waits with a role
+for the person, none when all is done.
+
+**Keys in Crew.** As today, plus `p` opens the plan (the key line at the foot says "p plan" there); Enter on a tile
+opens its detail; Esc closes the detail, then Crew. One Esc closes what one key opened: the detail opened with Enter
+and the plan opened with `p` each close on the first Esc, and focus goes back to the tile or to "Open the plan".
+When the rail holds more cells than fit it is one tab stop ("The plan's steps", arrows scroll it) and keeps the
+working cell in view.
+
+**On a phone [105].** Crew opens from the session's `⋯` menu, as for every session, and so does Map: the Tiles/Map
+switch isn't drawn. No rail. A tile opens its detail over the whole pane.
+
+**Not in phase 1 [103]:** the per-role fold in the sidebar, the squares on Home's rows, a number for what each role
+used (the hub has none; never an invented one), and waking a single role without the orchestrator.
 
 ### 1.4 Settings › Roles: the list (`#/settings/roles`, `g r`)
 

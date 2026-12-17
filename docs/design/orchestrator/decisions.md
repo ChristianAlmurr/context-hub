@@ -317,6 +317,41 @@ Each of these was wrong in a PNG and is fixed in the mock-up and the spec.
 97. **Try it offers the worktree New session offers**, by the same rule. Why: it is the one true way the hub has to
     keep a try out of the project's folder.
 
+### After the first look at the built orchestrator pages, 17 Dec
+
+98. **In a plan, the order on screen is the order that runs.** A move changes when the role runs: between two rows
+    of one step it joins the step, anywhere else it is a step of its own; numbers always rise. Why: on the built
+    page a moved row kept its step (the list read 1, 2, 1, 3) while the page announced "Researcher is now step 4 of
+    4", which was untrue. The edit gets "At the same time as the row above".
+99. **The team appears only when it appears.** Moment 1 plays when the plan is approved with the page open, or on
+    the first look at a run that is still live, remembered per device for good. Never for a finished or stopped
+    team. Why: built from my looser line ("opened for the first time in that run") it played on every first open in
+    a tab, also for a team that finished an hour before, which the contract forbids ("a page opened afterwards shows
+    the end state"). Marks print at 8 ms a pixel from 30 ms: at 10 and 50 the last pixel landed at 490 by the
+    numbers, and 383 to 517 ms when timed.
+100. **Roles that didn't finish come after "Working now", before "To come"** (the builder's order, kept). Why:
+     trouble belongs above what hasn't started.
+101. **A closed session's stopped team is said in its conversation**, with Resume the session. Why: a closed session
+     has no Crew, and the conversation is what opens.
+102. **Several needs from one session are one card on Home**, the most blocking first (plan, then questions, oldest
+     first), with "1 of 2" in its head and the next one arriving in place. Why: two cards for one session read as
+     two sessions, and answering the second before the first can be moot.
+103. **Left out of phase 1, by choice:** the per-role fold in the sidebar, the squares on Home's rows, per-role usage
+     (no true number exists) and waking one role by itself (no way to do it). A role that didn't finish gets "Ask
+     the orchestrator to carry on" instead, which opens the conversation with the words typed and not sent. Why:
+     a failed state with no next step is a dead end; the rest are conveniences the session's line already covers.
+104. **Once you have answered, nothing says "Waits for you"**, in Crew either: "You answered: … · Carries on" until
+     the role's next step. Why: on the built page the conversation said "You answered the Designer" while Crew still
+     showed the question with an Answer button that opened nothing.
+105. **On a phone:** Crew and Map open from the session's menu (no Tiles/Map switch), a plan row's handle is a `⋯`
+     that opens the edit in view, the action row is stuck to the bottom and unsticks while a row is edited, and a
+     role's name in the plan isn't a link.
+106. **A number drawn on a control is a key that works there**, or it isn't drawn. Why: the sheet over Crew showed
+     1 2 3 and a role's question showed 1 to 4, and none of them did anything.
+107. **An answered line stays while the page is open** and is a note afterwards; focus moves to it. Why: it is
+     where the gate is seen to open, and on the built page Approve swapped the whole plan for a note in under
+     400 ms with nothing moving and focus dropped to the page.
+
 ### Open, with the default taken
 
 - Does the merge (moment 4) read at 460 ms? Three beats, timed but never watched at speed; if not, drop a beat or allow it 600 ms. Default: 460 ms.
