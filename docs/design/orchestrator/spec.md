@@ -186,11 +186,12 @@ is the default, so the usual case comes first:
 
 - **Brief suggests one session (most briefs).** No section, no radios. One `p.quiet-line` (13/18 `--soft`,
   margin-top 16): "Starts as one session." + `button.rv-link` **Use an orchestrator instead**. The foot button says
-  "Start" and the side sheet is as today. Pressing the link replaces the line with the section below, With an
+  "Start in tidepool", as today, and the side sheet is as today. Pressing the link replaces the line with the section below, With an
   orchestrator selected and in focus, and it stays open on this brief. On a phone the link keeps a 44 px target. [79]
 - **Brief suggests a team**, or the person pressed that link: the section below.
 
-- `section.rv-sec` titled "How to start"; inside, a `role="radiogroup"` of two `button.rv-row.br-way[role=radio]`:
+- `section.rv-sec` titled "How to start"; inside, a `role="radiogroup"` of two `button.rv-row.br-go[role=radio]`
+  (`.br-way` is already a technique's row):
   a 14 px radio (decorative, `aria-hidden`), then `strong` + optional `.tag` "Suggested" + `small` (13 `--soft`).
 - Copy. **With an orchestrator**: one sentence of why, written by Brief for this request ("This is three parts that
   can each be judged alone: a design, a build, a review."), then always "It plans a small team and shows you the plan
@@ -199,7 +200,34 @@ is the default, so the usual case comes first:
   has only its second sentence: Brief gave no reason for a team, so none is invented.
 - The side sheet (`.br-why`) explains the choice in force: `.br-k` "Why an orchestrator", a 20/26 line, two short
   paragraphs, and "You see the plan first. Nothing starts until you approve it, and one session is always a choice."
-- Foot button: "Start with an orchestrator" or "Start". `⌘↵`.
+  The 20/26 line is Brief's own reason for this request. Opened from the quiet line there is none, so the line is
+  "It plans first, and shows you the plan": never a reason nobody gave.
+- **Roles you'd like** (`.br-team-box`, only while With an orchestrator is chosen), after the two radios and flush
+  with them, not indented under One session: `h3` "Roles you'd like" 14/20 600 · `.quiet-line` "A wish, not a plan:
+  the orchestrator follows it or says why not." · a `role="group"` of rows `label.rv-row.br-role` (the checkbox is
+  inside the label, so the whole row is the target): checkbox 16 · mark 15 · name 14/500 · `.tag` "Suggested" on
+  Brief's picks, which start ticked · the role's "use when" 13 `--soft` on the same line, cut with an ellipsis (its
+  `title` has all of it). Row 32 px. Phone: name and tag, then "use when" on one line under them; row at least 44 px,
+  checkbox 22. `dir="auto"` goes on the name's own span, never on the row, so a right-to-left name stays beside its
+  box.
+  - More than six roles: the ticked and the suggested first, then others up to six; the rest behind `.rv-link`
+    "8 more roles", which opens them in place and stays open on this brief.
+  - A role that names a skill this Mac doesn't have, ticked or not (the orchestrator may pick any): one `.or-warn`
+    "The Designer names the skill `access-check`, which isn't installed on this Mac. It would start without it and
+    say nothing. Open the role". Several: still one `.or-warn`, "3 roles name skills that aren't installed on this
+    Mac: Designer (access-check), Coder (repo-tests), QA (ghost). Each would start without them and say nothing.
+    Open Roles".
+  - Loading: three `.skel`, "Reading the roles". Failed: `.fail-line` "The roles couldn't be read: …" + Try again.
+    None on: "No role is switched on, so the orchestrator would work alone."
+  - Under the box, `.quiet-line`: "Mode, model and effort below are the orchestrator's. Each role has its own."
+- **Make it stronger** with an orchestrator leaves out the techniques it replaces (Subagents, Teams, Workflow, Batch,
+  Code review, Fresh eyes) and says so in one `.quiet-line` at its head: "Left out with an orchestrator: Subagents
+  and Code review. It plans its own helpers and its own review. One session brings them back." (Only the ones this
+  brief had.)
+- Above the cost line, `--faint`: "Read 8 lines of project memory." or "Read 40 of 312 lines of project memory: the
+  pinned and newest first." Nothing when none was read.
+- Foot button: "Start with an orchestrator" or "Start in tidepool". `⌘↵` while the switch is on; off, the page is
+  today's page, with no key and no hint.
 - Home's start box gains nothing but a line in More options ("With an orchestrator"): nothing under the box, no
   hint beside it [80]. New session's form gets the same two-way choice as a `.seg` under Mode, One session chosen.
 - Keys: arrows move between the two radios; `⌘↵` starts.

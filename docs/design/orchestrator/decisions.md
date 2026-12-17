@@ -295,6 +295,21 @@ Each of these was wrong in a PNG and is fixed in the mock-up and the spec.
 90. **Phase 1 leaves out Try it and "How it is doing"** (no endpoint, no run data yet); their jump link and key stay
     out with them. Off, `#/settings/roles` falls back to Appearance, the hub's way with a tab it doesn't know.
 
+91. **"Roles you'd like" is a short list, not a page of its own inside Brief**: one line a role, six at most before
+    "N more roles", flush with the two ways. Why: built with a row of two or three lines each, fourteen roles made
+    the box 1,188 px high at a desk and 2,122 px on a phone (measured on the built page), on a page whose job is the
+    brief.
+92. **Missing skills in Brief: one warning, however many roles.** One role gets its sentence; several get one line
+    that names them. They cover every role that is on, ticked or not. Why: the orchestrator may pick any of them, and
+    four stacked warnings shouted over the brief.
+93. **Opened from the quiet line, the side sheet gives no reason for a team** ("It plans first, and shows you the
+    plan"). Why: Brief gave none; "Parts that can each be judged alone" on a typo fix is invented.
+94. **In one-session mode the foot button keeps "Start in tidepool"**, the radios' class is `.br-go`, ⌘↩ works
+    only while the switch is on, and a quiet line says what project memory was read. (The builder's choices,
+    accepted.)
+95. **"Left out with an orchestrator" doesn't promise a Reviewer**: "It plans its own helpers and its own review."
+    Why: the orchestrator often works alone, and then no Reviewer checks anything.
+
 ### Open, with the default taken
 
 - Does the merge (moment 4) read at 460 ms? Three beats, timed but never watched at speed; if not, drop a beat or allow it 600 ms. Default: 460 ms.
