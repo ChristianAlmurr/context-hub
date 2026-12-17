@@ -414,6 +414,17 @@ try:
     check("a part that was open stays open when the project changes", c.wait("document.querySelector('[data-key=\"recv-role\"]').open === true", 3))
     check("the project's memory is a part of its own", "Principles and memory" in c.js("document.querySelector('[data-key=\"recv-memory\"] summary').innerText"))
 
+    # the crumb while a role loads, on a phone: no slash with nothing after it
+    c.size(390, 844, True); time.sleep(0.3)
+    c.js("window.fetchWas = window.fetch; window.fetch = (u, o) => String(u).includes('/api/roles/') ? new Promise(() => {}) : window.fetchWas(u, o)")
+    c.js("location.hash = '#/settings/roles/not-loaded-yet'")  # a role whose name the page doesn't know until it loads
+    time.sleep(0.8)
+    crumb = c.js("(document.querySelector('.crumbs')?.innerText || '').replace(/\\s+/g, ' ').trim()")
+    check("on a phone, while a role loads, the crumb is Roles with no slash after it", crumb is not None and "Roles" in crumb and not crumb.rstrip().endswith("/"), crumb)
+    c.js("window.fetch = window.fetchWas")
+    c.size(1440, 900); time.sleep(0.3)
+    c.go(f"#/settings/roles/{ROLE}", reload=True); time.sleep(1); c.wait("!!document.querySelector('.ro-line')", 10)
+
     # the phone: no sideways scroll, a sheet, 16 px text, 44 px targets
     edit(ROLE, lambda r: r["skills"]["may"].append("gone-skill"))
     c.call("Page.reload"); time.sleep(1); c.wait("!!document.querySelector('.ro-line')", 10)
@@ -463,7 +474,7 @@ try:
     # create
     c.js("document.activeElement.blur()")
     letter(c, "n")
-    check("n opens a new role with focus in its name", c.wait("location.hash === '#/settings/roles/new'", 3) and c.wait("document.activeElement.dataset.edit === 'name'", 3))
+    check("n from the list opens a new role with focus in its name, and it stays there", c.wait("location.hash === '#/settings/roles/new'", 3) and c.wait("document.activeElement.dataset.edit === 'name'", 3) and (time.sleep(1.5) or c.js("document.activeElement.dataset.edit") == "name"), c.js("document.activeElement.outerHTML.slice(0, 80)"))
     check("a new role with no skills says it works from its steps alone", "No skills. It works from its steps alone." in c.js("document.querySelector('#ro-skills').innerText"))
     lay = c.js("(() => { const b = document.querySelector('.ro-bar'), u = b.querySelector('[data-key=ro-use]'); return [Math.round(b.getBoundingClientRect().right - u.getBoundingClientRect().right), Math.round(u.getBoundingClientRect().left - b.querySelector('b').getBoundingClientRect().right)] })()")
     check("a new role's bar has its buttons at the right", lay[0] <= 20 and lay[1] > 100, lay)
@@ -507,12 +518,24 @@ try:
 
     # Try it: a project, a small task, the skills it would start without, then the session
     edit(ROLE, lambda r: r["skills"]["may"].append("repo-tests"))
+    c.size(320, 640, True); time.sleep(0.5)
+    c.go(f"#/settings/roles/{ROLE}", reload=True); time.sleep(1); c.wait("!!document.querySelector('[data-key=ro-try]')", 10)
+    c.js("document.querySelector('[data-key=ro-try]').click()")
+    c.js("(() => { const s = document.querySelector('[data-key=try-project]'); s.value = 'atlas-notes'; s.dispatchEvent(new Event('change')); })()")
+    c.wait("!!document.querySelector('[data-key=\"try-missing-repo-tests\"]')", 5)
+    clear = c.js("(() => { const w = document.querySelector('[data-key=\"try-missing-repo-tests\"]').getBoundingClientRect(), f = document.querySelector('dialog[open] .ro-sheet-foot').getBoundingClientRect(); return w.bottom <= f.top })()")
+    check("at 320 by 640 the missing-skill warning shows whole, above the sheet's foot", clear)
+    c.shot("try-320")
+    c.js("document.querySelector('dialog[open]').close()")
+    c.size(1440, 900); time.sleep(0.4)
     c.go(f"#/settings/roles/{ROLE}", reload=True); time.sleep(1); c.wait("!!document.querySelector('[data-key=ro-try]')", 10)
     c.js("document.activeElement.blur()")
     letter(c, "t")
     check("t opens Try it, with the task in focus", c.wait("!!document.querySelector('dialog[open] [data-key=try-task]')", 3) and c.wait("document.activeElement.dataset.key === 'try-task'", 2))
     c.js("(() => { const s = document.querySelector('[data-key=try-project]'); s.value = 'atlas-notes'; s.dispatchEvent(new Event('change')); })()")
     check("a skill the role would start without there is named before it starts", c.wait("!!document.querySelector('[data-key=\"try-missing-repo-tests\"]')", 5), c.js("document.querySelector('dialog[open]').innerText"))
+    check("the warning sits directly under the project picker", c.js("document.querySelector('[data-key=try-project]').nextElementSibling.contains(document.querySelector('[data-key=\"try-missing-repo-tests\"]'))"))
+    check("Try it offers New session's worktree, unticked as New session sets it, with its words", c.js("(() => { const b = document.querySelector('[data-key=try-tree]'); return !!b && b.checked === false && b.closest('label').innerText.replace(/\\s+/g, ' ').trim() === \"In a worktree of its own The project's folder isn't touched.\" })()"), c.js("document.querySelector('[data-key=try-tree]')?.closest('label').innerText"))
     c.js("(() => { const s = document.querySelector('[data-key=try-project]'); s.value = 'tidepool'; s.dispatchEvent(new Event('change')); })()")
     check("and not where the project has it", c.wait("!document.querySelector('[data-key=\"try-missing-repo-tests\"]')", 5))
     c.js("document.querySelector('[data-key=try-start]').click()")
@@ -537,7 +560,7 @@ try:
         if row:
             break
         time.sleep(0.5)
-    check("Start it opens a session that is the role, in that project", started and row.get("project") == "tidepool" and (row.get("role") or {}).get("id") == ROLE, (sid, row))
+    check("Start it opens a session that is the role, in that project, in the project's folder when unticked", started and row.get("project") == "tidepool" and (row.get("role") or {}).get("id") == ROLE and row.get("isolate") is False, (sid, row))
     if sid:
         call("POST", f"/api/sessions/{sid}/close", {})
     edit(ROLE, lambda r: r["skills"].update(may=[x for x in r["skills"]["may"] if x != "repo-tests"]))

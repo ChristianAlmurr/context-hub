@@ -199,11 +199,10 @@
     if (fresh) { R.root = h("div", { class: "ro-page" }); fill(body, R.root); R.key = null; }
     if (R.key !== w.id) {
       if (R.key !== null) { view.scrollTop = 0; if (R.key !== w.id) R.lift = null; }
-      if (w.id === "new") R.focusAfter = "ed-name";  // n, New role: straight into its name
+      if (w.id === "new") R.focusAfter = { key: "ed-name", at: "new" };  // n, New role: straight into its name
       R.key = w.id; R.part = w.part;
       load(true);
       draw();
-      if (R.focusAfter) { const key = R.focusAfter; R.focusAfter = null; requestAnimationFrame(() => { const el = R.root && R.root.querySelector(`[data-key="${CSS.escape(key)}"]`); if (el) { el.focus(); if (el.matches("[data-edit]")) caretEnd(el); } }); }
       if (w.part) requestAnimationFrame(() => toPart(w.part));
     } else if (R.part !== w.part) { R.part = w.part; toPart(w.part); }
     drawTop();
@@ -218,8 +217,9 @@
     const id = where().id;
     if (!id) { if (phone.matches) setTop([h("a", { class: "crumb", href: "#/settings", "data-key": "settings-back" }, h("span", { class: "t", textContent: "Settings" })), tail("Roles")]); else setTop([h("a", { href: "#/settings", "data-key": "crumb-settings", textContent: "Settings" }), tail("Roles")]); return; }
     const name = id === "new" ? "New role" : nameOf(id);
-    if (phone.matches) setTop([h("a", { class: "crumb", href: "#/settings/roles", "data-key": "roles-back" }, h("span", { class: "t", textContent: "Roles" })), tail(name)]);
-    else setTop([h("a", { href: "#/settings", "data-key": "crumb-settings", textContent: "Settings" }), h("a", { href: "#/settings/roles", "data-key": "crumb-roles", textContent: "Roles" }), tail(name)]);
+    // While a role loads its name isn't known: no slash with nothing after it.
+    if (phone.matches) setTop([h("a", { class: "crumb", href: "#/settings/roles", "data-key": "roles-back" }, h("span", { class: "t", textContent: "Roles" })), name ? tail(name) : null].filter(Boolean));
+    else setTop([h("a", { href: "#/settings", "data-key": "crumb-settings", textContent: "Settings" }), h("a", { href: "#/settings/roles", "data-key": "crumb-roles", textContent: "Roles" }), name ? tail(name) : null].filter(Boolean));
   };
   // Keys: on the list j k ↵ (rows are data-nav) and n; on a role e, j k between steps, and Esc up a level.
   const setKeys = () => {
@@ -326,9 +326,12 @@
     if (R.pressing) { R.heldDraw = true; return; }
     const w = where();
     // fill keeps focus on controls only; the head (focus after leaving a text, after Use them) is kept here.
-    const onHead = document.activeElement && document.activeElement.dataset && document.activeElement.dataset.key === "ro-head";
+    const at = document.activeElement, keep = at && R.root.contains(at) && at.dataset && (at.dataset.key === "ro-head" || at.matches("[data-edit]")) ? at.dataset.key : null;
     fill(R.root, ...(w.id ? rolePage(w.id) : listPage()));
-    if (onHead) { const head = R.root.querySelector("[data-key=ro-head]"); if (head) head.focus({ preventScroll: true }); }
+    // fill keeps focus on controls only: the head and a text changed in place get theirs back here.
+    if (keep && document.activeElement !== R.root.querySelector(`[data-key="${CSS.escape(keep)}"]`)) { const el = R.root.querySelector(`[data-key="${CSS.escape(keep)}"]`); if (el) { el.focus({ preventScroll: true }); if (el.matches("[data-edit]")) caretEnd(el); } }
+    // A focus asked for before the page could draw it (n, Make it) lands once it is there.
+    if (R.focusAfter && R.focusAfter.at === (w.id || "")) { const el = R.root.querySelector(`[data-key="${CSS.escape(R.focusAfter.key)}"]`); if (el) { const key = R.focusAfter.key; R.focusAfter = null; requestAnimationFrame(() => { const now = R.root && R.root.querySelector(`[data-key="${CSS.escape(key)}"]`); if (!now) return; now.focus(); if (now.matches("[data-edit]")) caretEnd(now); }); } }  // looked up again: a draw may have replaced it
     if (!w.id && R.cameFrom) markCame();
     else if (!w.id && typeof markNav === "function") markNav();  // a redraw keeps the marked row marked
     if (w.id && R.ed[w.id]) { syncBar(w.id); syncRoom(w.id); }
@@ -752,7 +755,7 @@
         : [`Opened at step ${at[0] + 1}, ${q(r.steps[at[0]].name || "a step without a name")}. Nothing is read before that.`,
           h("select", { class: "inp", "aria-label": `Which step opens ${name}`, "data-key": `sk-step-${name}`, onchange: (ev) => { setMode(id, name, "step", Number(ev.target.value)); changed(id); focusEl(`sk-step-${name}`); } },
             r.steps.map((s, i) => h("option", { value: i, textContent: `${i + 1}. ${s.name || "A step without a name"}`, selected: i === at[0] })))];
-      const how = missing ? (mode === "step" ? `Named by the step ${q((r.steps[at[0]] || {}).name || "")}, but not on this Mac.` : `${mode === "always" ? "Read at every start" : "Offered to it"}, but not on this Mac.`) + " The role would start without it and say nothing." : (it.about || "Its file says nothing about what it is for.");
+      const how = missing ? (mode === "step" ? `Named by the step ${q((r.steps[at[0]] || {}).name || "")}, but not on this Mac.` : `${mode === "always" ? "Read at every start" : "Offered to it"}, but not on this Mac.`) + " The role would start without it and say nothing." : !it ? "" : (it.about || "Its file says nothing about what it is for.");  // no row text until the skills on this Mac are read
       return h("div", { class: `ro-skill${missing ? " missing" : ""}`, "data-key": `skill-${name}` },
         h("div", {}, h("p", { class: "nm" }, h("span", { textContent: name }), missing ? tag("Not installed", "warn") : it ? tag(where_) : null), h("p", { class: "ds", textContent: how })),
         missing ? null : h("div", { class: "seg", role: "radiogroup", "aria-label": `How ${who} gets ${name}` }, [["always", "Always"], ["may", "May use"], ["step", stepWord]].map(([m, t]) =>
@@ -970,11 +973,12 @@
     const task = h("textarea", { class: "inp", id: "ro-try-t", "data-key": "try-task", rows: 4, placeholder: "One small task, as you would give it to a person",
       onkeydown: (ev) => { if (ev.key === "Enter" && (ev.metaKey || ev.ctrlKey)) { ev.preventDefault(); start.click(); } } });
     const missingBox = h("div", { class: "ro-warns", "aria-live": "polite" });
+    const tree = h("input", { type: "checkbox", "data-key": "try-tree", checked: !!pref("default_worktree", false) });
     const said = h("p", { class: "ro-bar-say bad", role: "alert", hidden: true });
     const start = h("button", { type: "button", class: "btn primary", "data-key": "try-start", textContent: "Start it", disabled: !projects.length, onclick: once("Starting…", async () => {
       if (!task.value.trim()) { said.hidden = false; said.textContent = "Give it a task first."; task.focus(); return; }
       try {
-        const a = await api("/api/sessions", { project: T.project, tasks: [task.value.trim()], isolate: false, kind: "claude", role: id });
+        const a = await api("/api/sessions", { project: T.project, tasks: [task.value.trim()], isolate: tree.checked, kind: "claude", role: id });
         dialog.close();
         say(`${nameOf(id)} is starting in ${(project(T.project) || {}).display || T.project}.`);
         go(`#/s/${a.ids[0]}`);
@@ -995,8 +999,11 @@
       h("div", { class: "ro-sheet-body ro-try-body" },
         h("p", { class: "or-note", textContent: `Give it one small task. It starts as a session of its own in the project you pick, working with you as ${who}: where a step waits for you, it stops and asks you there. It works in the project's own folder, as any session does.` }),
         count(id) ? h("p", { class: "or-note", textContent: `It runs as version ${d.version}. Your changes that aren't in use yet aren't in it.` }) : null,
-        projects.length ? [h("label", { for: "ro-try-p", class: "lbl", textContent: "In the project" }), pick] : h("p", { class: "or-note", textContent: "There's no project to try it in yet." }),
-        h("label", { for: "ro-try-t", class: "lbl", textContent: "The task" }), task, missingBox, said),
+        projects.length ? [h("label", { for: "ro-try-p", class: "lbl", textContent: "In the project" }), pick, missingBox] : h("p", { class: "or-note", textContent: "There's no project to try it in yet." }),
+        h("label", { for: "ro-try-t", class: "lbl", textContent: "The task" }), task,
+        // New session's worktree, by its rule (app.js wantsTree: not the hub, one task, the default_worktree setting)
+        projects.length ? h("label", { class: "check ro-try-tree" }, tree, h("span", {}, h("b", { textContent: "In a worktree of its own" }), h("span", { class: "or-note", textContent: " The project's folder isn't touched." }))) : null,
+        said),
       h("div", { class: "ro-sheet-foot" }, h("span", { class: "or-note", textContent: "The session opens when it starts." }), h("button", { type: "button", class: "btn", textContent: "Cancel", onclick: () => dialog.close() }), start));
     dialog.addEventListener("close", () => { if (back && back.isConnected && document.activeElement === document.body) back.focus(); });
     sheet(dialog);
@@ -1120,7 +1127,7 @@
       edOf(a.id).said = [a.said, ...(a.notes || [])].join(" ");
       R.list = null;
       say(a.said);
-      R.focusAfter = "ro-head";
+      R.focusAfter = { key: "ro-head", at: a.id };  // on the role made, not on the page it was made from
       location.replace(`#/settings/roles/${a.id}`);
     } catch (error) { refused("new", error); }
   };

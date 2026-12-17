@@ -92,6 +92,8 @@ select.inp option { background: var(--panel); color: var(--ink); }
 .ro-try-body { display: flex; flex-direction: column; gap: 8px; }
 .ro-try-body .lbl { color: var(--faint); font-size: calc(13 * var(--tp)); margin-top: 4px; }
 .ro-try-body textarea.inp { min-height: 96px; resize: vertical; }
+.ro-try-body .ro-try-tree { display: flex; align-items: flex-start; gap: 8px; margin-top: 8px; } .ro-try-tree input { margin-top: 3px; flex: none; } .ro-try-tree b { font-weight: 400; }
+.ro-try-body .ro-warns:empty { display: none; }
 .ro-when { grid-column: 2 / -1; color: var(--soft); font-size: calc(15 * var(--tp)); line-height: calc(22 * var(--tp)); max-width: 64ch; }
 .ro-when b { color: var(--faint); font-weight: 400; margin-inline-end: 6px; }
 .ro-off { grid-column: 2 / -1; color: var(--soft); font-size: calc(13 * var(--tp)); line-height: calc(18 * var(--tp)); display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; }
