@@ -489,7 +489,7 @@ body.rail .side-end { align-items: stretch; }
 .head-row > .icon { transition: background-color .12s var(--out), color .12s var(--out); }
 @container pane (max-width: 420px) { .head-row > :is(.pane-fill, .head-rule) { display: none; } }
 /* the project, as a pill: its mark and name on a wash of its colour */
-.proj-pill { --wash: var(--field); display: inline-flex; align-items: center; gap: 6px; height: 20px; padding: 0 8px 0 6px; border-radius: 10px; flex: 0 1 auto; min-width: 28px; max-width: 168px; overflow: hidden; background: var(--wash); color: var(--soft); font-size: calc(12 * var(--tp)); line-height: 20px; white-space: nowrap; }
+.proj-pill { --wash: var(--field); display: inline-flex; align-items: center; gap: 6px; height: 20px; padding: 0 8px 0 6px; border-radius: 0; flex: 0 1 auto; min-width: 28px; max-width: 168px; overflow: hidden; background: var(--wash); color: var(--soft); font-size: calc(12 * var(--tp)); line-height: 20px; white-space: nowrap; }
 @supports (background: color-mix(in srgb, red 10%, blue)) { .proj-pill { --wash: color-mix(in srgb, var(--c) 16%, var(--panel)); } }
 .head-now > .proj-pill.low { display: none; }
 .head-now:not(:has(> :not([hidden], .low))) { display: none; }
@@ -4521,7 +4521,7 @@ body.rail .rail-item.tipped { background: var(--raise); color: var(--ink); }
    layer with its detail open, gets the small plan; the layer (container crew) decides where the detail goes. ── */
 .head-now > .crew-strip { margin-inline-start: auto; }
 .head-now > .pane-strip { min-width: 12ch; }  /* the status line keeps a few words beside the strip */
-.crew-strip { flex: none; display: inline-flex; align-items: center; gap: 8px; height: 22px; padding: 0 9px 0 8px; border-radius: 11px; background: var(--field); color: var(--soft); font-size: calc(12 * var(--tp)); white-space: nowrap; box-shadow: inset 0 0 0 1px var(--line); transition: background-color .15s var(--out), box-shadow .15s var(--out); }
+.crew-strip { flex: none; display: inline-flex; align-items: center; gap: 8px; height: 22px; padding: 0 9px 0 8px; border-radius: 0; background: var(--field); color: var(--soft); font-size: calc(12 * var(--tp)); white-space: nowrap; box-shadow: inset 0 0 0 1px var(--line); transition: background-color .15s var(--out), box-shadow .15s var(--out); }
 @media (hover: hover) { .crew-strip:hover { background: var(--raise); box-shadow: inset 0 0 0 1px var(--line2); color: var(--ink); } }
 .crew-strip:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 1px; }
 .crew-strip.trouble { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--trouble) 55%, transparent); }
@@ -4636,7 +4636,7 @@ button.crew-line:focus-visible small { color: var(--on-accent); }
 .crew-bar.running { background: linear-gradient(90deg, transparent, var(--go), transparent) 0 0 / 40% 100% no-repeat, var(--line); animation: crew-sweep 1.6s linear infinite; }
 .crew-bar.done { background: var(--done); }
 .crew-bar.failed { background: var(--trouble); }
-.crew-from { flex: none; display: inline-flex; align-items: center; min-height: 24px; padding: 0 7px; color: var(--accent-ink); font: calc(12 * var(--tp)) var(--mono); box-shadow: inset 0 0 0 1px var(--line2); border-radius: 12px; }
+.crew-from { flex: none; display: inline-flex; align-items: center; min-height: 24px; padding: 0 7px; color: var(--accent-ink); font: calc(12 * var(--tp)) var(--mono); box-shadow: inset 0 0 0 1px var(--line2); border-radius: 0; }
 @media (hover: hover) { .crew-from:hover { background: var(--accent-wash); color: var(--ink); } }
 .crew-from:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 1px; }
 .crew-dial { display: flex; align-items: center; gap: 12px; }
