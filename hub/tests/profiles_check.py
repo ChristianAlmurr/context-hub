@@ -167,13 +167,18 @@ def put(**changes):
     return api("PUT", "/api/settings", changes)
 
 
+def kept_start():
+    """The project's last-used choice, as the server keeps it."""
+    return next((p.get("start") for p in api("GET", "/api/state")[1].get("projects", []) if p.get("name") == NAME), None)
+
+
 NEW = "document.querySelector('.composer.full .choice')"
 PICK = """((group, word) => { const b = [...document.querySelectorAll(`.composer.full [aria-label=${group}] [role=radio]`)].find((x) => (x.querySelector('b') || x).textContent === word); b.click(); return !!b; })"""
 CHOSEN = """(() => { const on = (g) => { const b = document.querySelector(`.composer.full [aria-label=${g}] [aria-checked=true]`); return b ? (b.querySelector('b') || b).textContent : null; };
   const tree = [...document.querySelectorAll('.composer.full .choice.extras label.check')].find((l) => /worktree/.test(l.textContent));
   const code = [...document.querySelectorAll('.composer.full .choice.extras label.check')].find((l) => /Code Mode/.test(l.textContent));
   return { mode: on('Mode'), model: on('Model'), effort: on('Effort'), tree: tree && tree.querySelector('input').checked, code: code && code.querySelector('input').checked }; })()"""
-CHIPS = "[...document.querySelectorAll('.preset-chip')].map((b) => [b.textContent.replace(/[,:].*$/, ''), b.getAttribute('aria-pressed'), b.classList.contains('skips')])"
+CHIPS = "[...document.querySelectorAll('.preset-chip')].map((b) => [b.textContent.replace(/[,:].*$/, ''), b.getAttribute('aria-checked'), b.classList.contains('skips')])"
 SPILLS = """(() => { const out = [];
   if (document.documentElement.scrollWidth > innerWidth + 1) out.push('page ' + document.documentElement.scrollWidth);
   for (const e of document.querySelectorAll('.composer.full .choice, .choice.extras, .preset-save, .preset-row, .preset-acts, .preset-main, .presets-list')) {
@@ -292,10 +297,19 @@ try:
     trouble = c.js("getComputedStyle(document.documentElement).getPropertyValue('--trouble').trim()")
     check("its chip carries the rose edge, the hub's warning", edge and "2px 0px 0px" in edge, (edge, trouble))
     check("a screen reader hears that it skips permissions", "Skip permissions" in c.js("document.querySelector('.preset-chip.skips').textContent"))
+    check("its chip has a warning mark before the name, not colour alone", c.js("(() => { const b = document.querySelector('.preset-chip.skips'), g = b.querySelector('.preset-warn-glyph'); return !!g && !!g.querySelector('svg') && g.getAttribute('aria-hidden') === 'true' && g.nextElementSibling.classList.contains('preset-label') && getComputedStyle(g).color !== getComputedStyle(b).color; })()"))
+    check("a chip that doesn't skip permissions has no warning mark", c.js("![...document.querySelectorAll('.preset-chip:not(.skips)')].some((b) => b.querySelector('.preset-warn-glyph'))"))
     c.js(PICK + "('Mode', 'Auto')")
+    check("a tile choice is the project's last used (as before presets)", waited(lambda: (kept_start() or {}).get("mode") == "auto", 5), kept_start())
     c.click(".preset-chip.skips")
     check("choosing it only sets the mode, as the tile does; Claude Code still asks as it does today", c.js(CHOSEN)["mode"] == "Skip permissions" and len(api("GET", "/api/state")[1].get("sessions", [])) == sessions_before)
-    check("chips are buttons in a named group, each in the Tab order", c.js("(() => { const g = document.querySelector('.preset-chips'); return g.getAttribute('role') === 'group' && !!document.getElementById(g.getAttribute('aria-labelledby')) && [...g.children].every((b) => b.tagName === 'BUTTON' && b.tabIndex === 0); })()"))
+    time.sleep(0.8)
+    check("a chip alone keeps nothing: the project's last-used mode is unchanged until Start", (kept_start() or {}).get("mode") == "auto", kept_start())
+    check("chips are a named radio group with one Tab stop, the chip that's on", c.js("(() => { const g = document.querySelector('.preset-chips'), kids = [...g.children]; return g.getAttribute('role') === 'radiogroup' && !!document.getElementById(g.getAttribute('aria-labelledby')) && kids.every((b) => b.tagName === 'BUTTON' && b.getAttribute('role') === 'radio') && kids.filter((b) => b.tabIndex === 0).length === 1 && kids.find((b) => b.tabIndex === 0).getAttribute('aria-checked') === 'true'; })()"))
+    c.js("document.querySelector('.preset-chip.skips').focus()")
+    c.key("ArrowLeft", "ArrowLeft")
+    check("an arrow moves the choice to the next chip, the keys with it", c.js("document.activeElement.dataset.key") == "preset:Careful review" and c.js(CHOSEN)["mode"] == "Accept edits", (c.js("document.activeElement.dataset.key"), c.js(CHOSEN)))
+    c.js("document.querySelector('.preset-chip.skips').click()")
     check("no overflow on the desk page", not c.js(SPILLS), c.js(SPILLS))
     c.shot("4-desk-two")
 
@@ -310,6 +324,8 @@ try:
     # ── Settings: the list ──
     check("Settings › New sessions opens", go(c, "#/settings/sessions", "document.querySelector('[data-setting=start_presets]')"))
     rows = c.js("[...document.querySelectorAll('.preset-row')].map((r) => [r.dataset.preset, r.classList.contains('skips'), r.querySelector('.preset-facts').textContent])")
+    check("with no default preset, no line about one under Mode, Model and Effort", c.js("!document.querySelector('[data-key=preset-rules]')"))
+    check("the lead says a default preset wins, with the feature on", "unless one of your presets is the default" in (c.js("document.querySelector('.set-lead').textContent") or ""))
     check("the presets are listed, each with what it holds", rows and [r[0] for r in rows] == ["Careful review", LONG] and "Accept edits · Sonnet 5.5 · High effort · own worktree" == rows[0][2] and rows[1][2].startswith("Skip permissions") and rows[1][1], rows)
     check("one that skips permissions has no way to be the default", c.js(f"!document.querySelector('[data-key=\"preset-default:{LONG}\"]') && /Never the default/.test(document.querySelector('.preset-row.skips').textContent)"))
     c.js("document.querySelector('[data-setting=start_presets]').scrollIntoView({ block: 'center' })"); time.sleep(0.2)
@@ -322,6 +338,10 @@ try:
     c.click("[data-key='preset-default:Careful']")
     check("Make default makes it the default", waited(lambda: values()["start_presets"][0]["default"] is True, 6))
     check("the button says it is the default", waited(lambda: c.js("(() => { const b = document.querySelector('[data-key=\"preset-default:Careful\"]'); return b && b.getAttribute('aria-pressed') === 'true' && b.textContent === 'Default'; })()"), 4))
+    rules = waited(lambda: c.js("(() => { const n = document.querySelector('[data-key=preset-rules]'); if (!n) return null; const row = n.closest('[data-setting]'); return [n.textContent, row && row.dataset.setting]; })()"), 4)
+    check("a line in the Effort row says the default preset decides Mode, Model and Effort", rules and "Your default preset, Careful, decides Mode, Model and Effort" in rules[0] and rules[1] == "default_effort", rules)
+    c.js("document.querySelector('[data-key=preset-rules]').scrollIntoView({ block: 'center' })"); time.sleep(0.2)
+    c.shot("6b-settings-default-note")
     c.click("[data-key='preset-down:Careful']")
     check("a preset moves down", waited(lambda: [x["name"] for x in values()["start_presets"]] == [LONG, "Careful"], 6))
     check("the keys follow it", waited(lambda: c.js("document.activeElement && document.activeElement.dataset.key") == "preset-up:Careful", 3), c.js("document.activeElement && document.activeElement.dataset.key"))
@@ -343,7 +363,29 @@ try:
     check("on a phone the chips and the link are big enough to tap", not ph.js(SMALL), ph.js(SMALL))
     check("a long name is cut with its full name to read", ph.js(f"(() => {{ const b = document.querySelector('[data-key=\"preset:{LONG}\"]'); return b.title.startsWith({json.dumps(LONG)}); }})()"))
     check("no overflow on a phone", not ph.js(SPILLS), ph.js(SPILLS))
+    effort = ph.js("[...document.querySelectorAll('.composer.full [aria-label=Effort] button')].map((b) => [b.textContent, b.scrollWidth <= b.clientWidth + 1, Math.round(b.getBoundingClientRect().height)])")
+    check("on a phone each Effort choice fits its box on one line", effort and all(fits and hgt < 60 for _, fits, hgt in effort), effort)
     ph.shot("7-phone-new")
+    ph.js("document.querySelector('.composer.full [aria-label=Effort]').scrollIntoView({ block: 'center' })"); time.sleep(0.2)
+    ph.shot("7a-phone-effort")
+    ph.js("scrollTo(0, 0)")
+    # Four chips and more: the row runs past the edge, and the edge fades
+    two = values()["start_presets"]
+    put(start_presets=two + [{"name": "Docs pass", "mode": "acceptEdits", "model": "haiku", "effort": "low", "worktree": False, "code": False},
+                             {"name": "Tests only", "mode": "plan", "model": "sonnet", "effort": "medium", "worktree": False, "code": True}])
+    ph.call("Page.navigate", url="about:blank"); time.sleep(0.3)
+    go(ph, f"#/p/{NAME}/new", "document.querySelectorAll('.preset-chip').length === 4")
+    fade = waited(lambda: ph.js("(() => { const r = document.querySelector('.preset-chips'); const m = getComputedStyle(r).webkitMaskImage || getComputedStyle(r).maskImage; return r.scrollWidth > r.clientWidth && r.classList.contains('more-right') && !r.classList.contains('more-left') && m && m !== 'none' ? m : null; })()"), 4)
+    check("with 4 chips on a phone the right edge fades, saying there are more", fade, fade)
+    ph.js("document.querySelector('.preset-chips').scrollIntoView({ block: 'center' })"); time.sleep(0.2)
+    ph.shot("7b-phone-four-chips")
+    ph.js("(() => { const r = document.querySelector('.preset-chips'); r.scrollLeft = r.scrollWidth; r.dispatchEvent(new Event('scroll')); })()")
+    check("scrolled to the end, the left edge fades instead", waited(lambda: ph.js("(() => { const r = document.querySelector('.preset-chips'); return r.classList.contains('more-left') && !r.classList.contains('more-right'); })()"), 3))
+    ph.shot("7c-phone-four-chips-end")
+    check("no overflow with four chips on a phone", not ph.js(SPILLS), ph.js(SPILLS))
+    put(start_presets=two)
+    ph.call("Page.navigate", url="about:blank"); time.sleep(0.3)
+    go(ph, f"#/p/{NAME}/new", NEW)
     ph.js(PICK + "('Mode', 'Plan')")
     ph.click("[data-key=preset-save]")
     check("on a phone naming is big enough to tap and type", not ph.js(SMALL) and ph.js("parseFloat(getComputedStyle(document.querySelector('.preset-name-in')).fontSize) >= 16"), ph.js(SMALL))
@@ -351,10 +393,33 @@ try:
     go(ph, "#/settings/sessions", "document.querySelector('.preset-row')")
     check("Settings on a phone: buttons big enough to tap", not ph.js(SMALL), ph.js(SMALL))
     check("Settings on a phone: nothing spills", not ph.js(SPILLS), ph.js(SPILLS))
+    check("Settings on a phone: a preset's name field shows a faint underline at rest", "inset" in (ph.js("getComputedStyle(document.querySelector('.preset-rename')).boxShadow") or ""), ph.js("getComputedStyle(document.querySelector('.preset-rename')).boxShadow"))
     ph.js("document.querySelector('[data-setting=start_presets]').scrollIntoView({ block: 'center' })"); time.sleep(0.2)
     ph.shot("9-phone-settings")
     check("no script errors on a phone", not ph.errors, ph.errors[:3])
     shut(ph); pages.remove(ph)
+
+    # ── eight presets, and one whose model is no longer offered ──
+    two = values()["start_presets"]
+    eight = two + [{"name": f"Spare {i}", "mode": "plan", "model": "haiku", "effort": "low", "worktree": False, "code": False} for i in range(5)] + [{"name": "Gone model", "mode": "acceptEdits", "model": "claude-retired-model", "effort": "", "worktree": False, "code": False}]
+    check("eight presets are kept", put(start_presets=eight)[0] == 200)
+    e8 = page_of(1440, 900, False)
+    pages.append(e8)
+    go(e8, f"#/p/{NAME}/new", "document.querySelectorAll('.preset-chip').length === 8")
+    e8.js(PICK + "('Mode', 'Auto')"); e8.js(PICK + "('Effort', 'Max')")
+    full = e8.js("(() => { const f = document.querySelector('[data-key=preset-full]'); return f && !document.querySelector('[data-key=preset-save]') ? f.textContent : null; })()")
+    check("at eight, Save as preset says 8 is the most instead of offering a save that would fail", full and "8 presets is the most" in full, full)
+    model_was = e8.js(CHOSEN)["model"]
+    e8.click("[data-key='preset:Gone model']")
+    note = e8.js("(document.querySelector('.preset-note') || {}).textContent")
+    check("a preset whose model isn't offered says so, and the model stays as it was", note and "claude-retired-model" in note and "isn't offered" in note and e8.js(CHOSEN)["model"] == model_was, (note, e8.js(CHOSEN)))
+    e8.js("document.querySelector('.choice.presets').scrollIntoView({ block: 'center' })"); time.sleep(0.2)
+    e8.shot("9b-desk-eight")
+    e8.js(PICK + "('Model', 'Opus 5.5')")
+    check("choosing a model takes the note away", e8.js("!document.querySelector('.preset-note')"))
+    check("no script errors with eight", not e8.errors, e8.errors[:3])
+    shut(e8); pages.remove(e8)
+    put(start_presets=two)
 
     # ── light, reduced motion ──
     put(theme="light")
@@ -377,6 +442,17 @@ try:
     o = page_of(1440, 900, False)
     pages.append(o)
     go(o, "#/settings/sessions", "document.querySelector('.preset-row')")
+    before = values()["start_presets"]
+    check("three presets before deleting, Careful in the middle and the default", [x["name"] for x in before] == [LONG, "Careful", "Read only"] and before[1]["default"], before)
+    o.click("[data-key='preset-delete:Careful']")
+    check("Delete takes it away at once, no question", waited(lambda: [x["name"] for x in values()["start_presets"]] == [LONG, "Read only"], 6) and o.js("!document.querySelector('dialog[open]')"), values()["start_presets"])
+    toast_ = waited(lambda: o.js("(() => { const t = document.getElementById('toast'); const b = t.querySelector('[data-key=toast-act]'); return t.classList.contains('show') && b ? [t.textContent, b.textContent] : null; })()"), 4)
+    check("a toast says so and offers Undo", toast_ and "Deleted the preset Careful" in toast_[0] and toast_[1] == "Undo", toast_)
+    o.shot("12-deleted-undo")
+    o.click("#toast [data-key=toast-act]")
+    back = waited(lambda: values()["start_presets"] if [x["name"] for x in values()["start_presets"]] == [LONG, "Careful", "Read only"] else None, 6)
+    check("Undo puts it back in its place, as it was (still the default)", back and back[1] == before[1], values()["start_presets"])
+    check("the list shows it back in place, the keys on its name", waited(lambda: o.js("[...document.querySelectorAll('.preset-row')].map((r) => r.dataset.preset).join('|')") == f"{LONG}|Careful|Read only", 4) and o.js("document.activeElement && document.activeElement.dataset.key") == "preset-name:Careful", (o.js("[...document.querySelectorAll('.preset-row')].map((r) => r.dataset.preset)"), o.js("document.activeElement && document.activeElement.dataset.key")))
     o.click("[data-key='preset-delete:Read only']")
     check("Delete takes a preset away", waited(lambda: [x["name"] for x in values()["start_presets"]] == [LONG, "Careful"], 6), values()["start_presets"])
 
@@ -390,6 +466,7 @@ try:
     check("switched off: the default preset no longer applies (the project's own choice does)", now["mode"] == "Plan" and not now["tree"], now)  # Plan: the project's last choice, made on the light page
     go(o, "#/settings/sessions", "document.querySelector('[data-setting=default_mode]')")
     check("switched off: Settings doesn't list them", o.js("!document.querySelector('[data-setting=start_presets]')"))
+    check("switched off: no line about a default preset, and the lead doesn't mention presets", o.js("!document.querySelector('[data-key=preset-rules]')") and "preset" not in (o.js("document.querySelector('.set-lead').textContent") or "x preset"), o.js("document.querySelector('.set-lead').textContent"))
     check("switched off: they are still kept, for when it's back on", [x["name"] for x in values()["start_presets"]] == [LONG, "Careful"])
     o.shot("11-off")
     check("no script errors with it off", not o.errors, o.errors[:3])

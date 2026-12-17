@@ -122,13 +122,16 @@ const hideToast = () => {
   placeToast();
   if (hadFocus) { if (route().name === "session" && pageKeys.Enter) pageKeys.Enter(); else view.focus({ preventScroll: true }); }
 };
+// `link` is { text, href } for a link, or { text, run } for a button such as Undo, which gives a passing toast 6 s.
 function toast(text, sticky, link) {
   toastEl.classList.toggle("sticky", !!sticky);
   placeToast();
-  fill(toastEl, h("span", {}, text, link ? [" ", h("a", { href: link.href, textContent: link.text, onclick: hideToast })] : null), sticky ? h("button", { class: "icon", type: "button", title: "Dismiss", onclick: hideToast }, uiIcon("close")) : null);
+  const act = link && link.run ? h("button", { type: "button", class: "toast-act", "data-key": "toast-act", textContent: link.text, onclick: () => { hideToast(); link.run(); } })
+    : link ? h("a", { href: link.href, textContent: link.text, onclick: hideToast }) : null;
+  fill(toastEl, h("span", {}, text, act ? [" ", act] : null), sticky ? h("button", { class: "icon", type: "button", title: "Dismiss", onclick: hideToast }, uiIcon("close")) : null);
   toastEl.classList.add("show");
   clearTimeout(toast.timer);
-  if (!sticky) toast.timer = setTimeout(hideToast, noticeLeft("toast", 5000));
+  if (!sticky) toast.timer = setTimeout(hideToast, noticeLeft("toast", link && link.run ? 6000 : 5000));
 }
 const explain = (error) => toast(error.known ? error.message : "That didn't work. Reload the page and try again.", true);
 const guard = (fn) => async (...args) => { try { return await fn(...args); } catch (error) { explain(error); } };
@@ -9277,7 +9280,7 @@ const settingGroups = () => {
 const SETTING_LEADS = {
   appearance: "How the hub looks on this and every other device.",
   notifications: "What tells you, and how. System notifications appear even when the hub isn't in front.",
-  sessions: "What a new session starts with. A project keeps the choice its last session started with, and that wins, unless one of your presets is the default.",
+  sessions: () => `What a new session starts with. A project keeps the choice its last session started with, and that wins${feature("presets") ? ", unless one of your presets is the default" : ""}.`,
   terminal: "How a session's terminal looks and copies, and the lines it tells you about.",
   sidebar: "How the sidebar lists sessions and projects, and how many panes a split holds.",
   catcher: "The Dream Catcher works through what dreams left for you and finishes it, or recommends what to do with each.",
@@ -10240,7 +10243,12 @@ function pageSettings() {
         h("div", { class: "set-control" }, state === "none" ? null : h("button", { type: "button", class: "btn", "data-key": "notify-browser", textContent: state === "on" ? "Turn off here" : state === "denied" ? "How to allow" : "Turn on here", onclick: async () => { await toggleNotify(); draw(true); } }))),
         schemaRows("notifications")];
     },
-    sessions: () => [schemaRows("sessions"), h("div", { class: "set-row" }, h("div", { class: "set-label" }, h("span", { class: "set-name", textContent: "Projects' own choices" }),
+    sessions: () => [schemaRows("sessions").flatMap((el) => {
+      // A default preset decides what Mode, Model and Effort would: said under them, so they don't seem to do nothing.
+      const chosen = presets().find((x) => x.default && x.mode !== "bypassPermissions");
+      if (chosen && el.dataset.setting === "default_effort") el.append(h("p", { class: "set-note preset-rules", "data-key": "preset-rules" }, "Your default preset, ", h("b", { dir: "auto", textContent: chosen.name }), ", decides Mode, Model and Effort. These three apply again once no preset is the default."));
+      return [el];
+    }), h("div", { class: "set-row" }, h("div", { class: "set-label" }, h("span", { class: "set-name", textContent: "Projects' own choices" }),
       h("span", { class: "set-help", textContent: `${S.projects.filter((p) => p.start).length} of ${S.projects.length} projects keep the choice their last session started with.` })),
       h("div", { class: "set-control" }, h("button", { type: "button", class: "btn", "data-key": "forget-starts", disabled: !S.projects.some((p) => p.start), textContent: "Use these everywhere", onclick: guard(async () => {
         if (!(await confirmStep({ title: "Use these defaults in every project?", body: "Each project forgets the mode, model and effort its last session started with. Its next session starts from the defaults above.", yes: "Use everywhere", no: "Keep them" }))) return;
@@ -10328,7 +10336,7 @@ function pageSettings() {
     if (tab === "sync" && !list) syncPart.start(); else syncPart.stop();
     if (list) { fill(body); return; }
     const current = SETTING_PAGES().find((s) => s.id === tab);
-    fill(body, h("h2", { class: "set-title", textContent: current.title }), h("p", { class: "set-lead", textContent: SETTING_LEADS[tab] || "" }), h("div", { class: `set-rows set-${tab}` }, (sections[tab] || (() => schemaRows(tab)))()));
+    fill(body, h("h2", { class: "set-title", textContent: current.title }), h("p", { class: "set-lead", textContent: (typeof SETTING_LEADS[tab] === "function" ? SETTING_LEADS[tab]() : SETTING_LEADS[tab]) || "" }), h("div", { class: `set-rows set-${tab}` }, (sections[tab] || (() => schemaRows(tab)))()));
   };
   const follow = () => draw(false);
   window.addEventListener("hub:settings", follow);
@@ -12517,6 +12525,19 @@ var SETTING_CONTROLS = {
       const next = list.slice(), j = i + by; [next[i], next[j]] = [next[j], next[i]];
       put(next, `preset-${(by < 0 ? j > 0 : j === next.length - 1) ? "up" : "down"}:${next[j].name}`);
     };
+    // Deleting asks nothing: the toast's Undo puts it back where it was, as it was, for 6 s.
+    const remove = async (i) => {
+      const gone = list[i], near = list[i + 1] || list[i - 1];
+      if (!(await save({ [name]: list.filter((_, j) => j !== i) }))) return;
+      const el = document.querySelector(`[data-key="${CSS.escape(near ? `preset-delete:${near.name}` : `${id}-label`)}"]`);
+      if (el) el.focus();
+      toast(`Deleted the preset ${gone.name}`, false, { text: "Undo", run: async () => {
+        const now = value(name) || [];
+        if (now.some((y) => y.name === gone.name) || now.length >= PRESETS_MOST) return;
+        const back = now.slice(); back.splice(Math.min(i, back.length), 0, gone.default && now.some((y) => y.default) ? { ...gone, default: false } : gone);
+        if (await save({ [name]: back })) { const again = document.querySelector(`[data-key="${CSS.escape(`preset-name:${gone.name}`)}"]`); if (again) again.focus(); say(`The preset ${gone.name} is back`); }
+      } });
+    };
     return h("ul", { class: "presets-list", "aria-labelledby": `${id}-label` }, list.map((x, i) => {
       const skips = x.mode === "bypassPermissions";
       const rename = h("input", { type: "text", class: "preset-rename", value: x.name, maxLength: 32, spellcheck: false, autocomplete: "off", dir: "auto", "aria-label": `Name of the preset ${x.name}`, "data-key": `preset-name:${x.name}`,
@@ -12531,7 +12552,7 @@ var SETTING_CONTROLS = {
             textContent: x.default ? "Default" : "Make default", onclick: () => put(list.map((y, j) => ({ ...y, default: j === i ? !x.default : false })), `preset-default:${x.name}`) }),
           h("button", { type: "button", class: "icon preset-up", title: `Move ${x.name} up`, "aria-label": `Move ${x.name} up`, "data-key": `preset-up:${x.name}`, disabled: i === 0, onclick: () => move(i, -1) }, uiIcon("chev")),
           h("button", { type: "button", class: "icon preset-down", title: `Move ${x.name} down`, "aria-label": `Move ${x.name} down`, "data-key": `preset-down:${x.name}`, disabled: i === list.length - 1, onclick: () => move(i, 1) }, uiIcon("chev")),
-          h("button", { type: "button", class: "icon", title: `Delete ${x.name}`, "aria-label": `Delete ${x.name}`, "data-key": `preset-delete:${x.name}`, onclick: () => { const near = list[i + 1] || list[i - 1]; put(list.filter((_, j) => j !== i), near ? `preset-delete:${near.name}` : ""); say(`Deleted the preset ${x.name}`); } }, uiIcon("close"))));
+          h("button", { type: "button", class: "icon", title: `Delete ${x.name}`, "aria-label": `Delete ${x.name}`, "data-key": `preset-delete:${x.name}`, onclick: () => remove(i) }, uiIcon("close"))));
     }));
   },
   font: (item, { save, sayIn, value }) => {
