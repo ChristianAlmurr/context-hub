@@ -132,13 +132,19 @@ a browser kept before (`hub.read` in `localStorage`) move to the server once.
 to's actions hold both; on Home and on a session's row in the sidebar `e` marks read or unread and `d` marks done.
 **Mark unread** puts a finish you have read back in Finished; marked while its pane is on screen, it stays unread as you
 leave, and is read again only when you come back. **Mark done** leaves the session running and folds it out of the way:
-into a **Handled** fold under its project in the sidebar (a folded band of its own when the sidebar is sorted by what
-needs you), a "handled" fold under Home's Finished, the idle list of its project's Overview and the last section of
-Sessions. A handled session tells nothing when it finishes, and its pane says "Handled". A permission prompt, an error or
+into a **Done** fold under its project in the sidebar (a folded band of its own when the sidebar is sorted by what
+needs you), Home's one quiet fold under Finished ("N earlier", with what you have read; a done row has a check), the idle
+list of its project's Overview and the last section of Sessions. One that is still working stays in Working on Home and
+the Overview, quiet and with its check. A session marked done tells nothing when it finishes, and its pane says "Done".
+The words are one per state: **Working**, **Needs you**, **Finished** (a turn ended and you haven't looked), **Idle**
+(you have) and **Done** (your own mark). A permission prompt, an error or
 a question in a finish you haven't read always brings it back, and the first page to see that lets the mark go, so
 answering doesn't fold it away again. A session that needs you now can't be marked done, so the mark never hides a
 question. Done marks are kept like read marks (`dones.json`, `POST /api/dones`, `dones` in `/api/state` and the stream),
-so every device agrees. A phone uses the `⋯` sheet: the hub has no row swipes.
+so every device agrees. The server stamps a mark with its own time, and the session's hooks keep when it last needed you
+(`needed` in its event file, `neededAt` in its state), so a prompt or an error after the mark makes it stale even when no
+page saw it. A mark the server refuses is taken back on this device, with a word. A phone uses the `⋯` sheet, where the
+marks come first: the hub has no row swipes.
 
 **A project's Overview** starts with what needs you there, if anything does, then the start box (with a first session to
 start, when there is code and none has run), its sessions and its story by day. At the side are the

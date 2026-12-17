@@ -1091,11 +1091,11 @@ const pinnedBand = (r) => {
   return list.length ? h("section", { class: "side-band band-pinned", "aria-label": `Pinned, ${list.length}` },
     h("div", { class: "side-title band-title", "aria-hidden": "true" }, h("span", { textContent: "Pinned" })), list.map((s) => sideRow(s, r, true))) : null;
 };
-// The Handled fold: sessions marked done, one quiet row that opens to them (per project, or the attention order's band).
+// The Done fold (the person's own mark; in code the kind is "handled", as "done" there means a finish unread): sessions marked done, one quiet row that opens to them (per project, or the attention order's band).
 const handledFold = (key, list, open, rowOf) => list.length ? [
   h("button", { class: "side-fold handled-fold", type: "button", "aria-expanded": open ? "true" : "false", "data-key": `handled:${key}`,
     onclick: () => { saved.set("handledOpen", { ...saved.get("handledOpen", {}), [key]: !open }); sideKey = ""; drawSide(); const again = sideList.querySelector(`[data-key="handled:${CSS.escape(key)}"]`); if (again) again.focus({ preventScroll: true }); } },
-    h("span", { class: `slot chev ${open ? "open" : ""}`, "aria-hidden": "true" }, svg(UI.chev)), h("span", { textContent: "Handled" }), h("span", { class: "fold-n", textContent: list.length })),
+    h("span", { class: `slot chev ${open ? "open" : ""}`, "aria-hidden": "true" }, svg(UI.chev)), h("span", { textContent: "Done" }), h("span", { class: "fold-n", textContent: list.length })),
   open ? h("div", { class: "side-past side-handled" }, list.map(rowOf)) : null] : null;
 function drawTree(r) {
   // bare: only the session rows, no project row above them (hub-wide sessions under Home when there is no home project).
@@ -1114,7 +1114,7 @@ function drawTree(r) {
     const idleTerm = (s) => s.kind === "shell" && shownState(s) === "shell" && Date.now() / 1000 - (s.created || 0) > IDLE_TERMINAL && !tabbed.includes(s.id)
       && !(s.agents && s.agents.list && s.agents.list.length) && !(r.name === "session" && r.ids.includes(s.id)) && sideEdit.id !== s.id;
     const terms = all.filter(idleTerm).length >= 2 ? all.filter(idleTerm) : [];
-    // Sessions marked done fold into "Handled", unless on screen or being renamed: they keep running out of the way.
+    // Sessions marked done fold into "Done", unless on screen or being renamed: they keep running out of the way.
     const handled = all.filter((s) => !terms.includes(s) && isHandled(s) && !(r.name === "session" && r.ids.includes(s.id)) && sideEdit.id !== s.id);
     const handledOpen = !!saved.get("handledOpen", {})[p.name];
     const live = all.filter((s) => !terms.includes(s) && !handled.includes(s));
@@ -2059,7 +2059,7 @@ const markUnread = (s) => {
   render();
 };
 
-// ── Mark done (feature_mark_done): the session keeps running but folds out of the way, into Handled, until it next
+// ── Mark done (feature_mark_done): the session keeps running but folds out of the way, into the Done fold, until it next
 // needs you. The mark is kept on the server (POST /api/dones, `dones` in /api/state), so every device agrees. A question,
 // a permission prompt or an error always brings it back, and once one has, the mark is let go, so answering it doesn't
 // fold it away again. A session that needs you now can't be marked done: the mark must never hide a question. ──
@@ -2068,15 +2068,22 @@ const donesMine = new Map();  // id -> the mark (or null) this page set and the 
 const doneMarkOf = (s) => !s ? undefined : donesMine.has(s.id) ? (donesMine.get(s.id) === null ? undefined : donesMine.get(s.id)) : (S.dones || {})[s.id];
 // Whether it asks something of you now: a permission, an error, or a question in a finish you haven't read.
 const wantsYou = (s) => s.state === "error" || (s.state === "needs" && !s.asks) || (asksYou(s) && !isRead(s));
-const isHandled = (s) => markDoneOn() && !!s && !gone(s) && doneMarkOf(s) !== undefined && !wantsYou(s);
+// The server stamps a mark with when it was made; a permission prompt or an error after that (`neededAt`, from the
+// session's hooks, which run with no page open) makes it stale, so a question nobody saw still lets the mark go.
+const markedAt = (mark) => { const at = Number(mark); return Number.isFinite(at) ? at : 0; };
+const isHandled = (s) => { if (!markDoneOn() || !s || gone(s) || wantsYou(s)) return false; const mark = doneMarkOf(s); return mark !== undefined && !(s.neededAt && s.neededAt > markedAt(mark)); };
 const canMarkDone = (s) => markDoneOn() && !!s && !gone(s) && !wantsYou(s);
 const sendDones = (marks) => api("/api/dones", { marks }).then((answer) => {
   if (answer && answer.dones) S.dones = answer.dones;
   Object.entries(marks).forEach(([id, mark]) => { if (donesMine.get(id) === mark) donesMine.delete(id); });
-}, () => { /* kept here; the next mark tries again */ });
+}, () => {  // never a mark on this device alone: it goes back to what the server has, and says so
+  Object.entries(marks).forEach(([id, mark]) => { if (donesMine.get(id) === mark) donesMine.delete(id); });
+  if (Object.values(marks).some((mark) => mark !== null)) toast("Couldn't mark it done. Try again");
+  sideKey = ""; render();
+});
 const setDone = (ids, on) => {
   const marks = {};
-  ids.forEach((id) => { const s = session(id); if (!s || isHandled(s) === on || (on && !canMarkDone(s))) return; marks[id] = on ? "done" : null; donesMine.set(id, marks[id]); });
+  ids.forEach((id) => { const s = session(id); if (!s || isHandled(s) === on || (on && !canMarkDone(s))) return; marks[id] = on ? String(Date.now() / 1000) : null; donesMine.set(id, marks[id]); });
   if (!Object.keys(marks).length) return;
   if (on) setRead(ids.filter((id) => { const s = session(id); return s && isDone(s); }), true);  // what it said is dealt with too
   sendDones(marks);
@@ -2087,7 +2094,7 @@ const toggleDone = (s) => {
   const on = !isHandled(s);
   if (on && !canMarkDone(s)) { toast("It needs you first"); return; }
   setDone([s.id], on);
-  toast(on ? "Marked done. It comes back when it needs you" : "Back with the others");
+  toast(on ? "Marked done. It comes back when it needs you" : "Not done any more");
   render();
 };
 // A session that came back (it asks something new, or failed) lets its mark go, on whichever device sees it first.
@@ -2096,16 +2103,16 @@ const releaseDones = () => {
   const marks = {};
   Object.keys(S.dones || {}).forEach((id) => {
     const s = session(id);
-    if (s && !donesMine.has(id) && wantsYou(s)) { marks[id] = null; donesMine.set(id, null); }
+    if (s && !donesMine.has(id) && (wantsYou(s) || (s.neededAt && s.neededAt > markedAt(S.dones[id])))) { marks[id] = null; donesMine.set(id, null); }
   });
   if (Object.keys(marks).length) { sendDones(marks); sideKey = ""; }
 };
 // The two marks as menu items, for the row's menu and the pane's ⋯.
 UI.unread = '<circle cx="8" cy="8" r="3" fill="currentColor" stroke="none"/>';
 const markItems = (s) => [
-  canUnread(s) ? { name: "Mark unread", icon: "unread", keys: "e", say: "As if you never opened it", run: () => markUnread(s) } : null,
-  isHandled(s) ? { name: "Not done", icon: "history", keys: "d", say: "Back with the others", run: () => toggleDone(s) }
-    : canMarkDone(s) ? { name: "Mark done", icon: "check", keys: "d", say: "Keeps running. Back when it needs you", run: () => toggleDone(s) } : null,
+  canUnread(s) ? { name: "Mark unread", icon: "unread", keys: "e", run: () => markUnread(s) } : null,
+  isHandled(s) ? { name: "Not done", icon: "history", keys: "d", run: () => toggleDone(s) }
+    : canMarkDone(s) ? { name: "Mark done", icon: "check", keys: "d", run: () => toggleDone(s) } : null,
 ].filter(Boolean);
 // ── Attention: what each session asks of you, in one word, and the order that puts what needs you first ──
 // needs: it waits on you (or stopped with an error). done: a turn finished and you haven't read it. working. idle: the
@@ -2120,7 +2127,7 @@ const attentionKind = (s) => {
   if (s.state === "working" || s.state === "closing") return "working";
   return "idle";
 };
-const ATTENTION_BANDS = [["needs", "Needs you"], ["done", "Finished"], ["working", "Working"], ["idle", "Idle"], ["handled", "Handled"]];
+const ATTENTION_BANDS = [["needs", "Needs you"], ["done", "Finished"], ["working", "Working"], ["idle", "Idle"], ["handled", "Done"]];
 const ATTENTION_RANK = { needs: 0, done: 1, working: 2, idle: 3, handled: 4 };
 // When each session came into the band it is in. A first sight takes the last time its hooks spoke; after that the
 // time this page saw it change, so a working row keeps its place while its tools come and go.
@@ -2432,7 +2439,6 @@ const patchSide = () => {
     row.classList.toggle("needs-you", kind === "needs");
     row.classList.toggle("done-unread", kind === "done");
     row.classList.toggle("done-read", s.state === "finished" && kind !== "done" && kind !== "needs");
-    row.classList.toggle("handled", kind === "handled");
     const lines = nav.querySelector(":scope > .lines");
     if (lines && lines.dataset.sig !== linesSig(s, withProject)) {
       const next = sideLines(s, withProject);
@@ -2897,7 +2903,8 @@ const calmRow = (row) => h("div", { class: `rv-row qrow ${row.read ? "read" : ""
     h("span", { class: "hm-head" }, row.hubwide ? h("span", { class: "hub-mark", title: "Hub-wide", "aria-hidden": "true" }, uiIcon("hub")) : null, h("a", { class: "q-t", href: row.href, dir: "auto", title: row.title, textContent: row.title }), row.p ? whose(row.p) : null),
     row.line ? h("span", { class: "q-line", dir: "auto", title: row.line }, row.asks ? asksTag() : null, row.line) : null,
     row.crew ? h("span", { class: "q-line hm-crew", dir: "auto", title: row.crew, textContent: row.crew }) : null),
-  row.facts && row.facts.length ? h("span", { class: "hm-facts" }, row.facts.map((f) => f === "tree" ? h("span", { class: "tree", role: "img", "aria-label": "Has its own worktree", title: row.treeTip }, svg(UI.branch)) : h("span", { textContent: f }))) : null,
+  row.facts && row.facts.length ? h("span", { class: "hm-facts" }, row.facts.map((f) => f === "tree" ? h("span", { class: "tree", role: "img", "aria-label": "Has its own worktree", title: row.treeTip }, svg(UI.branch))
+    : f === "done" ? h("span", { class: "done-mark", role: "img", "aria-label": "Marked done", title: "Marked done" }, uiIcon("check")) : h("span", { textContent: f }))) : null,
   h("span", { class: "q-meta" }, row.from ? ticking(row.from) : row.at ? h("time", { textContent: ago(row.at) }) : null),
   row.phone ? h("button", { type: "button", class: "icon", title: "Open on phone", "aria-label": "Open on phone", "data-key": `phone:${row.sid}`, onclick: () => openExternal(row.phone) }, uiIcon("phone")) : null,
   row.onRead ? h("button", { class: "q-act", type: "button", "data-key": `read:${row.sid}`, textContent: row.read ? "Mark unread" : "Mark read", onclick: () => row.onRead() }) : null);
@@ -3222,7 +3229,7 @@ function pageNow() {
   const firstRun = h("div", { class: "hm-first", hidden: true }, h("p", { textContent: "A project keeps its sessions together with what Claude learned in them. Start with a folder you already work in, or a new one." }), h("a", { class: "btn primary", href: "#/new", textContent: "Create a project" }));
   const foot = h("p", { class: "hm-foot" });
   const row_ = rowKeeper(), place_ = rowKeeper(), kept = new Set();  // kept: read here, so they stay where they were until you leave
-  let data = homeFacts, oneDay = null, wasAsked = 0, failed = false, readOpen = false, handledOpen = false, allWork = false, allDone = false, storyMost = 8, compose = null, at = "", order = null, left = false;
+  let data = homeFacts, oneDay = null, wasAsked = 0, failed = false, readOpen = false, allWork = false, allDone = false, storyMost = 8, compose = null, at = "", order = null, left = false;
   let rows = { needs: [], working: [], done: [] };
   const draw = calmly(() => drawNow());
   const needs = needsList({ redraw: (now) => draw(now) });
@@ -3260,8 +3267,15 @@ function pageNow() {
   page.ownSpace = true;
   bind(() => needs.inside() ? askHints(needs) : [["1 2 3", "needs you, working, finished"], ["j k", "move"], ["↵", "open"], ["space", "answer or peek"], ["e", "read"], ...(markDoneOn() ? [["d", "done"]] : []), ["i", "prompt"], ["n", "new session"]], {
     n: () => newSession(), N: () => go("#/new"), i: () => compose && compose.focus(), tab: jump, 1: byKey("needs"), 2: byKey("working"), 3: byKey("done"),
-    e: () => toggleRead(rows.done.find((r) => r.nav === navKey)),
-    d: () => { const s = session(navKey); if (s && !needs.inside()) { kept.add(s.id); toggleDone(s); draw(true); } },
+    e: () => { const row = rows.done.find((r) => r.nav === navKey); if (row) toggleRead(row); else if (session(navKey)) toast(isHandled(session(navKey)) ? "It's marked done. d brings it back" : "e marks a finished session read"); },
+    // The row may leave its place (into the Earlier fold): the selection goes on to the next one rather than nowhere.
+    d: () => {
+      const s = session(navKey);
+      if (!s || needs.inside()) return;
+      const navs = [...view.querySelectorAll("[data-nav]")].map((e) => e.dataset.nav), at = navs.indexOf(navKey);
+      toggleDone(s); draw(true);
+      if (!view.querySelector(`[data-nav="${CSS.escape(s.id)}"]`)) { const next = [...view.querySelectorAll("[data-nav]")].map((e) => e.dataset.nav).find((nav) => navs.indexOf(nav) > at); navKey = next || navKey; markNav(); }
+    },
     " ": () => { if (!needs.space() && session(navKey)) peekSession(navKey); },
     Escape: () => needs.inside() ? needs.out() : goUp(),
   });
@@ -3269,8 +3283,11 @@ function pageNow() {
 
   const gather = () => {
     rows.needs = [...needRowsOf(S.sessions), ...S.projects.flatMap((p) => dreamRows(p, false)).map((row) => ({ ...row, state: "needs" }))];
-    rows.handled = S.sessions.filter(isHandled).map((s) => ({ ...rowOf(s), p: ownerOf(s), read: true })).sort((a, b) => (b.at || 0) - (a.at || 0));
-    rows.working = [...S.sessions.filter((s) => (s.state === "working" || s.state === "closing") && !isHandled(s)).sort((a, b) => b.created - a.created).map((s) => ({ ...rowOf(s), p: ownerOf(s) })),
+    // Marked done: one that still works stays in Working, quiet, with its check; the rest go to the Earlier fold.
+    const doneRow = (s) => ({ ...rowOf(s), p: ownerOf(s), read: true, facts: ["done"] });
+    const busy = (s) => s.state === "working" || s.state === "closing";
+    rows.handled = S.sessions.filter((s) => isHandled(s) && !busy(s)).map(doneRow);
+    rows.working = [...S.sessions.filter(busy).sort((a, b) => b.created - a.created).map((s) => isHandled(s) ? doneRow(s) : { ...rowOf(s), p: ownerOf(s) }),
       ...S.projects.filter((p) => p.dreaming).map((p) => ({ nav: `d:${p.name}`, href: `#/p/${P(p.name)}/dreams`, state: "dreaming", title: "Dreaming", line: p.batch ? `Reading ${countOf(p.batch, "session")}` : "Reading the latest sessions", p }))];
     rows.done = S.sessions.filter((s) => isDone(s) && !["needs", "handled"].includes(attentionKind(s))).map((s) => { const row = { ...rowOf(s), p: ownerOf(s), read: isRead(s) }; row.onRead = () => toggleRead(row); return row; }).sort((a, b) => (b.at || 0) - (a.at || 0));
   };
@@ -3362,10 +3379,10 @@ function pageNow() {
     if (!(startBox.parentNode === main && startBox.contains(document.activeElement))) needs.draw(rows.needs);
     if (differs(lostBox, lostNow().map((s) => [s.id, s.title, s.lost, s.said]), orbsReady)) fill(lostBox, lostPanel());
     work.set(capped(rows.working, allWork, 8, "work-more", () => { allWork = true; draw(true); }), { n: rows.working.length });
-    const unread = rows.done.filter((r) => !r.read || kept.has(r.sid)), read = rows.done.filter((r) => r.read && !kept.has(r.sid));
+    // What you have dealt with, read or marked done, is one quiet fold: the newest first, a done one with its check.
+    const unread = rows.done.filter((r) => !r.read || kept.has(r.sid)), earlier = [...rows.done.filter((r) => r.read && !kept.has(r.sid)), ...rows.handled].sort((a, b) => (b.at || 0) - (a.at || 0));
     done.set([...capped(unread, allDone, phone.matches ? 5 : 8, "done-more", () => { allDone = true; draw(true); }),
-      read.length ? row_("read", [read.length, readOpen], () => foldButton("done-read", `${read.length} you have read`, readOpen, () => { readOpen = !readOpen; draw(true); })) : null, ...(readOpen ? read.map(keepRow) : []),
-      rows.handled.length ? row_("handled", [rows.handled.length, handledOpen], () => foldButton("handled", `${rows.handled.length} handled`, handledOpen, () => { handledOpen = !handledOpen; draw(true); })) : null, ...(handledOpen ? rows.handled.map(keepRow) : [])], { n: rows.done.filter((r) => !r.read).length });
+      earlier.length ? row_("read", [earlier.length, readOpen], () => foldButton("done-read", `${earlier.length} earlier`, readOpen, () => { readOpen = !readOpen; draw(true); })) : null, ...(readOpen ? earlier.map(keepRow) : [])], { n: rows.done.filter((r) => !r.read).length });
     const acts = data ? [...data.activity, ...closedStory(S.sessions.filter((s) => !isDone(s)))].sort((a, b) => b.at - a.at) : [];
     if (oneDay && !project(oneDay.name)) oneDay = null;
     if (oneDay) { if (differs(told.body, oneDay, data && data.projects[oneDay.name], dayWord(Date.now() / 1000), iconStamp)) told.set(dayStory()); }
@@ -3488,12 +3505,12 @@ function pageHome(name) {
     needs.draw(needRows);
     needsPart.set(needs.el.childElementCount ? [needs.el] : [], { n: needsCount(name) });
     placeNeeds();
-    const busy = live.filter((s) => (s.state === "working" || s.state === "closing") && !isHandled(s)).sort((a, b) => b.created - a.created);
+    const busy = live.filter((s) => s.state === "working" || s.state === "closing").sort((a, b) => b.created - a.created);
     const over = live.filter((s) => s.state === "finished" && !isHandled(s) && (!isRead(s) || kept.has(s.id))), rest = live.filter((s) => !busy.includes(s) && !over.includes(s)).sort((a, b) => b.created - a.created);
     const ended = sessions.filter(gone).sort((a, b) => (b.closedAt || b.created) - (a.closedAt || a.created)), endedWord = ended.every((s) => s.state === "ended") ? "ended" : "closed";
     const keepRow = (row) => row_(row.nav, calmFacts(row), () => calmRow(row));
     doneRows = over.map((s) => { const row = { ...projectRow_(s), read: isRead(s) }; row.onRead = () => toggleRead(row); return row; });
-    work.set(busy.map(projectRow_).map(keepRow), { n: busy.length });
+    work.set(busy.map((s) => isHandled(s) ? { ...projectRow_(s), read: true, facts: [...projectRow_(s).facts, "done"] } : projectRow_(s)).map(keepRow), { n: busy.length });
     done.set(doneRows.map(keepRow), { n: doneRows.filter((r) => !r.read).length });
     idle.set(rest.map(projectRow_).map(keepRow), { n: rest.length });
     const running = busy.length + over.length + rest.length;
@@ -6512,12 +6529,13 @@ function pageSession(startLayout) {
         s.project !== HUB && project(s.project) ? { name: `Go to ${project(s.project).display}`, icon: "folder", run: () => go(`#/p/${P(s.project)}`) } : null,
         { group: ids.length > 1 ? `Open together: ${ids.length}` : "Several at once" },
         ids.length < MAX_PANES ? { name: "Open another beside", icon: "split", run: () => pickInto() } : null,
+      ...(phone.matches ? markItems(s) : []),  // on a phone the sheet is long: the marks lead it
         ids.length > 1 ? { name: "Close this pane", icon: "close", say: s.alive ? "The session keeps running" : undefined, run: () => goLayout(layoutWithout(layout, s.id)) } : null,
         ...wholeSplit().filter((item) => !item.group),
       ].filter(Boolean) : []),
       phoneLink && !phone.matches ? { name: "Open on phone", icon: "phone", run: () => window.open(s.phone, "_blank", "noopener") } : null,
       { group: "Session" },
-      ...markItems(s),
+      ...(phone.matches ? [] : markItems(s)),
       phone.matches ? null : { name: "Rename", icon: "edit", run: () => renameSession(s) },
       s.kind === "claude" && s.named && feature("auto_title") ? { name: "Let Claude keep the title current", icon: "sync", say: "It changes when the scope of the work does", run: guard(async () => { await api(`/api/sessions/${s.id}/keep-title`, { on: true }); await tick(); toast("The title follows the work from your next message"); }) } : null,
       closable ? { name: "Close session", icon: "stop", say: "End Claude and keep the conversation", run: () => closeSession(s) } : null,
@@ -6603,10 +6621,10 @@ function pageSession(startLayout) {
   const stripFacts = (s, entry) => {
     const a = s.activity, working = s.state === "working";
     const tool = working && a && /using|searching/.test(s.orb || ""), behind = working && s.orb === "background";
-    const word = working ? (tool ? DOING[a.tool] || a.tool : ORB_WORDS[s.orb] || "Working") : s.state === "error" ? "Error" : s.state === "needs" ? "Needs you" : s.state === "finished" ? (isHandled(s) ? "Handled" : s.asks ? "Asks you" : isRead(s) || !s.said ? "Idle" : "Done") : DOT_WORDS[shownState(s)] || "";
+    const word = working ? (tool ? DOING[a.tool] || a.tool : ORB_WORDS[s.orb] || "Working") : s.state === "error" ? "Error" : s.state === "needs" ? "Needs you" : s.state === "finished" ? (isHandled(s) ? "Done" : s.asks ? "Asks you" : isRead(s) || !s.said ? "Idle" : "Finished") : DOT_WORDS[shownState(s)] || "";
     const retry = s.retry && s.orb === "retrying" ? `${s.retry.said || "API error"}${s.retry.attempt ? ` · try ${s.retry.attempt}${s.retry.of ? ` of ${s.retry.of}` : ""}` : ""}` : "";
     // In a chat the question is drawn below, with its choices: the strip names the state and leaves the words to it.
-    const detail = working ? (tool ? (/^(Read|Edit|Write|MultiEdit|NotebookEdit)$/.test(a.tool) ? String(a.target || "").split("/").pop() : a.target) : behind && a ? [a.tool, a.target].filter(Boolean).join(" ") : retry) : s.state === "error" ? s.error : (s.state === "needs" || asksYou(s)) && !entry.chat ? s.asking || "" : word === "Done" || word === "Idle" || word === "Handled" ? s.said || "" : "";
+    const detail = working ? (tool ? (/^(Read|Edit|Write|MultiEdit|NotebookEdit)$/.test(a.tool) ? String(a.target || "").split("/").pop() : a.target) : behind && a ? [a.tool, a.target].filter(Boolean).join(" ") : retry) : s.state === "error" ? s.error : (s.state === "needs" || asksYou(s)) && !entry.chat ? s.asking || "" : word === "Finished" || word === "Idle" || word === "Done" ? s.said || "" : "";
     return { word, detail, tool, working };
   };
   const drawStrip = (entry) => {
@@ -12167,7 +12185,7 @@ function pageSessions() {
     fill(chips, chipRow);
     if (chipRow) chipRow.scrollLeft = scrolled;
     const count = (n) => h("span", { class: "n", textContent: String(n) });
-    const homeOrder = [["needs", "Needs you"], ["working", "Working"], ["done", "Finished"], ["idle", "Also open"], ["handled", "Handled"]];
+    const homeOrder = [["needs", "Needs you"], ["working", "Working"], ["done", "Finished"], ["idle", "Idle"], ["handled", "Done"]];
     const names = [...new Set([...groups().flatMap((f) => S.projects.filter((p) => groupOf(p.name) === f.id)), ...S.projects].map((p) => p.name))];
     const sections = by === "project"
       ? names.map((name) => [project(name), byAttention(open.filter((s) => ownerName(s) === name)).sort((a, b) => !!b.pinned - !!a.pinned)]).filter(([, some]) => some.length).map(([p, some]) => {

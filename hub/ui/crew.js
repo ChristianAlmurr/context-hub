@@ -120,7 +120,7 @@
     const pill = h("button", { type: "button", class: "crew-strip", "aria-haspopup": "dialog", "aria-label": `What Claude runs beside itself: ${words.join(", ")}`, title: "What Claude runs beside itself",
       onclick: (e) => open && open(e.currentTarget) },
       m.helpers ? h("span", { class: "crew-count" }, uiIcon("crew"), h("b", { textContent: m.helpers }), h("span", { class: "crew-word", textContent: " working" })) : null,
-      m.failed ? h("span", { class: "crew-chip fail" }, dot("error"), h("b", { textContent: m.failed }), h("span", { class: "crew-word", textContent: " failed" })) : null,
+      m.failed ? h("span", { class: "crew-chip fail" }, uiIcon("close"), h("b", { textContent: m.failed }), h("span", { class: "crew-word", textContent: " failed" })) : null,
       m.loop ? h("span", { class: "crew-chip loop" }, ring(m.loop.from || m.loop.next - 600, m.loop.next, "Loop"), h("span", { "data-crew-until": m.loop.next, textContent: until(m.loop.next) })) : null,
       m.goal ? h("span", { class: "crew-chip goal" }, uiIcon("goal"), h("b", { textContent: m.goal.checks || "" }), h("span", { class: "crew-word", textContent: m.goal.checks === 1 ? " check" : m.goal.checks ? " checks" : "goal" })) : null);
     return pill;
@@ -172,11 +172,11 @@
         onRepeat(x) ? uiIcon("loop") : dot(DOT[x.status]), h("span", { class: "crew-line-main" }, h("b", { dir: "auto", textContent: x.title }), h("small", { dir: "auto", textContent: `${KIND[x.kind] || x.kind} · ${helperNow(x)}` })),
         isWorking(x) ? h("span", { class: "crew-time", "data-crew-since": x.at, textContent: span(now() - x.at) }) : null);
       const pill = (x) => h("button", { type: "button", class: `crew-pill s-${x.status}`, "data-id": x.id, title: `${x.title || KIND[x.kind]}: ${STATE[x.status]}. ${helperNow(x)}`,
-        "aria-label": `${KIND[x.kind] || x.kind} ${x.title}: ${STATE[x.status]}. ${helperNow(x)}. Show more`, onclick: () => { closeSheet(false); onView && onView("crew", x.id); } },
+        "aria-label": `${KIND[x.kind] || x.kind} ${x.title}: ${STATE[x.status]}. ${helperNow(x)}. Open in Crew`, onclick: () => { closeSheet(false); onView && onView("crew", x.id); } },
         dot(DOT[x.status]), h("span", { class: "crew-pill-name", dir: "auto", textContent: x.title || KIND[x.kind] }),
         isWorking(x) ? h("span", { class: "crew-time", "data-crew-since": x.at, textContent: span(now() - x.at) }) : h("span", { class: "crew-pill-state", textContent: STATE[x.status] }));
       refill(body,
-        pilled.length ? h("section", { class: "crew-pills-sec" }, h("h3", { class: working.length ? "go" : "", textContent: working.length ? `Working now · ${working.length}` : "Helpers" }),
+        pilled.length ? h("section", { class: "crew-pills-sec" }, h("h3", { class: working.length ? "go" : "", textContent: [working.length ? `Working now · ${working.length}` : "Helpers", failed.length ? `${failed.length} failed` : ""].filter(Boolean).join(" · ") }),  // as many as there are pills
           phone.matches ? pilled.map(row) : h("div", { class: "crew-pills", role: "group", "aria-label": "Helpers" }, pilled.map(pill))) : null,
         data.loop || data.goal || timers.length ? h("section", {}, h("h3", { textContent: "On repeat" }),
           data.loop ? h("div", { class: "crew-line static" }, uiIcon("loop"), h("span", { class: "crew-line-main" }, h("b", { textContent: data.loop.prompt ? `Loop: ${short(data.loop.prompt, 60)}` : "Loop" }),
@@ -187,7 +187,7 @@
         prompts.length ? h("section", {}, h("h3", { textContent: "Your latest prompts" }), prompts.map((p) => h("button", { type: "button", class: "crew-line prompt", "data-n": p.n, title: short(p.text || PROMPT[p.kind], 300), onclick: () => { closeSheet(false); onJump && onJump(p); } },
           h("span", { class: `crew-pt k-${p.kind}`, "aria-hidden": "true" }), h("span", { class: "crew-line-main" }, h("b", { dir: "auto", textContent: short(p.text || PROMPT[p.kind], 90) }),
             h("small", { textContent: [PROMPT[p.kind], clock(p.at), p.helpers ? countOf(p.helpers, "helper") : ""].filter(Boolean).join(" · ") }))))) : null,
-        done.length ? h("section", {}, h("h3", { textContent: "Done" }), done.map(row)) : null,
+        done.length ? h("section", {}, h("h3", { textContent: "Finished" }), done.map(row)) : null,
         !working.length && !done.length && !timers.length && !data.loop && !data.goal ? h("div", { class: "empty-line", textContent: "Claude is working alone." }) : null,
         onView ? h("div", { class: "crew-sheet-acts" },
           h("button", { type: "button", class: "btn", "data-key": "crew", onclick: () => { closeSheet(false); onView("crew"); } }, uiIcon("grid"), h("span", { textContent: "Crew" })),

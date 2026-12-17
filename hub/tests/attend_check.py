@@ -4,14 +4,14 @@ and the two-notice rule.
 
 - Mark unread and Mark done are kept on the server (POST /api/reads, POST /api/dones), so a second page (a phone)
   agrees. Both sit in a row's menu and a pane's ⋯; e and d do them on a row in the sidebar and on Home.
-- A session marked done folds into "Handled" in the sidebar and on Home, keeps running, and tells nothing when it
+- A session marked done folds into "Done" in the sidebar (on Home it stays in Working, quiet, while it works), keeps running, and tells nothing when it
   finishes. A question, a permission prompt or an error brings it back, and lets the mark go. A session that needs you
   now can't be marked done. One you marked unread while on screen stays unread as you leave.
 - The crew sheet leads with one pill per helper at work and per one that failed, failed first and the only rose; a pill
   opens that helper in Crew. The strip in the pane's head counts, and stays calm.
 - Notices: two at most, the newest on top; pointing at one holds it; a click goes to its session; visiting a session
   takes its notices away.
-- Settings › Features › Mark done off: no mark, no Handled, no menu item.
+- Settings › Features › Mark done off: no mark, no Done fold, no menu item.
 - No overflow or cut text at a desk, in two panes, in four, and on a phone; 44 px targets on a phone; the light theme;
   reduced motion; no script errors.
 
@@ -273,8 +273,9 @@ try:
 
     # ── The server's done marks ──
     marked = api("POST", "/api/dones", {"marks": {WORK: "done"}})
-    check("a done mark is kept on the server", marked.get("dones", {}).get(WORK) == "done", marked)
-    check("and comes back with the state", state_part("dones").get(WORK) == "done")
+    stamp = marked.get("dones", {}).get(WORK) or ""
+    check("a done mark is kept on the server, stamped with the server's time", stamp.replace(".", "").isdigit() and abs(float(stamp) - time.time()) < 60, marked)
+    check("and comes back with the state", state_part("dones").get(WORK) == stamp)
     check("a done mark for something that isn't a session is refused", "error" in api("POST", "/api/dones", {"marks": {"../../x": "y"}}))
     check("bringing it back takes the mark away", WORK not in api("POST", "/api/dones", {"marks": {WORK: None}}).get("dones", {}))
 
@@ -319,12 +320,12 @@ try:
     items = desk.menu()
     check("a working session can be marked done", "Mark done" in items and "Mark unread" not in items, items)
     desk.pick("Mark done")
-    check("marked done, it is Handled", kind(desk, WORK) == "handled")
-    check("on the server", waited(lambda: state_part("dones").get(WORK) == "done", 5))
+    check("marked done, it is out of the way", kind(desk, WORK) == "handled")
+    check("on the server, stamped with when", waited(lambda: str(state_part("dones").get(WORK) or "").replace(".", "").isdigit(), 5), state_part("dones"))
     side = desk.js(f"(() => {{ const f = document.querySelector('#side .handled-fold'); return {{ fold: f && f.textContent, open: f && f.getAttribute('aria-expanded'), row: !!document.querySelector('#side .side-row[data-sid=\"{WORK}\"]') }}; }})()")
-    check("the sidebar folds it into Handled, out of the way", side["fold"] == "Handled1" and side["open"] == "false" and not side["row"], side)
-    home = desk.js("(() => ({ rows: [...document.querySelectorAll('#view [data-nav]')].map((r) => r.dataset.nav), fold: [...document.querySelectorAll('#view button')].map((b) => b.textContent).find((t) => /handled/.test(t)) }))()")
-    check("Home takes it out of Working and offers a Handled fold", WORK not in home["rows"] and home["fold"] and "1 handled" in home["fold"], home)
+    check("the sidebar folds it into Done, out of the way", side["fold"] == "Done1" and side["open"] == "false" and not side["row"], side)
+    home = desk.js(f"(() => {{ const r = document.querySelector('#view .hm-working [data-nav=\"{WORK}\"]'); return {{ row: !!r, quiet: !!r && r.classList.contains('read'), check: !!r && !!r.querySelector('.done-mark[aria-label]'), handled: [...document.querySelectorAll('#view button')].some((b) => /handled/i.test(b.textContent)) }}; }})()")
+    check("Home keeps it in Working while it works, quiet, with its check, and no word Handled", home["row"] and home["quiet"] and home["check"] and not home["handled"], home)
     desk.shot("desk-handled")
     desk.js("document.querySelector('#side .handled-fold').focus()")
     desk.key("Enter")
@@ -367,13 +368,13 @@ try:
     for sid, fields in ((FIN, {"state": "finished", "said": "The release notes are written."}), (WORK, {"state": "working"}), (ASK, {"state": "needs", "asking": "Allow Bash: npm test?"}), (CREW, {"state": "finished", "said": "The brief is redesigned."})):
         fake(phone, sid, fields)
     phone.poll(2)
-    check("a phone agrees: done on the desk is Handled there", kind(phone, SPARE) == "handled", kind(phone, SPARE))
+    check("a phone agrees: done on the desk is done there", kind(phone, SPARE) == "handled", kind(phone, SPARE))
 
     # Bring it back from the menu
     desk.click(f'#side [data-key="handled:{NAME}"]') if not desk.js(f"!!document.querySelector('#side .side-row[data-sid=\"{SPARE}\"]')") else None
     desk.click(f'#side [data-key="more:{SPARE}"]')
     items = desk.menu()
-    check("a handled session's menu says Not done", "Not done" in items, items)
+    check("a session marked done says Not done in its menu, with no second line", "Not done" in items and not desk.js("!!document.querySelector('.popup.menu small')"), items)
     desk.pick("Not done")
     check("Not done brings it back", kind(desk, SPARE) != "handled" and waited(lambda: SPARE not in state_part("dones"), 5))
 
@@ -382,6 +383,13 @@ try:
     order = desk.js("['n1', 'n2', 'n3'].forEach((k) => showNotice({ key: k, kind: 'done', title: k, line: 'A line' })), new Promise((done) => setTimeout(() => done([...document.querySelectorAll('#notices .notice:not(.leaving)')].map((n) => n.dataset.notice)), 400))")
     check("two notices at most: the newest on top pushes out the oldest", order == ["n3", "n2"], order)
     desk.js("document.querySelectorAll('#notices .notice').forEach((n) => n.remove())")
+    # A question that came and went with no page open still lets the mark go: the hooks stamp when it last needed you.
+    desk.js(f"toggleDone(session('{SPARE}'))")
+    check("marked done again", waited(lambda: SPARE in state_part("dones"), 5) and kind(desk, SPARE) == "handled")
+    fake(desk, SPARE, {"neededAt": time.time() + 30})
+    desk.poll(2)
+    check("a prompt after the mark, seen by no page, makes it stale and lets it go", kind(desk, SPARE) != "handled" and waited(lambda: SPARE not in state_part("dones"), 6), [kind(desk, SPARE), state_part("dones")])
+    fake(desk, SPARE, {})
     desk.js("showNotice({ key: 'hold', kind: 'done', title: 'Held', line: 'While pointed at' }); document.querySelector('[data-notice=\"hold\"]').dataset.left = 900")
     spot = desk.js("(() => { const r = document.querySelector('[data-notice=\"hold\"]').getBoundingClientRect(); return { x: r.left + 40, y: r.top + 20 }; })()")
     desk.hover(spot["x"], spot["y"])
@@ -414,7 +422,7 @@ try:
     check("the sheet leads with one pill per helper at work, and per one that failed", len(pills) >= 4 and sum("s-failed" in p["cls"] for p in pills) == 1, [p["cls"] for p in pills])
     rose = lambda shadow: "255, 92, 138" in shadow or "srgb 1 0.36" in shadow
     check("the failed one first, and the only one with a rose edge", pills and "s-failed" in pills[0]["cls"] and all(("s-failed" in p["cls"]) == rose(p["rose"]) for p in pills), [(p["cls"], p["rose"][:40]) for p in pills])
-    check("each pill names its helper and state in full", all(p["title"] and p["label"] and "Show more" in p["label"] for p in pills))
+    check("each pill names its helper and state in full", all(p["title"] and p["label"] and "Open in Crew" in p["label"] for p in pills))
     check("the sheet's first section is the pills", desk.js("document.querySelector('.crew-sheet-body > section') && document.querySelector('.crew-sheet-body > section').classList.contains('crew-pills-sec')"))
     check("no cut text in the sheet", not overflow(desk, ".crew-sheet *"), overflow(desk, ".crew-sheet *"))
     desk.shot("desk-crew-pills")
@@ -467,7 +475,7 @@ try:
     phone.js("setSide(true)")
     time.sleep(0.6)
     fold = phone.js("(() => { const f = document.querySelector('#side .handled-fold'); return f && Math.round(f.getBoundingClientRect().height); })()")
-    check("phone: the Handled fold is a 44 px target", fold and fold >= 44, fold)
+    check("phone: the Done fold is a 44 px target", fold and fold >= 44, fold)
     check("phone: nothing wide or cut", not overflow(phone, scopes), overflow(phone, scopes))
     phone.shot("phone-side")
     phone.js("setSide(false)")
@@ -479,7 +487,7 @@ try:
     for sid, fields in ((FIN, {"state": "finished", "said": "The release notes are written."}), (WORK, {"state": "working"}), (ASK, {"state": "needs", "asking": "Allow Bash: npm test?"})):
         fake(light, sid, fields)
     light.poll(2)
-    check("light theme: the Handled fold shows", waited(lambda: light.js("!!document.querySelector('#side .handled-fold')"), 5))
+    check("light theme: the Done fold shows", waited(lambda: light.js("!!document.querySelector('#side .handled-fold')"), 5))
     check("reduced motion is honoured", light.js("stillMotion()") is True)
     light.js("['r1', 'r2', 'r3'].forEach((k) => showNotice({ key: k, kind: 'done', title: k, line: 'A line' }))")
     check("reduced motion: the oldest notice goes at once", waited(lambda: light.js("document.querySelectorAll('#notices .notice').length === 2"), 1))
@@ -492,7 +500,7 @@ try:
     desk.settle()
     desk.js("location.hash = '#/'")
     time.sleep(0.5)
-    check("Mark done off: nothing is Handled", kind(desk, SPARE) != "handled" and desk.js("!document.querySelector('#side .handled-fold')"))
+    check("Mark done off: nothing is marked done", kind(desk, SPARE) != "handled" and desk.js("!document.querySelector('#side .handled-fold')"))
     desk.click(f'#side [data-key="more:{WORK}"]')
     check("and the menu has no Mark done", "Mark done" not in desk.menu(), desk.menu())
     desk.key("Escape")

@@ -3462,7 +3462,8 @@ def set_groups(body: dict):
 
 # ── Read marks: a finished turn is unread until you open it, on the phone or at the desk ──
 # Done marks (feature_mark_done): a session you marked done keeps running but folds out of the way until it next needs
-# you. The page keys a done mark to what the session was asking when you marked it, so a new question brings it back.
+# you. A done mark is the time it was made, by this clock: a prompt or an error after it (`neededAt`, which the session's
+# hooks keep) makes it stale, so a question that came and went while no page was open still brings the session back.
 READ_MARK_MAX = 200
 DONES = STATE / "dones.json"
 
@@ -3510,12 +3511,16 @@ def set_reads(body: dict):
 
 
 def dones_of() -> dict:
-    """Session id to what it was asking when it was marked done ("" when nothing)."""
+    """Session id to when it was marked done (seconds, as a string)."""
     return _marks_of(DONES)
 
 
 def set_dones(body: dict):
-    """Mark sessions done (a mark) or bring them back (null)."""
+    """Mark sessions done (any mark: the server stamps its own time on it) or bring them back (null)."""
+    marks = (body or {}).get("marks")
+    if isinstance(marks, dict):
+        stamp = f"{time.time():.3f}"
+        body = {**body, "marks": {sid: (stamp if isinstance(mark, str) else mark) for sid, mark in marks.items()}}
     return {"ok": True, "dones": _set_marks(DONES, body)}
 
 

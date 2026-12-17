@@ -3275,7 +3275,7 @@ dialog.pick-sheet[open] { display: flex; flex-direction: column; }
   #top .pane-top :is(.head-row, .head-now) > .crew-strip { position: relative; display: inline-flex; margin-inline-end: 4px; height: 30px; padding: 0 10px; }  /* what Claude runs beside itself, short: a count and the loop's ring */
   #top .pane-top :is(.head-row, .head-now) > .crew-strip::after { content: ""; position: absolute; inset: -7px -2px; }  /* a 44px place to tap */
   #top .pane-top :is(.head-row, .head-now) > .crew-strip :is([data-crew-until], .crew-word, .crew-chip.goal) { display: none; }
-  #top .pane-top :is(.head-row, .head-now) > .crew-strip > .crew-count ~ * { display: none; }  /* the phone's bar keeps the title's room: the count alone, the rest in the sheet */
+  #top .pane-top :is(.head-row, .head-now) > .crew-strip > .crew-count ~ :not(.fail) { display: none; }  /* the phone's bar keeps the title's room: the count, and a failure while there is one; the rest in the sheet */
   .top-state .proj-pill { height: 18px; max-width: 45%; }
   #top .pane-top .view-seg { box-shadow: none; gap: 0; }
   #top .pane-top .view-seg button { position: relative; width: 44px; height: 44px; padding: 0; display: inline-flex; align-items: center; justify-content: center; background: none; box-shadow: none; color: var(--faint); }
@@ -3788,6 +3788,7 @@ a.k:hover { color: var(--ink); }
 .hm-facts { flex: none; display: inline-flex; align-items: center; gap: 10px; color: var(--faint); font-size: calc(13 * var(--tp)); line-height: calc(20 * var(--tp)); white-space: nowrap; }
 .hm-facts .tree { display: inline-flex; }
 .hm-facts svg { width: 14px; height: 14px; }
+.hm-facts .done-mark { display: inline-flex; color: var(--done); }  /* your own Done mark */
 :is(.hm-main, .hm-needs) .qrow > .icon { flex: none; margin-block: -4px; }
 .overview > .needs-here { margin: 0 0 24px; }
 .board-quiet .empty-line { padding-inline: 0; }
@@ -4529,7 +4530,8 @@ body.rail .rail-item.tipped { background: var(--raise); color: var(--ink); }
 .crew-count, .crew-chip { display: inline-flex; align-items: center; gap: 4px; font-variant-numeric: tabular-nums; }
 .crew-count svg, .crew-chip svg { width: 12px; height: 12px; }
 .crew-count svg { color: var(--go); }
-.crew-chip.fail b { color: var(--trouble); }
+.crew-chip.fail, .crew-chip.fail b { color: var(--soft); }  /* a helper's failure is the lead's to handle: counted, never rose */
+.crew-chip.fail svg { width: 10px; height: 10px; }
 .crew-chip .dot { flex: none; }
 .crew-ring { --left: 1; width: 12px; height: 12px; flex: none; border-radius: 50%; background: conic-gradient(var(--done) calc(var(--left) * 360deg), var(--press) 0); -webkit-mask: radial-gradient(circle, transparent 3.2px, #000 3.6px); mask: radial-gradient(circle, transparent 3.2px, #000 3.6px); }
 @container pane (max-width: 560px) { .crew-strip .crew-chip.goal { display: none; } }  /* the sheet keeps the goal */
@@ -4812,6 +4814,6 @@ a.crew-what { color: inherit; text-decoration: none; }
 @container pane (max-width: 300px) { .head-row > .proj-pill { display: none; } .head-now > .proj-pill.low { display: inline-flex; } }  /* too narrow for both: the second row, nearly empty by now, takes it */
 @container pane (max-width: 420px) {
   .pane-strip .strip-time { display: none; }
-  .crew-strip > :not(:first-child) { display: none; }
+  .crew-strip > :not(:first-child):not(.fail) { display: none; }
   .crew-strip { padding-inline: 7px; }
 }
