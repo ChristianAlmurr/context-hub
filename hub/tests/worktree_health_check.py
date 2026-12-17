@@ -10,6 +10,9 @@ the real one, so the check can say the row started none.
   row, named, with the one command that puts it right; so does a worktree that exists with no memory/ link.
 - After that command the row passes, in the exact words, and `server.py --check` prints it.
 - A no_vcs repo that would fail is left out.
+- The OK text ends with the Claude Code version the kit's worktree tests proved it with; a newer one installed keeps the row
+  OK and says to prove it again. A state only a person can put right fails the row without offering the sync. A kit answer
+  of a shape the hub doesn't read still gives a row. Every session's shell is told HUB_WORKTREE_BASE=head.
 - Working the row out starts no git, and takes well under a second.
 - A repo whose own settings choose another baseRef keeps the row OK, and the row says it applies outside the hub.
 - The settings files the hub starts every session with carry worktree.symlinkDirectories ["memory"] and baseRef "head", so
@@ -79,7 +82,9 @@ try:
 
     import hub_base
     import hub_data
+    import hub_kit
     import hub_settings
+    hub_settings.WORKTREE_PROVEN = ROOT / "worktrees-proven.json"  # none yet: the kit's own record is left alone
     check("this check runs as a second instance, on its own home folder", hub_base.STORES == HOME / "agent-memory" and hub_base.SECOND)
     check("the config's no_vcs repo is off limits to the hub", hub_base.off_limits(projects / "partner"))
 
@@ -102,10 +107,37 @@ try:
     row = hub_settings._worktree_row()
     check("after it the row passes, in its words", row == {"name": "Helpers in worktrees", "ok": True,
                                                             "text": "Helpers in their own worktree can reach memory and start from your commit", "fix": ""}, row)
+    # which Claude Code the kit's worktree tests proved it with, and a newer one installed since
+    hub_settings.WORKTREE_PROVEN.write_text(json.dumps({"version": "2.1.351", "date": "2026-12-17"}))
+    row = hub_settings._worktree_row("2.1.351 (Claude Code)")
+    check("with the kit's proof: the OK text ends with the version it was proven with", row["ok"] is True
+          and row["text"] == "Helpers in their own worktree can reach memory and start from your commit. Proven with Claude Code 2.1.351.", row)
+    row = hub_settings._worktree_row("2.1.360 (Claude Code)")
+    check("a newer Claude Code installed: the row stays OK and says to prove it again, with the command", row["ok"] is True
+          and f"Claude Code is now 2.1.360: run python3 {hub_base.pasteable(KIT / 'tests' / 'test-worktrees.py')} to prove it again." in row["text"], row)
     out = io.StringIO()
     with redirect_stdout(out):
         hub_settings.cli_check()
-    check("server.py --check prints the row", "✓ Helpers in worktrees: Helpers in their own worktree can reach memory and start from your commit" in out.getvalue(), out.getvalue())
+    check("server.py --check prints the row", "✓ Helpers in worktrees: Helpers in their own worktree can reach memory and start from your commit. Proven with Claude Code 2.1.351." in out.getvalue(), out.getvalue())
+    # states only a person can put right: named, and no sync offered for them
+    tree = projects / "notes" / ".claude" / "worktrees" / "agent-x"
+    os.unlink(tree / "memory")
+    (tree / "memory").mkdir()
+    row = hub_settings._worktree_row()
+    check("a worktree whose memory/ is a folder of its own fails the row, said as it is, with no sync as the fix",
+          row["ok"] is False and "is a folder or file of its own" in row["text"] and "sync-kit.sh" not in row["fix"] and "By hand" in row["fix"], row)
+    (tree / "memory").rmdir()
+    os.symlink(HOME / "agent-memory" / "notes", tree / "memory")
+    real_trouble = hub_kit.worktree_trouble
+    for shape in ({"notes": ["not an object"]}, {"notes": {"/x": [{"by": "sync"}]}}, {"notes": {"/x": "text"}}):
+        hub_kit.worktree_trouble = lambda names, shape=shape: shape
+        try:
+            row = hub_settings._worktree_row()
+            check(f"a kit answer of an unexpected shape ({json.dumps(shape)[:50]}) gives a row, not an error", set(row) == {"name", "ok", "text", "fix"} and row["ok"] is False, row)
+        except Exception as error:
+            check(f"a kit answer of an unexpected shape ({json.dumps(shape)[:50]}) gives a row, not an error", False, repr(error))
+    hub_kit.worktree_trouble = real_trouble
+    check("every session's shell is told HUB_WORKTREE_BASE=head, beside the baseRef in its --settings", "HUB_WORKTREE_BASE=head" in hub_data.session_env("abc"))
     check("Health lists it among the parts", any(part["name"] == "Helpers in worktrees" for part in hub_settings.health(fresh=True)["parts"]))
 
     # a repo that set its own baseRef: hub sessions start from their commit anyway, so the row stays OK and says where it applies

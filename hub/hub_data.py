@@ -1417,10 +1417,11 @@ def make_worktree(repo: str, name: str, project: str = "") -> str:
 
 
 def session_env(sid: str, code: bool = False) -> list:
-    """What a session's shell is told: which session it is, which hub's state folder its hook writes to, and whether
-    Claude starts in Code Mode."""
+    """What a session's shell is told: which session it is, which hub's state folder its hook writes to, whether Claude
+    starts in Code Mode, and that its --settings start helpers in worktrees from its commit (HUB_WORKTREE_BASE: the kit's
+    worktree_context.py hook can't read --settings, so this is how it knows what to tell the session)."""
     return ["-e", f"HUB_SESSION={sid}", "-e", f"HUB_STATE={STATE}", "-e", f"PATH={ENV['PATH']}", "-e", "FORCE_HYPERLINK=1",
-            *(["-e", f"{CODE_MODE}=1"] if code else [])]
+            "-e", "HUB_WORKTREE_BASE=head", *(["-e", f"{CODE_MODE}=1"] if code else [])]
 
 
 # Code Mode (https://code.claude.com/docs/en/code-mode): Claude writes JavaScript that calls its tools. Experimental, and
