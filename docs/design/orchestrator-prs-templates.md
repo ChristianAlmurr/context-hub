@@ -212,6 +212,12 @@ python3 <hub>/hub_step.py wait <step-id> --run <run> --proposal <file> [--questi
 python3 <hub>/hub_plan.py propose <plan.json>            the orchestrator only
 ```
 
+Words also go by file, so that no command ever asks for permission or is refused over its quoting (Claude Code checks
+a command's quotes before it runs it, and a helper can't be asked): `--produced-file <file>`, `--ask <file>` (first
+line the question, each next line a choice), `finding --text-file <file>`. The files are written with the Write tool
+to `<state>/drafts/<sid>/`, the one folder outside a checkout that a session and its roles may write without asking.
+In plan mode nothing can be written, so the plan goes as `propose --json "…"`.
+
 `<run>` is handed to the role at its start by the hub's `SubagentStart` hook; a `PreToolUse` hook checks that the
 `--run` a helper passes is its own (hooks are told `agent_id`). A plan is
 `{summary, why, alone, roles: [{role, does, touches: [], done, after: [], worktree}]}`.
@@ -238,7 +244,19 @@ Claude Code fires `SubagentStart` again on a resume, without `agent_type`; shows
 **Evidence** is one JSON line per event in `<state>/evidence/<project>.jsonl`, written only by `hub_orch.evidence()`:
 `{at, kind, project, session, brief?, role?, version?, step?, run?, pr?, by: "person"|"hub"|"reviewer"|"outside", text?, more?}`.
 Kinds in phase 1: `plan-approved`, `plan-changed`, `plan-refused`, `gate-answered`, `step-sent-back`, `run-not-finished`,
-`run-finished`, `run-stopped`, `review-finding`. `by: "outside"` marks words the person didn't write.
+`run-finished`, `run-stopped`, `run-resumed`, `review-finding`. `by: "outside"` marks words the person didn't write.
+
+**What the pages read.** A session's row in `/api/state` carries `orch: {line, plan, needs, roles}` for orchestrator
+sessions only: `line` is the sidebar's words; `plan` its state; `needs` every open need, oldest first (`{kind:
+"plan", version, …}` or `{kind: "gate", gate, role, name, run, step, question, options}`); `roles` each role's
+`{id, name, state, step, steps_done, steps}`. A session's files are read again only when its folder, `runs/` or
+`gates/` changed (30 orchestrator sessions: 12.5 ms the first pass, 0.8 ms after). `GET /api/orch/<sid>` has the same
+and each role's steps from the session's own copy (`team.json`), never today's role. Only a run that ended `finished`
+is ever counted or worded as done. `POST /api/orch/<sid>/runs/<run>/resume` asks the orchestrator to wake that one
+role (refused, with a sentence, when the session is closed or the run is working, waiting or finished). A stale
+plan's refusal (409) carries the current `version`. A run also carries `woken` (when it was last resumed); the sweep
+that marks working runs "stopped when the session closed" asks tmux again for that one session first, and ends
+nothing when tmux can't say.
 
 ### Keeping quality when work changes hands
 
