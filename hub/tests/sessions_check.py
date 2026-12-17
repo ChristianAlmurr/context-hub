@@ -222,7 +222,7 @@ try:
     check("Sessions lists every open session once", c.js("document.querySelectorAll('.sess-row').length") == c.js("new Set(S.sessions.filter(s => s.alive).map(s => s.id)).size"), c.js("document.querySelectorAll('.sess-row').length"))
     text = c.js("document.querySelector('#view').innerText")
     check("by status, what needs you leads, with what it asks", text.find("Needs you") >= 0 and text.find("Which port should the preview use?") < text.find("Working"), text[:400])
-    check("in Home's words and order", c.js("[...document.querySelectorAll('.sess-group h2')].map((e) => e.textContent).filter((w) => w !== 'Pinned')") in (["Needs you", "Working", "Finished"], ["Needs you", "Working", "Finished", "Also open"]), c.js("[...document.querySelectorAll('.sess-group h2')].map((e) => e.textContent)"))
+    check("in Home's words and order", c.js("[...document.querySelectorAll('.sess-group h2')].map((e) => e.textContent).filter((w) => w !== 'Pinned')") in (["Needs you", "Working", "Finished"], ["Needs you", "Working", "Finished", "Idle"]), c.js("[...document.querySelectorAll('.sess-group h2')].map((e) => e.textContent)"))
     check("on the open page, with no panels", c.js("!!document.querySelector('.rv-page.sessions-page') && !document.querySelector('.sessions-page .panel')"))
     c.shot("01-desk-status")
     click('[data-key="by:project"]'); time.sleep(0.4)

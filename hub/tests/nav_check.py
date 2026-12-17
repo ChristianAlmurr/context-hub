@@ -222,12 +222,12 @@ try:
     # ── The sidebar ──
     c.open("#/", panes=0)
     c.js(ASK); c.js("sideKey = ''; render()"); time.sleep(0.4)
-    keys = c.js("[...document.querySelectorAll('#side .side-list [data-key]')].slice(0, 5).map(e => e.dataset.key)")
+    keys = c.js("[...document.querySelectorAll('#side .side-list [data-key]:not(.inbox-bell)')].slice(0, 5).map(e => e.dataset.key)")
     check("the sidebar opens with its places: Go to, Home, Brief, Sessions, the Dream Catcher", keys[:5] == ["goto", "home", "brief", "sessions", "catcher"], keys)
     check("Go to names its key", c.js("document.querySelector('#side [data-key=goto]').innerText").replace("\n", " ") == "Go to ⌘K", c.js("document.querySelector('#side [data-key=goto]').innerText"))
     acts = c.js("[...document.querySelectorAll('#side .side-title.with-act')].find(t => t.firstChild.textContent === 'Projects').querySelectorAll('[data-key]').length")
     check("the Projects header carries sort, new folder and new project", acts == 3 and c.js("!!document.querySelector('#side .side-title [data-key=side-order]') && !!document.querySelector('#side .side-title [data-key=new-project]')"), acts)
-    check("the brand is only the brand", not c.js("!!document.querySelector('#side .brand button')"))
+    check("the brand row is the brand and the inbox's bell, nothing else", c.js("[...document.querySelectorAll('#side .brand button')].map(b => b.dataset.key)") == ["inbox"])
     row = "#side .side-end [data-key=settings]"
     check("Settings is a labelled row at the foot", c.js(f"document.querySelector('{row} .label').textContent") == "Settings" and c.js(f"document.querySelector('{row} kbd').textContent") == "⌘," and c.js(f"document.querySelector('{row}').getBoundingClientRect().width") > 150)
     check("no notifications row in the sidebar", not c.js("[...document.querySelectorAll('#side *')].some(e => /notifications/i.test(e.textContent) && e.children.length === 0)"))
@@ -236,8 +236,9 @@ try:
     check("it opens Settings and marks itself", c.hash().startswith("#/settings") and c.js(f"document.querySelector('{row}').getAttribute('aria-current')") == "page")
     c.js("location.hash = '#/'"); time.sleep(0.8)
     home_n = c.js("(document.querySelector('#side [data-key=home] .count') || {}).textContent")
+    bell_n = c.js("(document.querySelector('#side .inbox-bell .inbox-n') || {}).textContent")
     tab_n = c.js("parseInt(document.querySelector('.home .rv-line').textContent) + ''")
-    check("Home's count is the number its first line says", home_n == tab_n and home_n, [home_n, tab_n])
+    check("Home's row has no count: the bell says what Home's first line says", home_n is None and bell_n and (int(bell_n) == int(tab_n) if int(tab_n) else c.js("!document.querySelector('.inbox-bell .inbox-n.loud')")), [home_n, bell_n, tab_n])
     c.shot("01-desk-home")
     c.js("document.querySelector('#side [data-key=side-order]').click()"); time.sleep(0.8)
     check("sorted by what needs you, the toggle heads the Open section", c.js("document.querySelector('#side [data-key=side-order]').closest('.side-title').firstChild.textContent") == "Open"
@@ -299,8 +300,8 @@ try:
     c.open("#/", panes=0); time.sleep(0.6)
     bar = c.js("[...document.querySelectorAll('#phone-bar .pb-item')].map(e => e.dataset.key)")
     check("off a session the phone has a bottom bar: Home, Sessions, New, Projects, Brief", bar == ["pb:home", "pb:sessions", "pb:start", "pb:projects", "pb:brief"], bar)
-    same = "(() => { const b = document.querySelector('[data-key=\"pb:home\"] .pb-badge'), t = document.querySelector('.home .rv-line'); return !!b && !!t && b.textContent === String(parseInt(t.textContent)) && b.textContent !== '0'; })()"
-    check("its Home carries Home's count, and is the page you're on", bool(waited(lambda: c.js(same), 10))
+    same = "(() => { const b = document.querySelector('[data-key=\"pb:home\"] .pb-badge'), t = document.querySelector('.home .rv-line'); return !!b && !!t && b.textContent === String(hubInbox.counts().badge) && (!parseInt(t.textContent) || b.textContent === String(parseInt(t.textContent))) && b.textContent !== '0'; })()"
+    check("its Home carries the one count, as Home's line says, and is the page you're on", bool(waited(lambda: c.js(same), 10))
           and c.js("document.querySelector('[data-key=\"pb:home\"]').getAttribute('aria-current')") == "page")
     check("it sits at the foot, inside the screen", abs(c.js("document.querySelector('#phone-bar').getBoundingClientRect().bottom") - 844) < 2)
     check("no counts on the menu off a session: the bar carries them", not c.js("!!document.querySelector('#top .menu-hot')") and c.js("document.querySelector('#top .menu-btn').getAttribute('aria-label')") == "Menu")

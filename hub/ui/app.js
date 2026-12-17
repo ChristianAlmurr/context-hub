@@ -26,7 +26,8 @@ const fill = (el, ...kids) => {
 };
 // Unchanged data leaves the DOM alone.
 const drawn = new WeakMap();
-const differs = (el, ...parts) => { const sig = JSON.stringify(parts); if (drawn.get(el) === sig) return false; drawn.set(el, sig); return true; };
+let drawnEra = 0;  // a change that redraws every mark at once (the status ring's switch) moves it on, so nothing keeps its old drawing
+const differs = (el, ...parts) => { const sig = drawnEra + JSON.stringify(parts); if (drawn.get(el) === sig) return false; drawn.set(el, sig); return true; };
 const h = (tag, attrs = {}, ...kids) => {
   const el = document.createElement(tag);
   for (const [key, value] of Object.entries(attrs)) {
@@ -386,7 +387,10 @@ let SETTINGS = {};
 const pref = (name, fallback) => { const v = SETTINGS[name]; return v === undefined || v === null ? fallback : v; };
 // A feature switch from Settings › Features. Off, the hub works as it did before that feature: its code must check this.
 const feature = (name) => pref(`feature_${name}`, true) !== false;
+const inboxOn = () => feature("inbox");  // one inbox for what waits on you, a bell on the sidebar (inbox.js); Settings › Features
 const crewOn = () => feature("crew");  // Crew, Map, the strip and the prompt timeline (crew.js); Settings › Features
+// One status ring for every session mark (Settings › Features › Status ring, a preview: off unless turned on).
+const ringOn = () => pref("feature_ring", false) === true;
 // Panels a session can show beside it (Settings › Features › Session side panel). A feature adds one with addPanel():
 // { id, title, icon, feature, order, available(s) → bool, render(s, box) → node, leave?() }. The side panel lists those
 // whose feature is on and that are available for the session, in `order`; Overview is 0.
@@ -479,11 +483,13 @@ const status_ = document.getElementById("status");
 const bind = (hints, actions = {}) => { pageHints = hints; pageKeys = actions; drawStatus(); };
 const inTerminal = () => !!(document.activeElement && document.activeElement.closest && document.activeElement.closest(".xterm"));
 function drawStatus() {
-  const { needs, working } = attentionCounts();  // the sessions' own numbers, the same as the browser tab's and Sessions'
-  const hints = chording() ? [["g", "then"], ["h", "home"], ["d", "dreams"], ["m", "memory"], ["n", "new session"], ["a", "all sessions"], ["s", "sidebar"], [",", "settings"]] : prefix.armed ? prefixHints() : typeof pageHints === "function" ? pageHints() : pageHints;
+  const { needs: asking, working } = attentionCounts();  // the sessions' own numbers, the same as the browser tab's and Sessions'
+  // With the inbox, the status line says the bell's number (Home's heading's): a dream's question counts too.
+  const needs = inboxOn() ? homeNeeds() : asking, things = needs !== asking;
+  const hints = chording() ? [["g", "then"], ["h", "home"], ...(inboxOn() ? [["i", "inbox"]] : []), ["d", "dreams"], ["m", "memory"], ["n", "new session"], ["a", "all sessions"], ["s", "sidebar"], [",", "settings"]] : prefix.armed ? prefixHints() : typeof pageHints === "function" ? pageHints() : pageHints;
   fill(status_, hints.map(([keys, word]) => h("span", {}, h("kbd", { textContent: keys }), word)), inTerminal() || prefix.armed ? null : [hints.some(([keys]) => keys === "/") ? null : h("span", {}, h("kbd", { textContent: "/" }), "go to"), h("span", {}, h("kbd", { textContent: "?" }), "keys")],
     h("span", { class: "tally" }, working ? h("button", { type: "button", class: "work", "data-key": "tally-work", title: "Show what is working", textContent: `${working} working`, onclick: () => homeTab("working") }) : null,
-      needs ? h("button", { type: "button", class: "need", "data-key": "tally-need", title: "Next session that needs you", textContent: `${countOf(needs, "session")} ${needs === 1 ? "needs" : "need"} you`, onclick: () => nextForYou() }) : null));
+      needs ? h("button", { type: "button", class: "need", "data-key": "tally-need", title: "Next session that needs you", textContent: `${countOf(needs, things ? "thing" : "session")} ${needs === 1 ? "needs" : "need"} you`, onclick: () => nextForYou() }) : null));
 }
 const navItems = () => [...view.querySelectorAll("[data-nav]")].filter((el) => el.offsetParent);
 const markNav = () => view.querySelectorAll("[data-nav]").forEach((el) => el.classList.toggle("sel", el.dataset.nav === navKey && !!el.offsetParent));
@@ -813,15 +819,42 @@ dragEdge(sideEdge, {
 phone.addEventListener("change", () => { applyShell(); sideKey = ""; drawSide(); });
 applyShell();
 
+// ── The status ring (feature_ring, a preview): one glyph for a session's state, the same in every row, head, tile and
+// bar. Shape carries the meaning before colour does: an empty ring is idle; a ring that breathes, with the pixel orb
+// inside saying what kind of work, is working (an arc that fills when there is progress to show); a filled rose disc
+// needs you; a ring with a check finished, unread; the check alone, faint, is read (an ancestor's .read, .done-read,
+// .past or the ring's own .rd says so, as for the orb); a ring with a cross stopped with an error; a broken ring is
+// ended, closed or not connected. One SVG with every part; app.css shows the parts for the ring's kind, so a state
+// change is a class, and breathing is CSS (none under reduced motion or the hub's motion setting). ──
+const RING_KIND = { working: "work", reasoning: "work", searching: "work", using: "work", compacting: "work", retrying: "work", background: "work", closing: "work", dreaming: "work",
+  needs: "need", waiting: "need", asks: "need", finished: "done", error: "error", idle: "idle", shell: "idle", "no-claude": "idle", ended: "off", closed: "off", offline: "off" };
+const ringKind = (state) => RING_KIND[state] || "idle";
+// A pane head's own mark, while its strip (which has the ring) is hidden: what a session that isn't live is.
+const headRing = (state, tip) => { const el = ringMark(state, { label: tip, orb: false }); el.classList.add("head-ring"); return el; };
+const RING_SVG = '<svg class="rg" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><circle class="rg-track" cx="8" cy="8" r="6.25"/><circle class="rg-arc" cx="8" cy="8" r="6.25" pathLength="100" transform="rotate(-90 8 8)"/>'
+  + '<circle class="rg-fill" cx="8" cy="8" r="7"/><circle class="rg-pip" cx="8" cy="8" r="2"/><path class="rg-check" d="M5.1 8.3l2 2 3.9-4.3"/><path class="rg-cross" d="M5.9 5.9l4.2 4.2M10.1 5.9l-4.2 4.2"/></svg>';
+// The ring for a state. size: 16 in rows and tiles, 20 in a head or a bar; the orb inside a working ring is 12 or 16.
+// progress (0..1) fills the arc; read draws the quiet check; label false leaves the words to the row.
+const ringMark = (state, { size = 16, progress = null, read = false, label, orb = true } = {}) => {
+  const kind = ringKind(state), words = label === false ? null : label || DOT_WORDS[state] || state;
+  const el = h("span", { class: `ring rk-${kind} ${progress !== null ? "rk-progress" : ""} ${read ? "rd" : ""}`, "data-ring": state, "data-size": size, role: words ? "img" : undefined, "aria-label": words || undefined, "aria-hidden": words ? undefined : "true", title: words || undefined });
+  el.innerHTML = RING_SVG;
+  if (progress !== null) el.style.setProperty("--p", Math.max(0, Math.min(1, progress)).toFixed(3));
+  if (kind === "work" && orb && size >= 16 && window.hubOrb) el.append(window.hubOrb(state, { size: size >= 20 ? 16 : 12, label: false }));
+  return el;
+};
+// What a mark is, as the setting has it: the ring, or the orb as it always was.
+const markFor = (state, size, label) => ringOn() ? ringMark(state, { size: size >= 18 ? 20 : size <= 12 ? 14 : 16, label: label === false ? false : label }) : window.hubOrb(state, { size, label });
+
 // ── The orb: the hub's status mark, a pixel dot orb (ui/orbs.js) ──
 // An orb is kept while its state is, so a poll's redraw moves the same one into the new row instead of restarting it.
 const orbsKept = new Map();
 const orbOf = (key, state, size = 14) => {
   if (!window.hubOrb) return dot(state);  // the module loads after this script; hub-orbs-ready redraws with orbs
-  const kept = orbsKept.get(key);
-  if (kept && kept.state === state && kept.size === size && kept.el.isConnected) return kept.el;
-  const el = window.hubOrb(state, { size, label: DOT_WORDS[state] || state });
-  orbsKept.set(key, { state, size, el });
+  const kept = orbsKept.get(key), ring = ringOn();
+  if (kept && kept.state === state && kept.size === size && kept.ring === ring && kept.el.isConnected) return kept.el;
+  const el = markFor(state, size, DOT_WORDS[state] || state);
+  orbsKept.set(key, { state, size, ring, el });
   return el;
 };
 const pruneOrbs = () => orbsKept.forEach((kept, key) => { if (!kept.el.isConnected) orbsKept.delete(key); });
@@ -954,9 +987,9 @@ const drawSide = () => {
   if (sideEdit.kind === "rename" && side.querySelector(".side-input")) return;
   const r = route(), order = railed() ? "rail" : sideOrder();
   // What is listed, and in what order, rebuilds the list; what a listed session is doing is patched in place (patchSide).
-  const key = JSON.stringify([location.hash, hub.ready, hub.down, sideEdit, settingsProblems(), order, !!window.hubOrb, S.projects.map((p) => [p.name, p.display, p.icon, openReview(p), p.dreaming, p.needs]),
+  const key = JSON.stringify([location.hash, hub.ready, hub.down, sideEdit, settingsProblems(), order, inboxOn() && !!window.hubInbox, !!window.hubOrb, S.projects.map((p) => [p.name, p.display, p.icon, openReview(p), p.dreaming, p.needs]),
     S.sessions.map((s) => [s.id, s.title, s.project, s.alive, s.pinned, gone(s) ? s.state : ""]), order === "attention" ? attentionOrder().map((s) => [s.id, attentionKind(s)]) : order === "rail" ? [homeNeeds(), S.projects.map((p) => attention(p.name))] : null,
-    expanded(), iconStamp, S.groups, saved.get("foldersShut", {}), catcherShown(), sidebarExtrasKey(), saved.get("termsOpen", {}), S.sessions.map((s) => s.kind === "shell" && shownState(s) === "shell" && s.created), Math.floor(Date.now() / 300000), saved.get("hub.tabs", []), [...workNow()], saved.get("quietShut", false)]);
+    expanded(), iconStamp, S.groups, saved.get("foldersShut", {}), catcherShown(), sidebarExtrasKey(), saved.get("termsOpen", {}), S.sessions.map((s) => s.kind === "shell" && shownState(s) === "shell" && s.created), Math.floor(Date.now() / 300000), saved.get("hub.tabs", []), [...workNow()], saved.get("quietShut", false), S.sessions.filter(isHandled).map((s) => s.id), saved.get("handledOpen", {})]);
   const live = sideNow();
   if (key === sideKey) { if (live !== sideLive) { sideLive = live; patchSide(); keepTip(); } return; }
   sideKey = key; sideLive = live;
@@ -988,8 +1021,10 @@ const needsCount = (name) => attentionCounts(name ? sessionsOf(name) : S.session
 const homeNeeds = () => needsCount();
 const goToRow = () => h("button", { type: "button", class: "nav side-go", "data-key": "goto", onclick: () => { closeSide(); openPalette(); } },
   slot(uiIcon("find")), h("span", { class: "label", textContent: "Go to" }), h("kbd", { class: "side-kbd", "aria-hidden": "true", textContent: "⌘K" }));
+// With the inbox on, the bell on the top row carries what waits on you, and Home's row says nothing: one number in the sidebar.
+const sideBell = (cls) => phone.matches || !window.hubInbox ? null : hubInbox.bell(cls);
 const homeRow = (r) => {
-  const count = homeNeeds();
+  const count = inboxOn() ? 0 : homeNeeds();
   return h("a", { class: `nav ${r.name === "now" ? "on" : ""}`, href: "#/", onclick: closeSide, "aria-current": r.name === "now" ? "page" : undefined, "data-key": "home" },
     slot(uiIcon("home")), h("span", { class: "label", textContent: "Home" }), count ? h("span", { class: "count", textContent: count }) : null);
 };
@@ -1091,6 +1126,12 @@ const pinnedBand = (r) => {
   return list.length ? h("section", { class: "side-band band-pinned", "aria-label": `Pinned, ${list.length}` },
     h("div", { class: "side-title band-title", "aria-hidden": "true" }, h("span", { textContent: "Pinned" })), list.map((s) => sideRow(s, r, true))) : null;
 };
+// The Done fold (the person's own mark; in code the kind is "handled", as "done" there means a finish unread): sessions marked done, one quiet row that opens to them (per project, or the attention order's band).
+const handledFold = (key, list, open, rowOf) => list.length ? [
+  h("button", { class: "side-fold handled-fold", type: "button", "aria-expanded": open ? "true" : "false", "data-key": `handled:${key}`,
+    onclick: () => { saved.set("handledOpen", { ...saved.get("handledOpen", {}), [key]: !open }); sideKey = ""; drawSide(); const again = sideList.querySelector(`[data-key="handled:${CSS.escape(key)}"]`); if (again) again.focus({ preventScroll: true }); } },
+    h("span", { class: `slot chev ${open ? "open" : ""}`, "aria-hidden": "true" }, svg(UI.chev)), h("span", { textContent: "Done" }), h("span", { class: "fold-n", textContent: list.length })),
+  open ? h("div", { class: "side-past side-handled" }, list.map(rowOf)) : null] : null;
 function drawTree(r) {
   // bare: only the session rows, no project row above them (hub-wide sessions under Home when there is no home project).
   // Lists call projectNode, which takes the project alone: map() passes an index second, and a truthy one read as bare
@@ -1108,7 +1149,10 @@ function drawTree(r) {
     const idleTerm = (s) => s.kind === "shell" && shownState(s) === "shell" && Date.now() / 1000 - (s.created || 0) > IDLE_TERMINAL && !tabbed.includes(s.id)
       && !(s.agents && s.agents.list && s.agents.list.length) && !(r.name === "session" && r.ids.includes(s.id)) && sideEdit.id !== s.id;
     const terms = all.filter(idleTerm).length >= 2 ? all.filter(idleTerm) : [];
-    const live = all.filter((s) => !terms.includes(s));
+    // Sessions marked done fold into "Done", unless on screen or being renamed: they keep running out of the way.
+    const handled = all.filter((s) => !terms.includes(s) && isHandled(s) && !(r.name === "session" && r.ids.includes(s.id)) && sideEdit.id !== s.id);
+    const handledOpen = !!saved.get("handledOpen", {})[p.name];
+    const live = all.filter((s) => !terms.includes(s) && !handled.includes(s));
     const termsOpen = !!saved.get("termsOpen", {})[p.name];
     const past = sessions.filter(gone).sort((a, b) => (b.closedAt || b.created) - (a.closedAt || a.created));
     const pastOpen = !!saved.get("closedOpen", {})[p.name] || (r.name === "session" && past.some((s) => r.ids.includes(s.id))) || past.some((s) => sideEdit.id === s.id);
@@ -1131,6 +1175,7 @@ function drawTree(r) {
         projectActs(p, menu),
         sessions.length ? h("button", { class: `chev ${open ? "open" : ""}`, "aria-label": `${open ? "Collapse" : "Expand"} ${p.display}`, "data-label": open ? "Collapse" : "Expand", "aria-expanded": open ? "true" : "false", "data-key": `chev:${p.name}`, onclick: toggle }, svg(UI.chev)) : null),
       open && sessions.length ? h("div", { class: "side-sessions" }, live.map(sessionRow),
+        handledFold(p.name, handled, handledOpen, sessionRow),
         terms.length ? h("button", { class: "side-fold terms-fold", type: "button", "aria-expanded": termsOpen ? "true" : "false", "data-key": `terms:${p.name}`,
           onclick: () => { saved.set("termsOpen", { ...saved.get("termsOpen", {}), [p.name]: !termsOpen }); sideKey = ""; drawSide(); const again = sideList.querySelector(`[data-key="terms:${CSS.escape(p.name)}"]`); if (again) again.focus({ preventScroll: true }); } },
           h("span", { class: `slot chev ${termsOpen ? "open" : ""}`, "aria-hidden": "true" }, svg(UI.chev)), h("span", { textContent: "Terminals" }), h("span", { class: "fold-n", textContent: terms.length })) : null,
@@ -1165,7 +1210,7 @@ function drawTree(r) {
   const foldQuiet = () => { saved.set("quietShut", !quietShut); sideKey = ""; drawSide(); const again = sideList.querySelector('[data-key="quiet"]'); if (again) again.focus({ preventScroll: true }); };
   const looseDrop = (e) => { const name = e.dataTransfer.getData("text/x-hub-project"); e.currentTarget.classList.remove("drop-on"); if (name && groupOf(name)) { e.preventDefault(); changeGroups({ op: "move", project: name, id: null }, "Out of its folder"); } };
   fill(sideList,
-    h("div", { class: "brand" }, slot(h("i")), h("span", { class: "label", textContent: "Context Hub" })),
+    h("div", { class: "brand" }, slot(h("i")), h("span", { class: "label", textContent: "Context Hub" }), sideBell()),
     sidePlaces(r, hubHome() ? null : projectTree(hubProject(), true)),
     screenBox,
     pinnedBand(r),
@@ -1182,7 +1227,7 @@ function drawTree(r) {
 }
 // The rail keeps what you supervise: each project's mark and an orb for every session still running under it.
 function drawRail(r) {
-  const count = homeNeeds();
+  const count = inboxOn() ? 0 : homeNeeds();  // with the inbox, its bell carries the count
   const item = (attrs, label, ...kids) => h("a", { ...attrs, class: `nav rail-item ${attrs.class || ""}`, "aria-label": label, onclick: closeSide }, slot(...kids));
   const railSession = (s) => {
     const shown = r.name === "session" && r.ids.includes(s.id);
@@ -1206,6 +1251,7 @@ function drawRail(r) {
   fill(sideList,
     h("div", { class: "brand" }, slot(h("i")), h("span", { class: "sr-only", textContent: "Context Hub" })),
     h("button", { type: "button", class: "nav rail-item side-go", "data-label": "Go to (⌘K)", "aria-label": "Go to", "data-key": "goto", onclick: () => openPalette() }, slot(uiIcon("find"))),
+    sideBell("nav rail-item"),
     item({ href: "#/", class: r.name === "now" ? "on" : "", "aria-current": r.name === "now" ? "page" : undefined, "data-key": "home" }, count ? `Home, ${count} ${count === 1 ? "needs" : "need"} you` : "Home", uiIcon("home"), count ? h("span", { class: "rail-count", "aria-hidden": "true" }) : null),
     item({ href: "#/brief", class: r.name === "brief" ? "on" : "", "aria-current": r.name === "brief" ? "page" : undefined, "data-key": "brief" }, "Brief", uiIcon("brief")),
     item({ href: "#/sessions", class: r.name === "sessions" ? "on" : "", "aria-current": r.name === "sessions" ? "page" : undefined, "data-key": "sessions" }, `Sessions, ${openSessions().length} open`, uiIcon("sessions")),
@@ -1414,6 +1460,7 @@ const startEdit = (s, kind) => {
 const pinSession = guard(async (s, on = !s.pinned) => { await api(`/api/sessions/${s.id}/pin`, { on }); toast(on ? "Pinned to the top" : "Unpinned"); await tick(); });
 const pinItem = (s) => ({ name: s.pinned ? "Unpin" : "Pin to the top", icon: "pin", run: () => pinSession(s) });
 const sessionMenu = (anchor, s) => popover(anchor, [
+  ...markItems(s),
   pinItem(s),
   s.alive && !phone.matches ? { name: "Open beside…", icon: "split", run: () => pickBeside(s) } : null,
   { name: "Rename", run: () => anchor.closest("#side") ? startEdit(s, "rename") : renameSession(s) },
@@ -1725,7 +1772,8 @@ const drawAlerts = () => {
   const onHome = ["now", "sessions"].includes(route().name) || (!barred() && sideOrder() === "attention");
   // A project's Overview lists its own the same way: there the strip names only another project's.
   const listed = (s) => { const r = route(); return r.name === "project" && r.tab === "home" && r.project === ownerName(s); };
-  const asking = onHome ? [] : told.filter((s) => !askedInView(s.id) && !listed(s));
+  // At a desk the inbox's bell, always in sight at the top, says it: the card at the foot is for when the inbox is off.
+  const asking = onHome || (inboxOn() && !barred()) ? [] : told.filter((s) => !askedInView(s.id) && !listed(s));
   // Room for the card stays at the list's end while any waits, so it can come and go without the list moving.
   sideWrap.classList.toggle("docks", !barred() && asking.length > 0);
   const waiting = barred() ? asking : asking.filter((s) => !rowInSight(s.id));
@@ -1740,7 +1788,8 @@ const drawAlerts = () => {
       h("span", { class: "alert-text" }, h("b", { dir: "auto", textContent: bareTitle(s) || (ownerOf(s) || {}).display || s.project }),
         h("small", { dir: "auto" }, ownerOf(s) ? h("span", { class: "alert-proj" }, mark(ownerOf(s), 12), " ", ownerOf(s).display, " · ") : null, oneLine(s.asking) || "Needs your input"))),
     dismiss(s))),
-    more ? h("a", { class: "alert-more", href: "#/", "aria-label": `${more} more ${more === 1 ? "needs" : "need"} you, on Home`, textContent: barred() ? `${more} more` : `+${more}` }) : null,
+    more ? h("a", { class: "alert-more", href: "#/", "aria-label": `${more} more ${more === 1 ? "needs" : "need"} you, ${inboxOn() ? "in the inbox" : "on Home"}`, textContent: barred() ? `${more} more` : `+${more}`,
+      onclick: inboxOn() && window.hubInbox ? (e) => { e.preventDefault(); hubInbox.open(e.currentTarget); } : undefined }) : null,
     barred() && cards.length ? h("button", { class: "alert-next", type: "button", "data-key": "alert-next", title: "Next session that needs you", "aria-label": "Next session that needs you", onclick: nextForYou }, h("span", { textContent: "Next" }), svg(UI.chev)) : null);
   if (!was && cards.length && !barred() && !stillMotion() && alertsList.animate) alertsList.animate([{ opacity: 0, transform: "translateY(8px)" }, { opacity: 1, transform: "none" }], { duration: 160, easing: "cubic-bezier(.23, 1, .32, 1)" });
 };
@@ -1810,6 +1859,7 @@ const show = (key, build) => {
 };
 const render = () => {
   drawSide();
+  if (window.hubInbox) hubInbox.draw();
   drawTabs();
   drawStatus();
   drawAlerts();
@@ -1862,7 +1912,7 @@ const render = () => {
 // A click spanning a poll must land on the button it started on, so nothing is redrawn mid-press.
 let pressing = false, pressedAt = 0, owed = false;
 const held = () => pressing && Date.now() - pressedAt < 5000;
-const settle = guard(async () => { carryNames(); carryReads(); readWatched(); noticeNeeds(); noticeChanges(); noticeClosed(); noticeCatcher(); noticeTriggers(); render(); });
+const settle = guard(async () => { carryNames(); carryReads(); readWatched(); releaseDones(); noticeNeeds(); noticeChanges(); noticeClosed(); noticeCatcher(); noticeTriggers(); render(); });
 const letGo = () => { pressing = false; if (owed) { owed = false; setTimeout(settle, 60); } };
 window.addEventListener("pointerdown", () => { pressing = true; pressedAt = Date.now(); }, true);
 ["pointerup", "pointercancel"].forEach((name) => window.addEventListener(name, letGo, true));
@@ -1887,6 +1937,7 @@ const tick = async () => {
 const takeState = async (state) => {
   if (state.at && S.at && state.at < S.at && state.version === S.version) return;
   if (!state.reads && S.reads) state.reads = S.reads;  // read marks this answer doesn't carry stay as they were, so nothing blinks unread
+  if (!state.dones && S.dones) state.dones = S.dones;  // and so do done marks
   S = state;
   applyAsks(S.sessions);
   hub.ready = true;
@@ -1992,7 +2043,7 @@ const dashTop = (crumbs, actions) => setTop(crumbs, actions, true);
 let orbsReady = !!window.hubOrb;
 window.addEventListener("hub-orbs-ready", () => { orbsReady = true; if (page.update) page.update(); });
 const rowOrb = (state, size = 14) => h("span", { class: `row-orb s-${state}`, role: "img", "aria-label": DOT_WORDS[state] || state },
-  window.hubOrb ? window.hubOrb(state, { size, label: false }) : dot(state));
+  window.hubOrb ? markFor(state, size, false) : dot(state));
 const ROW_ORB = 16;  // the queue's two-line rows
 // A finished turn or a closed session is read once you open it, on any device: the marks are kept on the server
 // (POST /api/reads, `reads` in /api/state), so reading on the phone clears the desk. What it said is part of the mark,
@@ -2025,25 +2076,98 @@ const carryReads = () => {
   if (Object.keys(marks).length) sendReads(marks);
 };
 const sessionIds = (url) => { const m = (url || "").match(/#\/s\/([^/?~]+)/); return m ? decodeURIComponent(m[1]).split(",") : []; };
-// Opening a session reads it; so does leaving it, for a turn that finished while you watched.
+// Opening a session reads it; so does leaving it, for a turn that finished while you watched. One you marked unread
+// while it was on screen stays unread as you leave, and is read again only when you come back to it.
+const keptUnread = new Map();  // id -> the read mark it had when you marked it unread here
+const heldUnread = (s) => keptUnread.get(s.id) === readMark(s);
 window.addEventListener("hashchange", (e) => {
-  const ids = [...sessionIds(e.oldURL), ...sessionIds(e.newURL)].filter((id) => { const s = session(id); return s && isDone(s); });
+  const was = sessionIds(e.oldURL), now = sessionIds(e.newURL);
+  now.filter((id) => !was.includes(id)).forEach((id) => keptUnread.delete(id));  // a fresh visit reads it after all
+  const ids = [...was, ...now].filter((id) => { const s = session(id); return s && isDone(s) && !heldUnread(s); });
+  was.filter((id) => !now.includes(id)).forEach((id) => keptUnread.delete(id));
   if (ids.length) setRead(ids, true);
 });
+// Mark unread: a finished session you have read goes back to Finished, as if you had never opened it.
+const canUnread = (s) => !!s && isDone(s) && isRead(s) && !isHandled(s);
+const markUnread = (s) => {
+  if (!s) return;
+  const on = route().name === "session" && route().ids.includes(s.id);
+  if (on) keptUnread.set(s.id, readMark(s));
+  setRead([s.id], false);
+  toast("Marked unread");
+  render();
+};
+
+// ── Mark done (feature_mark_done): the session keeps running but folds out of the way, into the Done fold, until it next
+// needs you. The mark is kept on the server (POST /api/dones, `dones` in /api/state), so every device agrees. A question,
+// a permission prompt or an error always brings it back, and once one has, the mark is let go, so answering it doesn't
+// fold it away again. A session that needs you now can't be marked done: the mark must never hide a question. ──
+const markDoneOn = () => feature("mark_done");
+const donesMine = new Map();  // id -> the mark (or null) this page set and the server hasn't shown back yet
+const doneMarkOf = (s) => !s ? undefined : donesMine.has(s.id) ? (donesMine.get(s.id) === null ? undefined : donesMine.get(s.id)) : (S.dones || {})[s.id];
+// Whether it asks something of you now: a permission, an error, or a question in a finish you haven't read.
+const wantsYou = (s) => s.state === "error" || (s.state === "needs" && !s.asks) || (asksYou(s) && !isRead(s));
+// The server stamps a mark with when it was made; a permission prompt or an error after that (`neededAt`, from the
+// session's hooks, which run with no page open) makes it stale, so a question nobody saw still lets the mark go.
+const markedAt = (mark) => { const at = Number(mark); return Number.isFinite(at) ? at : 0; };
+const isHandled = (s) => { if (!markDoneOn() || !s || gone(s) || wantsYou(s)) return false; const mark = doneMarkOf(s); return mark !== undefined && !(s.neededAt && s.neededAt > markedAt(mark)); };
+const canMarkDone = (s) => markDoneOn() && !!s && !gone(s) && !wantsYou(s);
+const sendDones = (marks) => api("/api/dones", { marks }).then((answer) => {
+  if (answer && answer.dones) S.dones = answer.dones;
+  Object.entries(marks).forEach(([id, mark]) => { if (donesMine.get(id) === mark) donesMine.delete(id); });
+}, () => {  // never a mark on this device alone: it goes back to what the server has, and says so
+  Object.entries(marks).forEach(([id, mark]) => { if (donesMine.get(id) === mark) donesMine.delete(id); });
+  if (Object.values(marks).some((mark) => mark !== null)) toast("Couldn't mark it done. Try again");
+  sideKey = ""; render();
+});
+const setDone = (ids, on) => {
+  const marks = {};
+  ids.forEach((id) => { const s = session(id); if (!s || isHandled(s) === on || (on && !canMarkDone(s))) return; marks[id] = on ? String(Date.now() / 1000) : null; donesMine.set(id, marks[id]); });
+  if (!Object.keys(marks).length) return;
+  if (on) setRead(ids.filter((id) => { const s = session(id); return s && isDone(s); }), true);  // what it said is dealt with too
+  sendDones(marks);
+  sideKey = "";
+};
+const toggleDone = (s) => {
+  if (!s || !markDoneOn()) return;
+  const on = !isHandled(s);
+  if (on && !canMarkDone(s)) { toast("It needs you first"); return; }
+  setDone([s.id], on);
+  toast(on ? "Marked done. It comes back when it needs you" : "Not done any more");
+  render();
+};
+// A session that came back (it asks something new, or failed) lets its mark go, on whichever device sees it first.
+const releaseDones = () => {
+  if (!markDoneOn()) return;
+  const marks = {};
+  Object.keys(S.dones || {}).forEach((id) => {
+    const s = session(id);
+    if (s && !donesMine.has(id) && (wantsYou(s) || (s.neededAt && s.neededAt > markedAt(S.dones[id])))) { marks[id] = null; donesMine.set(id, null); }
+  });
+  if (Object.keys(marks).length) { sendDones(marks); sideKey = ""; }
+};
+// The two marks as menu items, for the row's menu and the pane's ⋯.
+UI.unread = '<circle cx="8" cy="8" r="3" fill="currentColor" stroke="none"/>';
+const markItems = (s) => [
+  canUnread(s) ? { name: "Mark unread", icon: "unread", keys: "e", run: () => markUnread(s) } : null,
+  isHandled(s) ? { name: "Not done", icon: "history", keys: "d", run: () => toggleDone(s) }
+    : canMarkDone(s) ? { name: "Mark done", icon: "check", keys: "d", run: () => toggleDone(s) } : null,
+].filter(Boolean);
 // ── Attention: what each session asks of you, in one word, and the order that puts what needs you first ──
 // needs: it waits on you (or stopped with an error). done: a turn finished and you haven't read it. working. idle: the
 // rest that is still open. A turn that ends on a question is done, and says it asks you, unless asks_as_needs is on.
 const asksYou = (s) => !!s.asks && (s.state === "finished" || s.state === "needs");
 const attentionKind = (s) => {
   if (!s || gone(s)) return null;
+  if (isHandled(s)) return "handled";
   if (asksYou(s)) return pref("asks_as_needs", false) ? "needs" : isRead(s) ? "idle" : "done";
   if (s.state === "needs" || s.state === "error") return "needs";
   if (s.state === "finished") return isRead(s) ? "idle" : "done";
   if (s.state === "working" || s.state === "closing") return "working";
   return "idle";
 };
-const ATTENTION_BANDS = [["needs", "Needs you"], ["done", "Finished"], ["working", "Working"], ["idle", "Idle"]];
-const ATTENTION_RANK = { needs: 0, done: 1, working: 2, idle: 3 };
+const ATTENTION_BANDS = [["needs", "Needs you"], ["done", "Finished"], ["working", "Working"], ["idle", "Idle"], ["handled", "Done"]];
+const ATTENTION_RANK = { needs: 0, done: 1, working: 2, idle: 3, handled: 4 };
 // When each session came into the band it is in. A first sight takes the last time its hooks spoke; after that the
 // time this page saw it change, so a working row keeps its place while its tools come and go.
 const attentionSince = new Map();
@@ -2063,7 +2187,7 @@ function attentionOrder(sessions = S.sessions) {
     .map((x) => x.s);
 }
 const attentionCounts = (sessions = S.sessions) => {
-  const counts = { needs: 0, done: 0, working: 0, idle: 0 };
+  const counts = { needs: 0, done: 0, working: 0, idle: 0, handled: 0 };
   sessions.forEach((s) => { const kind = attentionKind(s); if (kind) counts[kind]++; });
   return counts;
 };
@@ -2332,10 +2456,10 @@ const sideLines = (s, withProject) => {
   // Listed away from its project, a row leads its second line with it, so the name above has the row's whole width.
   const tag = hubwideTag(s);
   if (tag) tag.removeAttribute("title");  // the row's card says it
-  const what = asks && line === "Asks you" ? "" : line;  // the tag before it says so already
+  const what = asks && line === "Asks you" ? "" : line;  // the tag before it says so already. A cut line keeps its full text as its label: a title would take the row's own card
   const lines = h("span", { class: "lines" }, tag || (withProject && from) ? h("span", { class: "head" }, tag, label, withProject && from ? ticking(from) : null) : label,
     line || from || withProject ? h("span", { class: `sub st-${shownState(s)}` }, withProject ? h("span", { class: "proj" }, p ? mark(p, 12) : null, h("span", { dir: "auto", textContent: p ? p.display : s.project })) : null,
-      asks ? asksTag() : null, what ? h("span", { class: "what", dir: "auto", textContent: what }) : null, from && !withProject ? ticking(from) : null) : null);
+      asks ? asksTag() : null, what ? h("span", { class: "what", dir: "auto", "aria-label": what, textContent: what }) : null, from && !withProject ? ticking(from) : null) : null);
   lines.dataset.sig = linesSig(s, withProject);
   return lines;
 };
@@ -2382,7 +2506,7 @@ const patchSide = () => {
   });
   const home = sideList.querySelector('.nav[data-key="home"]:not(.rail-item)');
   if (home) {
-    const count = homeNeeds(), had = home.querySelector(":scope > .count");
+    const count = inboxOn() ? 0 : homeNeeds(), had = home.querySelector(":scope > .count");  // the inbox's bell carries it
     if (!count && had) had.remove();
     else if (count && had) { if (had.textContent !== String(count)) had.textContent = count; }
     else if (count) home.append(h("span", { class: "count", textContent: count }));
@@ -2435,12 +2559,13 @@ function drawByAttention(r) {
   };
   const bands = ATTENTION_BANDS.map(([kind, word]) => [kind, word, order.filter((s) => attentionKind(s) === kind)]).filter(([, , list]) => list.length);
   fill(sideList,
-    h("div", { class: "brand" }, slot(h("i")), h("span", { class: "label", textContent: "Context Hub" })),
+    h("div", { class: "brand" }, slot(h("i")), h("span", { class: "label", textContent: "Context Hub" }), sideBell()),
     sidePlaces(r),
     screenBox,
     pinnedBand(r),
     sideSection("Open", {}, sideOrderToggle()),
-    bands.length ? bands.map(([kind, word, list]) => h("section", { class: `side-band band-${kind}`, "aria-label": `${word}, ${list.length}` },
+    bands.length ? bands.map(([kind, word, list]) => kind === "handled" ? h("section", { class: "side-band band-handled", "aria-label": `${word}, ${list.length}` }, handledFold("@all", list, !!saved.get("handledOpen", {})["@all"] || list.some((s) => r.name === "session" && r.ids.includes(s.id)), row))
+      : h("section", { class: `side-band band-${kind}`, "aria-label": `${word}, ${list.length}` },
       h("div", { class: "side-title band-title", "aria-hidden": "true" }, h("span", { textContent: word }), h("span", { class: "fold-n", textContent: list.length })), list.map(row)))
       : hub.ready ? h("div", { class: "side-none", textContent: "No sessions open" }) : null,
     sideSection("Projects", {}, newProjectAct()),
@@ -2455,7 +2580,7 @@ window.addEventListener("hub:settings", () => { sideKey = ""; alerts.key = ""; i
 const readWatched = () => {
   const r = route();
   if (r.name !== "session" || document.visibilityState !== "visible" || (!phone.matches && !document.hasFocus())) return;
-  const ids = r.ids.filter((id) => { const s = session(id); return s && isDone(s) && !isRead(s); });
+  const ids = r.ids.filter((id) => { const s = session(id); return s && isDone(s) && !isRead(s) && !heldUnread(s); });
   if (ids.length) setRead(ids, true);
 };
 document.addEventListener("visibilitychange", () => { if (hub.ready) { readWatched(); render(); } });
@@ -2469,17 +2594,26 @@ const noticeBox = h("div", { id: "notices", "aria-live": "polite" });
 document.body.append(noticeBox);
 const NOTICE_MS = { needs: 8000, done: 5000, closed: 8000, catcher: 6000 };
 const dropNotice = (card) => { if (!card.isConnected) return; card.classList.add("leaving"); setTimeout(() => card.remove(), stillMotion() ? 0 : 160); };
-const showNotice = ({ key, kind, orb, icon, title, line, open }) => {
+// Two at most on screen: the newest goes on top and pushes out the oldest. Pointing at one (or focus in it) holds it;
+// a click goes to its session; visiting a session takes its notices away (clearNoticesOf).
+const NOTICES_MOST = 2;
+const showNotice = ({ key, kind, orb, icon, title, line, open, sid }) => {
   const old = noticeBox.querySelector(`[data-notice="${CSS.escape(key)}"]`);
-  const card = h("div", { class: `notice n-${kind}`, "data-notice": key, "data-kind": kind, "data-left": noticeLeft(kind, NOTICE_MS[kind] || 6000) },
+  const card = h("div", { class: `notice n-${kind}`, "data-notice": key, "data-kind": kind, "data-sid": sid || (key.startsWith("s:") ? key.slice(2) : undefined), "data-left": noticeLeft(kind, NOTICE_MS[kind] || 6000) },
     h("button", { class: "notice-open", type: "button", "data-key": `notice:${key}`, onclick: () => { dropNotice(card); if (open) open(); } },
       slot(orb ? rowOrb(orb) : icon ? uiIcon(icon) : null),
       h("span", { class: "alert-text" }, h("b", { dir: "auto", textContent: title }), line ? h("small", { dir: "auto", textContent: line }) : null)),
     h("button", { class: "icon", type: "button", title: "Dismiss", "aria-label": "Dismiss", onclick: () => dropNotice(card) }, uiIcon("close")));
   if (old) old.replaceWith(card); else noticeBox.prepend(card);
   if (!old && !stillMotion() && card.animate) card.animate([{ opacity: 0, transform: "translateY(8px)" }, { opacity: 1, transform: "none" }], { duration: 200, easing: "cubic-bezier(.23, 1, .32, 1)" });
-  [...noticeBox.querySelectorAll(".notice")].slice(3).forEach((extra) => extra.remove());
+  [...noticeBox.querySelectorAll(".notice:not(.leaving)")].slice(NOTICES_MOST).forEach(dropNotice);
 };
+// You came to the session: what told you about it has done its work, in the hub and in the system's notification centre.
+const clearNoticesOf = (ids) => ids.forEach((id) => {
+  noticeBox.querySelectorAll(`.notice[data-sid="${CSS.escape(id)}"]`).forEach(dropNotice);
+  [alerts.native, notices.native].forEach((list) => { const note = list.get(id); if (note) { note.close(); list.delete(id); } });
+});
+window.addEventListener("hashchange", () => { const r = route(); if (r.name === "session") clearNoticesOf(r.ids); });
 // A notice waits while the hub is out of sight, and while you point at it or it holds focus.
 setInterval(() => {
   if (document.visibilityState !== "visible") return;
@@ -2517,7 +2651,7 @@ const noticeChanges = () => {
     const kind = noticeKind(s);
     if (!kind) {
       notices.held.delete(s.id);
-      if (attentionKind(s) !== "idle") notices.said.delete(s.id);  // a new turn may be told again; reading one may not
+      if (!["idle", "handled"].includes(attentionKind(s))) notices.said.delete(s.id);  // a new turn may be told again; reading or marking done may not
       return;
     }
     const mark = noticeMark(s, kind);
@@ -2625,15 +2759,19 @@ const drawPhoneBar = () => {
   document.body.classList.toggle("has-phone-bar", show);
   phoneBar.hidden = !show;
   if (!show) { drawn.delete(phoneBar); return; }
-  const r = route(), n = homeNeeds();
+  // With the inbox on, Home (which is the inbox on a phone) carries its one count: what needs you in rose, else what
+  // finished unread in the calm colour. Sessions' count goes, so the bar has one number.
+  const inbox = inboxOn() && window.hubInbox, c = inbox ? hubInbox.counts() : null;
+  const r = route(), n = inbox ? c.badge : homeNeeds();
   const at = r.name === "now" ? "home" : r.name === "sessions" ? "sessions" : r.name === "project" && r.tab === "new" ? "start" : r.name === "brief" ? "brief" : r.name === "project" || r.name === "new" ? "projects" : "";
-  const hot = S.sessions.filter((s) => attentionKind(s) === "needs").length;
-  if (!differs(phoneBar, at, n, hot, sideOpen())) return;
-  const slot_ = (key, word, icon, attrs, badge) => h(attrs.href ? "a" : "button", { ...attrs, type: attrs.href ? undefined : "button", class: `pb-item ${at === key ? "on" : ""}`, "data-key": `pb:${key}`, "aria-current": at === key ? "page" : undefined },
-    h("span", { class: "pb-icon" }, uiIcon(icon), badge ? h("span", { class: "pb-badge", textContent: badge > 99 ? "99+" : String(badge) }) : null), h("span", { class: "pb-word", textContent: word }),
-    badge ? h("span", { class: "sr-only", textContent: `, ${badge} ${badge === 1 ? "needs" : "need"} you` }) : null);
+  const hot = inbox ? 0 : S.sessions.filter((s) => attentionKind(s) === "needs").length;
+  if (!differs(phoneBar, at, n, hot, sideOpen(), !!inbox, c && c.loud)) return;
+  const homeSaid = inbox && n ? `, ${hubInbox.labelOf(c).replace(/^Inbox, /, "")}` : "";
+  const slot_ = (key, word, icon, attrs, badge, said) => h(attrs.href ? "a" : "button", { ...attrs, type: attrs.href ? undefined : "button", class: `pb-item ${at === key ? "on" : ""}`, "data-key": `pb:${key}`, "aria-current": at === key && attrs.href ? "page" : undefined },
+    h("span", { class: "pb-icon" }, uiIcon(icon), badge ? h("span", { class: `pb-badge ${key === "home" && c && !c.loud ? "calm" : ""}`, textContent: badge > 99 ? "99+" : String(badge) }) : null), h("span", { class: "pb-word", textContent: word }),
+    badge ? h("span", { class: "sr-only", textContent: said || `, ${badge} ${badge === 1 ? "needs" : "need"} you` }) : null);
   fill(phoneBar,
-    slot_("home", "Home", "home", { href: "#/" }, n),
+    slot_("home", "Home", "home", { href: "#/" }, n, homeSaid),
     slot_("sessions", "Sessions", "sessions", { href: "#/sessions" }, hot),
     slot_("start", "New", "plus", { onclick: () => newSession() }),
     slot_("projects", "Projects", "folder", { "aria-haspopup": "true", "aria-expanded": sideOpen() ? "true" : "false", onclick: () => { setSide(!sideOpen()); drawPhoneBar(); } }),
@@ -2760,7 +2898,7 @@ const arrange = (box, ...nodes) => {
 const rowKeeper = () => {
   const kept = new Map();
   return (key, facts, make) => {
-    const sig = JSON.stringify([facts, orbsReady, iconStamp]), had = kept.get(key);
+    const sig = JSON.stringify([facts, orbsReady, iconStamp, drawnEra]), had = kept.get(key);
     if (had && had.sig === sig) return had.el;
     const el = make();
     kept.set(key, { sig, el });
@@ -2802,13 +2940,15 @@ const whose = (p) => h("span", { class: "hm-whose" }, mark(p, 15), h("span", { c
 const workLine = (s) => s.state === "closing" ? "Tidying up and writing a handoff" : s.activity ? `${DOING[s.activity.tool] || s.activity.tool} ${s.activity.target || ""}`.trim() : oneLine(s.now) || ORB_WORDS[s.orb] || "Working";
 // One session, or one dream at work, as a calm row: what it is, whose, the line under it, and how long.
 const calmRow = (row) => h("div", { class: `rv-row qrow ${row.read ? "read" : ""}`, "data-nav": row.nav, "data-drag-sid": row.sid && session(row.sid) ? row.sid : undefined,
-  onclick: (e) => { if (!e.target.closest("a, button")) go(row.href); } },
+  onclick: (e) => { if (!e.target.closest("a, button")) { if (row.open) row.open(); else go(row.href); } } },  // row.open: a way of its own to go there (the inbox's)
   rowOrb(row.state, ROW_ORB),
   h("span", { class: "q-main" },
-    h("span", { class: "hm-head" }, row.hubwide ? h("span", { class: "hub-mark", title: "Hub-wide", "aria-hidden": "true" }, uiIcon("hub")) : null, h("a", { class: "q-t", href: row.href, dir: "auto", title: row.title, textContent: row.title }), row.p ? whose(row.p) : null),
+    h("span", { class: "hm-head" }, row.hubwide ? h("span", { class: "hub-mark", title: "Hub-wide", "aria-hidden": "true" }, uiIcon("hub")) : null, h("a", { class: "q-t", href: row.href, dir: "auto", title: row.title, textContent: row.title,
+      onclick: row.open ? (e) => { if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); row.open(); } : undefined }), row.p ? whose(row.p) : null),
     row.line ? h("span", { class: "q-line", dir: "auto", title: row.line }, row.asks ? asksTag() : null, row.line) : null,
     row.crew ? h("span", { class: "q-line hm-crew", dir: "auto", title: row.crew, textContent: row.crew }) : null),
-  row.facts && row.facts.length ? h("span", { class: "hm-facts" }, row.facts.map((f) => f === "tree" ? h("span", { class: "tree", role: "img", "aria-label": "Has its own worktree", title: row.treeTip }, svg(UI.branch)) : h("span", { textContent: f }))) : null,
+  row.facts && row.facts.length ? h("span", { class: "hm-facts" }, row.facts.map((f) => f === "tree" ? h("span", { class: "tree", role: "img", "aria-label": "Has its own worktree", title: row.treeTip }, svg(UI.branch))
+    : f === "done" ? h("span", { class: "done-mark", role: "img", "aria-label": "Marked done", title: "Marked done" }, uiIcon("check")) : h("span", { textContent: f }))) : null,
   h("span", { class: "q-meta" }, row.from ? ticking(row.from) : row.at ? h("time", { textContent: ago(row.at) }) : null),
   row.phone ? h("button", { type: "button", class: "icon", title: "Open on phone", "aria-label": "Open on phone", "data-key": `phone:${row.sid}`, onclick: () => openExternal(row.phone) }, uiIcon("phone")) : null,
   row.onRead ? h("button", { class: "q-act", type: "button", "data-key": `read:${row.sid}`, textContent: row.read ? "Mark unread" : "Mark read", onclick: () => row.onRead() }) : null);
@@ -2838,6 +2978,12 @@ const ASK_CALM = 800, ASK_OPENED = 400;  // ms: it came up by itself; you opened
 const ASK_ACTS = (d) => d.kind !== "question" && d.kind !== "review";
 const needRow = (s) => ({ nav: s.id, sid: s.id, href: `#/s/${s.id}`, state: s.state, name: bareTitle(s), title: s.state === "error" ? oneLine(s.error) || "Stopped with an error" : oneLine(s.asking) || "Needs your input", p: ownerOf(s), at: changedAt(s), hubwide: s.project === HUB, turn: (s.turn || {}).since || 0 });
 const needRowsOf = (sessions) => byAttention(sessions.filter((s) => attentionKind(s) === "needs")).map(needRow);
+// What waits on you, everywhere: Home leads with it and the inbox lists it (inbox.js), from these two, so the two never
+// disagree. Waiting: each session that asks or stopped, then what dreams left. Finished: every finished turn, read or not
+// (Home folds the read ones away; the inbox takes the unread).
+const waitingRows = () => [...needRowsOf(S.sessions), ...S.projects.flatMap((p) => dreamRows(p, false)).map((row) => ({ ...row, state: "needs" }))];
+const finishedNow = () => S.sessions.filter((s) => isDone(s) && !["needs", "handled"].includes(attentionKind(s)));
+const finishedRow = (s, onRead) => { const row = { ...rowOf(s), p: ownerOf(s), read: isRead(s) }; row.onRead = () => onRead(row); return row; };
 const DREAM_SAYS = {
   review: ["Review it", "A dream read the latest sessions and suggests this. Nothing changes until you tick it."],
   asks: ["Open Dreams", "A dream wrote these down because only a person can decide them."],
@@ -3169,19 +3315,31 @@ function pageNow() {
   const byKey = (key) => () => { if (!needs.inside()) jump(key); };  // in the sheet a number is a choice, and the sheet takes it
   const toggleRead = (row) => { if (!row || !row.onRead) return; kept.add(row.sid); setRead([row.sid], !row.read); toast(row.read ? "Marked unread" : "Marked read"); draw(true); };
   page.ownSpace = true;
-  bind(() => needs.inside() ? askHints(needs) : [["1 2 3", "needs you, working, finished"], ["j k", "move"], ["↵", "open"], ["space", "answer or peek"], ["e", "read"], ["i", "prompt"], ["n", "new session"]], {
+  bind(() => needs.inside() ? askHints(needs) : [["1 2 3", "needs you, working, finished"], ["j k", "move"], ["↵", "open"], ["space", "answer or peek"], ["e", "read"], ...(markDoneOn() ? [["d", "done"]] : []), ["i", "prompt"], ["n", "new session"]], {
     n: () => newSession(), N: () => go("#/new"), i: () => compose && compose.focus(), tab: jump, 1: byKey("needs"), 2: byKey("working"), 3: byKey("done"),
-    e: () => toggleRead(rows.done.find((r) => r.nav === navKey)),
+    e: () => { const row = rows.done.find((r) => r.nav === navKey); if (row) toggleRead(row); else if (session(navKey)) toast(isHandled(session(navKey)) ? "It's marked done. d brings it back" : "e marks a finished session read"); },
+    // The row may leave its place (into the Earlier fold): the selection goes on to the next one rather than nowhere.
+    d: () => {
+      const s = session(navKey);
+      if (!s || needs.inside()) return;
+      const navs = [...view.querySelectorAll("[data-nav]")].map((e) => e.dataset.nav), at = navs.indexOf(navKey);
+      toggleDone(s); draw(true);
+      if (!view.querySelector(`[data-nav="${CSS.escape(s.id)}"]`)) { const next = [...view.querySelectorAll("[data-nav]")].map((e) => e.dataset.nav).find((nav) => navs.indexOf(nav) > at); navKey = next || navKey; markNav(); }
+    },
     " ": () => { if (!needs.space() && session(navKey)) peekSession(navKey); },
     Escape: () => needs.inside() ? needs.out() : goUp(),
   });
   ["focusin", "focusout"].forEach((name) => root.addEventListener(name, () => setTimeout(drawStatus)));
 
   const gather = () => {
-    rows.needs = [...needRowsOf(S.sessions), ...S.projects.flatMap((p) => dreamRows(p, false)).map((row) => ({ ...row, state: "needs" }))];
-    rows.working = [...S.sessions.filter((s) => s.state === "working" || s.state === "closing").sort((a, b) => b.created - a.created).map((s) => ({ ...rowOf(s), p: ownerOf(s) })),
+    rows.needs = waitingRows();
+    // Marked done: one that still works stays in Working, quiet, with its check; the rest go to the Earlier fold.
+    const doneRow = (s) => ({ ...rowOf(s), p: ownerOf(s), read: true, facts: ["done"] });
+    const busy = (s) => s.state === "working" || s.state === "closing";
+    rows.handled = S.sessions.filter((s) => isHandled(s) && !busy(s)).map(doneRow);
+    rows.working = [...S.sessions.filter(busy).sort((a, b) => b.created - a.created).map((s) => isHandled(s) ? doneRow(s) : { ...rowOf(s), p: ownerOf(s) }),
       ...S.projects.filter((p) => p.dreaming).map((p) => ({ nav: `d:${p.name}`, href: `#/p/${P(p.name)}/dreams`, state: "dreaming", title: "Dreaming", line: p.batch ? `Reading ${countOf(p.batch, "session")}` : "Reading the latest sessions", p }))];
-    rows.done = S.sessions.filter((s) => isDone(s) && attentionKind(s) !== "needs").map((s) => { const row = { ...rowOf(s), p: ownerOf(s), read: isRead(s) }; row.onRead = () => toggleRead(row); return row; }).sort((a, b) => (b.at || 0) - (a.at || 0));
+    rows.done = finishedNow().map((s) => finishedRow(s, toggleRead)).sort((a, b) => (b.at || 0) - (a.at || 0));
   };
   const lineOf = () => {
     const n = homeNeeds(), going = rows.working.length, over = rows.done.filter((r) => !r.read).length, lost = lostNow().length;
@@ -3271,9 +3429,11 @@ function pageNow() {
     if (!(startBox.parentNode === main && startBox.contains(document.activeElement))) needs.draw(rows.needs);
     if (differs(lostBox, lostNow().map((s) => [s.id, s.title, s.lost, s.said]), orbsReady)) fill(lostBox, lostPanel());
     work.set(capped(rows.working, allWork, 8, "work-more", () => { allWork = true; draw(true); }), { n: rows.working.length });
-    const unread = rows.done.filter((r) => !r.read || kept.has(r.sid)), read = rows.done.filter((r) => r.read && !kept.has(r.sid));
+    // What you have dealt with, read or marked done, is one quiet fold: the newest first, a done one with its check.
+    const unread = rows.done.filter((r) => !r.read || kept.has(r.sid)), earlier = [...rows.done.filter((r) => r.read && !kept.has(r.sid)), ...rows.handled].sort((a, b) => (b.at || 0) - (a.at || 0));
     done.set([...capped(unread, allDone, phone.matches ? 5 : 8, "done-more", () => { allDone = true; draw(true); }),
-      read.length ? row_("read", [read.length, readOpen], () => foldButton("done-read", `${read.length} you have read`, readOpen, () => { readOpen = !readOpen; draw(true); })) : null, ...(readOpen ? read.map(keepRow) : [])], { n: rows.done.filter((r) => !r.read).length });
+      earlier.length ? row_("read", [earlier.length, readOpen], () => foldButton("done-read", `${earlier.length} earlier`, readOpen, () => { readOpen = !readOpen; draw(true); })) : null, ...(readOpen ? earlier.map(keepRow) : [])], { n: rows.done.filter((r) => !r.read).length,
+      side: rows.done.filter((r) => !r.read).length > 1 ? row_("read-all", [], () => h("button", { type: "button", class: "rv-link", "data-key": "home-read-all", textContent: "Mark all read", onclick: () => { const ids = rows.done.filter((r) => !r.read).map((r) => r.sid); setRead(ids, true); toast(`Marked ${ids.length} read`); draw(true); } })) : null });
     const acts = data ? [...data.activity, ...closedStory(S.sessions.filter((s) => !isDone(s)))].sort((a, b) => b.at - a.at) : [];
     if (oneDay && !project(oneDay.name)) oneDay = null;
     if (oneDay) { if (differs(told.body, oneDay, data && data.projects[oneDay.name], dayWord(Date.now() / 1000), iconStamp)) told.set(dayStory()); }
@@ -3397,11 +3557,11 @@ function pageHome(name) {
     needsPart.set(needs.el.childElementCount ? [needs.el] : [], { n: needsCount(name) });
     placeNeeds();
     const busy = live.filter((s) => s.state === "working" || s.state === "closing").sort((a, b) => b.created - a.created);
-    const over = live.filter((s) => s.state === "finished" && (!isRead(s) || kept.has(s.id))), rest = live.filter((s) => !busy.includes(s) && !over.includes(s)).sort((a, b) => b.created - a.created);
+    const over = live.filter((s) => s.state === "finished" && !isHandled(s) && (!isRead(s) || kept.has(s.id))), rest = live.filter((s) => !busy.includes(s) && !over.includes(s)).sort((a, b) => b.created - a.created);
     const ended = sessions.filter(gone).sort((a, b) => (b.closedAt || b.created) - (a.closedAt || a.created)), endedWord = ended.every((s) => s.state === "ended") ? "ended" : "closed";
     const keepRow = (row) => row_(row.nav, calmFacts(row), () => calmRow(row));
     doneRows = over.map((s) => { const row = { ...projectRow_(s), read: isRead(s) }; row.onRead = () => toggleRead(row); return row; });
-    work.set(busy.map(projectRow_).map(keepRow), { n: busy.length });
+    work.set(busy.map((s) => isHandled(s) ? { ...projectRow_(s), read: true, facts: [...projectRow_(s).facts, "done"] } : projectRow_(s)).map(keepRow), { n: busy.length });
     done.set(doneRows.map(keepRow), { n: doneRows.filter((r) => !r.read).length });
     idle.set(rest.map(projectRow_).map(keepRow), { n: rest.length });
     const running = busy.length + over.length + rest.length;
@@ -4952,9 +5112,11 @@ const rotatedLayout = (n) => { const ids = leavesOf(n), next = [ids[ids.length -
 // An orb kept in a slot: redrawn only when its state changes, and drawn as a dot until the orb module has loaded.
 const orbSlot = (holder, state, size, label) => {
   const ready = !!window.hubOrb;
-  if (holder.dataset.orb === state && holder.dataset.ready === String(ready) && holder.firstChild) { if (label) holder.firstChild.setAttribute("aria-label", label); return holder; }
-  holder.dataset.orb = state; holder.dataset.ready = String(ready);
-  holder.replaceChildren(ready ? window.hubOrb(state, { size, label }) : dot(state, label));
+  const ring = String(ringOn());
+  if (holder.dataset.orb === state && holder.dataset.ready === String(ready) && holder.dataset.ring === ring && holder.firstChild) { if (label) { holder.firstChild.setAttribute("aria-label", label); if (holder.firstChild.title) holder.firstChild.title = label; } return holder; }
+  holder.dataset.orb = state; holder.dataset.ready = String(ready); holder.dataset.ring = ring;
+  holder.classList.toggle("has-ring", ring === "true");
+  holder.replaceChildren(ready ? markFor(state, size, label) : dot(state, label));
   return holder;
 };
 window.addEventListener("hub-orbs-ready", () => document.querySelectorAll(".orb-slot[data-ready=false]").forEach((slot) => { slot.dataset.orb = ""; orbSlot(slot, slot.dataset.want || "idle", Number(slot.dataset.size) || 16); }));
@@ -6329,8 +6491,8 @@ function pageSession(startLayout) {
     const down = !!entry.terminal && entry.terminal.down();
     const tip = down ? "Not connected" : statusLine(s);
     const shown = down ? "offline" : shownState(s);
-    const headDot = () => entry.head.querySelector(".dot");
-    if (!differs(entry.head, crewOn() && s.alive ? [s.agents && { ...s.agents, list: (s.agents.list || []).map((a) => a.state) }, entry.crewMode] : 0, s.state, s.title, s.short, s.mode, s.model, s.kind, s.alive, s.connected, s.phone, s.repo, s.isolate, s.tree, s.project, entry.full, entry.pending, down, ids.length, ids.indexOf(entry.id), !!entry.chat, phone.matches, (project(s.project) || {}).icon, feature("scratch"), scratchLive.has(s.id), scratch.sid === s.id, s.named, (ownerOf(s) || {}).display, soloHead(), panelOn(), layoutText(layout), zoomed)) { if (headDot()) headDot().title = tip; return; }
+    const headDot = () => entry.head.querySelector(".dot, .head-ring");
+    if (!differs(entry.head, crewOn() && s.alive ? [s.agents && { ...s.agents, list: (s.agents.list || []).map((a) => a.state) }, entry.crewMode] : 0, s.state, s.title, s.short, s.mode, s.model, s.kind, s.alive, s.connected, s.phone, s.repo, s.isolate, s.tree, s.project, entry.full, entry.pending, down, ids.length, ids.indexOf(entry.id), !!entry.chat, phone.matches, (project(s.project) || {}).icon, feature("scratch"), scratchLive.has(s.id), scratch.sid === s.id, s.named, (ownerOf(s) || {}).display, soloHead(), panelOn(), layoutText(layout), zoomed)) { const d = headDot(); if (d) { d.title = tip; if (d.classList.contains("head-ring")) d.setAttribute("aria-label", tip); } return; }
     entry.pane.setAttribute("aria-label", bareTitle(s));
     // Switching can take seconds: the control says so, and a second choice waits for the first.
     const pendingWhile = (what, work) => guard(async () => {
@@ -6400,6 +6562,7 @@ function pageSession(startLayout) {
       })() : null) : null;
     const menuAnchor = () => entry.head.querySelector('[data-key="more"]') || entry.head;
     const moreItems = () => [
+      ...(phone.matches ? markItems(s) : []),  // on a phone the sheet is long: the marks lead it
       ...(!phone.matches ? [
         live && s.project !== HUB ? { name: entry.pending === "mode" ? "Switching mode…" : `Mode: ${modeName(s.mode) || "Not known"}`, icon: "mode", run: () => { if (!entry.pending) popover(menuAnchor(), [{ group: "Mode" }, ...modeItems]); } } : null,
         live ? { name: entry.pending === "model" ? "Switching model…" : `Model: ${modelName(s.model) || "Not known"}`, icon: "model", run: () => { if (!entry.pending) popover(menuAnchor(), [{ group: "Model" }, ...modelItems]); } } : null,
@@ -6425,6 +6588,7 @@ function pageSession(startLayout) {
       ].filter(Boolean) : []),
       phoneLink && !phone.matches ? { name: "Open on phone", icon: "phone", run: () => window.open(s.phone, "_blank", "noopener") } : null,
       { group: "Session" },
+      ...(phone.matches ? [] : markItems(s)),
       phone.matches ? null : { name: "Rename", icon: "edit", run: () => renameSession(s) },
       s.kind === "claude" && s.named && feature("auto_title") ? { name: "Let Claude keep the title current", icon: "sync", say: "It changes when the scope of the work does", run: guard(async () => { await api(`/api/sessions/${s.id}/keep-title`, { on: true }); await tick(); toast("The title follows the work from your next message"); }) } : null,
       closable ? { name: "Close session", icon: "stop", say: "End Claude and keep the conversation", run: () => closeSession(s) } : null,
@@ -6438,7 +6602,7 @@ function pageSession(startLayout) {
       entry.pending ? h("span", { class: "connect-word", role: "status", textContent: entry.pending === "phone" ? "Connecting…" : `Switching ${entry.pending}…` }) : null,
       s.state === "closing" ? h("span", { class: "connect-word closing-word", role: "status", textContent: "Closing…" }) : null].filter(Boolean);
     fill(entry.head, h("div", { class: "head-row" },
-      dot(shown, tip), ids.length > 1 && !phone.matches ? h("span", { class: "pane-map", "aria-hidden": "true" }, paneMap(layout, s.id)) : null, ids.length > 2 ? h("span", { class: "pane-n", textContent: `${ids.indexOf(entry.id) + 1}/${ids.length}` }) : null,
+      ringOn() ? headRing(shown, tip) : dot(shown, tip), ids.length > 1 && !phone.matches ? h("span", { class: "pane-map", "aria-hidden": "true" }, paneMap(layout, s.id)) : null, ids.length > 2 ? h("span", { class: "pane-n", textContent: `${ids.indexOf(entry.id) + 1}/${ids.length}` }) : null,
       h("button", { class: `name ${entry.full ? "full" : ""}`, type: "button", dir: "auto", textContent: bareTitle(s), title: s.title, "data-key": "name",
         onpointerenter: (e) => markName(e.currentTarget), onfocus: (e) => markName(e.currentTarget),
         onclick: (e) => { if (entry.full || cut(e.currentTarget)) { entry.full = !entry.full; drawHead(entry); } else if (entry.terminal && e.detail) entry.terminal.term.focus(); } }),
@@ -6510,10 +6674,10 @@ function pageSession(startLayout) {
   const stripFacts = (s, entry) => {
     const a = s.activity, working = s.state === "working";
     const tool = working && a && /using|searching/.test(s.orb || ""), behind = working && s.orb === "background";
-    const word = working ? (tool ? DOING[a.tool] || a.tool : ORB_WORDS[s.orb] || "Working") : s.state === "error" ? "Error" : s.state === "needs" ? "Needs you" : s.state === "finished" ? (s.asks ? "Asks you" : isRead(s) || !s.said ? "Idle" : "Done") : DOT_WORDS[shownState(s)] || "";
+    const word = working ? (tool ? DOING[a.tool] || a.tool : ORB_WORDS[s.orb] || "Working") : s.state === "error" ? "Error" : s.state === "needs" ? "Needs you" : s.state === "finished" ? (isHandled(s) ? "Done" : s.asks ? "Asks you" : isRead(s) || !s.said ? "Idle" : "Finished") : DOT_WORDS[shownState(s)] || "";
     const retry = s.retry && s.orb === "retrying" ? `${s.retry.said || "API error"}${s.retry.attempt ? ` · try ${s.retry.attempt}${s.retry.of ? ` of ${s.retry.of}` : ""}` : ""}` : "";
     // In a chat the question is drawn below, with its choices: the strip names the state and leaves the words to it.
-    const detail = working ? (tool ? (/^(Read|Edit|Write|MultiEdit|NotebookEdit)$/.test(a.tool) ? String(a.target || "").split("/").pop() : a.target) : behind && a ? [a.tool, a.target].filter(Boolean).join(" ") : retry) : s.state === "error" ? s.error : (s.state === "needs" || asksYou(s)) && !entry.chat ? s.asking || "" : word === "Done" || word === "Idle" ? s.said || "" : "";
+    const detail = working ? (tool ? (/^(Read|Edit|Write|MultiEdit|NotebookEdit)$/.test(a.tool) ? String(a.target || "").split("/").pop() : a.target) : behind && a ? [a.tool, a.target].filter(Boolean).join(" ") : retry) : s.state === "error" ? s.error : (s.state === "needs" || asksYou(s)) && !entry.chat ? s.asking || "" : word === "Finished" || word === "Idle" || word === "Done" ? s.said || "" : "";
     return { word, detail, tool, working };
   };
   const drawStrip = (entry) => {
@@ -6522,7 +6686,7 @@ function pageSession(startLayout) {
     if (!entry.strip || !s) return;
     const live = s.kind === "claude" && s.alive && s.state !== "closing";
     entry.strip.hidden = !live;
-    entry.head.dataset.now = !live ? "" : s.state === "needs" || asksYou(s) ? "needs" : s.state === "error" ? "error" : s.state === "finished" && s.said && !isRead(s) ? "done" : "";
+    entry.head.dataset.now = !live || isHandled(s) ? "" : s.state === "needs" || asksYou(s) ? "needs" : s.state === "error" ? "error" : s.state === "finished" && s.said && !isRead(s) ? "done" : "";
     drawAskOver(entry, live ? s : null);
     if (!live) return;
     const { word, detail, tool, working } = stripFacts(s, entry);
@@ -6804,13 +6968,19 @@ function pageSession(startLayout) {
   // A phone has one bar over a session: the menu, the name (it opens the switcher) with what the session is doing under
   // it, Chat and Terminal, and ⋯. The pane's own head moves up into it, so nothing else stands above the conversation.
   const topState = h("span", { class: "top-state" });
+  // With the status ring on, the ring leads the line under the name and says the state, so the title keeps its room and
+  // the state's word goes to screen readers only; what Claude is doing to which file, or an error, keeps its words.
+  const topRing = newOrb("idle", 16);
+  topRing.classList.add("top-ring");
   const drawTopState = () => {
     const s = session(activeId), entry = entries.get(activeId);
     if (!phone.matches || !s || !entry) return;
     const { word, detail, tool } = stripFacts(s, entry), p = ownerOf(s);
+    if (ringOn()) setOrb(topRing, s.kind === "claude" ? orbState(s) : shownState(s), s.kind !== "claude" ? "Terminal" : word || DOT_WORDS[shownState(s)] || "");
     if (!differs(topState, s.id, s.state, word, detail, s.turn && s.state === "working" ? s.turn.since : 0, p && p.display, iconStamp)) return;
     topState.className = `top-state st-${shownState(s)} ${asksYou(s) ? "st-needs" : ""}`;
-    fill(topState, p ? projectPill(p, false) : null, h("span", { class: "top-word", dir: "auto", textContent: s.kind !== "claude" ? "Terminal" : [word || DOT_WORDS[shownState(s)] || "", tool || s.state === "error" ? detail : ""].filter(Boolean).join(" ") }),
+    const ringed = ringOn(), quiet = ringed && s.kind === "claude" && !(tool || s.state === "error");
+    fill(topState, ringed ? topRing : null, p ? projectPill(p, false) : null, h("span", { class: `top-word ${quiet ? "sr-only" : ""}`, dir: "auto", textContent: s.kind !== "claude" ? "Terminal" : [word || DOT_WORDS[shownState(s)] || "", tool || s.state === "error" ? detail : ""].filter(Boolean).join(" ") }),
       s.state === "working" && s.turn && s.turn.since ? turnClock(s.turn.since, { class: "strip-time", "aria-label": "Time this turn" }) : null);
   };
   const drawPhoneTop = () => {
@@ -10116,6 +10286,7 @@ const sessionActions = (s) => {
     shown ? null : { text: "Open", keys: "↵", run: () => go(`#/s/${s.id}`) },
     r.name === "session" && !shown && s.alive && r.ids.length < MAX_PANES ? { text: "Open beside", keys: "⌘ click", run: () => goLayout(layoutAdd(r.layout, s.id)) } : null,
     { text: "Peek", keys: "space", run: () => peekSession(s.id) },
+    ...markItems(s).map((item) => ({ text: item.name, run: item.run })),
     { text: s.pinned ? "Unpin" : "Pin to the top", run: () => pinSession(s) },
     { text: "Rename", run: () => editInSide(s, "rename") },
     s.phone && s.alive ? { text: "Copy the phone link", run: guard(async () => { await navigator.clipboard.writeText(s.phone); toast("Copied"); }) } : null,
@@ -10133,7 +10304,7 @@ UI.board = '<rect x="2" y="2.5" width="5" height="5"/><rect x="9" y="2.5" width=
 // The order sessions ask for you in: what needs you, what finished and you haven't read, what is at work, the rest;
 // the newest change first in each. Kept in this one place so it and the sidebar's attention order can become one.
 // One ranking with the sidebar's (attentionKind): a closed session ranks last.
-const attentionRank = (s) => { const kind = attentionKind(s); return kind ? ATTENTION_RANK[kind] : 4; };
+const attentionRank = (s) => { const kind = attentionKind(s); return kind ? ATTENTION_RANK[kind] : 5; };
 const changedAt = (s) => { const kind = attentionKind(s); return kind ? sinceOf(s, kind) : s.closedAt || s.created || 0; };
 const byAttention = (list) => [...list].sort((a, b) => attentionRank(a) - attentionRank(b) || changedAt(b) - changedAt(a));
 // The sidebar's order, live sessions only: the hub's own, then each folder's projects, then the projects in none.
@@ -10322,13 +10493,14 @@ function openPalette() {
       { text: "New session", where: p.display, mark: p, run: () => newSession(p.name) },
     ]),
     { text: "Home", keys: "g h", run: () => go("#/") },
+    ...(inboxOn() && window.hubInbox ? [{ text: "Inbox", where: "What waits on you", icon: "bell", keys: "g i", run: () => setTimeout(() => hubInbox.open()) }] : []),
     { text: "Brief", where: "The best way to ask Claude", icon: "brief", run: () => go("#/brief") },
     { text: "Playbook", where: "Every way to work with Claude", icon: "brief", run: () => go("#/brief/playbook") },
     { text: "Sessions", where: "Every project's", icon: "sessions", keys: "g a", run: () => go("#/sessions") },
     { text: "New project", run: () => go("#/new") },
     { text: "Keyboard shortcuts", keys: "?", run: openKeys },
     { text: "Take the tour", run: takeTour },
-    ...(feature("notice_tools") ? [{ text: "Recent notices", icon: "history", run: openNoticeLog }] : []),
+    ...(feature("notice_tools") ? [{ text: "Recent notices", icon: "history", run: recentNotices }] : []),
     ...settingsPalette(),
     ...(window.hubBrowser ? window.hubBrowser.palette(held) : []),
   ];
@@ -10417,7 +10589,7 @@ function openPalette() {
 // ── Every key, in one sheet docked at the left: the app stays usable beside it ──
 const KEYS = [
   ["Anywhere", [["⌘K", "Go to a session, or act on the one in hand"], ["/", "Go to a session, project or board"], ["?", "Show or hide this sheet"], ["⌘B", "Fold or unfold the sidebar"], ["g h", "Home"], ["g d", "Dreams of this project"], ["g m", "Memory of this project"], ["g n", "New session"], ["g a", "All sessions"], ["g s", "Go to the sidebar"], ["g ,", "Settings"], ["⌘,", "Settings"], ["esc", "Leave a field, then go up a level"]]],
-  ["Lists and the sidebar", [["j k", "Move down and up"], ["↵", "Open"], ["space", "Peek at a session"], ["n", "In a peek: the next session that asks"], ["⌘ click", "Open a session beside this one"]]],
+  ["Lists and the sidebar", [["j k", "Move down and up"], ["↵", "Open"], ["space", "Peek at a session"], ["e", "Mark a finished session read or unread"], ["d", "Mark a session done, or bring it back"], ["n", "In a peek: the next session that asks"], ["⌘ click", "Open a session beside this one"]]],
   ["Session", [["↵", "Back to the terminal"], ["1–4", "Choose a pane"], ["⌥1–4", "Choose a pane while typing"], ["z", "Zoom a pane, or show the whole split"], ["p", "Show or hide the panel"], ["s", "Split"], ["esc", "Restore a zoomed pane, then go up"]]],
   ["Project", [["i", "Go to the prompt"], ["n", "New session"], ["N", "New project, from Home"], ["m d", "Memory, Dreams"], [",", "Project settings"], ["⌘↩", "Start a session"]]],
   ["Memory and Dreams", [["e", "Edit a memory file"], ["y n", "In a proposal: yes or no to the change in front of you"], ["x a r", "Tick, apply, dream now"]]],
@@ -10479,7 +10651,7 @@ const noticeTriggers = () => {
     const title = s ? bareTitle(s) : where;
     const open = () => { if (session(t.sid)) goTo(t.sid); };
     tell("system", { native: { title: `${title}: ${t.line}`.slice(0, 120), body: `Matched ${t.pattern}`, tag: `hub-trigger-${t.id}`, open },
-      banner: { key: `t:${t.id}`, kind: "trigger", icon: "bell", title, line: `${where} · ${t.line}`, open } });
+      banner: { key: `t:${t.id}`, kind: "trigger", icon: "bell", title, line: `${where} · ${t.line}`, open, sid: t.sid } });
   });
 };
 
@@ -11141,7 +11313,7 @@ const projectHere = () => {
   return key && key.startsWith("p:") ? key.slice(2) : null;
 };
 const inProject = (tab) => () => { const name = projectHere(); if (name) go(`#/p/${P(name)}/${tab}`); else toast(`Choose a project first, then g ${tab[0]}`); };
-const CHORDS = { ",": () => go("#/settings"), h: () => go("#/"), a: () => go("#/sessions"), d: inProject("dreams"), m: inProject("memory"), n: () => newSession(projectHere() || undefined), s: () => { side.contains(document.activeElement) || moveSide(0); } };
+const CHORDS = { ",": () => go("#/settings"), h: () => go("#/"), i: () => { if (inboxOn() && window.hubInbox) hubInbox.open(); }, a: () => go("#/sessions"), d: inProject("dreams"), m: inProject("memory"), n: () => newSession(projectHere() || undefined), s: () => { side.contains(document.activeElement) || moveSide(0); } };
 let chordTimer = null;
 const chording = () => chordTimer !== null;
 const endChord = () => { clearTimeout(chordTimer); chordTimer = null; drawStatus(); };
@@ -11165,7 +11337,7 @@ window.addEventListener("keydown", (e) => {
   }
   if (isPrefix(e)) {
     e.preventDefault();
-    if (!document.querySelector("dialog[open]:not(.keys-help), .popup")) armPrefix();
+    if (!document.querySelector("dialog[open]:not(.keys-help), .popup, .inbox-panel")) armPrefix();
     return;
   }
   // This listener runs first (capture). Esc inside something that closes itself on Esc is that thing's, not "go up a page".
@@ -11176,7 +11348,7 @@ window.addEventListener("keydown", (e) => {
   if (crewIn && crewIn.crewLeave) { e.preventDefault(); crewIn.crewLeave(); return; }  // and Esc in the crew goes back to the conversation
   if (key === "Escape" && document.querySelector("dialog.keys-help") && !(e.target.closest && e.target.closest(".xterm"))) { e.preventDefault(); document.querySelector("dialog.keys-help").close(); return; }
   if (key === "Escape" && toastEl.classList.contains("sticky") && !(e.target.closest && e.target.closest(".xterm"))) { e.preventDefault(); hideToast(); return; }
-  if (document.querySelector("dialog[open]:not(.keys-help), .popup, .crew-sheet")) return;
+  if (document.querySelector("dialog[open]:not(.keys-help), .popup, .crew-sheet, .inbox-panel")) return;
   if (peekOpen && !e.metaKey && !e.ctrlKey && !e.altKey && (peekOpen.box.contains(e.target) || e.target === document.body)) return;  // the peek's own: 1 answers and n is its Next, not the page's under it
   if (key === "Escape" && sideEdit.id) { e.preventDefault(); closeEdit(); return; }
   if (key === "Escape" && sideOpen()) { e.preventDefault(); closeSide(); return; }
@@ -11192,6 +11364,19 @@ window.addEventListener("keydown", (e) => {
   if (inSide && (key === "ArrowDown" || key === "ArrowUp")) { e.preventDefault(); moveSide(key === "ArrowDown" ? 1 : -1); return; }
   if (key === " " && inSide && e.target.closest("[data-sid]") && e.target.matches("a.nav")) { e.preventDefault(); peekSession(e.target.closest("[data-sid]").dataset.sid); return; }
   if (key === " " && inSide && e.target.matches("[data-screen]")) { e.preventDefault(); peekSession(e.target.dataset.screen); return; }
+  // On a session's row in the sidebar, e marks it read or unread and d marks it done, as on Home.
+  const rowSid = inSide && (key === "e" || key === "d") && e.target.closest("[data-sid]") ? e.target.closest("[data-sid]").dataset.sid : "";
+  if (rowSid && session(rowSid)) {
+    e.preventDefault();
+    const s = session(rowSid);
+    if (key === "d") {
+      const group = e.target.closest("[data-project]"), where = group && group.dataset.project;
+      toggleDone(s);
+      requestAnimationFrame(() => { const back = sideList.querySelector(`[data-key="s:${CSS.escape(s.id)}"]`) || (where && sideList.querySelector(`[data-project="${CSS.escape(where)}"] .handled-fold`)) || sideList.querySelector(".handled-fold"); if (back) back.focus({ preventScroll: true }); });
+    } else if (canUnread(s)) markUnread(s);
+    else if (isDone(s) && !isRead(s)) { setRead([s.id], true); toast("Marked read"); render(); }
+    return;
+  }
   // Letters work wherever the keyboard isn't typing. On a control, Enter, Space and arrows stay that control's own.
   const control = e.target.closest && e.target.closest("a[href], button, summary, label, input, [role=button], [role=radio], [role=menuitem], [role=separator]");
   if (control && (key === "Enter" || key === " " || key.startsWith("Arrow"))) return;
@@ -12060,7 +12245,7 @@ function pageSessions() {
     fill(chips, chipRow);
     if (chipRow) chipRow.scrollLeft = scrolled;
     const count = (n) => h("span", { class: "n", textContent: String(n) });
-    const homeOrder = [["needs", "Needs you"], ["working", "Working"], ["done", "Finished"], ["idle", "Also open"]];
+    const homeOrder = [["needs", "Needs you"], ["working", "Working"], ["done", "Finished"], ["idle", "Idle"], ["handled", "Done"]];
     const names = [...new Set([...groups().flatMap((f) => S.projects.filter((p) => groupOf(p.name) === f.id)), ...S.projects].map((p) => p.name))];
     const sections = by === "project"
       ? names.map((name) => [project(name), byAttention(open.filter((s) => ownerName(s) === name)).sort((a, b) => !!b.pinned - !!a.pinned)]).filter(([, some]) => some.length).map(([p, some]) => {
@@ -12122,6 +12307,8 @@ function logNotice(banner) {
     go: sid ? `#/s/${sid}` : banner.kind === "catcher" ? "#/catcher" : "" };
   saved.set("hub.noticeLog", [entry, ...saved.get("hub.noticeLog", [])].slice(0, 50));
 }
+// With the inbox on, Recent is its Finished (Home's, on a phone): one history of what finished, not a second one here.
+function recentNotices(from) { if (inboxOn() && window.hubInbox) hubInbox.recent(from && from.nodeType ? from : null); else openNoticeLog(); }
 function openNoticeLog() {
   if (document.querySelector("dialog.notice-log")) return;
   const dialog = h("dialog", { class: "notice-log", "aria-label": "Recent notices" });
@@ -12236,14 +12423,15 @@ window.addEventListener("blur", () => { clearTimeout(SB.altTimer); showJumps(nul
 new MutationObserver(() => showJumps(status_.classList.contains("armed") ? "prefix" : null)).observe(status_, { attributes: true, attributeFilter: ["class"] });
 window.addEventListener("hashchange", () => showJumps(null));
 // A setting changed: the side the sidebar is on applies at once.
-window.addEventListener("hub:settings", () => { applyShell(); document.body.classList.toggle("notice-tools", feature("notice_tools")); });
+window.addEventListener("hub:settings", () => { applyShell(); document.body.classList.toggle("notice-tools", feature("notice_tools")); if (document.body.classList.contains("ring-on") !== ringOn()) { document.body.classList.toggle("ring-on", ringOn()); drawnEra++; orbsKept.clear(); if (hub.ready) render(); } });
+document.body.classList.toggle("ring-on", ringOn());
 document.body.classList.toggle("notice-tools", feature("notice_tools"));
 // Toasts wait while you point at them (with the notice tools on; they let the pointer through otherwise).
 toastEl.addEventListener("pointerenter", () => { if (feature("notice_tools") && !toastEl.classList.contains("sticky")) clearTimeout(toast.timer); });
 toastEl.addEventListener("pointerleave", () => { if (feature("notice_tools") && !toastEl.classList.contains("sticky") && toastEl.classList.contains("show")) { clearTimeout(toast.timer); toast.timer = setTimeout(hideToast, 2000); } });
 // Clear all and the history, over the notices once two are up.
 const clearAll = h("button", { type: "button", class: "chip", "data-key": "notice-clear", textContent: "Clear all", onclick: () => { noticeBox.querySelectorAll(".notice").forEach(dropNotice); } });
-const noticeTools = h("div", { class: "notice-tools-bar" }, h("button", { type: "button", class: "chip", "data-key": "notice-history", textContent: "Recent", title: "The last 50 notices on this device", onclick: openNoticeLog }), clearAll);
+const noticeTools = h("div", { class: "notice-tools-bar" }, h("button", { type: "button", class: "chip", "data-key": "notice-history", textContent: "Recent", title: "What told you something lately", onclick: (e) => recentNotices(e.currentTarget) }), clearAll);
 const syncNoticeTools = () => {
   const up = noticeBox.querySelectorAll(".notice:not(.leaving)").length, want = feature("notice_tools") && up >= 1;
   clearAll.hidden = up < 2;

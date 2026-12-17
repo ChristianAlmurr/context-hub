@@ -185,6 +185,56 @@ body.dragging, body.dragging * { cursor: col-resize !important; user-select: non
 /* The orb (ui/orbs.js): a dot sphere on the 2px pixel grid, in four steps of its state's colour. Each state has its own
    shape and colour, so a still orb still says which it is; the motion is drawn by the script, every live orb at once. */
 .orb { contain: strict; }  /* a frame redraws the orb alone, never the row around it */
+
+/* ── The status ring (feature_ring, a preview; app.js ringMark): one glyph for a session's state. Shape first, then
+   colour: empty ring idle, a breathing ring (the orb inside) working, an arc that fills progress, a filled disc needs
+   you, ring and check finished unread, the check alone read, ring and cross an error, a broken ring gone. ── */
+.ring { --rs: 16px; position: relative; display: inline-grid; place-items: center; flex: none; width: var(--rs); height: var(--rs); color: var(--faint); vertical-align: middle; }
+.ring[data-size="14"] { --rs: 14px; }
+.ring[data-size="20"] { --rs: 20px; }
+.ring > svg.rg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.ring > .orb { position: relative; display: block; }
+.rg :is(circle, path) { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.ring[data-size="20"] > .rg :is(circle, path) { stroke-width: 1.3; }  /* the same weight on screen at 20px as at 16 */
+.ring .rg-arc, .ring .rg-fill, .ring .rg-pip, .ring .rg-check, .ring .rg-cross { display: none; }
+.ring.rk-off .rg-track { stroke-dasharray: 3.2 2.35; }  /* ended, closed, not connected: a broken ring */
+.ring.rk-work, .ring.rk-progress { color: var(--go); }
+.ring[data-ring=reasoning] { color: var(--st-think); }
+.ring[data-ring=searching] { color: var(--st-seek); }
+.ring[data-ring=using] { color: var(--st-tool); }
+.ring[data-ring=compacting] { color: var(--st-pack); }
+.ring[data-ring=retrying] { color: var(--st-retry); }
+.ring:is([data-ring=closing], [data-ring=dreaming]) { color: var(--done); }
+.ring.rk-work .rg-track { opacity: .3; }
+.ring.rk-work .rg-arc { display: block; animation: ring-breathe 2.4s ease-in-out infinite; }
+.ring.rk-work:not(.rk-progress) .rg-arc { stroke-dasharray: 70 30; }  /* an open arc on its track: working reads as working even held still */
+.ring.rk-progress .rg-arc { stroke-dasharray: calc(var(--p, 0) * 100) 100; }
+.ring.rk-progress:not(.rk-work) .rg-track { opacity: .3; }
+.ring.rk-progress:not(.rk-work) .rg-arc { display: block; }
+.ring.rk-need { color: var(--trouble); }
+.ring.rk-need .rg-track { display: none; }
+.ring.rk-need .rg-fill { display: block; fill: currentColor; stroke: none; }
+.ring.rk-need .rg-pip { display: block; fill: var(--ground); stroke: none; }
+.ring.rk-done { color: var(--done); }
+.ring.rk-done .rg-check { display: block; }
+.ring.rk-error { color: var(--trouble); }
+.ring.rk-error .rg-cross { display: block; }
+/* Read: the ring goes and its check stays, faint: the quietest mark on a page. */
+:is(.qrow.read, .side-row.done-read, .tab.read, .palette .opt.past) .ring.rk-done, .ring.rk-done.rd { color: var(--faint); }
+:is(.qrow.read, .side-row.done-read, .tab.read, .palette .opt.past) .ring.rk-done .rg-track, .ring.rk-done.rd .rg-track { display: none; }
+@keyframes ring-breathe { 0%, 100% { opacity: .5; } 50% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { :root:not([data-motion-set=off]) .ring .rg-arc { animation: none; } }
+:root[data-motion-set=on] .ring .rg-arc { animation: none; }
+/* A slot or holder made for the orb takes the ring at its own size. */
+.row-orb:has(> .ring), .orb-slot.has-ring { width: auto; min-width: 16px; }
+.slot:has(> .ring) { overflow: visible; }
+.ring[data-ring=loop] { color: var(--done); }  /* the crew's loop: its arc is the time to the next wake-up */
+.crew-chip .ring { --rs: 12px; }
+.crew-dial .ring { --rs: 44px; }
+.crew-dial .ring > .rg :is(circle, path) { stroke-width: 1.1; }
+.crew-tile header > .ring, .crew-flow header > .ring, .crew-line > .ring, .map-node-top > .ring, .map-lead > .ring, .crew-detail header > .ring { --rs: 14px; }
+.crew-tile.lead header > .ring { --rs: 16px; }
+.top-state > .top-ring { flex: none; }
 .orb path { fill: currentColor; }
 .orb .l2 { fill-opacity: .62; }
 .orb .l3 { fill-opacity: .38; }
@@ -928,6 +978,11 @@ dialog #toast.sticky { margin-top: 16px; }
 .qrow.sel .q-act { background: linear-gradient(to right, transparent, var(--raise) 16px); }
 .qrow.sel .q-act, .qrow:focus-within .q-act { visibility: visible; }
 @media (hover: hover) { .qrow:hover .q-act { visibility: visible; } .q-act:hover { color: var(--ink); } }
+/* No hover on a touch screen: Mark read has its own place at the row's end, a full tap high, and the words end before it. */
+@media (hover: none) {
+  .qrow:has(> .q-act) { grid-template-columns: 16px minmax(0, 1fr) auto auto; column-gap: 8px; padding-inline-end: 0; }
+  .qrow > .q-act { position: static; translate: none; visibility: visible; min-height: 44px; padding: 0 8px; background: none; }
+}
 .qrow.read .q-t { color: var(--soft); }
 .qrow.read .q-line { color: var(--faint); }
 .qrow.read .row-orb, .qrow.read .row-orb > .orb { color: var(--faint); }  /* a done turn you have read loses its lit top's colour */
@@ -999,6 +1054,7 @@ dialog #toast.sticky { margin-top: 16px; }
 .check.folder { margin-top: 0; min-height: 28px; }
 @media (max-width: 760px), (pointer: coarse) and (max-height: 500px) {
   .q-p { display: none; }
+  .inbox-panel .hm-whose + .hm-dot { display: none; }  /* the dot parts a project's name from the words: no name, no dot */
   .need-row { column-gap: 16px; }
   .need-row > p { grid-column: 1 / -1; }
   .need-row > .need-sub { grid-row: 2; }
@@ -1229,7 +1285,9 @@ time.tick.long { color: var(--faint); }
 .pane-strip.is-finished .strip-word, .pane-strip.is-ended .strip-word { color: var(--faint); }
 /* one status mark per pane: the strip's orb says it, so the header's dot stands down (it still says "not connected") */
 .pane-top:has(.pane-strip:not([hidden])) .dot:not(.offline) { display: none; }
+.pane-top:has(.pane-strip:not([hidden])) .head-ring:not([data-ring=offline]) { display: none; }
 @container pane (max-width: 480px) { .pane-strip .strip-act kbd { display: none; } }
+@container pane (max-width: 420px) { .ring-on .pane-strip .strip-word { display: none; } }  /* the ring says the state (its name has the word), so the line keeps what it says */
 @container pane (max-width: 560px) { .head-row > :is(.proj-pill, .pane-split) { display: none; } .head-now, .head-now:not(:has(> :not([hidden], .low))) { display: flex; } .head-now > .proj-pill.low { display: inline-flex; flex-shrink: 0; max-width: 45%; } }
 @container pane (max-width: 360px) { .pane-top .view-seg { display: none; } }  /* it's in the ⋯ menu */
 @container pane (max-width: 300px) { .pane-top { padding-left: 8px; } .head-row > .pane-map { display: none; } .head-now > .proj-pill.low { max-width: none; flex: 0 1 auto; } .pane-strip { flex: 0 0 auto; } .pane-strip :is(.strip-time, .strip-word, .strip-target, .strip-act) { display: none; } }
@@ -3112,6 +3170,12 @@ dialog.tour.centred .tour-pop { left: 50%; top: 50%; transform: translate(-50%, 
 .side-row > .crew-fold { order: 3; margin-inline-end: 2px; }  /* last, so the row's own buttons come in beside it and it stays where you aimed */
 .side-row.two > .crew-fold { position: absolute; right: 0; bottom: 2px; height: 20px; background: inherit; }
 .side-row.two:has(> .crew-fold) .sub { padding-inline-end: 34px; }
+.side-row.two:has(> .crew-fold .crew-fold-loop) .sub { padding-inline-end: 84px; }  /* a loop's clock makes the count wider: the line still ends, with an ellipsis, before it */
+/* A phone's drawer is narrow: the count alone, so the row keeps its words. */
+@media (max-width: 760px), (pointer: coarse) and (max-height: 500px) {
+  .side-row .crew-fold .crew-fold-loop { display: none; }
+  .side-row.two:has(> .crew-fold .crew-fold-loop) .sub { padding-inline-end: 34px; }
+}
 /* It never moves: the row's own buttons, when a pointer brings them, come in on the line above it. */
 .side-row.two:has(> .crew-fold) > .hover-add { height: 20px; margin-top: 2px; }
 .qrow .q-line .mark { width: 12px !important; height: 12px !important; }
@@ -3275,7 +3339,7 @@ dialog.pick-sheet[open] { display: flex; flex-direction: column; }
   #top .pane-top :is(.head-row, .head-now) > .crew-strip { position: relative; display: inline-flex; margin-inline-end: 4px; height: 30px; padding: 0 10px; }  /* what Claude runs beside itself, short: a count and the loop's ring */
   #top .pane-top :is(.head-row, .head-now) > .crew-strip::after { content: ""; position: absolute; inset: -7px -2px; }  /* a 44px place to tap */
   #top .pane-top :is(.head-row, .head-now) > .crew-strip :is([data-crew-until], .crew-word, .crew-chip.goal) { display: none; }
-  #top .pane-top :is(.head-row, .head-now) > .crew-strip > .crew-count ~ * { display: none; }  /* the phone's bar keeps the title's room: the count alone (its edge still turns rose on a failure), the rest in the sheet */
+  #top .pane-top :is(.head-row, .head-now) > .crew-strip > .crew-count ~ :not(.fail) { display: none; }  /* the phone's bar keeps the title's room: the count, and a failure while there is one; the rest in the sheet */
   .top-state .proj-pill { height: 18px; max-width: 45%; }
   #top .pane-top .view-seg { box-shadow: none; gap: 0; }
   #top .pane-top .view-seg button { position: relative; width: 44px; height: 44px; padding: 0; display: inline-flex; align-items: center; justify-content: center; background: none; box-shadow: none; color: var(--faint); }
@@ -3787,6 +3851,7 @@ a.k:hover { color: var(--ink); }
 :is(.hm-main, .hm-needs) time, :is(.hm-main, .hm-needs) .q-meta .ticking { color: var(--faint); font: calc(12 * var(--tp))/calc(20 * var(--tp)) var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .hm-facts { flex: none; display: inline-flex; align-items: center; gap: 10px; color: var(--faint); font-size: calc(13 * var(--tp)); line-height: calc(20 * var(--tp)); white-space: nowrap; }
 .hm-facts .tree { display: inline-flex; }
+.hm-facts .done-mark { display: inline-flex; color: var(--done); }  /* your own Done mark */
 .hm-facts svg { width: 14px; height: 14px; }
 :is(.hm-main, .hm-needs) .qrow > .icon { flex: none; margin-block: -4px; }
 .overview > .needs-here { margin: 0 0 24px; }
@@ -4363,6 +4428,10 @@ body[dir=rtl] .side-sessions { box-shadow: inset -1px 0 0 var(--line); }
   .side-row.two > .row-acts { inset-block-end: auto; height: 26px; }
   .side-row:not(.two):has(> .crew-fold) > .row-acts { inset-inline-end: 38px; }  /* clear of the subagents' count, which is pressed too */
   .side-row:is(:hover, :focus-within, .menu-open) > .row-acts { opacity: 1; pointer-events: auto; }
+  /* Its name ends, with an ellipsis, before them: no sliver of a letter shows through their fade. */
+  .side-row:is(:hover, :focus-within, .menu-open):has(> .row-acts > :nth-child(1 of :not([hidden]))) > .nav .label { padding-inline-end: 40px; }
+  .side-row:is(:hover, :focus-within, .menu-open):has(> .row-acts > :nth-child(2 of :not([hidden]))) > .nav .label { padding-inline-end: 64px; }
+  .side-row:is(:hover, :focus-within, .menu-open):has(> .row-acts > :nth-child(3 of :not([hidden]))) > .nav .label { padding-inline-end: 88px; }
   .side-row:focus-within:not(.on, :hover) { background: var(--field); }
   /* The mark turns into the chevron that folds what hangs from it. */
   .side-row.project > .chev { position: absolute; inset-inline-start: 3px; top: calc(50% - 12px); opacity: 0; }
@@ -4524,13 +4593,13 @@ body.rail .rail-item.tipped { background: var(--raise); color: var(--ink); }
 .crew-strip { flex: none; display: inline-flex; align-items: center; gap: 8px; height: 22px; padding: 0 9px 0 8px; border-radius: 11px; background: var(--field); color: var(--soft); font-size: calc(12 * var(--tp)); white-space: nowrap; box-shadow: inset 0 0 0 1px var(--line); transition: background-color .15s var(--out), box-shadow .15s var(--out); }
 @media (hover: hover) { .crew-strip:hover { background: var(--raise); box-shadow: inset 0 0 0 1px var(--line2); color: var(--ink); } }
 .crew-strip:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 1px; }
-.crew-strip.trouble { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--trouble) 55%, transparent); }
 .crew-strip.on { background: var(--accent-wash); box-shadow: inset 0 0 0 1px var(--accent-ink); color: var(--ink); }
 .crew-strip b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
 .crew-count, .crew-chip { display: inline-flex; align-items: center; gap: 4px; font-variant-numeric: tabular-nums; }
 .crew-count svg, .crew-chip svg { width: 12px; height: 12px; }
 .crew-count svg { color: var(--go); }
-.crew-chip.fail b { color: var(--trouble); }
+.crew-chip.fail, .crew-chip.fail b { color: var(--soft); }  /* a helper's failure is the lead's to handle: counted, never rose */
+.crew-chip.fail svg { width: 10px; height: 10px; }
 .crew-chip .dot { flex: none; }
 .crew-ring { --left: 1; width: 12px; height: 12px; flex: none; border-radius: 50%; background: conic-gradient(var(--done) calc(var(--left) * 360deg), var(--press) 0); -webkit-mask: radial-gradient(circle, transparent 3.2px, #000 3.6px); mask: radial-gradient(circle, transparent 3.2px, #000 3.6px); }
 @container pane (max-width: 560px) { .crew-strip .crew-chip.goal { display: none; } }  /* the sheet keeps the goal */
@@ -4553,6 +4622,16 @@ body.rail .rail-item.tipped { background: var(--raise); color: var(--ink); }
 button.crew-line:focus-visible { background: var(--accent); color: var(--on-accent); }
 button.crew-line:focus-visible small { color: var(--on-accent); }
 @media (hover: hover) { button.crew-line:hover { background: var(--press); } }
+/* The sheet's helpers, one pill each: name and state, rose only for one that failed (feature_crew) */
+.crew-pills { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 8px 6px; }
+.crew-pill { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-width: 0; height: 28px; padding: 0 10px 0 8px; border-radius: 14px; background: var(--field); color: var(--ink); font-size: calc(12 * var(--tp)); box-shadow: inset 0 0 0 1px var(--line); transition: background-color .15s var(--out), box-shadow .15s var(--out); }
+.crew-pill > svg { flex: none; width: 12px; height: 12px; }
+.crew-pill-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.crew-pill-state { flex: none; color: var(--faint); }
+.crew-pill.s-failed { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--trouble) 55%, transparent); }
+.crew-pill.s-failed .crew-pill-state { color: var(--trouble); }
+.crew-pill:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 1px; }
+@media (hover: hover) { .crew-pill:hover { background: var(--raise); box-shadow: inset 0 0 0 1px var(--line2); } .crew-pill.s-failed:hover { box-shadow: inset 0 0 0 1px var(--trouble); } }
 .crew-time { flex: none; color: var(--faint); font: calc(12 * var(--tp)) var(--mono); font-variant-numeric: tabular-nums; }
 .crew-sheet-acts { position: sticky; bottom: -6px; display: flex; gap: 6px; padding: 8px 2px 2px; background: var(--raise); box-shadow: 0 -1px 0 var(--line); }
 .crew-sheet-acts .btn { flex: 1; justify-content: center; }
@@ -4803,6 +4882,41 @@ a.crew-what { color: inherit; text-decoration: none; }
 @container pane (max-width: 300px) { .head-row > .proj-pill { display: none; } .head-now > .proj-pill.low { display: inline-flex; } }  /* too narrow for both: the second row, nearly empty by now, takes it */
 @container pane (max-width: 420px) {
   .pane-strip .strip-time { display: none; }
-  .crew-strip > :not(:first-child) { display: none; }
+  .crew-strip > :not(:first-child):not(.fail) { display: none; }
   .crew-strip { padding-inline: 7px; }
 }
+
+/* ── The inbox (inbox.js): a bell on the sidebar's top row, and the panel it opens over the sidebar ── */
+.brand > .inbox-bell { margin-inline-start: auto; }
+.inbox-bell { position: relative; flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-width: 28px; height: 28px; padding: 0 6px; color: var(--faint); font-weight: 400; }
+.inbox-bell svg { width: 15px; height: 15px; }
+@media (hover: hover) { .inbox-bell:hover { color: var(--ink); background: var(--field); } }
+.inbox-bell.on { color: var(--ink); background: var(--press); }
+.inbox-bell:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 1px; }
+.inbox-n { font: calc(12 * var(--tp))/calc(16 * var(--tp)) var(--mono); font-variant-numeric: tabular-nums; min-width: 16px; height: 16px; padding: 0 4px; display: inline-flex; align-items: center; justify-content: center; color: var(--ground); background: var(--done); }
+.inbox-n.loud { background: var(--trouble); }  /* rose only while something needs you or failed; finished work alone is periwinkle */
+.inbox-bell:has(.inbox-n) { color: var(--soft); }
+/* In the rail the bell is a rail item, its number a corner mark as Home's was */
+.inbox-bell.rail-item { width: 100%; height: auto; padding: 0; }
+.inbox-bell.rail-item .inbox-n { position: absolute; top: 2px; right: 6px; min-width: 14px; height: 14px; padding: 0 3px; font-size: 10px; line-height: 14px; }
+.inbox-panel { position: fixed; z-index: 60; display: flex; flex-direction: column; background: var(--raise); box-shadow: 0 0 0 1px var(--line2), 0 12px 32px var(--shadow); overflow: hidden; }
+.inbox-panel:focus { outline: none; }
+.inbox-head { flex: none; display: flex; align-items: center; gap: 8px; padding: 6px 6px 0 16px; min-height: 40px; }
+.inbox-head h2 { flex: 1; margin: 0; font-size: calc(14 * var(--tp)); font-weight: 600; color: var(--ink); }
+.inbox-acts .rv-link { font-size: calc(13 * var(--tp)); padding: 4px 6px; }
+.inbox-chips { flex: none; display: flex; gap: 4px; padding: 6px 12px 8px; overflow-x: auto; scrollbar-width: none; }
+.inbox-chips::-webkit-scrollbar { display: none; }
+.inbox-chips[hidden] { display: none; }
+.inbox-chips button { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; color: var(--soft); font-size: calc(13 * var(--tp)); white-space: nowrap; box-shadow: inset 0 0 0 1px var(--line); transition: color .1s, background-color .1s, box-shadow .1s; }
+.inbox-chips button .n { font: calc(12 * var(--tp)) var(--mono); font-variant-numeric: tabular-nums; color: var(--ink); }
+.inbox-chips button.on { background: var(--accent-wash); color: var(--accent-ink); box-shadow: inset 0 0 0 1px var(--accent-ink); }
+.inbox-chips button:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 1px; }
+.inbox-list { overflow-y: auto; overscroll-behavior: contain; padding: 0 8px 8px; min-height: 0; }
+.inbox-list .hm-ask { margin-inline: 0; }
+.inbox-list .qrow { border-radius: 0; }
+.inbox-list .qrow + .qrow, .inbox-done:not([hidden]) { box-shadow: inset 0 1px 0 var(--line); }
+.inbox-list .hm-needs[hidden] + .inbox-done { box-shadow: none; }
+.inbox-done[hidden] { display: none; }
+.inbox-empty { margin: 0; padding: 14px 16px 18px; color: var(--soft); font-size: calc(14 * var(--tp)); }
+.inbox-empty[hidden] { display: none; }
+#phone-bar .pb-badge.calm { background: var(--done); }
