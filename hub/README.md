@@ -1556,6 +1556,17 @@ the orchestrator at launch).
 `tests/roles_check.py` checks all of it offline, with a home folder, projects, skills, a plugin and agent files of its
 own (`/usr/bin/python3 tests/roles_check.py`; it sets the six variables of a throwaway second instance itself).
 
+**The page** is Settings › Roles (`#/settings/roles`, `g r`), drawn by `ui/roles.js` and `ui/roles.css`. The list shows
+each role with its mark, when it is used, its little line of steps and its version, then the agent files with Make it a
+role. A role's page (`#/settings/roles/<id>`, or `…/<id>/skills`, `/receives`, `/history`) reads as its line of steps,
+where "Waits for you" cuts the line. Text is changed where it is, and a step's handle opens what happens after it and its
+skill. Edits gather on this device (`localStorage`, `hub.roleDraft.<id>`) until **Use them** makes one version; a newer
+version or a change made outside is said in the bar with its way out. Keys: on the list `j k ↵` and `n` (a new role);
+on a role `e` (change the text in focus), `j k` (the steps' handles), Space on a handle to lift it, the arrows to move it,
+Space to drop it, Esc to put it back, and `⌥↑ ⌥↓` to move a step without lifting it. While the feature is off the entry,
+the address and `g r` are gone and the page asks the server nothing. `tests/roles_browser_check.py` drives it in
+headless Chrome against a second instance (`HUB_CDP_PORT`).
+
 ## Orchestrator
 
 An orchestrator session is a project session that leads a small team of roles: it proposes a plan, you approve it,
