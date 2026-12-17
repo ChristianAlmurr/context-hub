@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Context Hub mock-up: orchestrator, roles, pull requests, templates</title>
+<!-- A design mock-up. Plain files, no build step, no request to anywhere: open it from disk or from any static server.
+     hub.css is the hub as it is today (values copied from hub/ui/app.css); orch.css is what is new (see ../spec.md).
+     Every name, project and number in it is made up. -->
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="hub.css">
+<link rel="stylesheet" href="orch.css">
+</head>
+<body>
+<a class="skip-link" href="#view">Skip to the page</a>
+<div id="mock" role="region" aria-label="Mock-up controls">
+  <b class="wide">Mock-up</b>
+  <button type="button" data-act="prev" aria-label="Previous step of the story" title="Previous step  [">◂</button>
+  <span class="n" id="mock-n">1/24</span>
+  <button type="button" data-act="next" aria-label="Next step of the story" title="Next step  ]">▸</button>
+  <span class="cap" id="mock-cap" aria-live="polite"></span>
+  <a href="#/states">States</a>
+  <a href="#/directions" class="wide">Directions</a>
+  <a href="#/motion" class="wide">Motion</a>
+  <button type="button" class="wide" id="mock-phone" data-act="phone" aria-pressed="false">Phone</button>
+  <button type="button" id="mock-theme" data-act="theme">Paper</button>
+</div>
+<div id="app">
+  <nav id="side" aria-label="Main"></nav>
+  <div id="content">
+    <header id="top"></header>
+    <main id="view" tabindex="-1"></main>
+    <nav id="phone-bar" aria-label="Main, on a phone"></nav>
+    <div class="kb" aria-hidden="true">The keyboard is open</div>
+  </div>
+</div>
+<footer id="status"></footer>
+<div id="sheets"></div>
+<div id="frame" hidden></div>
+<div id="toast" role="status"></div>
+<div id="live" class="sr-only" aria-live="polite"></div>
+<noscript><p style="padding:24px">This mock-up needs JavaScript. It makes no request to anywhere.</p></noscript>
+<script src="data.js"></script>
+<script src="mock.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

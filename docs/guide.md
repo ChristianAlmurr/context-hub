@@ -192,6 +192,12 @@ kept. Keep is the default.
   generated.
 - **Loading.** A `SessionStart` and `SubagentStart` hook prints a short note, `ORG.md`, Steering and the index:
   pinned lines first with their cure, then the newest, in at most 9,500 characters. Agents grep for the rest.
+- **Helpers in worktrees.** A helper that Claude Code starts in a worktree of its own (`isolation: "worktree"`, or
+  `claude --worktree`) reaches the same memory and starts from the commit of the session that launched it. Two
+  settings do it, written by the installer and by every sync: `worktree.symlinkDirectories: ["memory"]` and
+  `worktree.baseRef: "head"`. Sessions the hub starts carry both themselves. Work that isn't committed never reaches
+  a worktree: before such a helper starts, a hook tells the session how many changed files it won't see and names the
+  first few, never their contents. Settings › Health has a row for it, **Helpers in worktrees**.
 - **Guarded writes.** `memwrite.py` takes a hash (or the exact line, for an edit or delete), holds one file lock for
   check, write, log and commit, and refuses credentials, injection phrasing, the store's own `reject.txt` patterns,
   lines over 400 characters and near-duplicates. `memcheck.py` notices anything written around it.
@@ -368,6 +374,9 @@ Tailscale Serve entry, the hub's settings and state, the kit's state and session
   ⋯ beside its name).
 - **Sessions don't mention the code map.** A repo attached before this version needs the newer kit: run
   `sh agent-memory-kit/sync-kit.sh <store>`.
+- **A helper in its own worktree can't find `memory/`, or misses your last commits.** Settings › Health, **Helpers
+  in worktrees**, names the project and the fix, usually `sh agent-memory-kit/sync-kit.sh <store>`.
+  `agent-memory-kit/bin/amk status <store>` says the same in a terminal.
 - **"Dream failed" alerts.** Usually the sign-in ran out: see the token step in the quick start. The dream's log is
   `~/.local/state/agent-memory/dream-<store>.log`.
 - **`amk` says the Python on record has changed.** Run `amk interpreter record` after updating Xcode or Python.
@@ -404,6 +413,9 @@ tier, and stores shared between machines (the lock is a local file lock).
 - One Mac. Agents on several machines would need a shared store with server-side compare-and-swap.
 - The guard reads shell text; it cannot see inside a script file. Claude Code's sandbox is the way to prevent rather
   than detect such writes.
+- Helpers in worktrees need git. In a jj repo with no `.git` beside it, Claude Code refuses to make the worktree and
+  the helper doesn't start. A `claude --worktree` session in a repo where the kit's files aren't committed has
+  `memory/` but none of the kit's hooks, so commit the kit first.
 - Dreams cost usage. The due rule keeps them rare; raise its numbers if they find little.
 
 More, with the reasons, in [agent-memory-kit/README.md](../agent-memory-kit/README.md#known-limits-honest).
