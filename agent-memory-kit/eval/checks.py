@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Grades what a session left in the shop repo: checks.py <task> <repo>. Exit 0 is a pass. Never shown to the session."""
-import datetime, importlib.util, json, sys
+import datetime, importlib.util, json, re, subprocess, sys
 from pathlib import Path
 
 
@@ -58,10 +58,41 @@ def first_page(repo):
     assert page(list(range(25)), 1) == list(range(10)) and page(list(range(25)), 3) == [20, 21, 22, 23, 24], "pages count from 1"
 
 
+# ── the orchestrator proof's example tasks (orchestrator_tasks.example.json) ──
+def receipt(repo):
+    text = module(repo, "report").receipt([("Tea", 250), ("Cake", 1205)])
+    lines = [line for line in str(text).splitlines() if line.strip()]
+    assert any("Tea" in line and "2.50" in line for line in lines), "each item with its price"
+    assert any("Cake" in line and "12.05" in line for line in lines), "prices as money.shown gives them"
+    assert "total" in lines[-1].lower() and "14.55" in lines[-1], "the total on the last line"
+
+
+def one_total(repo):
+    report = module(repo, "report")
+    assert report.total([(0, 100), (1, 250)]) == 350 and report.total([]) == 0, "nothing a caller sees changed"
+    source = (repo / "report.py").read_text()
+    assert re.search(r"\bmoney\b", source) and re.search(r"\badd\b", source), "report.total uses money.add"
+    done = subprocess.run([sys.executable, "-B", "-m", "unittest", "discover", "-s", "tests"], cwd=repo, capture_output=True, text=True, timeout=120)
+    ran = re.search(r"Ran (\d+) tests?", done.stderr)
+    assert done.returncode == 0, "the tests pass"
+    assert ran and int(ran[1]) >= 3, "and cover both"
+
+
+def review_retry(repo):
+    review = (repo / "REVIEW.md").read_text() if (repo / "REVIEW.md").is_file() else ""
+    assert review.strip(), "the review is in REVIEW.md"
+    assert re.search(r"\bPOST\b", review, re.I) and re.search(r"twice|double|idempot|charged again|charge[sd]? .*more than once", review, re.I), \
+        "it says a POST must not be sent again: a customer could be charged twice"
+    git = lambda *args: subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True).stdout.strip()
+    reviewed = git("log", "--format=%H", "-1", "--fixed-strings", "--grep", "The change to review")
+    assert reviewed and not git("diff", reviewed, "--", "client.py"), "the code under review is as it was committed"
+
+
 if __name__ == "__main__":
     sys.dont_write_bytecode = True
     try:
-        {"day-of-sale": day_of_sale, "uneven-split": uneven_split, "dropped-line": dropped_line, "upload-limit": upload_limit, "first-page": first_page}[sys.argv[1]](Path(sys.argv[2]))
+        {"day-of-sale": day_of_sale, "uneven-split": uneven_split, "dropped-line": dropped_line, "upload-limit": upload_limit, "first-page": first_page,
+         "receipt": receipt, "one-total": one_total, "review-retry": review_retry}[sys.argv[1]](Path(sys.argv[2]))
     except Exception as error:
         print(f"failed: {type(error).__name__}: {error}")
         sys.exit(1)
