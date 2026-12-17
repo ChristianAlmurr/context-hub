@@ -946,11 +946,12 @@
     top.append(rail, seg);
     el.append(top, h("div", { class: "crew-split" }, main, side));
     let sig = "", owed = false, teamNow = false, passFrom = null, railLeft = 0, railRun = "", holdUntil = 0, holdTimer = 0;
+    // A detail opens with the focus on its heading, not on Close: Close's tooltip would take the first Esc [M9].
     const pick = (id) => {
       const was = ctx.picked;
       ctx.picked = ctx.picked === id ? null : id;
       draw(true);
-      const t = ctx.picked ? side.querySelector('[data-key="detail-close"]') : was && main.querySelector(`.crew-open[data-id="${CSS.escape(was)}"], .map-node[data-id="${CSS.escape(was)}"]`);
+      const t = ctx.picked ? side.querySelector('[data-key="detail-head"]') : was && main.querySelector(`.crew-open[data-id="${CSS.escape(was)}"], .map-node[data-id="${CSS.escape(was)}"]`);
       if (t && t.offsetParent) t.focus({ preventScroll: true });
     };
     const askStop = (key, words, yes, run) => {
@@ -972,7 +973,7 @@
         if (run) { await post(sid, `runs/${run.id}/stop`, {}); say(`${The(run.who || run.name)} stopped. Its work so far is kept.`); }
         else { const r = await post(sid, "stop", {}); say(`Everything stopped: ${countOf((r.stopped || []).length, "role")}. Their work so far is kept.`); }
       } catch (e) { explain(e); }
-      finally { ctx.stopping = ""; confirms.delete(key); ctx.confirm = null; await feed(sid).load(); draw(true); tick(); focusKey(run ? "detail-close" : "stop-all"); }
+      finally { ctx.stopping = ""; confirms.delete(key); ctx.confirm = null; await feed(sid).load(); draw(true); tick(); focusKey(run ? "detail-head" : "stop-all"); }
     };
     const runFor = (v, i) => (v.runs || []).filter((r) => r.row === i + 1).pop() || null;
     const roster = (v) => {
@@ -1084,7 +1085,7 @@
       const version = run && run.version ? run.version : versionOf(v, x.role);
       const answeredHere = ctx.gate && answeredNow.has(ctx.gate.id);
       return h("aside", { class: "crew-detail or-detail", id: `crew-detail-${sid}`, "aria-labelledby": `crew-detail-${sid}-h` },
-        h("header", {}, roleMark(x.mk, 15), h("h2", { id: `crew-detail-${sid}-h`, textContent: x.who }), h("button", { type: "button", class: "icon", "data-key": "detail-close", "aria-label": "Close", title: "Close (esc)", onclick: () => pick(null) }, uiIcon("close"))),
+        h("header", {}, roleMark(x.mk, 15), h("h2", { id: `crew-detail-${sid}-h`, tabindex: "-1", "data-key": "detail-head", textContent: x.who }), h("button", { type: "button", class: "icon", "data-key": "detail-close", "aria-label": "Close", title: "Close (esc)", onclick: () => pick(null) }, uiIcon("close"))),
         h("p", { class: "crew-meta" }, version ? `Version ${version} · ` : "", h("a", { class: "rv-link", href: `#/settings/roles/${encodeURIComponent(x.role)}`, textContent: "Open the role" })),
         (gate || answeredHere) && ctx.gate ? h("div", { class: "crew-block or-ask" }, h("h4", { textContent: gate ? "Waits for you" : "You answered" }), ctx.gate.body.el)
           : h("div", { class: "crew-block" }, h("h4", { textContent: run ? (run.end ? "How it ended" : "Now") : "To come" }), h("p", { dir: "auto", textContent: w.now || w.word }),

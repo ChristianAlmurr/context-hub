@@ -234,3 +234,5 @@ dialog.or-sheet:not([open]) { display: none; }
 /* the folded row: what waits leads, then its words */
 .hm-wait .q-t .or-kind { display: inline-flex; align-items: center; gap: 6px; margin-inline-end: 8px; color: var(--ink); font-weight: 600; vertical-align: -2px; }
 .hm-wait .q-t .or-kind .mark { width: 14px; height: 14px; }
+/* A heading that takes the focus when a detail or the plan opens (so Close's tooltip can't take the first Esc) is not a control. */
+.or-detail h2[tabindex="-1"]:focus, .or-sheet .sheet-head h2[tabindex="-1"]:focus { outline: none; }
