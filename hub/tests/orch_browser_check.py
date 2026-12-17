@@ -65,12 +65,12 @@ def waited(test, seconds=15):
 # ── The fixtures: what the hub writes for an orchestrator session, in every state ──
 
 NOW = time.time()
-KINDS = ["loading", "plan", "running", "gate", "finished", "unfinished", "stopped", "closed", "alone", "twelve", "plain", "stale", "answer", "one", "solo", "phone"]
+KINDS = ["loading", "plan", "running", "gate", "finished", "unfinished", "stopped", "closed", "alone", "twelve", "plain", "stale", "answer", "one", "solo", "phone", "team", "two"]
 SIDS = {kind: f"{'a' if SEED else 'b'}{n + 1:07x}" for n, kind in enumerate(KINDS)}  # the test's own, so a run never touches what --seed left
 TITLES = {"loading": "Pricing page: planning", "plan": "Pricing page redesign", "running": "Checkout flow", "gate": "Onboarding tour",
           "finished": "Settings search", "unfinished": "Export to CSV", "stopped": "Billing emails", "closed": "Team invites",
           "alone": "Fix the footer link", "twelve": "Design system migration", "plain": "Tidy the changelog", "stale": "Pricing page, again",
-          "answer": "Empty states", "one": "Search results page", "solo": "Receipts page", "phone": "Invoice list"}
+          "answer": "Empty states", "one": "Search results page", "solo": "Receipts page", "phone": "Invoice list", "team": "Order history", "two": "Help center"}
 IDLE, WORKING = (HERE / "screens" / "named-idle.txt").read_text(), (HERE / "screens" / "named-working.txt").read_text()
 LONG = "Database migration and backfill specialist for the very old billing tables"
 
@@ -195,8 +195,15 @@ def seed_state(kind, roles):
     elif kind in ("plan", "stale"):
         write_orch(sid, ["researcher", "designer", "coder", "reviewer"], roles, [four],
                    missing=[{"role": "designer", "skill": "web-design-guidelines", "how": "Install it, or take it out of the role."}])
-    elif kind in ("solo", "phone"):
+    elif kind in ("solo", "phone", "team"):
         write_orch(sid, ["designer", "coder", "reviewer"], roles, [three])
+    elif kind == "two":  # two roles at once, each waiting on a question: two needs in one session
+        four = plan_rows("four")
+        ask = {"id": "researcher-question-s9run0-1", "run": "s9run01", "role": "researcher", "step": "question", "step_name": "Agree the question", "question": "Which question should the research answer?",
+               "options": ["A: why people leave the help center", "B: what they search for first"], "opened": NOW - 900}
+        write_orch(sid, ["researcher", "designer", "coder", "reviewer"], roles, [four], approved(1, four, NOW - 2900),
+                   [run("s9run01", "researcher", 1, NOW - 2800, [], "waits", waits=ask["id"]), run("d9run01", "designer", 2, NOW - 2800, D_ALL[:3], "waits", waits="designer-directions-d9run0-1")],
+                   [ask, gate_of(sid, "d9run01")])
     elif kind == "running":
         write_orch(sid, ["designer", "coder", "reviewer"], roles, [three], approved(1, three, NOW - 2900),
                    [run("d1run01", "designer", 1, NOW - 2800, D_ALL, "ended", "finished", NOW - 1400, report="Done."),
@@ -452,7 +459,9 @@ try:
     check("the sidebar says the plan waits", "The plan waits for you" in line_of(S["plan"]), line_of(S["plan"]))
     check("the sidebar says which role works", "Coder working" in line_of(S["running"]), line_of(S["running"]))
     check("the sidebar says a role waits", "Designer waits for you" in line_of(S["gate"]), line_of(S["gate"]))
-    check("the line never calls a role that didn't finish done", c.js(f"rowLine(session('{S['unfinished']}'))") == "Coder not finished" and " done" not in line_of(S["unfinished"]), [c.js(f"rowLine(session('{S['unfinished']}'))"), line_of(S["unfinished"])])
+    check("the line never calls a role that didn't finish done", c.js(f"rowLine(session('{S['unfinished']}'))") == "Coder not finished · Designer done" and "Coder done" not in line_of(S["unfinished"]), [c.js(f"rowLine(session('{S['unfinished']}'))"), line_of(S["unfinished"])])
+    check("sidebar: a finished orchestrator whose role works keeps its second line, read or not", c.js(f"wantsLine({{...session('{S['running']}'), state: 'finished'}})") is True and c.js(f"hubOrch.busy(session('{S['running']}'))") is True)
+    check("sidebar: a plain finished session it doesn't touch", c.js(f"hubOrch.busy(session('{S['plain']}'))") is False)
 
     # ── The plan, in the conversation ──
     check("the plan shows in the conversation", go(c, f"#/s/{S['plan']}", "document.querySelector('.chat-log .or-plan .or-rows')"))
@@ -481,34 +490,59 @@ try:
     check("Escape closes the row and the handle has the keys", c.wait("!document.querySelector('.chat-log .or-edit') && document.activeElement?.dataset.key === 'grip:2'"), c.js("document.activeElement?.outerHTML.slice(0,120)"))
     check("the page stayed where it was", c.js("location.hash") == f"#/s/{S['plan']}")
     check("the row reads as changed", "behind a switch" in (c.js("document.querySelectorAll('.chat-log .or-row')[2].textContent") or ""))
-    check("the handle names the row and what its keys do", c.js("document.querySelectorAll('.chat-log .or-grip')[2].getAttribute('aria-label')") == "Coder, step 3 of 4. Enter changes it, Space lifts it to move")
+    check("the handle names the row and what its keys do", c.js("document.querySelectorAll('.chat-log .or-grip')[2].getAttribute('aria-label')") == "Coder, step 2 of 3. Enter changes it, Space lifts it to move", c.js("document.querySelectorAll('.chat-log .or-grip')[2].getAttribute('aria-label')"))
+    check("S1 a handle is faint at rest, not hidden", 0.3 < float(c.js("getComputedStyle(document.querySelectorAll('.chat-log .or-grip')[0]).opacity")) < 0.7, c.js("getComputedStyle(document.querySelectorAll('.chat-log .or-grip')[0]).opacity"))
 
     # move it with the keyboard: Space lifts, the arrows move, Space drops; Escape puts it back
     c.js("document.querySelectorAll('.chat-log .or-grip')[3].focus()")
     c.key(" ")
     check("Space lifts the row", c.wait("document.querySelectorAll('.chat-log .or-row')[3].classList.contains('lift')") and "Arrow keys move it" in (c.js("document.getElementById('say').textContent") or ""), c.js("document.getElementById('say').textContent"))
     c.key("ArrowUp")
-    check("an arrow moves it, and says where", c.js("[...document.querySelectorAll('.chat-log .or-row')].map(r => r.querySelector('.or-who').textContent)[2]") == "Reviewer" and c.js("document.getElementById('say').textContent") == "Reviewer is now step 3 of 4", c.js("document.getElementById('say').textContent"))
+    check("an arrow moves it, and says where", c.js("[...document.querySelectorAll('.chat-log .or-row')].map(r => r.querySelector('.or-who').textContent)[2]") == "Reviewer" and c.js("document.getElementById('say').textContent") == "Reviewer is now step 2 of 3", c.js("document.getElementById('say').textContent"))
+    check("M7 a moved row runs where it sits: the numbers rise, 1 1 2 3", c.js("[...document.querySelectorAll('.chat-log .or-row .or-n')].map(n => Number(n.textContent))") == [1, 1, 2, 3], c.js("[...document.querySelectorAll('.chat-log .or-row .or-n')].map(n => Number(n.textContent))"))
+    check("M7 the title follows the move", c.js("document.querySelector('.chat-log .or-plan .qa-q').textContent") == "Four roles in 3 steps")
+    c.key("ArrowUp")
+    check("M7 between two rows of one step it joins that step", c.js("[...document.querySelectorAll('.chat-log .or-row .or-n')].map(n => Number(n.textContent))") == [1, 1, 1, 2] and c.js("document.querySelector('.chat-log .or-plan .qa-q').textContent") == "Four roles in 2 steps" and c.js("document.getElementById('say').textContent") == "Reviewer is now step 1 of 2", [c.js("[...document.querySelectorAll('.chat-log .or-row .or-n')].map(n => Number(n.textContent))"), c.js("document.getElementById('say').textContent")])
     c.key("Escape")
     check("Escape puts it back, and the page stays", c.js("[...document.querySelectorAll('.chat-log .or-row')].map(r => r.querySelector('.or-who').textContent)[3]") == "Reviewer" and c.js("location.hash") == f"#/s/{S['plan']}" and not c.js("!!document.querySelector('.chat-log .or-row.lift')"))
     c.js("document.querySelectorAll('.chat-log .or-grip')[1].focus()")
     c.key("ArrowDown", modifiers=1)
     check("Alt and an arrow move it without lifting", c.js("[...document.querySelectorAll('.chat-log .or-row')].map(r => r.querySelector('.or-who').textContent)") == ["Researcher", "Coder", "Designer", "Reviewer"], c.js("[...document.querySelectorAll('.chat-log .or-row')].map(r => r.querySelector('.or-who').textContent)"))
     c.key("ArrowUp", modifiers=1)
+    check("M7 numbers always rise after any move", (lambda n: n == sorted(n))(c.js("[...document.querySelectorAll('.chat-log .or-row .or-n')].map(n => Number(n.textContent))")), c.js("[...document.querySelectorAll('.chat-log .or-row .or-n')].map(n => Number(n.textContent))"))
+    # the edit's own way to join a step: "At the same time as the row above"
+    c.js("document.querySelectorAll('.chat-log .or-grip')[1].click()")
+    check("M7 after those moves each row is a step of its own, and the edit says so", c.wait("document.querySelector('.chat-log [data-key=\"pe-same:1\"]')?.checked === false") and c.js("[...document.querySelectorAll('.chat-log .or-row .or-n')].map(n => Number(n.textContent))") == [1, 2, 3, 4] and "At the same time as the row above" in (c.js("document.querySelector('.chat-log .or-together')?.textContent") or ""), c.js("[...document.querySelectorAll('.chat-log .or-row .or-n')].map(n => Number(n.textContent))"))
+    c.click(".chat-log [data-key='pe-same:1']")
+    check("M7 ticked, it joins the step above and the steps after count down", c.wait("JSON.stringify([...document.querySelectorAll('.chat-log .or-row .or-n')].map(n => Number(n.textContent))) === '[1,1,2,3]'") and c.js("document.querySelector('.chat-log .or-plan .qa-q').textContent") == "Four roles in 3 steps", c.js("[...document.querySelectorAll('.chat-log .or-row .or-n')].map(n => Number(n.textContent))"))
+    c.click(".chat-log [data-key='pe-same:1']")
+    check("M7 unticked, it is a step of its own again", c.wait("JSON.stringify([...document.querySelectorAll('.chat-log .or-row .or-n')].map(n => Number(n.textContent))) === '[1,2,3,4]'") and c.js("document.querySelector('.chat-log .or-plan .qa-q').textContent") == "Four roles, one after another", c.js("[...document.querySelectorAll('.chat-log .or-row .or-n')].map(n => Number(n.textContent))"))
+    c.key("Escape")
 
     # take one out, and put it back
     c.js("document.querySelectorAll('.chat-log .or-grip')[3].click()")
     c.click(".chat-log [data-key='pe-remove:3']")
     check("Remove takes the row out", c.js("document.querySelectorAll('.chat-log .or-row').length") == 3)
     check("it says how to bring it back", "Reviewer taken out of the plan" in (c.js("document.getElementById('toast').textContent") or ""), c.js("document.getElementById('toast').textContent"))
+    check("S2 taking a row out is said aloud", c.js("document.getElementById('say').textContent") == "Took the Reviewer out of the plan.", c.js("document.getElementById('say').textContent"))
     c.click("#toast [data-key='plan-undo']")
     check("Undo brings it back", c.js("document.querySelectorAll('.chat-log .or-row').length") == 4)
 
     # approve: what is on screen is what starts
-    c.click(".chat-log [data-key='plan-approve']")
+    c.js("window._parts = []; document.addEventListener('animationstart', e => { if (e.animationName === 'm-part') _parts.push(performance.now()); }, true)")
+    c.js("document.querySelector('.chat-log [data-key=plan-approve]').focus()")
+    c.key("Enter")
     check("Approve and start approves the plan", waited(lambda: orch(S["plan"])["plan"]["state"] == "approved", 10))
     check("what you changed is what was approved", "behind a switch" in orch(S["plan"])["plan"]["rows"][2]["does"], orch(S["plan"])["plan"]["rows"][2])
-    check("the conversation says you approved it, once", c.wait("!!document.querySelector('.chat-log .turn.note')?.textContent.includes('You approved the plan at')") and c.js("document.querySelectorAll('.chat-log .or-plan').length") == 0)
+    sent = orch(S["plan"])["plan"]["rows"]
+    check("M7 what was approved runs in the order shown: each row after the step above it", [r.get("after") for r in sent] == [[], [1], [2], [3]], [r.get("after") for r in sent])
+    said_plan = f".chat-log .or-said[data-said='plan:{S['plan']}']"
+    check("M2 the rows fold to the answered line, which stays", c.wait(f"!!document.querySelector({json.dumps(said_plan)})?.textContent.includes('You approved the plan at') && !document.querySelector('.chat-log .or-rows')"), c.js("document.querySelector('.chat-log .or-box')?.innerText"))
+    check("M2 the bar parts as you approve (m-part, 360 ms)", c.wait("_parts.length >= 1", 3) and c.js(f"(() => {{ const a = document.querySelector({json.dumps(said_plan)}); return !!a; }})()"), c.js("_parts"))
+    check("M10 focus moves to the answered line", c.wait(f"document.activeElement === document.querySelector({json.dumps(said_plan)})"), c.js("document.activeElement?.outerHTML.slice(0,120)"))
+    check("M2 it carries Open the plan", c.js(f"!!document.querySelector({json.dumps(said_plan)} + ' a[href$=\"/plan\"]')") or c.js(f"!!document.querySelector({json.dumps(said_plan)}).querySelector('a[href$=\"/plan\"]')"))
+    time.sleep(1.2); c.poll(S["plan"]); c.poll(S["plan"])
+    check("M2/M3 the bar parted once, never again on a poll", c.js("_parts.length") == 2 and c.js(f"!!document.querySelector({json.dumps(said_plan)})"), c.js("_parts"))
     check("the dock goes back to its own words", c.wait("[...document.querySelectorAll('textarea')].some(t => t.placeholder === 'Message Claude' || t.placeholder === 'Queue a message')"))
 
     # ── A plan that changed since you looked ──
@@ -526,6 +560,9 @@ try:
     # ── The plan as its own sheet: say what to change, Escape, and p from Crew ──
     check("#/s/<id>/plan opens the plan as a sheet", go(c, f"#/s/{S['solo']}/plan", "document.querySelector('dialog.or-sheet[open] .or-rows')"))
     check("the sheet starts on Approve", c.wait("document.activeElement?.dataset.key === 'plan-approve'"), c.js("document.activeElement?.outerHTML.slice(0,100)"))
+    time.sleep(0.5)
+    c.key("3")
+    check("M8 the sheet's numbers are its keys: 3 goes to the words", c.wait("document.activeElement?.dataset.key === 'plan-words'"), c.js("document.activeElement?.outerHTML.slice(0,100)"))
     c.click("dialog.or-sheet [data-key='plan-words']")
     c.type("Leave the Reviewer out: this is a small page.")
     c.key("Enter")
@@ -549,14 +586,24 @@ try:
     c.js("document.querySelector('.chat-log .or-ask .qa-opt[role=radio]').focus()")
     c.key("ArrowDown")
     check("the arrows walk the options", c.js("document.activeElement?.dataset.key") == "gate-opt:designer-directions-d3run0-1:2", c.js("document.activeElement?.dataset.key"))
-    c.key("Enter")
+    check("M8 the numbers drawn on a question in the conversation are keys there", c.js("document.querySelectorAll('.chat-log .or-ask .qa-n').length") == 4)
+    c.js("window._parts = []; document.addEventListener('animationstart', e => { if (e.animationName === 'm-part') _parts.push(performance.now()); }, true)")
+    time.sleep(0.5)
+    c.key("2")
     check("your choice reaches the same role", waited(lambda: (orch(S["answer"])["gates"]["answered"] or [{}])[0].get("answer", {}).get("choice") == "B: one page with a checklist", 10), orch(S["answer"])["gates"])
     check("the conversation says what you answered, where you answered it", c.wait("[...document.querySelectorAll('.chat-log .or-said')].some(e => e.textContent.includes('You answered the Designer: B: one page with a checklist'))"), c.js("document.querySelector('.chat-log .or-box')?.innerText"))
     check("the bar opens as you answer", c.js("!!document.querySelector('.chat-log .or-said .or-gatebar.open')"))
-    c.js("document.querySelectorAll('.m-answered, .m-open').forEach(e => e.dataset.seen = '1')")
+    check("M10 focus moves to what you answered", c.wait("document.activeElement?.classList.contains('or-said')"), c.js("document.activeElement?.outerHTML.slice(0,120)"))
+    time.sleep(1.5)
     for _ in range(2):
         c.poll(S["answer"])
-    check("a poll never plays the moment again", c.js("document.querySelectorAll('.m-answered:not([data-seen]), .m-open:not([data-seen])').length") == 0)
+    check("M3 the bar parts once: at the press, never on the redraw after it", c.js("_parts.length") == 2, c.js("_parts"))
+    check("a poll never plays the moment again", c.js("document.querySelectorAll('.m-answered, .m-open').length") == 0)
+    # M11: Crew, between your answer and the role's next step
+    c.click(".view-seg button:nth-child(3)")
+    check("M11 Crew no longer says Waits for you once you answered", c.wait("!!document.querySelector('.crew-layer[data-orch] .or-tile')") and not c.js("[...document.querySelectorAll('.crew-sec h3')].some(h => h.textContent.startsWith('Waits for you'))") and not c.js("!!document.querySelector('[data-key^=\"answer:\"]')"), c.js("document.querySelector('.crew-main')?.innerText.slice(0,300)"))
+    check("M11 it says what you answered, under Working now, and carries on", c.js("(() => { const t = [...document.querySelectorAll('.or-tile')].find(x => x.textContent.includes('You answered: B: one page with a checklist')); return !!t && t.closest('.crew-sec').querySelector('h3').textContent.startsWith('Working now') && t.querySelector('footer').textContent.includes('Carries on'); })()"), c.js("document.querySelector('.crew-main')?.innerText.slice(0,400)"))
+    check("M11 the lead passes your answer on", c.js("document.querySelector('.or-lead .crew-big').textContent") == "Passing your answer to the Designer")
 
     # ── Crew and Map ──
     check("the team shows in Crew", go(c, f"#/s/{S['running']}", "document.querySelector('.view-seg')") and (c.click(".view-seg [data-view='crew'], .view-seg button:nth-child(3)") or True) and c.wait("!!document.querySelector('.crew-layer[data-orch] .or-rail')"))
@@ -568,9 +615,16 @@ try:
     check("the team appears once, then rests", c.wait("!document.querySelector('.crew-board.m-team')", 3))
     c.poll(S["running"])
     check("a poll doesn't play it again", not c.js("!!document.querySelector('.crew-board.m-team')"))
+    check("S7 the session's head says the orchestrator's line, not its last message", "Coder working" in (c.js("document.querySelector('.pane-strip')?.textContent") or ""), c.js("document.querySelector('.pane-strip')?.textContent"))
+    check("S11 the crew pill counts the team's roles", c.js("document.querySelector('.crew-strip.or-strip')?.getAttribute('aria-label')") == "The team: 1 working", c.js("document.querySelector('.crew-strip')?.outerHTML.slice(0,200)"))
     c.js("[...document.querySelectorAll('.or-tile .crew-open')].find(b => b.textContent === 'Coder').focus()")
+    check("S7 the key line says p plan in Crew", "plan" in (c.js("(() => { drawStatus(); return document.querySelector('#status')?.textContent || ''; })()") or ""), c.js("document.querySelector('#status')?.textContent"))
     c.key("Enter")
     check("Enter on a tile opens its detail", c.wait("!!document.querySelector('.or-detail .or-trail')"))
+    c.key("Escape")
+    check("M9 one Esc closes a detail opened with Enter, focus back on its tile", c.wait("!document.querySelector('.or-detail') && document.activeElement?.textContent === 'Coder'"), c.js("document.activeElement?.outerHTML.slice(0,100)"))
+    c.key("Enter")
+    c.wait("!!document.querySelector('.or-detail .or-trail')")
     check("the detail lists its steps", c.js("[...document.querySelectorAll('.or-detail .or-trail li')].map(l => l.className)") == ["d", "n", "t", "t", "t"], c.js("[...document.querySelectorAll('.or-detail .or-trail li')].map(l => l.className)"))
     check("the detail says what it was handed", "spec.md" in (c.js("document.querySelector('.or-detail').textContent") or ""))
     c.click(".or-detail [data-key^='stop-']")
@@ -593,8 +647,21 @@ try:
     c.js("document.querySelector('.crew-layer[data-orch]').focus()")
     c.key("p")
     check("p in Crew opens the plan", c.wait(f"location.hash === '#/s/{S['running']}/plan' && !!document.querySelector('dialog.or-sheet[open]')"), c.js("location.hash"))
+    time.sleep(0.3)
     c.key("Escape")
-    c.wait("!document.querySelector('dialog.or-sheet')")
+    check("M9 one Esc closes the plan opened with p, focus on Open the plan", c.wait("!document.querySelector('dialog.or-sheet') && document.activeElement?.dataset.key === 'open-plan'"), c.js("[!!document.querySelector('dialog.or-sheet'), document.activeElement?.outerHTML.slice(0,100)]"))
+
+    # M16: rose for what waits, on the label and the lead
+    go(c, f"#/s/{S['gate']}", "document.querySelector('.view-seg')")
+    c.click(".view-seg button:nth-child(3)")
+    c.wait("!!document.querySelector('.crew-sec h3')")
+    check("M16 'Waits for you' is rose, not jade", c.js("(() => { const h = [...document.querySelectorAll('.crew-sec h3')].find(x => x.textContent.startsWith('Waits for you')); const t = document.createElement('i'); t.style.color = 'var(--trouble)'; document.body.append(t); const want = getComputedStyle(t).color; t.remove(); return !!h && getComputedStyle(h).color === want; })()"))
+    check("M16 the lead's edge is rose while it waits with a role for you", c.js("(() => { const l = document.querySelector('.or-lead'); return l.classList.contains('s-waits') && !l.classList.contains('s-running'); })()"), c.js("document.querySelector('.or-lead').className"))
+    c.js("document.querySelector('[data-key^=\"answer:\"]').click()")
+    c.wait("!!document.querySelector('.or-detail .or-ask .qa-opt')")
+    check("S3 in Crew's detail the choices are one per row, the question in full ink", c.js("(() => { const l = document.querySelector('.or-detail .qa-list'); const cols = getComputedStyle(l).gridTemplateColumns.split(' ').length; const q = document.querySelector('.or-detail .qa-q'); const t = document.createElement('i'); t.style.color = 'var(--ink)'; document.body.append(t); const ink = getComputedStyle(t).color; t.remove(); return document.querySelector('.or-detail').getBoundingClientRect().width >= 420 || (cols === 1 && getComputedStyle(q).color === ink); })()"), c.js("[document.querySelector('.or-detail')?.getBoundingClientRect().width, getComputedStyle(document.querySelector('.or-detail .qa-list')).gridTemplateColumns]"))
+    check("S3 the file's full stop stays with it", c.js("(() => { const n = document.querySelector('.or-detail .or-nowrap'); return !!n && n.textContent.endsWith('.') && getComputedStyle(n).whiteSpace === 'nowrap'; })()"))
+    check("M8 the numbers on a question in Crew's detail are keys there", c.js("document.querySelectorAll('.or-detail .qa-n').length") == 4 and c.js("document.querySelector('.or-detail .or-ask-body').hasAttribute('data-own-digits')"))
 
     # stop everything
     go(c, f"#/s/{S['one']}", "document.querySelector('.view-seg')")
@@ -610,6 +677,11 @@ try:
     go(c, f"#/s/{S['twelve']}", "document.querySelector('.view-seg')")
     c.click(".view-seg button:nth-child(3)")
     check("twelve roles fit: the rail scrolls sideways", c.wait("document.querySelectorAll('.or-rail li').length === 12") and c.js("document.querySelector('.or-rail').classList.contains('many')"))
+    check("S4 the rail is one tab stop, named, keeping the working cell in view", c.js("(() => { const ol = document.querySelector('.or-rail'); const cell = ol.querySelector('li.run'); const r = ol.getBoundingClientRect(), x = cell.getBoundingClientRect(); return ol.tabIndex === 0 && ol.getAttribute('aria-label') === \"The plan's steps\" && x.left >= r.left - 1 && x.right <= r.right + 1; })()"), c.js("[document.querySelector('.or-rail').scrollLeft, document.querySelector('.or-rail').tabIndex]"))
+    c.js("document.querySelector('.or-rail').scrollLeft = 0; document.querySelector('.or-rail').focus()")
+    c.key("ArrowRight")
+    check("S4 the arrows scroll the rail", c.js("document.querySelector('.or-rail').scrollLeft") > 0, c.js("document.querySelector('.or-rail').scrollLeft"))
+    check("S5 the same role twice says which", "Coder of step 4: " in (c.js("[...document.querySelectorAll('.or-tile .crew-open')].map(b => b.getAttribute('aria-label')).join('|')") or ""), c.js("[...document.querySelectorAll('.or-tile .crew-open')].map(b => b.getAttribute('aria-label')).join('|')"))
     check("a long name is cut, not spilled", c.js("(() => { const t = [...document.querySelectorAll('.or-tile .crew-open')].find(b => b.textContent.startsWith('Database')); return !t || t.scrollWidth >= t.clientWidth && t.getBoundingClientRect().right <= t.closest('.crew-tile').getBoundingClientRect().right + 1; })()"))
     o = hub_orch.find(base.STATE, S["twelve"])
     r4 = o.run("t04run01"); r4.update(state="ended", end="finished", ended=time.time(), steps=[{"id": s, "at": time.time(), "produced": p} for s, p in C_ALL]); o.save_run(r4)
@@ -620,6 +692,51 @@ try:
     c.poll(S["twelve"]); c.poll(S["twelve"])
     check("and never on the next poll", c.js("document.querySelector('.crew-layer[data-orch]').dataset.passes") == "1" and not c.js("!!document.querySelector('.or-cube.go') || !!document.querySelector('.m-took')"))
 
+    # ── M1, M4, M5: Crew open while the plan waits becomes the team's on approval, and the team appears once, in time ──
+    t = page_of(1440, 900, init=f"localStorage.setItem('crewBy', JSON.stringify({{'{S['team']}': 'crew'}}));")
+    go(t, f"#/s/{S['team']}", "document.querySelector('.crew-layer')")
+    check("M1 Crew is open, plain, while the plan waits", t.wait("!!document.querySelector('.crew-layer:not([hidden])') && !document.querySelector('.crew-layer[data-orch]')"), t.js("document.querySelector('.crew-layer')?.outerHTML.slice(0,120)"))
+    t.js("window._team = null; new MutationObserver(() => { const b = document.querySelector('.crew-board.m-team'); if (b && !_team) _team = document.getAnimations().filter(a => /^m-(rise|print)$/.test(a.animationName)).map(a => { const x = a.effect.getTiming(); return [a.animationName, x.delay + x.duration]; }); }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] })")
+    status, _ = api("POST", f"/api/orch/{S['team']}/plan", {"action": "approve", "version": 1})
+    t0 = time.time()
+    check("M1 Crew becomes the team's the moment the plan is approved, without a reload", t.wait("!!document.querySelector('.crew-layer[data-orch]:not([hidden]) .or-rail')", 8) and time.time() - t0 < 6, [status, round(time.time() - t0, 1), t.js("document.querySelector('.crew-layer')?.outerHTML.slice(0,120)")])
+    check("M1 the team appears there (moment 1), once", t.wait("document.querySelector('.crew-layer[data-orch]')?.dataset.teams === '1'", 4), t.js("document.querySelector('.crew-layer[data-orch]')?.dataset.teams"))
+    ends = t.wait("_team && _team.length ? _team : null", 3) or []
+    check("M5 moment 1 is over by 460 ms by its own timings (marks 8 ms a pixel from 30 ms)", ends and max(e for _, e in ends) <= 460 and max([e for n, e in ends if n == "m-print"] or [0]) <= 420, sorted(ends, key=lambda x: -x[1])[:3])
+    t.poll(S["team"]); t.poll(S["team"])
+    check("M1 a poll never replays it", t.js("document.querySelector('.crew-layer[data-orch]').dataset.teams") == "1")
+    close(t)
+    t = page_of(1440, 900, init=f"localStorage.setItem('crewBy', JSON.stringify({{'{S['team']}': 'crew', '{S['finished']}': 'crew'}}));")
+    go(t, f"#/s/{S['team']}", "document.querySelector('.crew-layer[data-orch] .or-rail')")
+    time.sleep(1.5)
+    check("M4 a team that appeared before doesn't appear again in a new tab", not t.js("document.querySelector('.crew-layer[data-orch]')?.dataset.teams"), t.js("document.querySelector('.crew-layer[data-orch]')?.dataset.teams"))
+    t.js("localStorage.clear()")
+    go(t, f"#/s/{S['finished']}", "document.querySelector('.view-seg')")
+    t.click(".view-seg button:nth-child(3)")
+    t.wait("!!document.querySelector('.crew-layer[data-orch] .or-rail')")
+    time.sleep(1.5)
+    check("M4 a team that has finished never plays its appearance", not t.js("document.querySelector('.crew-layer[data-orch]')?.dataset.teams") and not t.js("!!document.querySelector('.m-team')"), t.js("document.querySelector('.crew-layer[data-orch]')?.dataset.teams"))
+    close(t)
+
+    # S6: a session that works alone isn't polled forever
+    a = page_of(1440, 900)
+    go(a, f"#/s/{S['alone']}", "document.querySelector('.chat-log .or-box .turn.note')")
+    a.requests.clear()
+    time.sleep(8)
+    n_alone = len([u for u in a.requests if f"/api/orch/{S['alone']}" in u])
+    check("S6 a session that works alone isn't asked again while nothing changes", n_alone == 0, n_alone)
+    close(a)
+
+    # M15: Add a role opens its edit in view, above the composer
+    w = page_of(1440, 1000)
+    go(w, f"#/s/{S['phone']}", "document.querySelector('.chat-log .or-plan .or-rows')")
+    w.click(".chat-log [data-key='plan-add']")
+    check("M15 Add a role opens its whole edit in view, above the composer", w.wait("(() => { const e = document.querySelector('.chat-log .or-edit'); if (!e) return false; const r = e.getBoundingClientRect(), d = document.querySelector('.chat-dock').getBoundingClientRect(), l = document.querySelector('.chat-log').getBoundingClientRect(); return r.bottom <= d.top + 1 && r.top >= l.top - 1; })()", 4), w.js("[document.querySelector('.chat-log .or-edit')?.getBoundingClientRect().toJSON(), document.querySelector('.chat-dock')?.getBoundingClientRect().top]"))
+    w.key("Escape")
+    w.js("const ed = document.querySelector('.chat-log [data-key=\"grip:3\"]'); if (ed) { ed.click(); }")
+    w.click(".chat-log [data-key='pe-remove:3']")
+    close(w)
+
     # ── Every state ──
     go(c, f"#/s/{S['loading']}", "document.querySelector('.chat-log')")
     check("while it plans: three lines that wait, said as busy", c.wait("document.querySelector('.chat-log .or-plan')?.getAttribute('aria-busy') === 'true' && document.querySelectorAll('.chat-log .or-plan .skel').length === 3"))
@@ -629,6 +746,10 @@ try:
     c.click(".view-seg button:nth-child(3)")
     check("a role that didn't finish says so, and isn't done", c.wait("!!document.querySelector('.or-tile.s-bad')") and "Nothing is marked done" in (c.js("document.querySelector('.or-tile.s-bad').textContent") or ""), c.js("document.querySelector('.crew-main')?.innerText.slice(0,400)"))
     check("its rail cell says Not finished", "Not finished" in (c.js("document.querySelector('.or-rail li.bad')?.textContent") or ""))
+    c.requests.clear()
+    c.click(".or-tile.s-bad [data-key^='carry:']")
+    check("M13 Ask the orchestrator to carry on: the conversation, the words typed, not sent", c.wait("document.activeElement?.matches('.chat-dock textarea') && document.activeElement.value === 'Carry on with the Coder from “Build”.'") and not [u for u in c.requests if "/resume" in u or "/send" in u or "/input" in u], [c.js("document.activeElement?.outerHTML.slice(0,80)"), c.js("document.querySelector('.chat-dock textarea')?.value"), c.requests[-4:]])
+    c.js("const t = document.querySelector('.chat-dock textarea'); t.value = ''; t.dispatchEvent(new Event('input', { bubbles: true }))")
     go(c, f"#/s/{S['finished']}", "document.querySelector('.view-seg')")
     c.click(".view-seg button:nth-child(3)")
     check("finished: every role done, nothing to stop", c.wait("document.querySelectorAll('.or-tile.s-done').length === 3") and not c.js("!!document.querySelector('[data-key=stop-all]')"))
@@ -644,6 +765,9 @@ try:
     go(f, f"#/s/{S['running']}", "document.querySelector('.view-seg')")
     f.click(".view-seg button:nth-child(3)")
     check("failed: the team says it didn't load, with Try again", f.wait("!!document.querySelector('.crew-main .retry-line')"), f.js("document.querySelector('.crew-main')?.innerText"))
+    go(f, "#/", "document.querySelector('.hm-needs')")
+    f.js(f"document.querySelector('[data-key=\"answer:{S['phone']}\"]')?.click()")
+    check("M12 a plan that doesn't load says so on Home, with Try again", f.wait(f"!!document.querySelector('.hm-ask[data-sid=\"{S['phone']}\"] .or-plan .fail-line')?.textContent.includes(\"The plan didn't load\") && !!document.querySelector('.hm-ask[data-sid=\"{S['phone']}\"] [data-key=plan-reload]')"), f.js("document.querySelector('.hm-needs')?.innerText.slice(0,300)"))
     check("no errors on a failed load", not [e for e in f.errors if "evaluate" not in e], f.errors)
     close(f)
 
@@ -657,6 +781,18 @@ try:
     c.key("Enter")
     check("your own words reach the role", waited(lambda: ((orch(S["gate"])["gates"]["answered"] or [{}])[0].get("answer") or {}).get("words") == "C, and keep the hints short.", 10), orch(S["gate"])["gates"])
     check("Home says what you answered", c.wait("!!document.querySelector('.hm-answered')?.textContent.includes('C, and keep the hints short')", 8), c.js("document.querySelector('.hm-needs')?.innerText.slice(0,400)"))
+    q_t = lambda sid: c.js(f"(() => {{ const b = document.querySelector('[data-key=\"answer:{sid}\"]'); return b ? [b.querySelector('.or-kind')?.textContent || '', b.textContent] : null; }})()")
+    check("S8 a plan's folded row leads with the mark, Plan and the plan's title", c.wait(f"!!document.querySelector('[data-key=\"answer:{S['phone']}\"] .or-kind .mark')") and (q_t(S["phone"]) or ["", ""])[0] == "Plan" and "Three roles, one after another" in (q_t(S["phone"]) or ["", ""])[1], q_t(S["phone"]))
+    check("M-Home a session with two things waiting is one row, '· 2 waiting'", c.js(f"document.querySelectorAll('[data-nav=\"{S['two']}\"]').length") == 1 and "· 2 waiting" in (c.js(f"document.querySelector('[data-nav=\"{S['two']}\"]').textContent") or ""), c.js(f"document.querySelector('[data-nav=\"{S['two']}\"]')?.textContent"))
+    check("M-Home Home counts what waits, the sidebar counts sessions", c.js("homeNeeds()") == c.js("attentionCounts(S.sessions).needs") + c.js("S.sessions.reduce((n, s) => n + Math.max(0, ((s.orch || {}).needs || []).length - 1), 0)") + c.js("S.projects.reduce((n, p) => n + dreamsNeed(p), 0)") and c.js(f"(session('{S['two']}').orch.needs || []).length") == 2, [c.js("homeNeeds()"), c.js("attentionCounts(S.sessions).needs"), c.js("S.projects.reduce((n, p) => n + dreamsNeed(p), 0)")])
+    c.js(f"document.querySelector('[data-key=\"answer:{S['two']}\"]')?.click()")
+    two_card = f".hm-ask[data-sid=\"{S['two']}\"]"
+    check("M-Home its card says 1 of 2, the oldest question first", c.wait(f"document.querySelector('{two_card} .or-kind')?.textContent === 'Researcher waits for you · 1 of 2'"), c.js(f"document.querySelector('{two_card} .or-kind')?.textContent"))
+    time.sleep(0.6)
+    c.js(f"document.querySelector('{two_card} .qa-opt[role=radio]').focus()")
+    c.key("1")
+    check("M-Home the first answer reaches its role", waited(lambda: any(g["id"].startswith("researcher") for g in orch(S["two"])["gates"]["answered"]), 10), orch(S["two"])["gates"]["answered"])
+    check("M-Home the next comes into the same card, 2 of 2, focus on its first choice", c.wait(f"document.querySelector('{two_card} .or-kind')?.textContent === 'Designer waits for you · 2 of 2' && document.activeElement?.dataset.key?.startsWith('gate-opt:designer') && document.activeElement.dataset.key.endsWith(':1')", 8) and c.js(f"document.querySelectorAll('.hm-ask[data-sid=\"{S['two']}\"]').length") == 1, [c.js(f"document.querySelector('{two_card} .or-kind')?.textContent"), c.js("document.activeElement?.dataset.key")])
     c.js(f"document.querySelector('[data-key=\"answer:{S['solo']}\"]')?.click()")
     check("the plan opens as a card", c.wait(f"!!document.querySelector('.hm-ask[data-sid=\"{S['solo']}\"] .or-rows')") and c.js(f"document.querySelector('.hm-ask[data-sid=\"{S['solo']}\"]').getAttribute('aria-label')") == "The orchestrator's plan")
     time.sleep(1)
@@ -679,8 +815,13 @@ try:
     sizes = p.js("[...document.querySelectorAll('dialog.or-sheet .or-grip, dialog.or-sheet .or-acts-foot .btn, dialog.or-sheet .or-add')].map(b => Math.round(Math.min(b.getBoundingClientRect().width, b.getBoundingClientRect().height)))")
     check("every target is 44 px or more", sizes and min(sizes) >= 44, sizes)
     check("Approve sits at the bottom, in reach", p.js("(() => { const f = document.querySelector('dialog.or-sheet .or-acts-foot'); return getComputedStyle(f).position; })()") == "sticky")
+    check("S10 on a phone the handle is named for what it does", p.js("document.querySelector('dialog.or-sheet .or-grip').getAttribute('aria-label')") == "Change the Designer's row", p.js("document.querySelector('dialog.or-sheet .or-grip').getAttribute('aria-label')"))
+    check("M14 on a phone a role's name is plain text, not a link", p.js("document.querySelectorAll('dialog.or-sheet .or-who a').length") == 0)
+    check("M8 on a phone no keys are drawn", p.js("document.querySelectorAll('dialog.or-sheet kbd, dialog.or-sheet .qa-n').length") == 0)
     p.tap("dialog.or-sheet .or-grip")
     check("a tap opens the row", p.wait("!!document.querySelector('dialog.or-sheet .or-edit')"))
+    check("M14 with a row open the action row lets go of the bottom", p.js("getComputedStyle(document.querySelector('dialog.or-sheet .or-acts-foot')).position") == "static")
+    check("M14 the whole edit comes into view", p.wait("(() => { const e = document.querySelector('dialog.or-sheet .or-edit').getBoundingClientRect(), b = document.querySelector('dialog.or-sheet .sheet-body').getBoundingClientRect(); return e.top >= b.top - 1 && e.bottom <= b.bottom + 1; })()", 3), p.js("[document.querySelector('dialog.or-sheet .or-edit').getBoundingClientRect().toJSON(), document.querySelector('dialog.or-sheet .sheet-body').getBoundingClientRect().toJSON()]"))
     check("text fields are 16 px on a phone", p.js("[...document.querySelectorAll('dialog.or-sheet .or-edit .inp, dialog.or-sheet .qa-input')].every(i => getComputedStyle(i).fontSize === '16px')"))
     p.call("Emulation.setDeviceMetricsOverride", width=320, height=640, deviceScaleFactor=2, mobile=True)
     time.sleep(0.4)
@@ -690,6 +831,16 @@ try:
     check("no sideways scroll at 320 (Home)", p.js("document.documentElement.scrollWidth <= 320 && document.querySelector('#view').scrollWidth <= document.querySelector('#view').clientWidth + 1"))
     go(p, f"#/s/{S['running']}", "document.querySelector('.pane')")
     check("no sideways scroll at 320 (session)", p.js("document.documentElement.scrollWidth <= 320"))
+    # M14: the plan in a phone's conversation, a row open: in view, the action row unstuck, the arrow off the buttons
+    p.call("Emulation.setDeviceMetricsOverride", width=390, height=760, deviceScaleFactor=2, mobile=True)
+    go(p, f"#/s/{S['phone']}", "document.querySelector('.chat-log .or-plan .or-rows')")
+    p.js("const l = document.querySelector('.chat-log'); l.scrollTop = 0; l.dispatchEvent(new Event('scroll'))")
+    time.sleep(0.4)
+    p.tap(".chat-log .or-grip")
+    check("M14 in the conversation the edit opens fully in view, above the composer", p.wait("(() => { const e = document.querySelector('.chat-log .or-edit'); if (!e) return false; const r = e.getBoundingClientRect(), l = document.querySelector('.chat-log').getBoundingClientRect(), d = document.querySelector('.chat-dock').getBoundingClientRect(); return r.top >= l.top - 1 && r.bottom <= Math.min(l.bottom, d.top) + 1; })()", 4), p.js("[document.querySelector('.chat-log .or-edit')?.getBoundingClientRect().toJSON(), document.querySelector('.chat-log').getBoundingClientRect().toJSON(), document.querySelector('.chat-dock').getBoundingClientRect().top]"))
+    hit = p.js("(() => { const j = document.querySelector('.chat-jump'); if (!j || j.hidden) return ''; const jr = j.getBoundingClientRect(); return [...document.querySelectorAll('.chat-log .or-acts-foot .btn, .chat-log .or-edit .btn')].filter(b => { const r = b.getBoundingClientRect(); return r.right > jr.left && r.left < jr.right && r.bottom > jr.top && r.top < jr.bottom; }).map(b => b.textContent).join('|'); })()")
+    check("M14 the jump-to-latest arrow sits on no button", not hit, hit)
+    p.key("Escape")
     check("a phone has no console errors", not p.errors, p.errors)
     close(p)
     p = page_of(320, 640, mobile=True)
@@ -700,6 +851,7 @@ try:
         p.tap(".popup [data-test='crew-view']")
     check("on a phone the session's menu is closed", p.wait("!document.querySelector('.popup')"), p.js("document.querySelector('.popup')?.innerText"))
     check("on a phone the team opens from the session's menu", p.wait("!!document.querySelector('.crew-layer[data-orch] .or-run')"), p.js("document.querySelector('.popup')?.innerText"))
+    check("M14 on a phone there is no Tiles/Map switch (the menu has Map)", p.js("[...document.querySelectorAll('.crew-layer[data-orch] .crew-modes')].every(s => s.hidden || !s.offsetParent) && document.querySelectorAll('.crew-layer[data-orch] .crew-modes button').length === 0"))
     check("on a phone the rail gives way to the tiles", p.js("getComputedStyle(document.querySelector('.or-rail')).display") == "none" and p.js("document.querySelectorAll('.or-tile').length") == 3)
     check("no sideways scroll at 320 (team)", p.js("document.documentElement.scrollWidth <= 320 && document.querySelector('.crew-main').scrollWidth <= document.querySelector('.crew-main').clientWidth + 1"))
     hit = p.js("(() => { const b = document.querySelector('.or-tile .crew-open'); b.scrollIntoView({ block: 'center' }); const r = b.getBoundingClientRect(); const e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return e === b ? '' : (e?.outerHTML || 'nothing').slice(0, 160); })()")
@@ -715,6 +867,14 @@ try:
     go(r, f"#/s/{S['finished']}", "document.querySelector('.view-seg')")
     r.click(".view-seg button:nth-child(3)")
     check("with reduced motion the team is simply there", r.wait("document.querySelectorAll('.or-tile').length === 3") and not r.js("!!document.querySelector('.m-team')") and r.js("document.getAnimations().filter(a => a.playState === 'running' && String(a.animationName || '').startsWith('m-')).length") == 0)
+    go(r, f"#/s/{S['twelve']}", "document.querySelector('.view-seg')")
+    r.click(".view-seg button:nth-child(3)")
+    r.wait("document.querySelectorAll('.or-rail li').length === 12")
+    o = hub_orch.find(base.STATE, S["twelve"])
+    r5 = o.run("t05run01"); r5.update(state="ended", end="finished", ended=time.time(), steps=[{"id": s_, "at": time.time(), "produced": p_} for s_, p_ in C_ALL]); o.save_run(r5)
+    o.save_run(run("t06run01", "reviewer", 7, time.time(), []))
+    r.poll(S["twelve"])
+    check("M6 with reduced motion the handover is still said", r.wait("document.getElementById('say').textContent.includes('handed over to the Reviewer')", 5) and not r.js("!!document.querySelector('.or-cube.go, .m-took')"), r.js("document.getElementById('say').textContent"))
     close(r)
 
     # ── Feature off: no trace, no request ──

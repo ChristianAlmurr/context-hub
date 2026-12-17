@@ -1736,12 +1736,19 @@ the hub, and the evidence (about 25 seconds; `ORCH_STORY_DIR` holds the instance
 The pages are `ui/orch.js` and `ui/orch.css`. New session offers One session or With an orchestrator, and names the
 skills the roles lack before it starts. The plan shows under the orchestrator's turn, on Home as a card, and as a sheet
 at `#/s/<id>/plan`: change a row in place (Enter on its handle), move it (Space lifts it, the arrows move it, Space drops
-it, Escape puts it back; Alt and an arrow move it without lifting), take it out with Undo, then Approve and start (1),
-Work alone instead (2) or say what to change (3, or the message box). A role's question is answered the same way, in the
-conversation or on Home, by its number or in your own words. Once approved the plan is the rail above Crew's Tiles and
-Map, where each role shows its step, what it handed over and how it ended; `p` there opens the plan; Enter on a tile
-opens its detail, with Stop this role; Stop everything asks first. The sidebar and Home show `line`. With the feature
-off nothing of it is drawn and nothing asks `/api/orch`. `tests/orch_browser_check.py` drives all of it in headless
+it, Escape puts it back; Alt and an arrow move it without lifting). The order on screen is the order that runs: a row
+dropped between two rows of one step joins it, and the edit's "At the same time as the row above" says the same; the
+`after` sent on Approve is rebuilt from the order. Take a row out with Undo, then Approve and start (1), Work alone
+instead (2) or say what to change (3, or the message box); a number is drawn only where it is a key. In the
+conversation an answer folds to one line that stays while the page is open and takes the focus. A role's question is
+answered the same way, in the conversation, in Crew or on Home, by its number or in your own words. Home has one card
+per session (the plan first, then questions oldest first, "1 of 2" in its head); the next comes into the same card.
+Once approved, Crew (if open) becomes the team's: the rail above Tiles and Map, where each role shows its step, what it
+handed over and how it ended. The team appears once: on approval with the page open, or the first look at a live run
+(kept in `localStorage`), never for a team that has ended. `p` there opens the plan; Enter on a tile opens its detail;
+one Esc closes either. A role that didn't finish offers "Ask the orchestrator to carry on", which types that request
+into the conversation's box, not sent (the spec's choice; the resume route isn't used). The sidebar and Home show
+`line`. With the feature off nothing of it is drawn and nothing asks `/api/orch`. `tests/orch_browser_check.py` drives all of it in headless
 Chrome against made-up sessions; `--seed` leaves every state in a project called orch-states and prints each address.
 
 ## Sync between devices

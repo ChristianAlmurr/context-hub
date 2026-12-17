@@ -936,7 +936,7 @@ const splitsQuiet = () => { const loose = loosely(sideProjects()), busy = loose.
 const isQuiet = (name) => splitsQuiet() && !groupOf(name) && !workNow().has(name);
 // Whether a row has its second line: what it does or asks. A finish you have read, and a quiet terminal, need only a name.
 const twoKept = new Map();
-const wantsLine = (s) => !gone(s) && !!(turnSince(s) || rowLine(s)) && (phone.matches || s.state !== "finished" || asksYou(s) || !isRead(s));
+const wantsLine = (s) => !gone(s) && !!(turnSince(s) || rowLine(s)) && (phone.matches || s.state !== "finished" || asksYou(s) || !isRead(s) || !!(window.hubOrch && window.hubOrch.busy(s)));  // an orchestrator whose roles work keeps its line (ui/orch.js)
 const hasLine = (s) => {
   const was = twoKept.get(s.id), want = wantsLine(s);
   if (was !== undefined && was !== want && listHeld()) return was;
@@ -986,7 +986,7 @@ const drawSide = () => {
 // Everything that needs you, everywhere or in one project, as one number: each session that asks or stopped, each dream
 // proposal, each dream question and each approved change only you can apply. Home's line, its row and the Overview say it.
 const dreamsNeed = (p) => (openReview(p) ? 1 : 0) + (p.needs || 0) + ((p.waits && p.waits.you) || 0);
-const needsCount = (name) => attentionCounts(name ? sessionsOf(name) : S.sessions).needs + S.projects.filter((p) => !name || p.name === name).reduce((n, p) => n + dreamsNeed(p), 0);
+const needsCount = (name) => attentionCounts(name ? sessionsOf(name) : S.sessions).needs + (window.hubOrch ? window.hubOrch.moreNeeds(name ? sessionsOf(name) : S.sessions) : 0) + S.projects.filter((p) => !name || p.name === name).reduce((n, p) => n + dreamsNeed(p), 0);
 const homeNeeds = () => needsCount();
 const goToRow = () => h("button", { type: "button", class: "nav side-go", "data-key": "goto", onclick: () => { closeSide(); openPalette(); } },
   slot(uiIcon("find")), h("span", { class: "label", textContent: "Go to" }), h("kbd", { class: "side-kbd", "aria-hidden": "true", textContent: "⌘K" }));
@@ -2839,7 +2839,8 @@ const projectRow_ = (s) => ({ ...rowOf(s), hubwide: s.project === HUB, phone: s.
 // came up by itself takes no number until you turn to it: Space, an arrow, Tab or a click.
 const ASK_CALM = 800, ASK_OPENED = 400;  // ms: it came up by itself; you opened it
 const ASK_ACTS = (d) => d.kind !== "question" && d.kind !== "review";
-const needRow = (s) => ({ nav: s.id, sid: s.id, href: `#/s/${s.id}`, state: s.state, name: bareTitle(s), title: s.state === "error" ? oneLine(s.error) || "Stopped with an error" : oneLine(s.asking) || "Needs your input", p: ownerOf(s), at: changedAt(s), hubwide: s.project === HUB, turn: (s.turn || {}).since || 0 });
+const plainNeedRow = (s) => ({ nav: s.id, sid: s.id, href: `#/s/${s.id}`, state: s.state, name: bareTitle(s), title: s.state === "error" ? oneLine(s.error) || "Stopped with an error" : oneLine(s.asking) || "Needs your input", p: ownerOf(s), at: changedAt(s), hubwide: s.project === HUB, turn: (s.turn || {}).since || 0 });
+const needRow = (s) => window.hubOrch ? window.hubOrch.needRow(s, plainNeedRow(s)) : plainNeedRow(s);  // what an orchestrator waits on leads its row (ui/orch.js)
 const needRowsOf = (sessions) => byAttention(sessions.filter((s) => attentionKind(s) === "needs")).map(needRow);
 const DREAM_SAYS = {
   review: ["Review it", "A dream read the latest sessions and suggests this. Nothing changes until you tick it."],
@@ -3031,7 +3032,7 @@ function needsList({ inProject = false, redraw }) {
   };
   const waitRow = (row) => row_(row.nav, [row.title, row.name, row.line, row.say, row.state, row.at && ago(row.at), row.p && [row.p.display, row.p.icon], row.lineP && row.lineP.icon, row.hubwide], () => h("div", { class: "rv-row qrow hm-wait", "data-nav": row.nav, "data-drag-sid": row.sid || undefined, onclick: (e) => openAt(row.nav, e.detail === 0) },
     rowOrb(row.state, ROW_ORB),
-    h("span", { class: "q-main" }, h("button", { type: "button", class: "q-t", dir: "auto", "aria-expanded": "false", "data-key": `answer:${row.nav}`, title: row.title, textContent: row.title }),
+    h("span", { class: "q-main" }, h("button", { type: "button", class: "q-t", dir: "auto", "aria-expanded": "false", "data-key": `answer:${row.nav}`, title: row.title }, row.lead ? row.lead() : null, row.title),
       row.sid ? h("span", { class: "q-line", dir: "auto" }, !inProject && row.p ? [whose(row.p), h("i", { class: "hm-dot", "aria-hidden": "true" })] : null, row.hubwide && inProject ? "Hub-wide · " : null, h("span", { class: "hm-name", textContent: row.name }))
         : h("span", { class: "q-line", dir: "auto" }, row.lineP ? [whose(row.lineP), h("i", { class: "hm-dot", "aria-hidden": "true" })] : null, h("span", { class: "hm-name", textContent: row.say }))),
     h("span", { class: "q-meta" }, row.at ? h("time", { textContent: ago(row.at) }) : null),
@@ -6519,7 +6520,8 @@ function pageSession(startLayout) {
     const retry = s.retry && s.orb === "retrying" ? `${s.retry.said || "API error"}${s.retry.attempt ? ` · try ${s.retry.attempt}${s.retry.of ? ` of ${s.retry.of}` : ""}` : ""}` : "";
     // In a chat the question is drawn below, with its choices: the strip names the state and leaves the words to it.
     const detail = working ? (tool ? (/^(Read|Edit|Write|MultiEdit|NotebookEdit)$/.test(a.tool) ? String(a.target || "").split("/").pop() : a.target) : behind && a ? [a.tool, a.target].filter(Boolean).join(" ") : retry) : s.state === "error" ? s.error : (s.state === "needs" || asksYou(s)) && !entry.chat ? s.asking || "" : word === "Done" || word === "Idle" ? s.said || "" : "";
-    return { word, detail, tool, working };
+    const orchLine = s.state !== "error" && window.hubOrch && window.hubOrch.line(s);  // an orchestrator's head says its line, not its last message (ui/orch.js)
+    return { word, detail: orchLine || detail, tool, working };
   };
   const drawStrip = (entry) => {
     const s = session(entry.id);
@@ -6982,7 +6984,7 @@ function pageSession(startLayout) {
   };
   bind(() => inTerminal()
     ? [...(ids.length > 1 ? [[`⌥1–${ids.length}`, "pane"]] : []), [prefixSpec().label, "leave terminal"], [`${prefixSpec().label} n`, "next for you"]]
-    : [["↵", "back to terminal"], ...(ids.length > 1 ? [[`1–${ids.length}`, "pane"], ["z", zoomed ? "restore" : "zoom"]] : []), ...(ids.length < MAX_PANES ? [["s", "split"]] : []), ["p", "panel"], ["esc", zoomed ? "restore" : "project"]], {
+    : [["↵", "back to terminal"], ...(ids.length > 1 ? [[`1–${ids.length}`, "pane"], ["z", zoomed ? "restore" : "zoom"]] : []), ...(ids.length < MAX_PANES ? [["s", "split"]] : []), ["p", window.hubOrch && window.hubOrch.planKey(document.activeElement, true) ? "plan" : "panel"], ["esc", zoomed ? "restore" : "project"]], {
     Enter: () => focusPane(Math.max(0, ids.indexOf(activeId))), 1: () => focusPane(0), 2: () => focusPane(1), 3: () => focusPane(2), 4: () => focusPane(3), 5: () => focusPane(4), 6: () => focusPane(5),
     p: () => { if (!(window.hubOrch && window.hubOrch.planKey(document.activeElement))) togglePanel(); },  // in an orchestrator's Crew, p opens its plan (ui/orch.js)
     P: () => { if (!feature("side_panel")) return; if (!panelOn()) togglePanel(); requestAnimationFrame(() => panelHost.focus()); },
@@ -11178,7 +11180,7 @@ window.addEventListener("keydown", (e) => {
     return;
   }
   // This listener runs first (capture). Esc inside something that closes itself on Esc is that thing's, not "go up a page".
-  if (key === "Escape" && e.target.closest && e.target.closest(".review, .peek-pop, .line-note-edit, .side-panel, .ro-line, .or-row.lift, .or-edit, .or-confirm")) return;
+  if (key === "Escape" && e.target.closest && e.target.closest(".review, .peek-pop, .line-note-edit, .side-panel, .ro-line, .or-row.lift, .or-edit, .or-confirm, .or-sheet")) return;
   const crewDetail = key === "Escape" && !isTyping(e.target) && !document.querySelector(".crew-sheet") && document.querySelector(".crew-layer.with-detail:not([hidden])");
   if (crewDetail && crewDetail.crewClose) { e.preventDefault(); crewDetail.crewClose(); return; }  // a helper's detail closes before the page goes up
   const crewIn = key === "Escape" && !isTyping(e.target) && !document.querySelector(".crew-sheet") && e.target.closest && e.target.closest(".crew-layer:not([hidden])");
@@ -11204,6 +11206,7 @@ window.addEventListener("keydown", (e) => {
   // Letters work wherever the keyboard isn't typing. On a control, Enter, Space and arrows stay that control's own.
   const control = e.target.closest && e.target.closest("a[href], button, summary, label, input, [role=button], [role=radio], [role=menuitem], [role=separator]");
   if (control && (key === "Enter" || key === " " || key.startsWith("Arrow"))) return;
+  if (/^[1-9]$/.test(key) && e.target.closest && e.target.closest("[data-own-digits]")) return;  // a question's numbers are its own (ui/orch.js)
   if (key === "g" && !pageKeys.g) { e.preventDefault(); startChord(); return; }
   if ((key === "j" || key === "k") && (inSide || (!navItems().length && !pageKeys[key]))) { e.preventDefault(); moveSide(key === "j" ? 1 : -1); return; }
   if (key === " " && !page.ownSpace && navKey && session(navKey) && view.querySelector(`[data-nav="${CSS.escape(navKey)}"].sel`)) { e.preventDefault(); peekSession(navKey); return; }

@@ -24,7 +24,8 @@
 .or-facts .wait dd { color: var(--trouble); }
 .or-facts code { font-size: inherit; color: inherit; }
 .or-row .or-grip { width: 28px; height: 28px; margin-top: -4px; }
-@media (hover: hover) { .or-row .or-grip { opacity: 0; transition: opacity .12s; } .or-row:hover .or-grip, .or-row .or-grip:focus-visible, .or-row .or-grip[aria-expanded="true"], .or-row.lift .or-grip { opacity: 1; } .or-row.can:hover { background: color-mix(in srgb, var(--field) 60%, transparent); } }
+/* the handle is faint at rest, so a row reads as movable before it is pointed at; full on hover, focus and lift */
+@media (hover: hover) { .or-row .or-grip { opacity: .45; transition: opacity .12s; } .or-row:hover .or-grip, .or-row .or-grip:focus-visible, .or-row .or-grip[aria-expanded="true"], .or-row.lift .or-grip { opacity: 1; } .or-row.can:hover { background: color-mix(in srgb, var(--field) 60%, transparent); } }
 .or-row.lift { background: var(--accent-wash); box-shadow: inset 0 0 0 1px var(--accent-ink); z-index: 1; }
 .or-row.drag { opacity: .5; }
 .or-row.over { box-shadow: inset 0 2px 0 var(--accent-ink); }
@@ -34,6 +35,10 @@
 .or-edit .or-edit-acts { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; }
 .or-edit .or-edit-acts .btn:last-child { margin-inline-start: auto; }
 .or-edit textarea.inp { resize: vertical; min-height: 56px; }
+.or-edit { scroll-margin: 12px; }
+.or-edit .or-together { grid-column: 2 / -1; display: flex; align-items: center; gap: 8px; line-height: calc(20 * var(--tp)); color: var(--soft); }
+.or-edit .or-together input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent-ink); }
+.or-edit .or-edit-acts .rv-link { align-self: center; }
 .or-add { align-self: flex-start; display: inline-flex; align-items: center; gap: 8px; min-height: 28px; color: var(--accent-ink); font-size: calc(13 * var(--tp)); }
 .or-add svg { width: 12px; height: 12px; }
 .or-add[aria-disabled="true"] { color: var(--faint); }
@@ -41,12 +46,19 @@
 .or-why b { color: var(--faint); font-weight: 400; margin-inline-end: 6px; }
 .or-said { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--soft); font-size: calc(13 * var(--tp)); line-height: calc(18 * var(--tp)); }
 .or-said > span:last-child { min-width: 0; }
+.or-said:focus { outline: none; } .or-said:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 2px; }
+.or-said .rv-link { white-space: nowrap; }
+.or-nowrap { white-space: nowrap; }
 .or-said svg { width: 14px; height: 14px; color: var(--done); flex: none; }
 .or-plan .qa-list, .or-ask .qa-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
 .or-ask .qa-list[data-cols="2"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .or-ask .qa-list > .qa-words { grid-column: 1 / -1; }
 .or-plan .qa-opt, .or-ask .qa-opt { min-height: 44px; padding: 10px 12px; gap: 10px; }
 .or-ask .qa-label { font-weight: 500; }
+/* a question in a narrow column (Crew's detail, a phone): one choice per row, the question in full ink */
+.or-ask-body { container: orask / inline-size; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.or-ask-body .qa-q { color: var(--ink); }
+@container orask (max-width: 419px) { .or-ask .qa-list[data-cols="2"] { grid-template-columns: minmax(0, 1fr); } }
 .or-plan .qa-words .qa-go, .or-ask .qa-words .qa-go { margin-right: -6px; }
 .or-acts-foot .btn kbd { margin-inline-start: 6px; font-size: calc(11 * var(--tp)); opacity: .7; }
 @container orplan (max-width: 520px) {
@@ -70,6 +82,9 @@
 .turn.note code { font-size: calc(12 * var(--tp)); color: var(--ink); }
 :is(.chat-log, .record) > .or-box { display: flex; flex-direction: column; gap: 12px; padding: 0 16px 20px; }
 :is(.chat-log, .record) > .or-box:empty { display: none; }
+.turn.note.or-carry { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.turn.note.or-carry > p { margin: 0; }
+.turn.note.or-carry > p > .mark { display: inline-block; vertical-align: -2px; width: 14px; height: 14px; margin-inline-end: 6px; }
 
 /* ── The rail: the approved plan as the shape of the run, above Tiles and Map ── */
 .or-run { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
@@ -93,9 +108,12 @@
 .or-rail li.run .st span { color: var(--go); }
 .or-cube { position: absolute; left: 0; top: 0; width: 6px; height: 6px; background: var(--go); opacity: 0; pointer-events: none; z-index: 2; }
 .or-rail.many li { flex: 0 0 136px; }
+.or-rail[tabindex]:focus { outline: none; } .or-rail[tabindex]:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 2px; }
 @container crewmain (max-width: 419px) { .or-rail { display: none; } }
 
 /* a role's tile, and the lead's */
+.crew-sec h3.waits { color: var(--trouble); }
+.map-node.s-waits { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--trouble) 50%, transparent), inset 3px 0 0 var(--trouble); }
 .crew-tile.s-waits { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--trouble) 45%, transparent), inset 3px 0 0 var(--trouble); }
 .crew-tile.s-done { box-shadow: inset 0 0 0 1px var(--line), inset 3px 0 0 var(--done); }
 .crew-tile.s-bad { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--trouble) 45%, transparent), inset 3px 0 0 var(--trouble); }
@@ -156,7 +174,8 @@
 /* ── Motion: the three moments. Each is a "from" only, so the resting style is the end state, and reduced motion
    gets that end state at once. transform and opacity only, fixed delays, every one over by 500 ms. ── */
 .m-team .crew-tile, .m-team .or-rail li { animation: m-rise .28s var(--out) both; animation-delay: calc(min(var(--i, 0), 3) * 60ms); }
-.m-team .mark.role rect { animation: m-print .01s steps(1) both; animation-delay: calc(min(var(--i, 0), 3) * 60ms + min(var(--p, 0), 25) * 10ms + 50ms); }
+/* marks print at 8 ms a pixel from 30 ms after their tile: the last of 25 pixels lands at 180 + 30 + 192 = 402 ms */
+.m-team .mark.role rect { animation: m-print .01s steps(1) both; animation-delay: calc(min(var(--i, 0), 3) * 60ms + 30ms + min(var(--p, 0), 24) * 8ms); }
 @keyframes m-rise { from { opacity: 0; transform: translateY(8px); } }
 @keyframes m-print { from { opacity: 0; } }
 .or-cube.go { animation: m-pass .3s steps(6, end) both; }
@@ -179,6 +198,10 @@
   .or-acts-foot .btn kbd { display: none; }
   .or-row { grid-template-columns: 16px minmax(0, 1fr) 36px; }
   .or-row .or-grip { width: 44px; height: 44px; margin: -12px -8px 0 0; opacity: 1; }
+  /* while a row is changed the action row lets go of the bottom, so the edit and its Done are never under it */
+  .or-plan.editing .or-acts-foot { position: static; box-shadow: none; }
+  /* the conversation's jump-to-latest arrow keeps its corner: the buttons stop short of it */
+  .turn-ask .or-acts-foot, .turn-ask .or-edit-acts { padding-inline-end: 56px; }
   .or-add { min-height: 44px; }
   .or-edit .inp, .or-ask .qa-input, .or-plan .qa-input { font-size: 16px; }
   .or-edit .btn, .or-run .btn, .or-confirm .btn, .or-detail .btn, .or-tile .btn { min-height: 44px; }
@@ -205,3 +228,9 @@ dialog.or-sheet:not([open]) { display: none; }
 .hm-ask .or-kind { display: inline-flex; align-items: center; gap: 6px; flex: none; color: var(--ink); }
 .hm-ask .or-kind .mark { width: 14px; height: 14px; color: currentColor; }
 .hm-ask .or-kind + .q-t { margin-inline-start: 8px; }
+/* A narrow card: who waits gets its own line, and the session's name and project share the next. */
+@container hmask (max-width: 420px) { .hm-ask .hm-head:has(> .or-kind) { flex-wrap: wrap; row-gap: 2px; } .hm-ask .hm-head > .or-kind { flex-basis: 100%; } .hm-ask .or-kind + .q-t { margin-inline-start: 0; flex: 1 1 0; } }
+.hm-ask:has(.or-kind) { container: hmask / inline-size; }
+/* the folded row: what waits leads, then its words */
+.hm-wait .q-t .or-kind { display: inline-flex; align-items: center; gap: 6px; margin-inline-end: 8px; color: var(--ink); font-weight: 600; vertical-align: -2px; }
+.hm-wait .q-t .or-kind .mark { width: 14px; height: 14px; }
