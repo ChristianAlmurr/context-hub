@@ -538,7 +538,7 @@
   };
   // A role left out of the team [111], in the server's own words (hub_orch.dropped_said), one line each.
   const droppedLines = (v) => (((v && v.plan) || {}).dropped || []).filter((d) => d && d.role).map((d) => {
-    const who = nameOf(v, d.role) || d.role;
+    const who = d.name || nameOf(v, d.role) || d.role;
     return h("p", { class: "or-note or-dropped", dir: "auto", textContent: d.what === "project"
       ? `The ${who} role's own version for ${d.project || "this project"} was left out (${d.why || "no reason given"}): it runs as it is everywhere.`
       : `The ${who} role was left out: ${d.why || "no reason given"}` });
