@@ -224,6 +224,17 @@ python3 <hub>/hub_plan.py propose <plan.json>            the orchestrator only
 `memwrite.py` takes `--role <id>@<version>` and `--step <id>` and writes them in its log row; the session archive's
 header for a helper's run names its role and version. Without the variable, everything is as today.
 
+**As built** (`hub/README.md`, "Orchestrator", has the tables of routes and hooks). The run id is the agent id. The
+person's decisions (an approved plan, a gate's answer) are kept in `person.json`, signed with a key only the server
+can read (`<state>/orch-key`); the hooks trust nothing else, so a session can't forge an approval by writing a file.
+`plan-approved.json` is a readable copy. The folder also holds `team.json`, `launches.jsonl` and `tell.jsonl` (what
+the hub queued for the session). A plan row may carry `reads`. `hub_step.py finding --run <reviewer run> --text …`
+records a Reviewer's finding. Routes besides the plan and gates: `GET /api/orch/check` (roles and missing skills
+before a start), `POST …/runs/<run>/stop`, `POST …/stop`. The hooks live in a settings file only orchestrator sessions
+get (`claude-hooks-orch.json`); the launch and resume hook fails closed (`onFailure: "block"`), the others open.
+Claude Code fires `SubagentStart` again on a resume, without `agent_type`; shows a hook's refusal to the model as
+"hook error: <reason>"; and `SendMessage` is a deferred tool whose `message` a hook can rewrite.
+
 **Evidence** is one JSON line per event in `<state>/evidence/<project>.jsonl`, written only by `hub_orch.evidence()`:
 `{at, kind, project, session, brief?, role?, version?, step?, run?, pr?, by: "person"|"hub"|"reviewer"|"outside", text?, more?}`.
 Kinds in phase 1: `plan-approved`, `plan-changed`, `plan-refused`, `gate-answered`, `step-sent-back`, `run-not-finished`,
