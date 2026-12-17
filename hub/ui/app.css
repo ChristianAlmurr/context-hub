@@ -185,6 +185,56 @@ body.dragging, body.dragging * { cursor: col-resize !important; user-select: non
 /* The orb (ui/orbs.js): a dot sphere on the 2px pixel grid, in four steps of its state's colour. Each state has its own
    shape and colour, so a still orb still says which it is; the motion is drawn by the script, every live orb at once. */
 .orb { contain: strict; }  /* a frame redraws the orb alone, never the row around it */
+
+/* ── The status ring (feature_ring, a preview; app.js ringMark): one glyph for a session's state. Shape first, then
+   colour: empty ring idle, a breathing ring (the orb inside) working, an arc that fills progress, a filled disc needs
+   you, ring and check finished unread, the check alone read, ring and cross an error, a broken ring gone. ── */
+.ring { --rs: 16px; position: relative; display: inline-grid; place-items: center; flex: none; width: var(--rs); height: var(--rs); color: var(--faint); vertical-align: middle; }
+.ring[data-size="14"] { --rs: 14px; }
+.ring[data-size="20"] { --rs: 20px; }
+.ring > svg.rg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.ring > .orb { position: relative; display: block; }
+.rg :is(circle, path) { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.ring[data-size="20"] > .rg :is(circle, path) { stroke-width: 1.3; }  /* the same weight on screen at 20px as at 16 */
+.ring .rg-arc, .ring .rg-fill, .ring .rg-pip, .ring .rg-check, .ring .rg-cross { display: none; }
+.ring.rk-off .rg-track { stroke-dasharray: 3.2 2.35; }  /* ended, closed, not connected: a broken ring */
+.ring.rk-work, .ring.rk-progress { color: var(--go); }
+.ring[data-ring=reasoning] { color: var(--st-think); }
+.ring[data-ring=searching] { color: var(--st-seek); }
+.ring[data-ring=using] { color: var(--st-tool); }
+.ring[data-ring=compacting] { color: var(--st-pack); }
+.ring[data-ring=retrying] { color: var(--st-retry); }
+.ring:is([data-ring=closing], [data-ring=dreaming]) { color: var(--done); }
+.ring.rk-work .rg-track { opacity: .3; }
+.ring.rk-work .rg-arc { display: block; animation: ring-breathe 2.4s ease-in-out infinite; }
+.ring.rk-work:not(.rk-progress) .rg-arc { stroke-dasharray: 70 30; }  /* an open arc on its track: working reads as working even held still */
+.ring.rk-progress .rg-arc { stroke-dasharray: calc(var(--p, 0) * 100) 100; }
+.ring.rk-progress:not(.rk-work) .rg-track { opacity: .3; }
+.ring.rk-progress:not(.rk-work) .rg-arc { display: block; }
+.ring.rk-need { color: var(--trouble); }
+.ring.rk-need .rg-track { display: none; }
+.ring.rk-need .rg-fill { display: block; fill: currentColor; stroke: none; }
+.ring.rk-need .rg-pip { display: block; fill: var(--ground); stroke: none; }
+.ring.rk-done { color: var(--done); }
+.ring.rk-done .rg-check { display: block; }
+.ring.rk-error { color: var(--trouble); }
+.ring.rk-error .rg-cross { display: block; }
+/* Read: the ring goes and its check stays, faint: the quietest mark on a page. */
+:is(.qrow.read, .side-row.done-read, .tab.read, .palette .opt.past) .ring.rk-done, .ring.rk-done.rd { color: var(--faint); }
+:is(.qrow.read, .side-row.done-read, .tab.read, .palette .opt.past) .ring.rk-done .rg-track, .ring.rk-done.rd .rg-track { display: none; }
+@keyframes ring-breathe { 0%, 100% { opacity: .5; } 50% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { :root:not([data-motion-set=off]) .ring .rg-arc { animation: none; } }
+:root[data-motion-set=on] .ring .rg-arc { animation: none; }
+/* A slot or holder made for the orb takes the ring at its own size. */
+.row-orb:has(> .ring), .orb-slot.has-ring { width: auto; min-width: 16px; }
+.slot:has(> .ring) { overflow: visible; }
+.ring[data-ring=loop] { color: var(--done); }  /* the crew's loop: its arc is the time to the next wake-up */
+.crew-chip .ring { --rs: 12px; }
+.crew-dial .ring { --rs: 44px; }
+.crew-dial .ring > .rg :is(circle, path) { stroke-width: 1.1; }
+.crew-tile header > .ring, .crew-flow header > .ring, .crew-line > .ring, .map-node-top > .ring, .map-lead > .ring, .crew-detail header > .ring { --rs: 14px; }
+.crew-tile.lead header > .ring { --rs: 16px; }
+.top-state > .top-ring { flex: none; }
 .orb path { fill: currentColor; }
 .orb .l2 { fill-opacity: .62; }
 .orb .l3 { fill-opacity: .38; }
@@ -1235,7 +1285,9 @@ time.tick.long { color: var(--faint); }
 .pane-strip.is-finished .strip-word, .pane-strip.is-ended .strip-word { color: var(--faint); }
 /* one status mark per pane: the strip's orb says it, so the header's dot stands down (it still says "not connected") */
 .pane-top:has(.pane-strip:not([hidden])) .dot:not(.offline) { display: none; }
+.pane-top:has(.pane-strip:not([hidden])) .head-ring:not([data-ring=offline]) { display: none; }
 @container pane (max-width: 480px) { .pane-strip .strip-act kbd { display: none; } }
+@container pane (max-width: 420px) { .ring-on .pane-strip .strip-word { display: none; } }  /* the ring says the state (its name has the word), so the line keeps what it says */
 @container pane (max-width: 560px) { .head-row > :is(.proj-pill, .pane-split) { display: none; } .head-now, .head-now:not(:has(> :not([hidden], .low))) { display: flex; } .head-now > .proj-pill.low { display: inline-flex; flex-shrink: 0; max-width: 45%; } }
 @container pane (max-width: 360px) { .pane-top .view-seg { display: none; } }  /* it's in the ⋯ menu */
 @container pane (max-width: 300px) { .pane-top { padding-left: 8px; } .head-row > .pane-map { display: none; } .head-now > .proj-pill.low { max-width: none; flex: 0 1 auto; } .pane-strip { flex: 0 0 auto; } .pane-strip :is(.strip-time, .strip-word, .strip-target, .strip-act) { display: none; } }

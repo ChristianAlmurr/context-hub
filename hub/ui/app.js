@@ -26,7 +26,8 @@ const fill = (el, ...kids) => {
 };
 // Unchanged data leaves the DOM alone.
 const drawn = new WeakMap();
-const differs = (el, ...parts) => { const sig = JSON.stringify(parts); if (drawn.get(el) === sig) return false; drawn.set(el, sig); return true; };
+let drawnEra = 0;  // a change that redraws every mark at once (the status ring's switch) moves it on, so nothing keeps its old drawing
+const differs = (el, ...parts) => { const sig = drawnEra + JSON.stringify(parts); if (drawn.get(el) === sig) return false; drawn.set(el, sig); return true; };
 const h = (tag, attrs = {}, ...kids) => {
   const el = document.createElement(tag);
   for (const [key, value] of Object.entries(attrs)) {
@@ -388,6 +389,8 @@ const pref = (name, fallback) => { const v = SETTINGS[name]; return v === undefi
 const feature = (name) => pref(`feature_${name}`, true) !== false;
 const inboxOn = () => feature("inbox");  // one inbox for what waits on you, a bell on the sidebar (inbox.js); Settings › Features
 const crewOn = () => feature("crew");  // Crew, Map, the strip and the prompt timeline (crew.js); Settings › Features
+// One status ring for every session mark (Settings › Features › Status ring, a preview: off unless turned on).
+const ringOn = () => pref("feature_ring", false) === true;
 // Panels a session can show beside it (Settings › Features › Session side panel). A feature adds one with addPanel():
 // { id, title, icon, feature, order, available(s) → bool, render(s, box) → node, leave?() }. The side panel lists those
 // whose feature is on and that are available for the session, in `order`; Overview is 0.
@@ -816,15 +819,42 @@ dragEdge(sideEdge, {
 phone.addEventListener("change", () => { applyShell(); sideKey = ""; drawSide(); });
 applyShell();
 
+// ── The status ring (feature_ring, a preview): one glyph for a session's state, the same in every row, head, tile and
+// bar. Shape carries the meaning before colour does: an empty ring is idle; a ring that breathes, with the pixel orb
+// inside saying what kind of work, is working (an arc that fills when there is progress to show); a filled rose disc
+// needs you; a ring with a check finished, unread; the check alone, faint, is read (an ancestor's .read, .done-read,
+// .past or the ring's own .rd says so, as for the orb); a ring with a cross stopped with an error; a broken ring is
+// ended, closed or not connected. One SVG with every part; app.css shows the parts for the ring's kind, so a state
+// change is a class, and breathing is CSS (none under reduced motion or the hub's motion setting). ──
+const RING_KIND = { working: "work", reasoning: "work", searching: "work", using: "work", compacting: "work", retrying: "work", background: "work", closing: "work", dreaming: "work",
+  needs: "need", waiting: "need", asks: "need", finished: "done", error: "error", idle: "idle", shell: "idle", "no-claude": "idle", ended: "off", closed: "off", offline: "off" };
+const ringKind = (state) => RING_KIND[state] || "idle";
+// A pane head's own mark, while its strip (which has the ring) is hidden: what a session that isn't live is.
+const headRing = (state, tip) => { const el = ringMark(state, { label: tip, orb: false }); el.classList.add("head-ring"); return el; };
+const RING_SVG = '<svg class="rg" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><circle class="rg-track" cx="8" cy="8" r="6.25"/><circle class="rg-arc" cx="8" cy="8" r="6.25" pathLength="100" transform="rotate(-90 8 8)"/>'
+  + '<circle class="rg-fill" cx="8" cy="8" r="7"/><circle class="rg-pip" cx="8" cy="8" r="2"/><path class="rg-check" d="M5.1 8.3l2 2 3.9-4.3"/><path class="rg-cross" d="M5.9 5.9l4.2 4.2M10.1 5.9l-4.2 4.2"/></svg>';
+// The ring for a state. size: 16 in rows and tiles, 20 in a head or a bar; the orb inside a working ring is 12 or 16.
+// progress (0..1) fills the arc; read draws the quiet check; label false leaves the words to the row.
+const ringMark = (state, { size = 16, progress = null, read = false, label, orb = true } = {}) => {
+  const kind = ringKind(state), words = label === false ? null : label || DOT_WORDS[state] || state;
+  const el = h("span", { class: `ring rk-${kind} ${progress !== null ? "rk-progress" : ""} ${read ? "rd" : ""}`, "data-ring": state, "data-size": size, role: words ? "img" : undefined, "aria-label": words || undefined, "aria-hidden": words ? undefined : "true", title: words || undefined });
+  el.innerHTML = RING_SVG;
+  if (progress !== null) el.style.setProperty("--p", Math.max(0, Math.min(1, progress)).toFixed(3));
+  if (kind === "work" && orb && size >= 16 && window.hubOrb) el.append(window.hubOrb(state, { size: size >= 20 ? 16 : 12, label: false }));
+  return el;
+};
+// What a mark is, as the setting has it: the ring, or the orb as it always was.
+const markFor = (state, size, label) => ringOn() ? ringMark(state, { size: size >= 18 ? 20 : size <= 12 ? 14 : 16, label: label === false ? false : label }) : window.hubOrb(state, { size, label });
+
 // ── The orb: the hub's status mark, a pixel dot orb (ui/orbs.js) ──
 // An orb is kept while its state is, so a poll's redraw moves the same one into the new row instead of restarting it.
 const orbsKept = new Map();
 const orbOf = (key, state, size = 14) => {
   if (!window.hubOrb) return dot(state);  // the module loads after this script; hub-orbs-ready redraws with orbs
-  const kept = orbsKept.get(key);
-  if (kept && kept.state === state && kept.size === size && kept.el.isConnected) return kept.el;
-  const el = window.hubOrb(state, { size, label: DOT_WORDS[state] || state });
-  orbsKept.set(key, { state, size, el });
+  const kept = orbsKept.get(key), ring = ringOn();
+  if (kept && kept.state === state && kept.size === size && kept.ring === ring && kept.el.isConnected) return kept.el;
+  const el = markFor(state, size, DOT_WORDS[state] || state);
+  orbsKept.set(key, { state, size, ring, el });
   return el;
 };
 const pruneOrbs = () => orbsKept.forEach((kept, key) => { if (!kept.el.isConnected) orbsKept.delete(key); });
@@ -2013,7 +2043,7 @@ const dashTop = (crumbs, actions) => setTop(crumbs, actions, true);
 let orbsReady = !!window.hubOrb;
 window.addEventListener("hub-orbs-ready", () => { orbsReady = true; if (page.update) page.update(); });
 const rowOrb = (state, size = 14) => h("span", { class: `row-orb s-${state}`, role: "img", "aria-label": DOT_WORDS[state] || state },
-  window.hubOrb ? window.hubOrb(state, { size, label: false }) : dot(state));
+  window.hubOrb ? markFor(state, size, false) : dot(state));
 const ROW_ORB = 16;  // the queue's two-line rows
 // A finished turn or a closed session is read once you open it, on any device: the marks are kept on the server
 // (POST /api/reads, `reads` in /api/state), so reading on the phone clears the desk. What it said is part of the mark,
@@ -2868,7 +2898,7 @@ const arrange = (box, ...nodes) => {
 const rowKeeper = () => {
   const kept = new Map();
   return (key, facts, make) => {
-    const sig = JSON.stringify([facts, orbsReady, iconStamp]), had = kept.get(key);
+    const sig = JSON.stringify([facts, orbsReady, iconStamp, drawnEra]), had = kept.get(key);
     if (had && had.sig === sig) return had.el;
     const el = make();
     kept.set(key, { sig, el });
@@ -5082,9 +5112,11 @@ const rotatedLayout = (n) => { const ids = leavesOf(n), next = [ids[ids.length -
 // An orb kept in a slot: redrawn only when its state changes, and drawn as a dot until the orb module has loaded.
 const orbSlot = (holder, state, size, label) => {
   const ready = !!window.hubOrb;
-  if (holder.dataset.orb === state && holder.dataset.ready === String(ready) && holder.firstChild) { if (label) holder.firstChild.setAttribute("aria-label", label); return holder; }
-  holder.dataset.orb = state; holder.dataset.ready = String(ready);
-  holder.replaceChildren(ready ? window.hubOrb(state, { size, label }) : dot(state, label));
+  const ring = String(ringOn());
+  if (holder.dataset.orb === state && holder.dataset.ready === String(ready) && holder.dataset.ring === ring && holder.firstChild) { if (label) { holder.firstChild.setAttribute("aria-label", label); if (holder.firstChild.title) holder.firstChild.title = label; } return holder; }
+  holder.dataset.orb = state; holder.dataset.ready = String(ready); holder.dataset.ring = ring;
+  holder.classList.toggle("has-ring", ring === "true");
+  holder.replaceChildren(ready ? markFor(state, size, label) : dot(state, label));
   return holder;
 };
 window.addEventListener("hub-orbs-ready", () => document.querySelectorAll(".orb-slot[data-ready=false]").forEach((slot) => { slot.dataset.orb = ""; orbSlot(slot, slot.dataset.want || "idle", Number(slot.dataset.size) || 16); }));
@@ -6459,8 +6491,8 @@ function pageSession(startLayout) {
     const down = !!entry.terminal && entry.terminal.down();
     const tip = down ? "Not connected" : statusLine(s);
     const shown = down ? "offline" : shownState(s);
-    const headDot = () => entry.head.querySelector(".dot");
-    if (!differs(entry.head, crewOn() && s.alive ? [s.agents && { ...s.agents, list: (s.agents.list || []).map((a) => a.state) }, entry.crewMode] : 0, s.state, s.title, s.short, s.mode, s.model, s.kind, s.alive, s.connected, s.phone, s.repo, s.isolate, s.tree, s.project, entry.full, entry.pending, down, ids.length, ids.indexOf(entry.id), !!entry.chat, phone.matches, (project(s.project) || {}).icon, feature("scratch"), scratchLive.has(s.id), scratch.sid === s.id, s.named, (ownerOf(s) || {}).display, soloHead(), panelOn(), layoutText(layout), zoomed)) { if (headDot()) headDot().title = tip; return; }
+    const headDot = () => entry.head.querySelector(".dot, .head-ring");
+    if (!differs(entry.head, crewOn() && s.alive ? [s.agents && { ...s.agents, list: (s.agents.list || []).map((a) => a.state) }, entry.crewMode] : 0, s.state, s.title, s.short, s.mode, s.model, s.kind, s.alive, s.connected, s.phone, s.repo, s.isolate, s.tree, s.project, entry.full, entry.pending, down, ids.length, ids.indexOf(entry.id), !!entry.chat, phone.matches, (project(s.project) || {}).icon, feature("scratch"), scratchLive.has(s.id), scratch.sid === s.id, s.named, (ownerOf(s) || {}).display, soloHead(), panelOn(), layoutText(layout), zoomed)) { const d = headDot(); if (d) { d.title = tip; if (d.classList.contains("head-ring")) d.setAttribute("aria-label", tip); } return; }
     entry.pane.setAttribute("aria-label", bareTitle(s));
     // Switching can take seconds: the control says so, and a second choice waits for the first.
     const pendingWhile = (what, work) => guard(async () => {
@@ -6570,7 +6602,7 @@ function pageSession(startLayout) {
       entry.pending ? h("span", { class: "connect-word", role: "status", textContent: entry.pending === "phone" ? "Connecting…" : `Switching ${entry.pending}…` }) : null,
       s.state === "closing" ? h("span", { class: "connect-word closing-word", role: "status", textContent: "Closing…" }) : null].filter(Boolean);
     fill(entry.head, h("div", { class: "head-row" },
-      dot(shown, tip), ids.length > 1 && !phone.matches ? h("span", { class: "pane-map", "aria-hidden": "true" }, paneMap(layout, s.id)) : null, ids.length > 2 ? h("span", { class: "pane-n", textContent: `${ids.indexOf(entry.id) + 1}/${ids.length}` }) : null,
+      ringOn() ? headRing(shown, tip) : dot(shown, tip), ids.length > 1 && !phone.matches ? h("span", { class: "pane-map", "aria-hidden": "true" }, paneMap(layout, s.id)) : null, ids.length > 2 ? h("span", { class: "pane-n", textContent: `${ids.indexOf(entry.id) + 1}/${ids.length}` }) : null,
       h("button", { class: `name ${entry.full ? "full" : ""}`, type: "button", dir: "auto", textContent: bareTitle(s), title: s.title, "data-key": "name",
         onpointerenter: (e) => markName(e.currentTarget), onfocus: (e) => markName(e.currentTarget),
         onclick: (e) => { if (entry.full || cut(e.currentTarget)) { entry.full = !entry.full; drawHead(entry); } else if (entry.terminal && e.detail) entry.terminal.term.focus(); } }),
@@ -6936,13 +6968,19 @@ function pageSession(startLayout) {
   // A phone has one bar over a session: the menu, the name (it opens the switcher) with what the session is doing under
   // it, Chat and Terminal, and ⋯. The pane's own head moves up into it, so nothing else stands above the conversation.
   const topState = h("span", { class: "top-state" });
+  // With the status ring on, the ring leads the line under the name and says the state, so the title keeps its room and
+  // the state's word goes to screen readers only; what Claude is doing to which file, or an error, keeps its words.
+  const topRing = newOrb("idle", 16);
+  topRing.classList.add("top-ring");
   const drawTopState = () => {
     const s = session(activeId), entry = entries.get(activeId);
     if (!phone.matches || !s || !entry) return;
     const { word, detail, tool } = stripFacts(s, entry), p = ownerOf(s);
+    if (ringOn()) setOrb(topRing, s.kind === "claude" ? orbState(s) : shownState(s), s.kind !== "claude" ? "Terminal" : word || DOT_WORDS[shownState(s)] || "");
     if (!differs(topState, s.id, s.state, word, detail, s.turn && s.state === "working" ? s.turn.since : 0, p && p.display, iconStamp)) return;
     topState.className = `top-state st-${shownState(s)} ${asksYou(s) ? "st-needs" : ""}`;
-    fill(topState, p ? projectPill(p, false) : null, h("span", { class: "top-word", dir: "auto", textContent: s.kind !== "claude" ? "Terminal" : [word || DOT_WORDS[shownState(s)] || "", tool || s.state === "error" ? detail : ""].filter(Boolean).join(" ") }),
+    const ringed = ringOn(), quiet = ringed && s.kind === "claude" && !(tool || s.state === "error");
+    fill(topState, ringed ? topRing : null, p ? projectPill(p, false) : null, h("span", { class: `top-word ${quiet ? "sr-only" : ""}`, dir: "auto", textContent: s.kind !== "claude" ? "Terminal" : [word || DOT_WORDS[shownState(s)] || "", tool || s.state === "error" ? detail : ""].filter(Boolean).join(" ") }),
       s.state === "working" && s.turn && s.turn.since ? turnClock(s.turn.since, { class: "strip-time", "aria-label": "Time this turn" }) : null);
   };
   const drawPhoneTop = () => {
@@ -12385,7 +12423,8 @@ window.addEventListener("blur", () => { clearTimeout(SB.altTimer); showJumps(nul
 new MutationObserver(() => showJumps(status_.classList.contains("armed") ? "prefix" : null)).observe(status_, { attributes: true, attributeFilter: ["class"] });
 window.addEventListener("hashchange", () => showJumps(null));
 // A setting changed: the side the sidebar is on applies at once.
-window.addEventListener("hub:settings", () => { applyShell(); document.body.classList.toggle("notice-tools", feature("notice_tools")); });
+window.addEventListener("hub:settings", () => { applyShell(); document.body.classList.toggle("notice-tools", feature("notice_tools")); if (document.body.classList.contains("ring-on") !== ringOn()) { document.body.classList.toggle("ring-on", ringOn()); drawnEra++; orbsKept.clear(); if (hub.ready) render(); } });
+document.body.classList.toggle("ring-on", ringOn());
 document.body.classList.toggle("notice-tools", feature("notice_tools"));
 // Toasts wait while you point at them (with the notice tools on; they let the pointer through otherwise).
 toastEl.addEventListener("pointerenter", () => { if (feature("notice_tools") && !toastEl.classList.contains("sticky")) clearTimeout(toast.timer); });

@@ -442,6 +442,23 @@ that still tells its state apart, by shape and colour. Where an orb can't draw y
 | Hollow square | Ended on its own |
 | `>` | Plain terminal |
 
+**The status ring** (`feature_ring`, Settings > Features > **Status ring (preview)**, off by default; `ringMark` in
+`ui/app.js`). One glyph for a session's state, the same everywhere a session's mark shows: the sidebar and the rail,
+Home and the inbox, the tabs, Go to, a pane's strip and head, a peek, the crew (tiles, a workflow's header, the loop's
+countdown in the crew pill) and the phone's top bar, where it leads the line under the session's name in place of the
+state's word (kept for screen readers; what Claude is doing to which file, or an error, keeps its words), so the name
+keeps its room. Shape carries the meaning before colour
+does: an empty ring is idle; a ring that breathes, with the pixel orb inside it saying what kind of work, is working
+(its arc takes the orb's colour: jade, violet for thinking, and so on); an arc that fills is progress (a running
+workflow's agents done of all, the loop's time to its next wake-up); a filled rose disc needs you (a question, a
+permission, a finished turn that asks); a ring with a check finished and unread, in blue; the check alone, faint, is read;
+a rose ring with a cross is an error; a broken ring is ended, closed or not connected. It is one 16-unit SVG holding every
+part, and app.css shows the parts for its kind, so a state change is a class and the breathing is CSS: none under
+reduced motion, the system's or the hub's own. Rows, tiles and the phone's top bar draw it at 16px (the orb inside at
+12px), the tabs at 14px (no orb); `ringMark` also draws 20px with a 16px orb. In a pane under 420px the strip's word goes and the ring,
+named with that word, says it, so the strip keeps what Claude said. Off, every mark is the orb as before; `drawnEra`
+moves on when the switch flips, so everything drawn redraws. `tests/ring_check.py` checks it both ways.
+
 A rename changes only the display name, kept with the icon in `~/.local/state/agent-hub/projects/`. The store, folders
 and schedules keep their original names, so nothing that depends on them breaks.
 
@@ -1662,6 +1679,7 @@ cost usage and also appear on the phone while they run).
     /usr/bin/python3 tests/nav_check.py <folder-for-screenshots>
     /usr/bin/python3 tests/side_check.py <folder-for-screenshots>
     /usr/bin/python3 tests/inbox_check.py <folder-for-screenshots>
+    /usr/bin/python3 tests/ring_check.py <folder-for-screenshots>
     /usr/bin/python3 tests/hubwide_check.py <folder-for-screenshots>
     /usr/bin/python3 tests/theme_check.py <folder-for-screenshots>
     /usr/bin/python3 tests/mobile_check.py <folder-for-screenshots>

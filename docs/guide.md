@@ -133,6 +133,11 @@ same list, so on Home the bell takes you to its first item; anywhere else, click
 question in place, read a finish or open its session, and **Mark all read** when you've seen enough. On a phone, Home
 is the inbox and its tab carries the count. **Settings › Features › Inbox** turns it off.
 
+**A status ring, to try.** **Settings › Features › Status ring (preview)** draws every session's state as one ring, the
+same in every row, head, tile and the phone's top bar: empty when idle, breathing with the orb inside while working,
+filled rose when it needs you, a check when it finished (faint once you've read it), a cross for an error. It is off
+until you turn it on.
+
 **Mark done, mark unread.** A session's `⋯` menu (in the sidebar or its pane) has **Mark done**: it keeps running,
 but folds into **Done** and stays quiet until it needs you again; a question or an error always brings it back, even
 one that came and went while no page was open.
