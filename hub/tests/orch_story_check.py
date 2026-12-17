@@ -179,13 +179,21 @@ REVIEWER = [
 ]
 
 
+# A session run as the Reviewer, a hub role (the role page's "Try it"): Claude Code's own prompt plus the role's text.
+ROLE_TEXT = "In this session you are the Reviewer"  # the first line of the role's text, in that session's system prompt only
+RUN_AS = [
+    ("try to write", {"turn": 0}, [{"tool": "Write", "input": {"file_path": "{REPO}/ROLE-NOTES.md", "content": "ROLE-WROTE"}}]),
+    ("report", {"turn": 1}, say("ROLE-TRY-DONE: one finding, said here.")),
+]
+
+
 def scenario() -> dict:
     rules = []
-    for marker, rows in ((None, ORCHESTRATOR), ("HELPER-DESIGNER:", DESIGNER), ("HELPER-CODER:", CODER), ("HELPER-REVIEWER:", REVIEWER)):
+    for label, scope, rows in (("orchestrator", {"system": ORCH_TEXT}, ORCHESTRATOR), ("designer", {"user": "HELPER-DESIGNER:"}, DESIGNER),
+                               ("coder", {"user": "HELPER-CODER:"}, CODER), ("reviewer", {"user": "HELPER-REVIEWER:"}, REVIEWER),
+                               ("run as reviewer", {"system": ROLE_TEXT, "user": "ROLE-TRY"}, RUN_AS)):
         for name, when, reply in rows:
-            scope = {"system": ORCH_TEXT} if marker is None else {"user": marker}
-            rules.append({"name": f"{'orchestrator' if marker is None else marker[7:-1].lower()}: {name}", "when": {**when, **scope, "side": False},
-                          "reply": reply, "times": 1})
+            rules.append({"name": f"{label}: {name}", "when": {**when, **scope, "side": False}, "reply": reply, "times": 1})
     return {"rules": rules, "default": say("ok")}
 
 
@@ -521,6 +529,25 @@ try:
         check("8 the evidence file holds the story's kinds in order, each with who", kinds == expected, kinds)
         check("8 the roles folder and the person's file: unchanged by anything the session did", digest(roles_file) == roles_before
               and hub_orch.verified(STATE, o.path("person.json")) is not None)
+        # ══ Run as a hub role (Try it): a normal session, Claude Code's own prompt plus the role's text ══
+        status, made = call("POST", "/api/sessions", {"project": "tidepool", "tasks": ["ROLE-TRY review the notifications page"], "role": "reviewer",
+                                                      "mode": "bypassPermissions"})
+        rsid = (made or {}).get("ids", [None])[0] if status == 200 else None
+        check("run as: POST /api/sessions with role: reviewer starts a session that says which role, by id, name and version",
+              bool(rsid) and made.get("role", {}).get("id") == "reviewer" and made["role"].get("name") == "Reviewer" and isinstance(made["role"].get("version"), int), (status, made))
+        tried = wait(lambda: [r for r in standin.requests(standin.load(RECORD), user="ROLE-TRY") if r.get("tools")], 40)
+        system = standin.system_text(tried[0]) if tried else ""
+        check("run as: its first request holds Claude Code's own prompt PLUS the role's text (and nothing of the orchestrator's)",
+              bool(tried) and system.index(ROLE_TEXT) > 3000 and "Claude Code" in system[:3000] and "## Your steps" in system and ORCH_TEXT not in system
+              and "hub_step.py" not in system, system[:200])
+        check("run as the read-only Reviewer: Write, Edit and NotebookEdit aren't among its tools (--tools, --disallowedTools)",
+              bool(tried) and not {"Write", "Edit", "NotebookEdit"} & set(tried[0]["tools"]) and "Read" in tried[0]["tools"], tried[0]["tools"] if tried else "")
+        wrote = wait(lambda: [t for r in standin.requests(standin.load(RECORD), user="ROLE-TRY") for t in standin.tool_results(r, "Write")], 30)
+        check("run as the read-only Reviewer: its Write was refused, and nothing was written", bool(wrote) and not (REPO / "ROLE-NOTES.md").exists(), wrote)
+        check("run as: its row in /api/state says the role", (row(rsid) or {}).get("role") == made["role"], row(rsid))
+        check("run as: no orchestrator folder, plan or hook for it (its folder holds only role.md and role.json)",
+              hub_orch.find(STATE, rsid) is None and sorted(p.name for p in (STATE / "orch" / rsid).iterdir()) == ["role.json", "role.md"])
+
         # ══ what the kit and the hub both assume, which only a real run shows ══
         transcripts = {f.name: f for f in (HOME / ".claude" / "projects").glob("*/*/subagents/agent-*.jsonl")}
         check("the agent_id the hooks receive is the helper's transcript name after agent- (every run: Designer, Coder, Reviewer)",

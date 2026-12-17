@@ -42,7 +42,8 @@ def step(id_, name, produces="", gate="go", skill=None):
 ROLE_LIST = [
     {"id": "designer", "name": "Designer", "mark": "pen", "use_when": "A screen or flow needs designing", "version": 3,
      "steps": [step("understand", "Understand the need"), step("directions", "Offer directions", "directions.html", "wait"),
-               step("design", "Design every state", "mock-up.html"), step("handover", "Hand over", "decisions.md")], "done": ["a mock-up"]},
+               step("design", "Design every state", "mock-up.html"), step("handover", "Hand over", "decisions.md")], "done": ["a mock-up"],
+     "instructions": "You care about every state of a screen.", "skills": {"always": ["brand-voice"], "may": ["figma"]}},
     {"id": "coder", "name": "Coder", "mark": "brackets", "use_when": "Code must be written and tested", "version": 5,
      "steps": [step("read", "Read the code and memory"), step("build", "Build", "a commit"), step("test", "Test", "test output")], "done": ["tests pass"]},
     {"id": "reviewer", "name": "Reviewer", "mark": "eye", "use_when": "A fresh look before the report", "version": 2,
@@ -63,8 +64,12 @@ class FakeRoles:
         return {"roles": json.loads(json.dumps(ROLE_LIST)),
                 "agents": {r["id"]: {"description": r["use_when"], "prompt": f"You are the {r['name']}. Steps: " + ", ".join(s["id"] for s in r["steps"]),
                                      **({"isolation": "worktree"} if r["id"] == "coder" else {}),
-                                     **({"disallowedTools": ["Write", "Edit", "NotebookEdit"]} if r["id"] == "reviewer" else {})} for r in ROLE_LIST},
+                                     **({"disallowedTools": ["Write", "Edit", "NotebookEdit"], "tools": ["Read", "Grep", "Bash(git diff *)"]} if r["id"] == "reviewer" else {}),
+                                     **({"model": "sonnet", "effort": "high", "skills": ["brand-voice"]} if r["id"] == "designer" else {})} for r in ROLE_LIST},
                 "isolated": ["coder"], "missing": list(self.missing)}
+
+    def ids(self):
+        return [r["id"] for r in ROLE_LIST] + ["archivist"]  # the archivist is turned off: not in the snapshot
 
     def wish(self, ids):
         return "\n".join(f"- {r['name']}: {r['use_when']}" for r in ROLE_LIST if r["id"] in ids)
@@ -165,8 +170,10 @@ try:
     settings = json.loads((STATE / "claude-hooks-orch.json").read_text())
     plain = json.loads((STATE / "claude-hooks.json").read_text())
     check("on: prepare() writes the orchestrator settings beside the plain ones", bool(settings.get("hooks")))
-    check("a plain session's settings are untouched: no gate hook, no orch deny rule, no orch allow rule",
-          "hub_gate.py" not in json.dumps(plain) and f"{STATE}/orch" not in json.dumps(plain) and "hub_step.py" not in json.dumps(plain), plain.get("permissions"))
+    check("a plain session's settings have no gate hook and no orch allow rule",
+          "hub_gate.py" not in json.dumps(plain) and "hub_step.py" not in json.dumps(plain) and "hub_plan.py" not in json.dumps(plain), plain.get("permissions"))
+    check("every session the hub starts is denied writing under <state>/orch (Edit and Write): a role's text and the plan are the hub's",
+          all(f"{t}(/{STATE}/orch/**)" in f["permissions"]["deny"] for f in (plain, settings) for t in ("Edit", "Write")), plain.get("permissions"))
     roles_dir = os.path.realpath(CONFIG.parent / "roles")
     hubwide = json.loads((STATE / "hub-session-settings.json").read_text())
     check("every session the hub starts (plain, hub-wide, orchestrator) is denied the roles folder beside the config (Edit and Write, absolute // form)",
@@ -246,6 +253,52 @@ try:
     ROLES.switch = False
     hub_data.resume_session(sid)
     check("resume while the feature is off: a plain resume, no orchestrator flags", "--agents" not in calls[-1][-1] and "claude-hooks-orch" not in calls[-1][-1], calls[-1][-1])
+    ROLES.switch = True
+
+    # ══ "Run as" a hub role (and Try it): a normal session with the role's text appended ══
+    made = hub_data.start_sessions({"project": "shop", "tasks": ["Design the empty state"], "role": "designer"})
+    rsid, command, line = made["ids"][0], calls[-1][-1], calls[-1]
+    rmeta = json.loads((hub_data.META / f"{rsid}.json").read_text())
+    role_md = STATE / "orch" / rsid / "role.md"
+    check("run as a role: the role's text appended with --append-system-prompt-file, never --agent, with the plain settings and no orchestrator variable",
+          f"--append-system-prompt-file {role_md}" in command and "--agent " not in command and "--agents" not in command and "claude-hooks.json" in command
+          and "claude-hooks-orch" not in command and not any("HUB_ORCH" in str(a) for a in line), command)
+    check("run as a role: the role's model and effort are the session's when the start doesn't say", "--model sonnet" in command and "--effort high" in command, command)
+    made2 = hub_data.start_sessions({"project": "shop", "tasks": ["x"], "role": "designer", "model": "opus", "effort": "low"})
+    check("…and the start's own model and effort win", "--model opus" in calls[-1][-1] and "--effort low" in calls[-1][-1] and "sonnet" not in calls[-1][-1], calls[-1][-1])
+    check("run as a role: the meta and the answer say which role, by id, name and version",
+          rmeta.get("role") == {"id": "designer", "name": "Designer", "version": 3} and made["role"] == rmeta["role"] and "orch" not in rmeta, rmeta)
+    text = role_md.read_text()
+    check("the role's text is for a session that IS the role: its instructions, steps, what each produces, done means",
+          "In this session you are the Designer" in text and "You care about every state of a screen." in text and "2. Offer directions" in text
+          and "It must produce: mock-up.html" in text and "## Done means" in text and "- a mock-up" in text, text)
+    check("…its wait step becomes 'stop and ask the person here'; nothing to record, no run id, no hub script",
+          "Then stop and ask the person here" in text and "hub_step.py" not in text and "--run" not in text and "{run}" not in text and "run id" not in text, text)
+    check("…its always-skills named to open at the start (no flag preloads a skill into a session), its may-use skills listed",
+          "Use these skills: open each with the Skill tool at your start and read it in full: brand-voice." in text and "You may use: figma." in text, text)
+    hub_data.start_sessions({"project": "shop", "tasks": ["Review it"], "role": "reviewer"})
+    review = calls[-1][-1]
+    review_md = (STATE / "orch" / json.loads(sorted(hub_data.META.glob("*.json"), key=lambda f: f.stat().st_mtime)[-1].read_text())["id"] / "role.md").read_text()
+    check("a role with a tool list and no write tools: --tools with its tools, --disallowedTools Write,Edit,NotebookEdit, and its text says it doesn't change files",
+          "--tools Read,Grep,Bash" in review and "--disallowedTools Write,Edit,NotebookEdit" in review and "You don't change files" in review_md, review)
+    for bad, words in (({"role": "painter"}, "There's no role painter."), ({"role": "archivist"}, "The role archivist is turned off"),
+                       ({"role": "Designer!"}, "That isn't a role."), ({"role": "designer", "agent": "x"}, "not with an agent file"),
+                       ({"role": "designer", "orchestrator": True}, "as an orchestrator"), ({"role": "designer", "kind": "shell"}, "one Claude session")):
+        try:
+            hub_data.start_sessions({"project": "shop", "tasks": ["x"], **bad})
+            check(f"run as a role refuses {bad}", False)
+        except Refused as problem:
+            check(f"run as a role refuses {bad}, in a sentence", words in str(problem), str(problem))
+    hub_data.resume_session(rsid)
+    check("resume of a session run as a role: the same role.md and flags again, the plain settings",
+          f"--append-system-prompt-file {role_md}" in calls[-1][-1] and "claude-hooks.json" in calls[-1][-1] and "--agents" not in calls[-1][-1], calls[-1][-1])
+    ROLES.switch = False
+    made = hub_data.start_sessions({"project": "shop", "tasks": ["x"], "role": "designer"})
+    offmeta = json.loads((hub_data.META / f"{made['ids'][0]}.json").read_text())
+    check("roles off: `role` is ignored as any field this hub doesn't know: a plain session, no role file, no role in its meta",
+          "--append-system-prompt-file" not in calls[-1][-1] and "role" not in offmeta and "role" not in made and not (STATE / "orch" / made["ids"][0]).exists(), calls[-1][-1])
+    hub_data.resume_session(rsid)
+    check("roles off: the resume of a session that ran as a role is a plain one", "--append-system-prompt-file" not in calls[-1][-1], calls[-1][-1])
     ROLES.switch = True
     hub_data.tmux, hub_data.repos_of, hub_data.store_of, hub_data.tmux_sessions, hub_data.live_transcript = real
 

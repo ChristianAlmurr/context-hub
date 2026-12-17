@@ -73,6 +73,8 @@ def prepare():
     # tool. Absolute rules start with // (Claude Code reads a single / as relative to the settings file).
     roles_dir = Path(os.path.realpath(CONFIG)).parent / "roles"
     roles_deny = [f"{tool}(/{roles_dir}/**)" for tool in ("Edit", "Write")]
+    # The orchestrator's and the roles' own files under the state folder (an approved plan, a role's text) are the hub's.
+    roles_deny += [f"{tool}(/{folder})" for path in dict.fromkeys((str(STATE), os.path.realpath(STATE))) for folder in (f"{path}/orch/**",) for tool in ("Edit", "Write")]
     titles["permissions"]["deny"] = roles_deny
     text = json.dumps({**titles, **tree, "hooks": {name: hook for name in names}})
     if not HOOKS.exists() or HOOKS.read_text() != text:  # running sessions read this file, so it is never seen half written
@@ -1502,6 +1504,19 @@ def start_sessions(body: dict) -> dict:
     mode, model, effort, agent = (str(body.get(key) or "") for key in ("mode", "model", "effort", "agent"))
     # A start that doesn't say (a phone's Open Claude, a script) takes the hub's own defaults from Settings.
     mode, model, effort = (str(settings.value(f"default_{key}")) if key not in body else now for key, now in (("mode", mode), ("model", model), ("effort", effort)))
+    # "Run as" a hub role (and the role page's Try it): a normal session with the role's text appended (hub_orch.py).
+    # While roles are off the field is ignored, as any field this hub doesn't know.
+    import hub_orch
+    run_as = None
+    if "role" in body and body.get("role") not in (None, "") and hub_orch.available():
+        if hubwide or kind != "claude" or body.get("agent") or body.get("orchestrator"):
+            raise Refused("A role runs as one Claude session in a project, not with an agent file or as an orchestrator.")
+        run_as = hub_orch.role_for(project, body.get("role"), mode)
+        held = run_as["agent"]  # the role's model and effort are the session's, unless the start says otherwise
+        if "model" not in body and held.get("model") in settings.model_ids():
+            model = held["model"]
+        if "effort" not in body and held.get("effort") in EFFORTS:
+            effort = held["effort"]
     code = body.get("code", False)
     if not isinstance(code, bool):
         raise Refused("Code Mode is either on or off.")
@@ -1533,7 +1548,7 @@ def start_sessions(body: dict) -> dict:
         title = claude_name(project, title)  # the hub and Claude call it the same: `<project> · <title>`
         origin = worktrees.origin_of(repo) if isolate else {}  # what the worktree's branch is measured against later
         folder = make_worktree(repo, f"{slug(title)}-{sid[:4]}", project) if isolate else repo
-        started = hub_orch.begin(sid, project, repo, folder, task, mode, body) if orch else {}
+        started = hub_orch.begin(sid, project, repo, folder, task, mode, body) if orch else hub_orch.begin_role(sid, run_as) if run_as else {}
         if kind == "shell":
             command = "exec /bin/zsh -l"
         else:
@@ -1556,10 +1571,10 @@ def start_sessions(body: dict) -> dict:
         (META / f"{sid}.json").write_text(json.dumps({"id": sid, "project": project, "repo": repo, "title": title, "kind": kind,
                                                        "isolate": isolate, "created": time.time(), "task": task[:400], "folder": folder,
                                                        "mode": mode, "model": model, "effort": effort, "agent": agent, "code": code, "named": index < len(titles),
-                                                       **({"orch": True} if orch else {}),
+                                                       **({"orch": True} if orch else {}), **({"role": started["role"]} if run_as else {}),
                                                        **({"tree": {**origin, "branch": f"hub/{Path(folder).name}", **({"placed": True} if Path(folder).parent != Path(repo) / ".claude" / "worktrees" else {})}} if isolate else {})}))
         made.append(sid)
-    return {"ids": made, **({"missing": missing, "outside": outside} if orch else {})}
+    return {"ids": made, **({"missing": missing, "outside": outside} if orch else {}), **({"missing": missing, "role": started["role"]} if run_as else {})}
 
 
 def session_meta(sid: str) -> dict:
@@ -2258,7 +2273,7 @@ def resume_session(sid: str):
     name = claude_name(meta.get("project", ""), meta["title"])
     code = meta.get("code") is True  # Claude refuses to resume a Code Mode session without it
     import hub_orch
-    again = hub_orch.resume_parts(meta) or {}  # an orchestrator gets the same two files as at its start (plain while the feature is off)
+    again = hub_orch.resume_parts(meta) or hub_orch.role_resume_parts(meta) or {}  # an orchestrator, or a role, gets the same files as at its start (plain while the feature is off)
     cmd = [CLAUDE, "--resume", claude_id, "--settings", again.get("settings") or str(HUB_SETTINGS if hubwide or catching else HOOKS), "--name", name, *remote_control(name, code)]
     cmd += catcher_flags() if catching else hub_flags() if hubwide else [ALLOW_BYPASS]
     cmd += ["--permission-mode", meta["mode"]] if meta.get("mode") in MODES else []
@@ -2896,6 +2911,8 @@ def sessions_state() -> list:
                         print(f"error: snapshot {meta['id']}: {error}", flush=True)
                 folder = meta.get("folder") or meta.get("repo")
                 row["resumable"] = bool(folder and Path(folder).is_dir() and (live is not None or kept.exists()))
+        if isinstance(meta.get("role"), dict):  # a session run as a hub role says which, and which version
+            row["role"] = meta["role"]
         if meta.get("orch"):  # an orchestrator: its quiet line, and "needs you" while its plan or a role's gate waits (hub_orch.py)
             try:
                 import hub_orch

@@ -1673,6 +1673,19 @@ reviewer or outside.
 The `/api/state` row of an orchestrator session carries `orch: {line, plan, needs}`. Off, `/api/orch` answers 404,
 the hooks and scripts do nothing, an orchestrator start is refused, and a resume is a plain one.
 
+**Run as a role, and Try it.** `POST /api/sessions` with `role: "<id>"` starts a normal session that is that role,
+working with you directly: Claude Code's own prompt with the role's text appended (`--append-system-prompt-file
+<state>/orch/<sid>/role.md`), never `--agent`, which would replace Claude Code's instructions (a personal agent file
+still runs with `--agent`). The text holds the role's instructions, its steps and what each produces, its lists, done
+means and its skills; a step that waits for you becomes "stop and ask the person here", and there is nothing to record:
+no run id, no plan, no orchestrator hook, no evidence. Claude Code can preload a skill only into a helper, so a role's
+Always skills are named in the text, to be opened at the start. The role's model and effort are the session's unless
+the start says otherwise; a role with a tool list gets `--tools`, and a read-only one `--disallowedTools
+Write,Edit,NotebookEdit` (it can still run commands, as it can as a helper). Its row says `role: {id, name, version}`;
+a resume passes the same file and flags again. An unknown or turned-off role is refused; while roles are off, `role` is
+ignored like any field the hub doesn't know. Every hub session is denied Edit and Write under `<state>/orch`. Try it on
+a role's page is this, with the task you type.
+
 **What this can't prevent.** Hooks fail open when they crash, except the Agent and SendMessage hooks, which are
 registered with `onFailure: "block"` (Claude Code 2.1.351 honours it, tested). The text and the hooks steer a model; a
 model can still ignore text, and a step recorded is the role's word that it did it (the proof it names is checked for,

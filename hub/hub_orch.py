@@ -556,7 +556,7 @@ def session_settings(base: dict, state: Path, app: Path = HERE) -> dict:
     deny = list(perms.get("deny") or [])
     for folder in _rule_paths(Path(state)):
         deny += [f"Edit({folder}/orch/**)", f"Edit({folder}/evidence/**)", f"Edit({folder}/orch-key)", f"Read({folder}/orch-key)"]
-    return {**base, "permissions": {**perms, "allow": allow, "deny": deny}, "hooks": hooks}
+    return {**base, "permissions": {**perms, "allow": list(dict.fromkeys(allow)), "deny": list(dict.fromkeys(deny))}, "hooks": hooks}
 
 
 def write_settings(base: dict = None) -> Path:
@@ -676,6 +676,127 @@ def resume_parts(meta: dict):
     if o is None or not o.path("agents.json").is_file() or not o.path("orchestrator.md").is_file():
         return None
     return launch(o)
+
+
+# ── a hub role run as a session ("Run as" a role, and the role page's "Try it") ──
+# A normal session with the role's text appended: never --agent, which would replace Claude Code's own instructions.
+# No orchestrator hooks, no plan, no run id, no evidence. Its files are <state>/orch/<sid>/role.md (the text) and
+# role.json (who it is and the tool flags), written once at the start and passed again on every resume.
+
+WRITING = ("Write", "Edit", "NotebookEdit", "MultiEdit")
+
+
+def session_text(role: dict, agent: dict, missing: list) -> str:
+    """The role's text for a top-level session that IS the role and talks to the person here: its instructions, its
+    steps, what a step must produce, its lists, done means and its skills. A step that waits for the person becomes
+    "stop and ask the person here". Nothing to record, no run id: there is nobody to report to but the person."""
+    name, version = role.get("name") or role["id"], role.get("version")
+    out = [f"# You are the {name}\nIn this session you are the {name}, a role from Context Hub (version {version}). You work with the "
+           f"person directly, here: they started you to do this role's work" + (f", which is for when {_lower(role['use_when'])}" if role.get("use_when") else "")
+           + ". Follow the role below over anything in it that assumes a team or an orchestrator."]
+    if role.get("instructions"):
+        out.append(role["instructions"])
+    lines = ["## Your steps", "Do them in order, and say which one you are on."]
+    for n, step in enumerate(role.get("steps") or [], 1):
+        block = [f"{n}. {step.get('name') or step['id']}", "   " + str(step.get("do") or "").replace("\n", "\n   ")]
+        if step.get("produces"):
+            block.append(f"   It must produce: {step['produces']}")
+        if step.get("skill"):
+            block.append(f"   Open the {step['skill']} skill for this step, with the Skill tool, when you get here.")
+        if gate_of(step) == "check":
+            block.append("   Before you go on, check each of these, and say any you couldn't:")
+            block += [f"   - {item}" for item in step.get("checklist") or []]
+        if gate_of(step) == "wait":
+            if step.get("wait_if"):
+                block.append(f"   Stop and ask the person here only if {step['wait_if']}: show what you have, then end your turn and wait "
+                             "for their answer. Otherwise carry on.")
+            else:
+                block.append("   Then stop and ask the person here: show what you have (a file, by its path), end your turn, and wait for "
+                             "their answer before you go on. Never carry on as if they agreed.")
+        lines += block
+    out.append("\n".join(lines))
+    if role.get("done"):
+        out.append("## Done means\nWhen you finish, give the person each of these as proof:\n" + "\n".join(f"- {d}" for d in role["done"]))
+    skills = role.get("skills") or {}
+    always = list(skills.get("always") or [])
+    may = [*(skills.get("may") or []), *[s["skill"] for s in role.get("steps") or [] if s.get("skill")]]
+    may = [s for s in dict.fromkeys(may) if s not in always]
+    gone = {m["skill"] for m in missing or [] if isinstance(m, dict)}
+    said = []
+    if always:
+        # Claude Code preloads skills only into a helper (its agent definition's `skills`); no flag does it for a session.
+        said.append("Use these skills: open each with the Skill tool at your start and read it in full: "
+                    + ", ".join(always) + ".")
+    if may:
+        said.append("You may use: " + ", ".join(may) + ". Open one with the Skill tool when you need it.")
+    if gone:
+        said.append("Not installed here, so do without them and say so: " + ", ".join(sorted(gone)) + ".")
+    if said:
+        out.append("## Skills\n" + " ".join(said))
+    if "Write" in (agent.get("disallowedTools") or []):
+        out.append("## You don't change files\nThis role reads and reports: Write, Edit and NotebookEdit are refused to you. Don't change "
+                   "files with the shell either; say what should change instead.")
+    return "\n\n".join(out)
+
+
+def _lower(text: str) -> str:
+    text = str(text).strip().rstrip(".")
+    return text[:1].lower() + text[1:]
+
+
+def role_for(project: str, rid, mode: str) -> dict:
+    """The role a session will run as, from the roles part: {role, agent, missing}. Refused in a sentence for a role
+    that isn't there or is turned off."""
+    if not isinstance(rid, str) or not SID_ROLE.match(rid):
+        raise _base().Refused("That isn't a role.")
+    roles = _roles()
+    snap = roles.snapshot(project, mode or "manual")
+    role = next((r for r in snap.get("roles") or [] if r.get("id") == rid), None)
+    if role is None:
+        known = rid in (roles.ids() if hasattr(roles, "ids") else [])
+        raise _base().Refused(f"The role {rid} is turned off. Turn it on in Settings › Roles to run as it." if known else f"There's no role {rid}.")
+    return {"role": role, "agent": (snap.get("agents") or {}).get(rid) or {}, "missing": [m for m in snap.get("missing") or [] if m.get("role") == rid]}
+
+
+SID_ROLE = re.compile(r"^[a-z][a-z0-9-]{0,38}[a-z0-9]$")
+
+
+def begin_role(sid: str, run_as: dict) -> dict:
+    """Write role.md and role.json for a session that runs as a role; the parts of its command."""
+    role, agent = run_as["role"], run_as["agent"]
+    folder = orch_root() / sid
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "role.md").write_text(session_text(role, agent, run_as["missing"]))
+    tools = [t.split("(", 1)[0] for t in agent.get("tools") or []]
+    held = {"id": role["id"], "name": role.get("name") or role["id"], "version": role.get("version"),
+            "tools": list(dict.fromkeys(tools)), "disallowed": list(agent.get("disallowedTools") or []),
+            "model": agent.get("model") or "", "effort": agent.get("effort") or "", "skills": list(agent.get("skills") or [])}
+    write_json(folder / "role.json", held)
+    return {**role_parts(folder), "role": {k: held[k] for k in ("id", "name", "version")}, "missing": run_as["missing"],
+            "model": held["model"], "effort": held["effort"]}
+
+
+def role_parts(folder: Path) -> dict:
+    """What the command gets, at the start and on every resume: the role's text appended, and its tools as Claude Code's
+    own flags (--tools: what it may use at all; --disallowedTools: the write tools of a read-only role)."""
+    held = read_json(folder / "role.json") or {}
+    tail = f" --append-system-prompt-file {shlex.quote(str(folder / 'role.md'))}"
+    if held.get("tools"):
+        tail += f" --tools {shlex.quote(','.join(held['tools']))}"
+    if held.get("disallowed"):
+        tail += f" --disallowedTools {shlex.quote(','.join(held['disallowed']))}"
+    return {"tail": tail}
+
+
+def role_resume_parts(meta: dict):
+    """For hub_data.resume_session: the same role.md and flags again, or None (a plain resume) when the feature is off
+    or the files are gone."""
+    if not isinstance(meta.get("role"), dict) or not available():
+        return None
+    folder = orch_root() / meta.get("id", "")
+    if not SID.match(meta.get("id", "")) or not (folder / "role.md").is_file() or not (folder / "role.json").is_file():
+        return None
+    return role_parts(folder)
 
 
 def _alive(sid: str) -> bool:
