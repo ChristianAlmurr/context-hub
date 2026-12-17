@@ -10,7 +10,8 @@ and outside the store, so it never enters git. The folders and files are readabl
 The same scope as dreaming (slim.py): only what happened inside this store's repos and their
 worktrees, and no /dream sessions. Each file starts with header lines (session, started, ended,
 repo, source, title, format, working; a subagent's file also has `agent:` and carries its
-parent's session id), then a blank line, then the whole session as slim.py labels it: every
+parent's session id, and a helper Context Hub started in a role has `role: <id>@<version> (<name>)`,
+from what memory_context.py kept at its start: roles.recorded()), then a blank line, then the whole session as slim.py labels it: every
 entry, in order, a blank line apart. Nothing is cut to make a session fit, short of MAX_CHARS,
 which no session on record comes near; one that did would lose its least valuable text first
 (slim.fit) and say so in a `cut:` line. `working:` is slim.working's answer, so the daily check
@@ -48,6 +49,7 @@ import contextlib, datetime, fcntl, json, math, os, re, stat, time
 from pathlib import Path
 
 import redact
+import roles
 import slim
 
 MEM = slim.MEM
@@ -227,6 +229,8 @@ def page(name: str, sources: list, s: dict, roots: list) -> str:
     """One session as it is stored: header lines, a blank line, then every entry under its label."""
     parent, dashes, stem = name[:-3].partition("--")
     who = [f"session: {parent}", f"agent: {stem}"] if dashes else [f"session: {parent}"]
+    role = roles.recorded(Path(sources[0])) if dashes and sources else None  # a helper Context Hub started in a role: which, and its version
+    who += [f"role: {roles.line(role)}"] if role else []
     # The most specific root, so a session in a worktree inside the repo names the worktree.
     repo = max((r for r in roots if slim.inside(s["cwds"][0], [r])), key=len)
     found, cost = slim.fit(s["entries"], MAX_CHARS)
@@ -421,6 +425,7 @@ def update() -> dict:
                 write(out / MANIFEST, after)
         counts["rules"] = tally.lines()
         counts["kept"] = len({row["file"] for row in manifest["seen"].values() if row.get("file")})
+    roles.prune(KEEP_DAYS)  # which role a helper was is kept as long as its run is
     return counts
 
 

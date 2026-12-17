@@ -241,9 +241,22 @@ def page(names: list, counts: dict, taken: list, foot: list) -> str:
     return "\n".join(out + foot) + "\n"
 
 
+HELPER = re.compile(r"([a-z0-9][a-z0-9-]{0,39})-(?=[0-9a-f]*[0-9])[0-9a-f]{8}")  # a role's helper: <role>-<first 8 of its agent id> (roles.py)
+NAMED = 40  # names the working-files line shows at most
+
+
+def scratchpads(names: list) -> list:
+    """The scratchpads of the working-files line: each name, but the helpers of one role as one `<role>-* (N)` when it has several,
+    and NAMED of them at most, then how many more."""
+    helpers = collections.Counter(found[1] for found in map(HELPER.fullmatch, names) if found)
+    shown = sorted({f"{found[1]}-* ({helpers[found[1]]})" if found and helpers[found[1]] > 1 else name
+                    for name, found in ((name, HELPER.fullmatch(name)) for name in names)})
+    return shown if len(shown) <= NAMED else shown[:NAMED] + [f"and {len(shown) - NAMED} more (ls memory/agents/)"]
+
+
 def working(mem: Path) -> list:
     """The last section of the index: where the working files are."""
-    agents = sorted(p.parent.name for p in (mem / "agents").glob("*/scratch.md") if p.parent.name != "_template")
+    agents = scratchpads(sorted(p.parent.name for p in (mem / "agents").glob("*/scratch.md") if p.parent.name != "_template"))
     inbox = [p for p in (mem / "inbox").glob("*.md")]
     # The index is built inside every memory write, so it never depends on the record of proposals being readable:
     # a record that isn't is said here, in memcheck and by the daily check, and the write goes on.

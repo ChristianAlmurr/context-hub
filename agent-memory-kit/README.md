@@ -262,6 +262,17 @@ A dream that finds something wrong outside memory puts it under "Needs you" and 
 ## Spawning subagents
 Memory loads by itself, and a subagent with no name uses its agent type. A subagent is told at start to keep its notes in its scratchpad and to say in its final report what is worth keeping; the session that spawned it writes that to `project/`. Give one a name only when you want its scratchpad under that name: `Your name is <name>.`
 
+## Roles and memory
+
+Context Hub can start a session with roles (a Designer, a Coder, a Reviewer), each a helper Claude Code knows by its `agent_type`. The kit keeps **one memory per project, shared by every role**: a fact, a trap or a decision goes to `project/*.md` as always, how a kind of work is done here to a topic file such as `project/design.md`, and the Coder finds the Designer's rule about empty states the way any session finds anything. A wall between roles would hide exactly that. What a role learns about working anywhere is a change to the role, which the hub proposes; what the person always wants stays in `ORG.md` and Steering.
+
+What the kit adds is a **record of which role did what**, so a dream can tell which role made which mistake. It is on only when the hub sets `HUB_ROLES_FILE` (`{role id: {"version", "name", "steps"}}`, its copy of the roles that session started with) and the hook input names a role in it; otherwise nothing changes, byte for byte. `scripts/roles.py` reads the file as data: a plain file under 256 KB holding a JSON object, an id that is a lowercase slug, a whole-number version, a name with no control character or line break (cut to 60 characters, no tag, no backtick). Anything else is no role.
+
+- **A scratchpad per helper.** Two helpers of one role no longer share `agents/<role>/`: each is `agents/<role>-<first 8 of its agent id>/`, and its start note says so. The index's working-files line shows several of one role as `designer-* (12)`, and names 40 at most.
+- **The role in each write's log row.** The start note tells the helper to add `--role <id>@<version> --step <id>` to `memwrite.py`. Both are optional and refused when malformed (exit 5). The row's why then reads `<why> · role: designer@3 · step: mock`, before any ` · distinct: ` and the change, so `undo`, `edit`, `delete` and every reader of the log work as before; `memwrite.change()` hands them back as `role` and `step`, and a why can't forge them.
+- **The role in the archive.** At a helper's start `memory_context.py` keeps its role and version in `~/.local/state/agent-memory/roles/<session>--agent-<id>.json` (owner only, kept as long as the archive keeps the run). The archive's header of that run, and the digest a dream reads of it, then carry `role: designer@3 (Designer)`; Claude Code's own note beside the transcript has to name the same agent type. Runs archived before have no such line and read as they did.
+- **Claude Code's own `memory` field for agents is deliberately not used.** It would be a second memory per role, outside the kit's checks, its proposals and its history.
+
 ## Known limits (honest)
 
 - The lock is a local file lock. It's correct for many agents on one machine. Agents on different machines would need a shared store with server-side compare-and-swap, which is what Anthropic's managed memory/dreaming API provides.

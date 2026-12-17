@@ -8286,6 +8286,11 @@ check "memory proof: and one with no sign-in to give the sessions" '! PATH=$T/pr
 PATH=$T/proof:$PATH ANTHROPIC_API_KEY=x python3 $KIT/eval/memory_proof.py --run --budget 5 --runs 1 --out $T/proof/rows.json > $T/proof/live 2>&1
 check "memory proof: a run grades every task in both arms, and a claude that does nothing passes none" '[ "$(wc -l < $T/proof/ran | tr -d " ")" = 10 ] && grep -q "^all  *0/5  *0/5$" $T/proof/live && python3 -c "import json, sys; assert len(json.load(open(sys.argv[1]))[\"rows\"]) == 10" $T/proof/rows.json'
 
+# ── Context Hub's roles (scripts/roles.py, tests/test-roles.py): a scratchpad per helper, the role in the log and the archive ──
+python3 $KIT/tests/test-roles.py > $T/roles.log 2>&1; RL=$?
+while IFS= read -r line; do case $line in "PASS  "*) ok "${line#PASS  }";; "FAIL  "*) no "${line#FAIL  }";; esac; done < $T/roles.log
+check "roles: every check of the roles ran and passed" '[ $RL -eq 0 ] && tail -1 $T/roles.log | grep -qE "^--- roles: [0-9]+ checks, failures: 0$" || { tail -20 $T/roles.log; false; }'
+
 # ── helpers in worktrees of their own, with the real Claude Code and the stand-in model (tests/test-worktrees.py): offline, no cost ──
 WT_BEGAN=$(date +%s)
 CLAUDE=${CLAUDE:-$CLAUDE_FOUND} JJ=$JJ python3 $KIT/tests/test-worktrees.py > $T/worktrees.log 2>&1; WT=$?

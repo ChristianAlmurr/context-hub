@@ -73,6 +73,7 @@ import machine_check
 import own_notes
 import proposal_check
 import redact
+import roles
 import slim
 import store
 
@@ -435,7 +436,9 @@ def collect(a, out: Path, base: Path, timing: dict, again: bool = False):
         totals["human_messages"] += len(s["humans"])
         totals["sessions_using_memory_files"] += s["used_memory"]
         n += 1
-        head = f"# {'subagent of ' + parent if parent else 'session ' + f.stem}\nsource: {f}\ntool_errors: {s['errors']}\n"
+        role = roles.recorded(f) if parent else None  # a helper Context Hub started in a role: the dream is told which, and its version
+        head = f"# {'subagent of ' + parent if parent else 'session ' + f.stem}\n" + (f"role: {roles.line(role)}\n" if role else "")
+        head += f"source: {f}\ntool_errors: {s['errors']}\n"
         batch.append((f.stem, parent, slim.store(out, f"{parent + '--' if parent else ''}{f.stem}", head, s["entries"], bool(parent))))
     slim.finish(out, batch, idle)
     # Before _metrics.json, which marks a batch as complete: if the history can't be read, the next run starts clean.

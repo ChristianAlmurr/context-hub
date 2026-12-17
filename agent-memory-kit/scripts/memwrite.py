@@ -64,6 +64,10 @@ removal is never silent, change() reads the texts back exactly, and undo puts an
 entry back under the line it stood under, and takes an appended entry out again (as a delete, whatever was
 appended after it). A row for a line written with --distinct holds, before those, ` · distinct: "<the reason>"`.
 A file keeps its own line endings.
+A helper Context Hub started in a role adds `--role <id>@<version> --step <id>` to write, edit, delete and undo (its start note
+says which). Both are optional, checked for their shape (roles.ROLE_ARG, roles.STEP_ARG) and refused when malformed; the row's
+why cell then reads `<why> · role: <id>@<version> · step: <id>`, before any ` · distinct: ` and the change, and change() gives them
+back as `role` and `step`. A kit from before them reads them as part of the why, and still finds the change.
 A topic file's `<!-- paths: … -->` line (topic_context.py) is set, changed or removed only by --agent dreamer, the apply of
 a dream's approved `paths` item, and then only with globs topic_context.refusal() takes (aimed()).
 
@@ -77,6 +81,7 @@ from pathlib import Path
 import build_index
 import memcheck
 import redact
+import roles
 import topic_context
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -108,10 +113,14 @@ CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2
 NOT_REPEATED = "[content this store refuses, not repeated]"
 SEPARATOR = "=>"  # between the old and the new entry of an edit, on a line of its own
 DELIMITER = "MEMWRITE"
-MARKS = (" · was: ", " · now: ", " · removed: ", " · after: ", " · restored: ", " · distinct: ", " · retired: ", " · added: ")  # how the log marks a change
+MARKS = (" · was: ", " · now: ", " · removed: ", " · after: ", " · restored: ", " · distinct: ", " · retired: ", " · added: ",
+         " · role: ", " · step: ")  # how the log marks a change, and who made it
 QUOTED = r'"(?:[^"\\]|\\.)*"'  # a JSON string, as quoted() writes one
 CHANGE = re.compile(rf"^(.*?)(?: · was: ({QUOTED}) · now: ({QUOTED})| · removed: ({QUOTED}) · after: ({QUOTED})(?: · retired: ({QUOTED}))?"
                     rf"| · restored: ({QUOTED}) · after: ({QUOTED})| · added: ({QUOTED}))?$")
+# The role and step a helper of Context Hub's wrote under (--role, --step): after the why, before ` · distinct: ` and the change.
+# A kit from before them reads them as part of the why, and finds the change where it always was.
+ROLE_MARK = re.compile(rf"^(.*?)(?: · role: ({roles.SLUG}@{roles.NUMBER}))?(?: · step: ({roles.SLUG}))?((?: · distinct: {QUOTED})?)$")
 HISTORY = MEM / "history"  # lines a later state replaced: kept, never loaded, found by grep. Written only by retire(), for an approved dream item
 SUPERSEDED = 120  # characters of the phrase that says what replaced a retired line
 FORMS = {
@@ -417,10 +426,25 @@ def quoted(text: str) -> str:
 
 
 def change(cell: str) -> dict:
-    """The why cell of a CHANGELOG row, taken apart: why, the text before and after, and the line a removed or restored entry stood under."""
+    """The why cell of a CHANGELOG row, taken apart: why, the text before and after, and the line a removed or restored entry stood under.
+    A row written under a role also gives `role` (<id>@<version>) and `step` (None without one); a row without a role has neither key,
+    so what every reader got from a row before roles is what it gets now."""
     why, was, now, removed, under, retired, restored, back, added = CHANGE.match(cell).groups()
+    why, role, step, distinct = ROLE_MARK.match(why).groups()
     text = lambda cell: json.loads(cell) if cell else None
-    return {"why": why, "was": text(was or removed), "now": text(now or restored), "after": text(under or back), "added": text(added), "retired": text(retired)}
+    found = {"why": why + distinct, "was": text(was or removed), "now": text(now or restored), "after": text(under or back), "added": text(added),
+             "retired": text(retired)}
+    return dict(found, role=role, step=step) if role or step else found
+
+
+def marked(role, step) -> str:
+    """The log's words for the role and the step a write was made under ('' for neither). Refused unless each is in its shape."""
+    if role is not None and not roles.ROLE_ARG.fullmatch(role):
+        raise Refused(REJECTED, "REJECTED: --role is <role id>@<version>: a lowercase id of letters, digits and dashes, 40 characters at most, "
+                                "then @ and a whole number (designer@3). Nothing was written.")
+    if step is not None and not roles.STEP_ARG.fullmatch(step):
+        raise Refused(REJECTED, "REJECTED: --step is a step id: lowercase letters, digits and dashes, 40 characters at most. Nothing was written.")
+    return (f" · role: {role}" if role is not None else "") + (f" · step: {step}" if step is not None else "")
 
 
 def rows(name: str) -> dict:
@@ -675,16 +699,16 @@ def in_project(p: Path) -> bool:
 
 
 def write(p: Path, new: str, agent: str, session: str, why: str, expect: str = None, append: bool = False, force: bool = False,
-          distinct: str = None, hold: bool = True) -> Written:
+          distinct: str = None, hold: bool = True, mark: str = "") -> Written:
     """Append to a file, or replace it whole.
 
     A replace always presents the file's hash. An append can't lose anyone's line, so code that
     has just read the file may leave `expect` out; the command line always asks for it, so an
     agent reads before it writes. An append to project/ that says what memory already says is held
     (SIMILAR) until the writer gives the reason it is a lesson of its own (`distinct`), which the log
-    keeps. `hold=False` is for code that carries out what a person approved line by line.
+    keeps. `hold=False` is for code that carries out what a person approved line by line. `mark` is marked(): the role and step.
     """
-    why = actor(agent, session, why)
+    why = actor(agent, session, why) + mark
     if expect is None and not append:
         raise Refused(STALE, "STALE: a replace needs the hash of the file it replaces.")
     content(new, agent, force)
@@ -706,9 +730,9 @@ def write(p: Path, new: str, agent: str, session: str, why: str, expect: str = N
         return record(p, body, before, agent, session, why, said + (f" · added: {quoted(whole(new))}" if single or said else ""), eol=eol)
 
 
-def edit(p: Path, entry: str, new: str, agent: str, session: str, why: str, distinct: str = None, hold: bool = True) -> Written:
+def edit(p: Path, entry: str, new: str, agent: str, session: str, why: str, distinct: str = None, hold: bool = True, mark: str = "") -> Written:
     """Put `new` in the place of one entry, which must be in the file exactly once as given. An edit that makes a line of project/ say what another already says is held like an append."""
-    why = actor(agent, session, why)
+    why = actor(agent, session, why) + mark
     said = apart(distinct, new)
     with memcheck.locked(MEM):
         old, eol = read(p)
@@ -723,9 +747,9 @@ def edit(p: Path, entry: str, new: str, agent: str, session: str, why: str, dist
         return record(p, body, h(p), agent, session, why, f"{said} · was: {quoted(there)} · now: {quoted(new)}", eol)
 
 
-def delete(p: Path, entry: str, agent: str, session: str, why: str) -> Written:
+def delete(p: Path, entry: str, agent: str, session: str, why: str, mark: str = "") -> Written:
     """Take one entry out, which must be in the file exactly once as given. The log keeps its text and the line it stood under."""
-    why = actor(agent, session, why)
+    why = actor(agent, session, why) + mark
     with memcheck.locked(MEM):
         old, eol = read(p)
         body, under, there = removed(old, entry, str(p.relative_to(MEM)))
@@ -773,9 +797,9 @@ def retire(p: Path, entry: str, phrase: str, agent: str, session: str, why: str)
                       also=[(later, appended(top, line), h(later), f" · added: {quoted(line)}", ending)])
 
 
-def undo(p: Path, row: int, agent: str, session: str, why: str) -> Written:
+def undo(p: Path, row: int, agent: str, session: str, why: str, mark: str = "") -> Written:
     """Turn round the edit, the delete or the append of one entry that one log row records: the row at line `row` of CHANGELOG.md, which must be about this file."""
-    why = actor(agent, session, why)
+    why = actor(agent, session, why) + mark
     name = str(p.relative_to(MEM))
     with memcheck.locked(MEM):
         if row not in rows(name):
@@ -831,6 +855,8 @@ def main():
         sub.add_argument("--agent", required=True)
         sub.add_argument("--session", default=os.environ.get("CLAUDE_CODE_SESSION_ID") or "unknown")
         sub.add_argument("--why", required=True)
+        sub.add_argument("--role", metavar="ID@VERSION", help="the role and its version a helper of Context Hub's writes under (kept in the log)")
+        sub.add_argument("--step", metavar="ID", help="the step of its role a helper is on (kept in the log)")
         if verb == "write":
             sub.add_argument("--expect", required=True)
             sub.add_argument("--append", action="store_true")
@@ -851,15 +877,16 @@ def main():
             sys.stdout.write(p.read_text())
         print(f"\nHASH: {h(p)}")
         return
+    mark = marked(a.role, a.step)  # before anything is read: a malformed one is refused, whatever else the write would have done
     p = resolve(a.file, a.agent)
     if a.cmd == "write":
-        done = write(p, sys.stdin.read(), a.agent, a.session, a.why, a.expect, a.append, a.force, a.distinct)
+        done = write(p, sys.stdin.read(), a.agent, a.session, a.why, a.expect, a.append, a.force, a.distinct, mark=mark)
     elif a.cmd == "edit":
-        done = edit(p, *parts(stdin_text("edit")), a.agent, a.session, a.why, a.distinct)
+        done = edit(p, *parts(stdin_text("edit")), a.agent, a.session, a.why, a.distinct, mark=mark)
     elif a.cmd == "delete":
-        done = delete(p, stdin_text("delete"), a.agent, a.session, a.why)
+        done = delete(p, stdin_text("delete"), a.agent, a.session, a.why, mark=mark)
     else:
-        done = undo(p, a.row, a.agent, a.session, a.why)
+        done = undo(p, a.row, a.agent, a.session, a.why, mark=mark)
     print(f"OK {done.before} → {done.after}")
 
 

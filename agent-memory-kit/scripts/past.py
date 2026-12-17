@@ -136,7 +136,7 @@ def matches(words: list, since: float, session: str) -> list:
 
 
 def top(ended: float, h: dict) -> list:
-    who = h["session"] + (f" (subagent {h['agent']})" if "agent" in h else "")
+    who = h["session"] + (f" (subagent {h['agent']}" + (f", role {h['role']}" if "role" in h else "") + ")" if "agent" in h else "")
     day = datetime.datetime.fromtimestamp(ended).strftime("%Y-%m-%d")
     lines = [f"{archive.clean(who)}  {day}  {archive.clean(h['repo'])}"] + ([f"  {archive.clean(h['title'])}"] if h["title"] else [])
     lines += [] if slim.inside(h["repo"], ROOTS) else [f"  ({LEFT})"]
