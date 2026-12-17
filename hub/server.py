@@ -320,7 +320,7 @@ def route(method, parts, query, body):
             if action:
                 return action(body)
         if len(parts) == 3 and parts[:2] == ["api", "brief"]:
-            action = {"write": hub_brief.write, "stop": hub_brief.stop, "forget": hub_brief.forget, "refresh": hub_brief.refresh}.get(parts[2])
+            action = {"write": hub_brief.write, "stop": hub_brief.stop, "forget": hub_brief.forget, "refresh": hub_brief.refresh, "link": hub_brief.linked}.get(parts[2])
             if action:
                 return action(body)
         if len(parts) == 4 and parts[:2] == ["api", "sessions"]:
