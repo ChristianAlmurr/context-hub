@@ -10250,6 +10250,13 @@ function syncSection() {
 }
 
 // ── Settings › Terminal: its groups, and a sample drawn by a real terminal in the look as it is being chosen ──
+// Settings › Features, grouped by where each one shows. The keys stay as they are (stored settings).
+const FEATURE_GROUPS = [
+  ["Sessions", ["feature_tabs", "tabs_hide_single", "feature_side_panel", "feature_pane_layouts", "feature_jump_numbers", "feature_title_sync", "feature_auto_title", "feature_crew", "feature_prompt_changes", "feature_mark_done", "feature_presets"]],
+  ["Sidebar & inbox", ["feature_inbox", "feature_subagents", "feature_project_order", "feature_hide_projects", "feature_project_colours", "feature_notice_tools"]],
+  ["Terminal", ["feature_scratch", "feature_wrapped_links", "feature_word_copy", "feature_link_chip", "feature_page_keys", "feature_triggers"]],
+  ["Pages & memory", ["feature_browser", "feature_preview", "feature_artifacts", "feature_memory_history"]],
+];
 const TERM_GROUPS = [["Text", ["term_font", "term_font_size", "term_weight", "term_line_height", "term_letter_spacing"]], ["Colours", ["term_scheme", "term_background", "term_foreground", "term_cursor_colour", "term_contrast"]],
   ["Cursor and margin", ["term_cursor", "term_cursor_blink", "term_padding"]], ["Links and pictures", ["term_link_marks", "term_link_click", "term_images"]], ["Copying, alerts and drawing", ["copy_on_select", "term_triggers", "term_renderer", "term_park_after"]]];
 const TERM_SAMPLE = ["\x1b[32m~/shop\x1b[0m \x1b[34mmain\x1b[0m $ npm test", "\x1b[32m✓\x1b[0m cart adds an item      \x1b[90m12 ms\x1b[0m", "\x1b[31m✗\x1b[0m \x1b[1mcheckout totals\x1b[0m       \x1b[33m1 warning\x1b[0m", "  \x1b[31m- 18.00\x1b[0m  \x1b[32m+ 19.50\x1b[0m  \x1b[36mEUR\x1b[0m \x1b[35mtax\x1b[0m", "  http://localhost:5173/cart", "  shots/cart.png", "", "\x1b[32m~/shop\x1b[0m $ "].join("\r\n");
@@ -10459,7 +10466,12 @@ function pageSettings() {
         TERM_GROUPS.map(([word, names]) => [h("h3", { class: "set-sub", textContent: word }), names.map((n) => schema.find((i) => i.name === n)).filter(Boolean).map(row)]).flat(2),
         schema.filter((i) => !placed.includes(i.name)).map(row)];
     },
-    features: () => schemaRows("features"),
+    // One list of switches, under a few headings so it reads at a glance; a switch no group names comes last.
+    features: () => {
+      const all = schemaRows("features"), by = new Map(all.map((el) => [el.dataset.setting, el])), placed = new Set(FEATURE_GROUPS.flatMap(([, names]) => names));
+      return [FEATURE_GROUPS.map(([word, names]) => { const rows = names.map((n) => by.get(n)).filter(Boolean); return rows.length ? [h("h3", { class: "set-sub", textContent: word }), rows] : null; }),
+        all.filter((el) => !placed.has(el.dataset.setting))];
+    },
     catcher: () => [schemaRows("catcher"), h("p", { class: "set-note" }, "The switch on the Dream Catcher's page is the same one. ", h("a", { class: "in-link", href: "#/catcher", textContent: "Open the Dream Catcher" }))],
     keyboard: () => [schemaRows("keyboard"), ...KEYS.map(([group, keys]) => h("section", { class: "set-keys" }, h("h3", { textContent: group }), h("div", { class: "keysheet" }, keys.flatMap(([keys_, what]) => [keyCaps(keys_), h("span", { textContent: what })]))))],
     sync: () => syncPart.el,

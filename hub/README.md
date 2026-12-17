@@ -465,7 +465,7 @@ that still tells its state apart, by shape and colour. Where an orb can't draw y
 | Hollow square | Ended on its own |
 | `>` | Plain terminal |
 
-**The status ring** (`feature_ring`, Settings > Features > **Status ring (preview)**, off by default; `ringMark` in
+**The status ring** (`feature_ring`, Settings > Appearance > **Status ring (preview)**, off by default; `ringMark` in
 `ui/app.js`). One glyph for a session's state, the same everywhere a session's mark shows: the sidebar and the rail,
 Home and the inbox, the tabs, Go to, a pane's strip and head, a peek, the crew (tiles, a workflow's header, the loop's
 countdown in the crew pill) and the phone's top bar, where it leads the line under the session's name in place of the
@@ -1533,7 +1533,9 @@ A dev app's own sign-in cookies may not stick in that frame either; with the map
 **Settings**, the labelled row at the foot of the sidebar (of the drawer on a phone, `g ,`, ⌘, or Go to), opens
 one page, a section at a time, in three groups: You (Appearance, Notifications & sound, Keyboard), Sessions (New
 sessions, Sidebar & navigation, Dream Catcher, Features) and System (Health, Access, About). A count on the row says how
-many problems Health found. On a phone `#/settings` is the list, and each section a page under it with Settings to go
+many problems Health found. Features lists its switches under four headings (Sessions, Sidebar & inbox, Terminal,
+Pages & memory; `FEATURE_GROUPS` in app.js, the keys unchanged); the status ring, a preview of how marks look, is in
+Appearance. On a phone `#/settings` is the list, and each section a page under it with Settings to go
 back. Notifications are switched on for a device in Notifications & sound; Home asks once, at its side, while a
 browser has never been asked.
 

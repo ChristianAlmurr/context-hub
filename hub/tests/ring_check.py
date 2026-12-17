@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The status ring (Settings › Features › Status ring, a preview, off by default; ringMark in ui/app.js), end to end, in
+"""The status ring (Settings › Appearance › Status ring, a preview, off by default; ringMark in ui/app.js), end to end, in
 headless Chrome.
 
 - Off (the default): no ring anywhere; the orbs show as they always did.

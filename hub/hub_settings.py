@@ -109,7 +109,7 @@ SCHEMA = [
 
     _s("sidebar_order", "sidebar", "Order sessions", "choice", "project", choices=[["project", "By project"], ["attention", "What needs you first"]]),
     _s("asks_as_needs", "sidebar", "A turn that ends with a question needs you", "switch", False,
-       help="Off, it shows as Done · asks you."),
+       help="Off, it shows as Finished · asks you."),
     _s("prefix_key", "keyboard", "Leave the terminal", "key", "Control+`", help="The key that takes you out of a terminal and back."),
     _s("max_panes", "sidebar", "Panes in a split", "number", 4, min=2, max=6, step=1),
 
@@ -164,7 +164,7 @@ SCHEMA = [
     _s("feature_subagents", "features", "Subagents in the sidebar", "switch", True, help="A session's subagents, nested under its row with their state."),
     _s("feature_crew", "features", "Crew, Map and your prompt timeline", "switch", True, help="Each session shows what Claude runs beside itself: helpers, workflows, loops, background commands and the goal, with every prompt you sent on a timeline you can go back to."),
     _s("feature_inbox", "features", "Inbox", "switch", True, help="A bell at the top of the sidebar with one count (what needs you, else what finished unread; on a phone, Home's tab carries it), that opens everything waiting on you: questions to answer in place, errors, and finished work you haven't read, with Mark all read. Off, Home's row counts what needs you and a card at the sidebar's foot names one out of sight."),
-    _s("feature_ring", "features", "Status ring (preview)", "switch", False, help="One ring tells every session's state, the same in the sidebar, Home, the inbox, tabs, a pane's head, the crew and the phone's top bar: empty when idle, breathing with the orb inside while working, filled rose when it needs you, a check when finished (faint once read), a cross for an error. Off, the orbs show as before."),
+    _s("feature_ring", "appearance", "Status ring (preview)", "switch", False, help="One ring tells every session's state, the same in the sidebar, Home, the inbox, tabs, a pane's head, the crew and the phone's top bar: empty when idle, an open arc with the moving orb inside while working, filled rose when it needs you, a check when finished (faint once read), a cross for an error. Off, the orbs show as before."),
     _s("feature_mark_done", "features", "Mark done", "switch", True, help="Mark a session done from its ⋯ menu, or with d. It keeps running in a folded Done group, and comes back when it needs you."),
     _s("feature_prompt_changes", "features", "What each prompt changed", "switch", True, help="Under a prompt in the chat, the files Claude changed for it with their lines added and removed, and each change when you open it. The prompt timeline shows the counts too."),
     _s("feature_memory_history", "features", "Memory history and check", "switch", True,
