@@ -612,7 +612,7 @@ import memwrite
 rows = []
 for number, line in enumerate(memwrite.LOG.read_text(errors="ignore").split("\\n") if memwrite.LOG.exists() else [], 1):
     cells = [cell.strip() for cell in line.strip("|").split("|")]
-    if not (line.startswith("| ") and len(cells) == 6):
+    if not (line.startswith("| ") and len(cells) == 6) or cells[0] == "when":  # the table's own heading is no write
         continue
     try:
         found = memwrite.change(cells[4])
@@ -679,7 +679,7 @@ for hit in check_stale.candidates():
 touched = collections.defaultdict(str)
 for number, row in enumerate(memwrite.LOG.read_text(errors="ignore").split("\\n") if memwrite.LOG.exists() else [], 1):
     cells = [cell.strip() for cell in row.strip("|").split("|")]
-    if not (row.startswith("| ") and len(cells) == 6):
+    if not (row.startswith("| ") and len(cells) == 6) or cells[0] == "when":
         continue
     try:
         change = memwrite.change(cells[4])

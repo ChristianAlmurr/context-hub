@@ -220,6 +220,7 @@ try:
     mine = [row for row in rows if row["file"].startswith("project/")][:6]
     check("the history is the log, newest first, with who and why", [row["agent"] for row in mine] == ["dreamer", "dreamer", "tests", "reviewer", "builder", "tests"]
           and mine[3]["why"] == "the folder is made before the build, not after" and got["total"] == before + 6, [(row["agent"], row["why"]) for row in mine])
+    check("the log's own heading is not taken for a write", all(row["when"][:2] == "20" for row in rows), [row["when"] for row in rows])
     check("each write says what it did", [row["kind"] for row in mine] == ["file", "file", "remove", "edit", "add", "add"], [row["kind"] for row in mine])
     check("a dream is said as a dream, an agent by its name", mine[0]["who"] == "dream" and mine[3]["who"] == "reviewer", [row["who"] for row in mine])
     edit_row, add_row, delete_row, first_add = mine[3], mine[4], mine[2], mine[5]
@@ -278,6 +279,7 @@ try:
     shown = waited(lambda: c.js("(() => { const b = document.querySelector('[data-key=memory-changes]'); return b && !b.hidden; })()"), 10)
     check("History is a third way to show Memory once the log has a write", shown and c.js("[...document.querySelectorAll('.mem-bar .seg button')].map((b) => b.textContent).join('|')") == "Lessons|Files|History")
     check("the check is a quiet link on the start line, and nothing runs until asked", c.js("!!document.querySelector('.mem-start [data-key=audit]') && document.querySelector('.mem-audit').hidden"))
+    check("the lessons view holds no history rows while History isn't shown", c.js("document.querySelectorAll('.mh-row, .mh-day').length") == 0)
     c.shot("1-desk-lessons")
     c.click("[data-key=audit]")
     check("Check this memory opens a short list", waited(lambda: c.js("document.querySelectorAll('.mem-audit .ma-item').length >= 4"), 20), c.js("document.querySelector('.mem-audit') && document.querySelector('.mem-audit').textContent"))

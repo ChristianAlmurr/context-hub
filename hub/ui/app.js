@@ -7300,7 +7300,7 @@ function historyView(name, { search }) {
     return wrap;
   };
   const draw = () => {
-    if (!data) return;
+    if (!data || el.hidden) return;  // drawn only while shown, so the lessons' rows are the only ones on the page otherwise
     const q = needle(), rows = data.rows.filter((row) => holds(row, q)), few = q ? rows : rows.slice(0, shown);
     const now = JSON.stringify([q, shown, data.rows.map((row) => [row.row, row.undo])]);
     if (now === sig) return;
@@ -7324,7 +7324,8 @@ function historyView(name, { search }) {
     draw();
     return got;
   };
-  return { el, draw, load, has: () => data ? data.total > 0 : null };
+  const show = (on) => { el.hidden = !on; if (on) draw(); else { fill(list); sig = ""; } };
+  return { el, draw, load, show, has: () => data ? data.total > 0 : null };
 }
 // The check: asked for, never run by itself. A short list, each finding a link to its line.
 function auditBox(name) {
@@ -7416,7 +7417,7 @@ function pageMemory(name, rest) {
   const turn = () => {
     ways.forEach((b) => { const on = b.dataset.key === `memory-${modeOf()}`; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on ? "true" : "false"); });
     paintWays();
-    lessons.el.hidden = filed || logged; filesBox.hidden = !filed; hist.el.hidden = !logged;
+    lessons.el.hidden = filed || logged; filesBox.hidden = !filed; hist.show(logged);
     search.placeholder = filed ? "Search every file" : logged ? "Search the history" : "Search what Claude remembers";
   };
   root.append(h("div", { class: "mem-bar" }, search, h("div", { class: "seg", role: "group", "aria-label": "Show memory as" }, ways)), lessons.el, filesBox, hist.el);
