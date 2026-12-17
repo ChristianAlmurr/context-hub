@@ -649,80 +649,121 @@ def _parts() -> list:
 
 
 WORKTREE_TITLE = "Helpers in worktrees"
-WORKTREE_OK = "Helpers in their own worktree can reach memory and start from your commit"
-
-
+WORKTREE_OK = "They reach memory and start from your commit."
 WORKTREE_PROVEN = KIT / "tests" / "worktrees-proven.json"  # the Claude Code version the kit's test-worktrees.py last passed with
 
 
-def _proven(installed: str) -> str:
-    """What the row adds about Claude Code: the version the kit's worktree tests last passed with, and whether the one
-    installed now is another. "" when the kit has no such record."""
+def _proven(installed: str) -> tuple:
+    """(the version the kit's worktree tests last passed with, the one installed now if it is another): "" for either
+    when there is no record, or nothing differs."""
     try:
         proven = json.loads(WORKTREE_PROVEN.read_text())
         version = proven["version"] if isinstance(proven, dict) and isinstance(proven.get("version"), str) else ""
     except (OSError, ValueError):
         version = ""
-    if not version:
-        return ""
-    now = (installed or "").split()[0] if installed else ""
-    said = f" Proven with Claude Code {version}."
-    if now and now != version:
-        said += f" Claude Code is now {now}: run python3 {pasteable(KIT / 'tests' / 'test-worktrees.py')} to prove it again."
-    return said
+    now = (installed or "").split()[0] if installed and installed.split() else ""
+    return version, (now if version and now and now != version else "")
+
+
+def _names(names: list) -> str:
+    """One or two projects by name; at most three after that, then how many more."""
+    if len(names) <= 2:
+        return " and ".join(names)
+    return ", ".join(names[:3]) + (f" and {len(names) - 3} more" if len(names) > 3 else "")
+
+
+def _by_hand(kind: str, project: str, where: str) -> str:
+    """What only a person can put right, in one short sentence: the project, what is wrong, what to do. No path but the
+    settings file's own name: the paths are in the kit's check, which the row points to."""
+    if kind == "json":
+        return f"{project}'s {where or 'settings file'} isn't valid JSON, so the sync skips it. Put it right by hand."
+    if kind == "shape":
+        return f"{project}'s worktree settings aren't the kind the sync can change. Set them by hand."
+    tree = f"the worktree {where}" if where else "a worktree"
+    if kind == "folder":
+        return f"In {project}, {tree} has a memory folder of its own, not the link. Move what is in it into memory, remove it, then run the fix."
+    if kind == "elsewhere":
+        return f"In {project}, {tree} has a memory link that points somewhere else. Remove it, then run the fix."
+    if kind == "dangling":
+        return f"In {project}, {tree} has a memory link to nothing. Remove it, then run the fix."
+    return f"{project} has something the sync leaves alone. The check says what."
 
 
 def _worktree_row(installed: str = "") -> dict:
     """Whether a helper Claude Code starts in a worktree of its own (Agent isolation, claude --worktree) can reach memory
     and starts from the person's commit, in every project. Every hub session carries both worktree settings itself
     (hub_data.prepare), so what this row finds is about sessions started outside the hub, about worktrees that already
-    exist with no memory/ link, and about settings only a person can put right (the kit's check says which: "by" is "sync"
+    exist with no memory link, and about settings only a person can put right (the kit's check says which: "by" is "sync"
     or "hand"). A repo whose own settings choose another baseRef is its choice ("note"): it applies outside the hub only, so
-    the row says it and stays OK. Claude Code can change how its worktrees work, so the OK text says which version the
-    kit's tests proved it with, and when the installed one is newer; that alone doesn't make the row fail, since nothing is
-    known to be wrong. The kit's check reads files and starts no git, and Health keeps its rows for a minute, so this costs
-    nothing per poll. A repo the hub never runs git in (no_vcs) is left out: the sync runs git in each repo."""
+    the row says it and stays OK. Claude Code can change how its worktrees work, so the OK text names the version the kit's
+    tests proved it with; when this Mac has another, the row says only that the settings are in place and how to prove it
+    again, and stays OK, since nothing is known to be wrong. Only a cross counts as a problem in the Settings nav. The kit's
+    check reads files and starts no git, and Health keeps its rows for a minute, so this costs nothing per poll. A repo the
+    hub never runs git in (no_vcs) is left out: the sync runs git in each repo. The words follow the design's spec
+    (docs/design/orchestrator/spec.md, Phase 0)."""
     import hub_base, hub_data, hub_kit
-    broken = lambda why: {"name": WORKTREE_TITLE, "ok": False, "text": f"The kit couldn't say whether helpers in worktrees reach memory: {why}",
-                          "fix": "Run python3 " + pasteable(KIT / "scripts" / "worktree_context.py") + " check, and read what it says."}
+    check = "python3 " + pasteable(KIT / "scripts" / "worktree_context.py") + " check"
+    broken = lambda why: {"name": WORKTREE_TITLE, "ok": False, "text": f"Couldn't check: {why}.", "fix": check}
     try:
         found = hub_kit.worktree_trouble([store.name for store in hub_data.stores()])
-    except Exception as stop:  # Health still lists the rest, and says this one couldn't be read
-        return broken(stop)
-    synced, by_hand, own = {}, [], []
+    except hub_kit.Silent:
+        return broken("the kit didn't answer in time")
+    except Exception:  # Health still lists the rest, and says this one couldn't be read; the check's own words say why
+        return broken("the kit's check failed")
+    lacks, trees, hand, own, mend = {}, {}, [], [], []
     try:
         for name, repos in found.items():
+            project = hub_data.profile_of(name).get("display") or name
             for repo, said in (repos or {}).items():
                 if hub_base.off_limits(repo):
                     continue
                 for one in said:
                     by, kind = one.get("by"), one.get("kind")
-                    if by == "sync":
-                        synced.setdefault(name, set()).add(kind)
+                    if by == "sync" and kind == "worktree":
+                        trees[project] = trees.get(project, 0) + 1
+                    elif by == "sync":
+                        lacks.setdefault(project, set()).add(kind)
                     elif by == "hand":
-                        by_hand.append(str(one["text"]))
-                    elif by == "note":
-                        own.append(repo)
-    except (AttributeError, KeyError, TypeError) as stop:  # an answer of a shape this hub doesn't know: a kit newer or older than it
-        return broken(f"its answer had a shape this hub doesn't read ({type(stop).__name__})")
-    shown = lambda names: " and ".join(filter(None, [", ".join(names[:-1]), names[-1]])) if names else ""
-    choice = (f" Outside the hub, helpers in {shown([Path(repo).name for repo in own])} start from the remote's default branch:"
-              f" {'its' if len(own) == 1 else 'their'} own settings choose that.") if own else ""
-    proven = _proven(installed)
-    if not synced and not by_hand:
-        return {"name": WORKTREE_TITLE, "ok": True, "text": WORKTREE_OK + ("." + choice + proven if choice or proven else ""), "fix": ""}
+                        hand.append(_by_hand(kind, project, str(one.get("where") or "")))
+                    elif by == "note" and project not in own:
+                        own.append(project)
+                    if by == "sync" or kind in ("folder", "elsewhere", "dangling"):  # these three end with the sync, once the person has moved the old one
+                        mend += [name] if name not in mend else []
+    except (AttributeError, KeyError, TypeError):  # an answer of a shape this hub doesn't know: a kit newer or older than it
+        return broken("its answer had a shape this hub doesn't read")
+    choice = (f"{_names(own)} chose otherwise: outside the hub, {'its' if len(own) == 1 else 'their'} helpers start from the default branch."
+              if own else "")
+    if not lacks and not trees and not hand:
+        version, now = _proven(installed)
+        if now:
+            said = ["The settings are in place.", choice, f"Proven with Claude Code {version}; this Mac now has {now}."]
+            return {"name": WORKTREE_TITLE, "ok": True, "text": " ".join(filter(None, said)),
+                    "fix": "python3 " + pasteable(KIT / "tests" / "test-worktrees.py")}  # Health labels every fix "Fix:"; the spec's "To prove it again:" waits for the row drawing
+        return {"name": WORKTREE_TITLE, "ok": True, "fix": "",
+                "text": " ".join(filter(None, [WORKTREE_OK, choice or (f"Proven with Claude Code {version}." if version else "")]))}
     said = []
-    if synced:
-        projects = [hub_data.profile_of(name).get("display") or name for name in synced]
-        lacks = set().union(*synced.values())
-        if lacks & {"link", "base"}:
-            what = [w for w, kind in (("can't reach memory", "link"), ("start from the remote's default branch, not your commit", "base")) if kind in lacks]
-            said.append(f"In {shown(projects)}, helpers in their own worktree started outside the hub {' and '.join(what)}; hub sessions carry both settings themselves.")
-        if "worktree" in lacks:
-            said.append(f"{'Some' if said else 'In ' + shown(projects) + ', some'} worktrees that already exist have no link to memory.")
-    said += by_hand[:2] + ([f"And {len(by_hand) - 2} more to put right by hand: python3 {pasteable(KIT / 'scripts' / 'worktree_context.py')} check lists them."] if len(by_hand) > 2 else [])
-    fix = f"sh {pasteable(KIT / 'sync-kit.sh')} {' '.join(synced)}" if synced else "By hand, as said: the kit's sync leaves these alone."
-    return {"name": WORKTREE_TITLE, "ok": False, "text": " ".join(said) + choice, "fix": fix}
+    halves = {}  # the projects lacking the same half (or both), in the order found
+    for project, kinds in lacks.items():
+        halves.setdefault((("link" in kinds), ("base" in kinds)), []).append(project)
+    for (link, base), projects in halves.items():
+        what = " and ".join(w for w, on in (("can't reach memory", link), ("start from the default branch, not your commit", base)) if on)
+        if not what:  # a kind of sync this hub doesn't know yet
+            said.append(f"In {_names(projects)}, the kit's sync has something to put right.")
+        elif len(projects) <= 2:
+            said.append(f"In {_names(projects)}, helpers started outside the hub {what}.")
+        else:
+            said.append(f"In {len(projects)} projects, helpers started outside the hub {what}: {_names(projects)}.")
+    if said:
+        said.append("Hub sessions are fine.")
+    said += [f"{n} worktree{'s' if n != 1 else ''} of {project} {'have' if n != 1 else 'has'} no link to memory." for project, n in trees.items()]
+    said += hand[:2] + ([f"And {len(hand) - 2} more: the check lists them."] if len(hand) > 2 else [])
+    if len(hand) > 2:
+        fix = check  # it lists the sync's commands too
+    elif mend:
+        fix = f"sh {pasteable(KIT / 'sync-kit.sh')} {' '.join(mend)}"
+    else:
+        fix = ""  # by hand, as the text says: the kit's sync leaves these alone
+    return {"name": WORKTREE_TITLE, "ok": False, "text": " ".join(said + ([choice] if choice else [])), "fix": fix}
 
 
 # ── about: the version, the branch followed, and what's new since the version the person last saw ──

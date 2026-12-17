@@ -9927,7 +9927,7 @@ function pageSettings() {
     health: () => {
       if (!health) return h("div", { class: "empty-line", role: "status", textContent: "Checking…" });
       const mark_ = (ok) => h("span", { class: `health-mark ${ok === true ? "ok" : ok === false ? "bad" : "na"}`, role: "img", "aria-label": ok === true ? "Fine" : ok === false ? "Problem" : "Not checked" }, ok === true ? svg(UI.check) : ok === false ? svg(UI.close) : null);
-      const command = (text) => /^(launchctl|brew|python3|tailscale) /.test(text);
+      const command = (text) => /^(launchctl|brew|python3|tailscale|sh) /.test(text);
       const fix = (text) => text ? h("div", { class: "health-fix" }, h("span", { class: "faint", textContent: "Fix: " }), command(text) ? [h("code", { textContent: text }), copyButton(text)] : h("span", { textContent: text })) : null;
       return [
         h("h3", { class: "set-sub", textContent: "Config" }),

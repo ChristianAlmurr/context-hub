@@ -318,7 +318,9 @@ def memory_in(tree: Path, real: str):
 
 def found(repo: Path, store: Path, kit: Path) -> list:
     """What keeps helpers in worktrees of a repository of `store` from memory or from this checkout's commit, as
-    (kind, by, sentence). `by` says who puts it right: "sync" (the kit's sync; the sentence ends with it), "hand" (a person:
+    (kind, by, sentence, where). `where` names the one thing it is about, for a reader that words it in its own way (Health):
+    the settings file relative to the repo for "json", the worktree's folder name for "worktree", "folder", "elsewhere" and
+    "dangling", "" for the rest. `by` says who puts it right: "sync" (the kit's sync; the sentence ends with it), "hand" (a person:
     the sync leaves it alone, and the sentence says what to do), or "note" (nothing is wrong: the repo chose it). Kinds:
     sync: "link" (no file names memory in symlinkDirectories), "base" (no baseRef), "worktree" (a worktree with no memory/);
     hand: "json" (a settings file that isn't JSON), "shape" (worktree, symlinkDirectories or baseRef of the wrong type),
@@ -343,7 +345,7 @@ def found(repo: Path, store: Path, kit: Path) -> list:
             parsed[path] = json.loads(path.read_text()) if path.exists() else {}
         except (OSError, ValueError) as error:
             said.append(("json", "hand", f"{path} isn't valid JSON ({str(error).splitlines()[0][:120]}), so neither Claude Code nor the kit's sync can "
-                                         f"read it. Put it right by hand; the sync stops until then"))
+                                         f"read it. Put it right by hand; the sync stops until then", str(path.relative_to(repo))))
     tree = parsed.get(project, {}).get("worktree") if isinstance(parsed.get(project), dict) else None
     shape = None
     if project in parsed and isinstance(parsed[project], dict) and "worktree" in parsed[project]:
@@ -355,56 +357,56 @@ def found(repo: Path, store: Path, kit: Path) -> list:
             shape = f"its worktree.baseRef is {json.dumps(tree['baseRef'])}, not \"head\" or \"fresh\""
     if shape:
         said.append(("shape", "hand", f"{repo}: {shape}, which the kit's sync leaves alone. Set it by hand in {project}: "
-                                      f"\"worktree\": {{\"symlinkDirectories\": [\"{MEMORY}\"], \"baseRef\": \"head\"}}"))
+                                      f"\"worktree\": {{\"symlinkDirectories\": [\"{MEMORY}\"], \"baseRef\": \"head\"}}", ""))
     elif project in parsed:
         state = worktree_settings(repo, repo)
         if not state["memory"]:
             said.append(("link", "sync", f"{repo}: a helper in a worktree of its own can't reach memory, because its settings don't name "
-                                         f"\"{MEMORY}\" in worktree.symlinkDirectories. {fix}"))
+                                         f"\"{MEMORY}\" in worktree.symlinkDirectories. {fix}", ""))
         if state["base"] is None:
             said.append(("base", "sync", f"{repo}: a helper in a worktree of its own started outside Context Hub starts from the remote's "
-                                         f"default branch, not your commit, because worktree.baseRef is not set. {fix}"))
+                                         f"default branch, not your commit, because worktree.baseRef is not set. {fix}", ""))
         elif state["base"] != "head":
             said.append(("base_own", "note", f"{repo}: its settings set worktree.baseRef to \"{state['base']}\", so a helper in a worktree of "
                                              f"its own started outside Context Hub starts from the remote's default branch. That is the repo's "
-                                             f"own choice, which a sync keeps"))
+                                             f"own choice, which a sync keeps", ""))
     real = os.path.realpath(store)
     for tree in worktrees_of(repo):
         what = memory_in(tree, real)
         link = tree / MEMORY
         if what == "missing":
-            said.append(("worktree", "sync", f"{tree}, a worktree of {repo}, has no memory/ link to the store. {fix}"))
+            said.append(("worktree", "sync", f"{tree}, a worktree of {repo}, has no memory/ link to the store. {fix}", tree.name))
         elif what == "folder":
             said.append(("folder", "hand", f"{link} is a folder or file of its own, not a link to the store, and the kit's sync leaves it "
-                                           f"alone. Move what is in it into memory by hand, remove it, and run the sync again"))
+                                           f"alone. Move what is in it into memory by hand, remove it, and run the sync again", tree.name))
         elif what == "elsewhere":
             said.append(("elsewhere", "hand", f"{link} is a link to {os.path.realpath(link)}, not to the store {real}, and the kit's sync "
-                                              f"leaves it alone. Remove that link by hand if it is wrong, and run the sync again"))
+                                              f"leaves it alone. Remove that link by hand if it is wrong, and run the sync again", tree.name))
         elif what == "dangling":
             said.append(("dangling", "hand", f"{link} is a link to {os.readlink(link)}, which isn't there, and the kit's sync leaves it alone. "
-                                             f"Remove that link by hand, and run the sync again"))
+                                             f"Remove that link by hand, and run the sync again", tree.name))
     return said
 
 
 def problems(repo: Path, store: Path, kit: Path) -> list:
     """found()'s problems, as sentences: what `amk status` lists among a store's problems."""
-    return [sentence for _, by, sentence in found(repo, store, kit) if by != "note"]
+    return [sentence for _, by, sentence, _ in found(repo, store, kit) if by != "note"]
 
 
 def notes(repo: Path, store: Path, kit: Path) -> list:
     """found()'s notes, as sentences: what `amk status` says about a repo without calling it a problem."""
-    return [sentence for _, by, sentence in found(repo, store, kit) if by == "note"]
+    return [sentence for _, by, sentence, _ in found(repo, store, kit) if by == "note"]
 
 
 def check(stores: list, kit: Path) -> dict:
-    """{store name: {repository: [{"kind", "by", "text"}]}} for the stores given (store folders), every repository their roots.txt lists."""
+    """{store name: {repository: [{"kind", "by", "text", "where"}]}} for the stores given (store folders), every repository their roots.txt lists."""
     out = {}
     for store in stores:
         try:
             lines = (store / "roots.txt").read_text().splitlines()
         except (OSError, ValueError):
             lines = []
-        out[store.name] = {line.strip(): [{"kind": kind, "by": by, "text": text} for kind, by, text in found(Path(os.path.expanduser(line.strip())), store, kit)]
+        out[store.name] = {line.strip(): [{"kind": kind, "by": by, "text": text, "where": where} for kind, by, text, where in found(Path(os.path.expanduser(line.strip())), store, kit)]
                            for line in lines if line.strip()}
     return out
 

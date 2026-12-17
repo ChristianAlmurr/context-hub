@@ -1457,15 +1457,19 @@ starting point before the switch is first used, and Health says when the two dis
 
 Health lists what is wrong with the config and whether Claude Code, tmux, the hub's hooks, the kit and the launchd job
 are in place, each with a fix. **Helpers in worktrees** says whether a helper Claude Code starts in a worktree of its
-own can reach memory and starts from your commit, in every project. Hub sessions carry both settings themselves, so
-what it finds is about sessions started outside the hub, and about worktrees that already exist with no link. It names
-any project where one can't, with the kit's sync as the fix; a state the sync can't mend (settings that aren't JSON, a
-value of the wrong type, a worktree's `memory` that is a folder, a link elsewhere or dangling) is said as it is, with
-what to do by hand. A repo whose own settings choose another `baseRef` keeps the row OK, and the row says that applies
-outside the hub. The OK text ends with the Claude Code version the kit's `tests/test-worktrees.py` last passed with;
-when the installed one differs, the row stays OK and says to run that test again (nothing is known to be wrong, only
-unproven). It reads settings files and runs no git (the kit's `worktree_context.py check`), and leaves out
-repos listed as `no_vcs`. `tests/worktree_health_check.py` checks it offline. `python3 hub/server.py --check` prints the same in a terminal and exits 1 when
+own can reach memory and starts from your commit, in every project: "They reach memory and start from your commit.
+Proven with Claude Code 2.1.351." Hub sessions carry both settings themselves, so what it finds is about sessions started
+outside the hub, and about worktrees that already exist with no link: "In tidepool, helpers started outside the hub can't
+reach memory and start from the default branch, not your commit. Hub sessions are fine." (only the half that fails is
+said; three projects or more are counted, with at most three names), and "2 worktrees of tidepool have no link to memory.",
+with the kit's sync of every such project as the fix. A state the sync can't mend (settings that aren't JSON, a value of
+the wrong type, a worktree's `memory` that is a folder, a link elsewhere or dangling) gets one short sentence of what to
+do by hand. A repo whose own settings choose another `baseRef` keeps the row OK: "atlas-notes chose otherwise: outside the
+hub, its helpers start from the default branch." When the installed Claude Code differs from the one the kit's
+`tests/test-worktrees.py` last passed with, the row stays OK, says only "The settings are in place." and both versions,
+and gives that test as the fix (nothing is known to be wrong, only unproven); the Settings nav counts a cross only. The
+words follow `docs/design/orchestrator/spec.md`. It reads settings files and runs no git (the kit's `worktree_context.py
+check`), and leaves out repos listed as `no_vcs`. `tests/worktree_health_check.py` checks it offline. `python3 hub/server.py --check` prints the same in a terminal and exits 1 when
 something is wrong. About shows the version and the branch followed, checks for updates, and lists what changed since
 the version you last saw; after an update a banner offers it once. The server keeps the commit it started from
 (`running.json`): when its clone has moved on and the hub's code with it, the notice offers the restart, and `update.sh`

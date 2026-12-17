@@ -711,7 +711,7 @@ def problems(store: Path) -> list:
 
 def worktree_trouble(names: list) -> dict:
     """What keeps helpers in worktrees of their own from memory, or from the person's commit, in each store's repositories:
-    {store: {repo: [{"kind", "text"}]}}, from the kit's own check (worktree_context.py check), which reads settings files and
+    {store: {repo: [{"kind", "by", "text", "where"}]}}, from the kit's own check (worktree_context.py check), which reads settings files and
     each repository's list of worktrees and starts no git. Raises Silent when the kit doesn't answer, Refused when it fails."""
     if not names:
         return {}
