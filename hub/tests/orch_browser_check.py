@@ -394,6 +394,10 @@ class CDP:
         return waited(lambda: self.js(expression), seconds)
 
 
+HOLD_START = """window._posts = []; const realFetch = window.fetch; window.fetch = (u, o) => { if (String(u).endsWith('/api/sessions') && o && o.method === 'POST') { _posts.push(JSON.parse(o.body)); return Promise.resolve(new Response(JSON.stringify({ error: 'Held by the test.' }), { status: 400, headers: { 'Content-Type': 'application/json' } })); } return realFetch(u, o); };"""
+NO_FILES = """const realFetch2 = window.fetch; window.fetch = async (u, o) => { const r = await realFetch2(u, o); if (/\\/api\\/p\\/[^/]+\\/(home|agents)$/.test(String(u))) { const d = await r.clone().json().catch(() => null); if (d) return new Response(JSON.stringify(Array.isArray(d) ? [] : { ...d, agents: [] }), { status: r.status, headers: { 'Content-Type': 'application/json' } }); } return r; };"""
+
+
 def page_of(width, height, mobile=False, light=False, reduce=False, init=""):
     target = json.load(urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{PORT}/json/new?about:blank", method="PUT")))
     c = CDP(target["webSocketDebuggerUrl"])
@@ -809,6 +813,79 @@ try:
     check("With an orchestrator checks the roles' skills first", c.wait("document.querySelector('.or-start [data-key=start-orch]').getAttribute('aria-checked') === 'true'") and waited(lambda: any("/api/orch/check" in u for u in c.requests), 5), c.requests[-5:])
     check("Home's start box has nothing of it", go(c, "#/", "document.querySelector('.hm-needs, .start, main')") and not c.js("!!document.querySelector('.or-start')"))
 
+    # ── New session: Run as [108, spec 1.7]. Nothing real starts: the page's POST /api/sessions is held and read. ──
+    agent_dir = FOLDER / ".claude" / "agents"
+    agent_dir.mkdir(parents=True, exist_ok=True)
+    (agent_dir / "proofreader.md").write_text("---\nname: proofreader\ndescription: Reads a page for typos and nothing else.\n---\nRead the page. List each typo with its line.\n")
+    ra = page_of(1440, 900, init=HOLD_START)
+    go(ra, f"#/p/{NAME}/new", "document.querySelector('.or-runas-row [data-key=runas]')")
+    check("Run as sits beside How it starts, Claude chosen", ra.js("document.querySelector('.or-start').nextElementSibling?.classList.contains('or-runas-row')") and ra.js("document.querySelector('[data-key=runas]').textContent") == "Claude")
+    ra.js("document.querySelector('[data-key=runas]').focus()")
+    ra.key("ArrowDown")
+    check("Run as: the down arrow opens the list, focus on the chosen row", ra.wait("document.activeElement?.dataset.key === 'runas-claude'"), ra.js("document.activeElement?.outerHTML.slice(0,80)"))
+    menu_rows = ra.js("[...document.querySelectorAll('.or-runas [role=menuitemradio]')].map(b => b.dataset.key)")
+    check("Run as lists Claude, then the roles, then the agent files", menu_rows[0] == "runas-claude" and menu_rows[1].startswith("runas-role:") and "runas-file:proofreader" in menu_rows and max(i for i, k in enumerate(menu_rows) if k.startswith("runas-role:")) < menu_rows.index("runas-file:proofreader"), menu_rows)
+    check("Run as: each group is named by its label, and the files' line describes them", ra.js("[...document.querySelectorAll('.or-runas [role=group]')].map(g => document.getElementById(g.getAttribute('aria-labelledby')).textContent)") == ["Roles", "Agent files"] and ra.js("document.getElementById(document.querySelector('.or-runas [role=group]:last-of-type').getAttribute('aria-describedby'))?.textContent") == "Each runs in place of Claude Code's own instructions.")
+    check("Run as: a starter nobody changed says Draft", ra.js("!!document.querySelector('.or-runas [data-key=\"runas-role:designer\"] .tag')"))
+    ra.key("End")
+    check("Run as: End goes to the last row", ra.js("document.activeElement === [...document.querySelectorAll('.or-runas [role=menuitemradio]')].pop()"))
+    ra.key("Escape")
+    check("Run as: Esc closes, focus back on the pill", ra.wait("!document.querySelector('.or-runas') && document.activeElement?.dataset.key === 'runas'"))
+    ra.key("Enter")
+    ra.wait("!!document.querySelector('.or-runas')")
+    ra.js("document.querySelector('.or-runas [data-key=\"runas-role:designer\"]').focus()")
+    ra.key("Enter")
+    check("Run as a role: the pill says its name and the preview the role's file", ra.wait("document.querySelector('[data-key=runas]')?.textContent === 'Designer'") and ra.js("document.querySelector('.composer .command').textContent").endswith("--append-system-prompt-file …/<session id>/role.md") and "--agent" not in ra.js("document.querySelector('.composer .command').textContent"), ra.js("document.querySelector('.composer .command').textContent"))
+    check("Run as: Enter picks and closes, focus back on the pill", ra.js("!document.querySelector('.or-runas') && document.activeElement?.dataset.key === 'runas'"))
+    lacks = [m["skill"] for m in api("GET", f"/api/orch/check?project={NAME}&mode=auto")[1].get("missing", []) if m.get("role") == "designer"]
+    check("Run as a role: the line under the box names what this project lacks, or nothing", (ra.wait("!!document.querySelector('[data-key=runas-missing]')") and all(k in ra.js("document.querySelector('[data-key=runas-missing]').textContent") for k in lacks)) if lacks else not ra.js("!!document.querySelector('[data-key=runas-missing]')"), [lacks, ra.js("document.querySelector('.composer .note')?.textContent")])
+    ra.js("document.querySelector('.composer textarea').value = 'Draw the empty state'; document.querySelector('.composer textarea').dispatchEvent(new Event('input', { bubbles: true }))")
+    ra.click(".composer .start")
+    check("a role's start posts role, and no agent file", ra.wait("_posts.length === 1") and ra.js("_posts[0].role") == "designer" and ra.js("_posts[0].agent") == "" and not ra.js("_posts[0].orchestrator"), ra.js("_posts"))
+    ra.click(".or-start [data-key='start-orch']")
+    check("With an orchestrator sets Run as aside by itself, and says so once", ra.wait("!!document.querySelector('[data-key=runas-aside]') && !document.querySelector('[data-key=runas]')") and "set aside" in ra.js("document.getElementById('say').textContent") and "--append-system-prompt-file" not in ra.js("document.querySelector('.composer .command').textContent") and not ra.js("!!document.querySelector('.or-start .or-warn')"), [ra.js("document.querySelector('.or-runas-row')?.textContent"), ra.js("document.getElementById('say').textContent")])
+    ra.click(".composer .start")
+    check("the orchestrator's start sends no role and no agent file", ra.wait("_posts.length === 2") and ra.js("_posts[1].orchestrator") is True and not ra.js("_posts[1].role") and ra.js("_posts[1].agent") == "", ra.js("_posts[1]"))
+    ra.click(".or-start [data-key='start-one']")
+    check("One session brings back what was chosen", ra.wait("document.querySelector('[data-key=runas]')?.textContent === 'Designer'"))
+    ra.click("[data-key=runas]")
+    ra.wait("!!document.querySelector('.or-runas')")
+    ra.click(".or-runas [data-key='runas-file:proofreader']")
+    check("Run as an agent file: its name in mono, --agent in the preview", ra.wait("document.querySelector('[data-key=runas] span.mono')?.textContent === 'proofreader'") and ra.js("document.querySelector('.composer .command').textContent").endswith("--agent proofreader"), ra.js("document.querySelector('.composer .command').textContent"))
+    check("an agent file: the line under the box says what it is, plain, with Make it a role", ra.js("document.querySelector('.or-runas-note')?.textContent") == "proofreader is an agent file: it runs in place of Claude Code's own instructions. A role adds to them instead. Make it a role" and not ra.js("!!document.querySelector('.or-runas-note').closest('.or-warn')"), ra.js("document.querySelector('.or-runas-note')?.textContent"))
+    ra.click(".composer .start")
+    check("an agent file's start posts agent, and no role", ra.wait("_posts.length === 3") and ra.js("_posts[2].agent") == "proofreader" and not ra.js("_posts[2].role"), ra.js("_posts[2]"))
+    ra.key("Escape")  # the start that was held left its toast
+    ra.js("document.querySelector('[data-key=runas-make]').click()")  # an inline link over two lines: its box's middle is the text beside it
+    check("Make it a role opens Settings › Roles on that file's own button; nothing is made", ra.wait("location.hash === '#/settings/roles' && document.activeElement?.getAttribute('aria-label') === 'Make proofreader a role'", 8) and not any(r.get("id", "").startswith("proofreader") for r in api("GET", "/api/roles")[1].get("roles", [])), [ra.js("location.hash"), ra.js("document.activeElement?.outerHTML.slice(0,100)")])
+    go(ra, f"#/p/{NAME}/new", "document.querySelector('.composer textarea')")
+    check("and what was typed is still in the box on the way back", ra.wait("document.querySelector('.composer textarea').value === 'Draw the empty state'"), ra.js("document.querySelector('.composer textarea').value"))
+    go(ra, f"#/p/{NAME}", "document.querySelector('.composer .bar')")
+    check("the box's toolbar keeps today's pill while there are agent files", ra.wait("!!document.querySelector('.composer .bar [data-key=runas]')"))
+    check("Run as has no console errors", not ra.errors, ra.errors)
+    close(ra)
+    nf = page_of(1440, 900, init=NO_FILES)
+    go(nf, f"#/p/{NAME}", "document.querySelector('.composer .bar')")
+    time.sleep(1.5)
+    check("roles and no agent files: no Run as pill in the box's toolbar", not nf.js("!!document.querySelector('.composer .bar [data-key=runas], .composer .bar .pill[title=\"Run as\"]')"), nf.js("document.querySelector('.composer .bar')?.textContent"))
+    go(nf, f"#/p/{NAME}/new", "document.querySelector('.or-start')")
+    check("roles and no agent files: Run as is in More options, Claude and Roles only", nf.wait("!!document.querySelector('.or-runas-row [data-key=runas]')") and (nf.click("[data-key=runas]") or True) and nf.wait("!!document.querySelector('.or-runas')") and nf.js("[...document.querySelectorAll('.or-runas .menu-group')].map(g => g.textContent)") == ["Roles"])
+    close(nf)
+    # The session panel: what a session was started as
+    meta_path = hub.META / f"{S['plain']}.json"
+    meta = json.loads(meta_path.read_text())
+    meta_path.write_text(json.dumps({**meta, "role": {"id": "designer", "name": "Designer", "version": 3}}))
+    pa = page_of(1440, 900)
+    go(pa, f"#/s/{S['plain']}", "document.querySelector('.pane')")
+    pa.js("tick()")
+    check("the panel says what a session ran as: the role and its version, a link to it", pa.wait("(tick(), true) && [...document.querySelectorAll('.sp-row')].some(r => r.textContent === 'Run asDesigner, version 3' && r.querySelector('a[href=\"#/settings/roles/designer\"]'))", 8), pa.js("[...document.querySelectorAll('.sp-row')].map(r => r.textContent)"))
+    meta_path.write_text(json.dumps({**meta, "agent": "proofreader"}))
+    pa.js("tick()")
+    time.sleep(1.1); pa.js("tick()")
+    check("… or the agent file", pa.wait("(tick(), [...document.querySelectorAll('.sp-row')].some(r => r.textContent === 'Run asproofreader, an agent file'))", 15), pa.js("[...document.querySelectorAll('.sp-row')].map(r => r.textContent)"))
+    meta_path.write_text(json.dumps(meta))
+    close(pa)
+
     # ── A phone ──
     p = page_of(390, 844, mobile=True)
     check("on a phone the plan is a full sheet", go(p, f"#/s/{S['phone']}/plan", "document.querySelector('dialog.or-sheet[open] .or-rows')"))
@@ -893,6 +970,11 @@ try:
     check("off: the sidebar has no orchestrator line", "The plan waits for you" not in (off.js(f"document.querySelector('#side [data-sid=\"{S['phone']}\"]')?.textContent") or ""))
     go(off, f"#/p/{NAME}/new", "document.querySelector('.choice')")
     check("off: New session has no choice of how it starts", not off.js("!!document.querySelector('.or-start')"))
+    check("off: Run as is today's: a plain pill under its heading", off.wait("[...document.querySelectorAll('.choice h2')].some(h => h.textContent === 'Run as' && h.nextElementSibling?.matches('.pill:not(.or-runas-pill)'))") and not off.js("!!document.querySelector('.or-runas-row, [data-key=runas]')"))
+    off.js("[...document.querySelectorAll('.choice h2')].find(h => h.textContent === 'Run as').nextElementSibling.click()")
+    check("off: its menu is Claude then the files, one flat list, no labels or lines", off.wait("!!document.querySelector('.popup.menu')") and off.js("document.querySelectorAll('.popup.menu .menu-group, .popup.menu .or-runas-line').length") == 0 and off.js("[...document.querySelectorAll('.popup.menu [role=menuitemradio] b')].map(b => b.textContent)")[0] == "Claude" and "proofreader" in off.js("[...document.querySelectorAll('.popup.menu [role=menuitemradio] b')].map(b => b.textContent)"), off.js("[...document.querySelectorAll('.popup.menu [role=menuitemradio] b')].map(b => b.textContent)"))
+    off.js("[...document.querySelectorAll('.popup.menu [role=menuitemradio]')].find(b => b.textContent.startsWith('proofreader')).click()")
+    check("off: --agent in the preview, no line under the box", off.wait("document.querySelector('.composer .command').textContent.endsWith('--agent proofreader')") and not off.js("!!document.querySelector('.or-runas-note')"))
     check("off: no console errors", not off.errors, off.errors)
     close(off)
     api("PUT", "/api/settings", {"feature_orchestrator": True})

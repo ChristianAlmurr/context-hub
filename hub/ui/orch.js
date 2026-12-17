@@ -1250,7 +1250,7 @@
       el: ({ tasks, agent, mode }) => {
         if (!on()) return null;
         if (orch) ask(mode);
-        const blocked = tasks > 1 ? "An orchestrator is one session with one task: take the other agents out first." : agent ? "An orchestrator runs as Claude itself: set Run as back to Claude first." : "";
+        const blocked = tasks > 1 ? "An orchestrator is one session with one task: take the other agents out first." : "";  // Run as steps aside by itself [108]
         const names = check && check.roles ? check.roles.map((r) => r.name || r.id) : [];
         return h("div", { class: "choice or-start" }, h("h2", { id: `or-start-${projectName}`, textContent: "How it starts" }),
           h("div", { class: "seg", role: "radiogroup", "aria-labelledby": `or-start-${projectName}` },
@@ -1266,11 +1266,132 @@
     };
   };
 
+  // ── New session's "Run as" [108, spec 1.7]: Claude, the hub's roles, the person's agent files. A role starts a normal
+  // session with its text added (POST /api/sessions {role}); an agent file runs with --agent, as today. app.js's composer
+  // asks this for its pill, its row in More options, the preview's flag, the line under the box and the start's body;
+  // with the feature off it isn't asked and the composer is exactly as before. ──
+  const RUN_ROLE = {};  // the role chosen per project, so the box and More options agree, as prefs.agent does
+  let rolesList = null, rolesAsk = null;  // null: not asked; "loading"; "failed"; or the roles that are on, in Settings' order
+  const loadRoles = (then) => {
+    if (rolesAsk) return rolesAsk.then(then);
+    rolesList = "loading";
+    rolesAsk = api("/api/roles").then((d) => { rolesList = ((d && d.roles) || []).filter((r) => !r.off && !r.broken && r.name); },
+      () => { rolesList = "failed"; rolesAsk = null; });
+    return rolesAsk.then(then);
+  };
+  const runAs = (projectName, { paint, setAgent, orch }) => {
+    if (!on()) return null;
+    const checks = {};  // project|mode → /api/orch/check, for the skills a role names that this project lacks
+    let aside = false;
+    const roles = () => Array.isArray(rolesList) ? rolesList : [];
+    const chosenRole = () => { const id = RUN_ROLE[projectName]; if (!id) return null; if (!Array.isArray(rolesList)) return rolesList === "failed" ? null : { id, name: id, pending: true }; return roles().find((r) => r.id === id) || null; };
+    const pickRole = (id) => { if (id) RUN_ROLE[projectName] = id; else delete RUN_ROLE[projectName]; };
+    loadRoles(() => paint());
+    const value = (agent) => { const r = chosenRole(); return r ? { kind: "role", text: r.name } : agent ? { kind: "file", text: agent } : { kind: "claude", text: "Claude" }; };
+    const isAside = () => !!(orch && orch());
+    const watchAside = (agent) => {
+      const now = isAside();
+      if (now && !aside && value(agent).kind !== "claude") say("Run as is set aside: the orchestrator hands the work to roles itself.");
+      aside = now;
+    };
+    const menu = (anchor, agent, agents) => {
+      document.querySelectorAll(".popup.or-runas").forEach((m) => m.remove());
+      const v = value(agent), rect = anchor.getBoundingClientRect();
+      let popup = null;
+      const close = (refocus = true) => { popup.remove(); document.removeEventListener("mousedown", away, true); window.removeEventListener("hashchange", left); if (refocus && anchor.isConnected) anchor.focus(); };
+      const left = () => close(false);
+      const away = (e) => { if (!popup.contains(e.target)) close(); };
+      const choose = (run) => () => { run(); close(); paint(); };
+      const row = (on, label, more, body, run, key) => h("button", { type: "button", role: "menuitemradio", "aria-checked": on ? "true" : "false", class: on ? "on" : "", "data-key": key, onclick: choose(run) },
+        body, h("span", { class: "menu-text" }, label, more ? h("small", { dir: "auto", textContent: more }) : null), on ? svg(UI.check) : null);
+      const group = (id, title, line, rows) => h("div", { role: "group", "aria-labelledby": `${id}-h`, "aria-describedby": line ? `${id}-d` : undefined },
+        h("div", { class: "menu-group", id: `${id}-h`, textContent: title }), line ? h("div", { class: "or-runas-line", id: `${id}-d`, textContent: line }) : null, rows);
+      const roleRows = rolesList === "loading" ? [h("div", { class: "or-runas-skel", "aria-busy": "true" }, h("span", { class: "sr-only", textContent: "Loading the roles" }), h("span", { class: "skel", style: "--w:70%;height:14px" }))]
+        : rolesList === "failed" ? [h("button", { type: "button", role: "menuitem", "data-key": "runas-roles-retry", onclick: (e) => { e.stopPropagation(); loadRoles(() => { close(false); menu(anchor, agent, agents); }); rolesList = "loading"; fill(e.currentTarget, h("span", { class: "menu-text" }, h("b", { textContent: "Loading the roles…" }))); } },
+          h("span", { class: "menu-text" }, h("b", { textContent: "The roles didn't load. Try again" })))]
+        : roles().map((r) => row(v.kind === "role" && chosenRole().id === r.id, h("b", { dir: "auto" }, r.name, r.draft ? h("span", { class: "tag", textContent: "Draft" }) : null), r.use_when,
+          roleMark(r.mark || r.id, 14), () => { pickRole(r.id); setAgent(""); }, `runas-role:${r.id}`));
+      const hasRoles = rolesList === "loading" || rolesList === "failed" || roles().length > 0;
+      popup = h("div", { class: "popup menu or-runas", role: "menu", "aria-label": "Run as", style: `left:${Math.max(8, Math.min(rect.left, window.innerWidth - 340))}px`,
+        onkeydown: (e) => {
+          const rows = [...popup.querySelectorAll("button")];
+          const at = rows.indexOf(document.activeElement);
+          if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); return; }
+          if (e.key === "Tab") { close(); return; }
+          const to = e.key === "ArrowDown" ? (at + 1) % rows.length : e.key === "ArrowUp" ? (at - 1 + rows.length) % rows.length : e.key === "Home" ? 0 : e.key === "End" ? rows.length - 1 : -1;
+          if (to >= 0) { e.preventDefault(); rows[to].focus(); }
+        } },
+        row(v.kind === "claude", h("b", { textContent: "Claude" }), "The main agent, with no special role", null, () => { pickRole(""); setAgent(""); }, "runas-claude"),
+        hasRoles ? group("runas-roles", "Roles", "", roleRows) : null,
+        agents.length ? group("runas-files", "Agent files", "Each runs in place of Claude Code's own instructions.",
+          agents.map((a) => row(v.kind === "file" && agent === a.name, h("b", { class: "mono", dir: "auto", textContent: a.name }), a.description, null, () => { pickRole(""); setAgent(a.name); }, `runas-file:${a.name}`))) : null);
+      (anchor.closest("dialog") || document.body).append(popup);
+      const under = window.innerHeight - rect.bottom - 14, over = rect.top - 14, above = under < Math.min(popup.scrollHeight, window.innerHeight * 0.6) && over > under;
+      popup.style.setProperty("--menu-room", `${Math.round(Math.max(120, above ? over : under))}px`);
+      if (above) popup.style.bottom = `${window.innerHeight - rect.top + 6}px`; else popup.style.top = `${rect.bottom + 6}px`;
+      document.addEventListener("mousedown", away, true);
+      window.addEventListener("hashchange", left);
+      const first = popup.querySelector("button.on") || popup.querySelector("button");
+      if (first && !phone.matches) first.focus(); else { popup.tabIndex = -1; popup.focus(); if (first) first.scrollIntoView({ block: "nearest" }); }
+    };
+    const pillOf = (agent, agents) => {
+      const v = value(agent);
+      return h("button", { type: "button", class: "pill or-runas-pill", title: "Run as", "aria-haspopup": "menu", "aria-label": `Run as: ${v.text}`, "data-key": "runas",
+        onclick: (e) => menu(e.currentTarget, agent, agents), onkeydown: (e) => { if (e.key === "ArrowDown") { e.preventDefault(); menu(e.currentTarget, agent, agents); } } },
+      h("span", { class: v.kind === "file" ? "mono" : "", dir: "auto", textContent: v.text }), svg(UI.updown));
+    };
+    const offered = (agents) => agents.length > 0 || roles().length > 0;
+    return {
+      // The box's toolbar: today's rule (an agent file exists), or whatever isn't Claude is chosen; never while an
+      // orchestrator is chosen (the box has no such choice, so only More options sets it aside).
+      pill: (agent, agents) => { watchAside(agent); return !isAside() && (agents.length || value(agent).kind !== "claude") ? pillOf(agent, agents) : null; },
+      // More options: a row beside How it starts when there is anything to run as.
+      row: (agent, agents) => {
+        watchAside(agent);
+        if (!offered(agents) && value(agent).kind === "claude") return null;
+        return h("div", { class: "choice or-runas-row" }, h("h2", { textContent: "Run as" }),
+          isAside() ? h("p", { class: "or-note", "data-key": "runas-aside", textContent: "The orchestrator hands the work to roles itself. You see its plan first." }) : pillOf(agent, agents));
+      },
+      // The preview prints what the hub will run: the role's file is written at the start, in the session's own folder.
+      flag: (agent) => isAside() ? null : chosenRole() ? "--append-system-prompt-file …/<session id>/role.md" : agent ? `--agent ${agent}` : null,
+      note: (agent, mode, display) => {
+        if (isAside()) return null;
+        const r = chosenRole();
+        if (agent && !r) return h("span", { class: "or-runas-note" }, h("code", { textContent: agent }), " is an agent file: it runs in place of Claude Code's own instructions. A role adds to them instead. ",
+          h("a", { class: "rv-link", href: "#/settings/roles", "data-key": "runas-make", textContent: "Make it a role", onclick: (e) => { e.preventDefault(); go("#/settings/roles"); focusMake(agent); } }));
+        if (!r || r.pending) return null;
+        const key = `${projectName}|${mode || ""}`;
+        if (!checks[key]) { checks[key] = { asking: true }; api(`/api/orch/check?project=${encodeURIComponent(projectName)}&mode=${encodeURIComponent(mode || "")}`).then((d) => { checks[key] = d || {}; paint(); }, () => { checks[key] = {}; }); }
+        const lacks = ((checks[key] || {}).missing || []).filter((m) => m.role === r.id).map((m) => m.skill);
+        if (!lacks.length) return null;
+        return h("div", { class: "or-warn", role: "status", "data-key": "runas-missing" }, icon("warn"), h("span", {}, `${The(r.name)} names the ${lacks.length === 1 ? "skill" : "skills"} `,
+          lacks.flatMap((sk, i) => [i ? (i === lacks.length - 1 ? " and " : ", ") : "", h("code", { textContent: sk })]),
+          `, which ${lacks.length === 1 ? "isn't" : "aren't"} installed for ${display}. It would start without ${lacks.length === 1 ? "it" : "them"} and say nothing. `,
+          h("a", { class: "rv-link", href: `#/settings/roles/${encodeURIComponent(r.id)}`, textContent: "Open the role" })));
+      },
+      // What the start sends: the role, or the agent file (today's field), and neither beside an orchestrator.
+      body: (agent, here) => { const r = chosenRole(); if (!here || isAside()) return { agent: "" }; return r && !r.pending ? { role: r.id, agent: "" } : { agent: agent || "" }; },
+    };
+  };
+  // Settings › Roles, with the focus on that file's "Make it a role": nothing is made from New session.
+  const focusMake = (name) => {
+    let tries = 0;
+    const find = () => { const b = document.querySelector(`button[aria-label="Make ${name.replace(/["\\]/g, "\\$&")} a role"]`); if (b) { b.scrollIntoView({ block: "center" }); b.focus(); return; } if (++tries < 40) setTimeout(find, 100); };
+    setTimeout(find, 60);
+  };
+  // The session panel's Session block: what a session was started as.
+  const runAsRow = (s, spRow) => {
+    if (!on() || !s || s.kind !== "claude") return null;
+    if (s.role && s.role.id) return spRow("Run as", h("a", { class: "rv-link", href: `#/settings/roles/${encodeURIComponent(s.role.id)}`, "data-key": "sp-runas", textContent: `${s.role.name || s.role.id}${s.role.version ? `, version ${s.role.version}` : ""}` }));
+    if (s.agent) return spRow("Run as", h("span", {}, h("code", { textContent: s.agent }), ", an agent file"));
+    return null;
+  };
+
   // ── The quiet line under the session, in the sidebar and on Home ──
   const line = (s) => has(s) && s.orch.line ? s.orch.line : null;
 
   // The sidebar keeps a finished orchestrator's second line while a role of it works or waits, or something waits for you.
   const busy = (s) => has(s) && (needsOf(s.orch.needs).length > 0 || (s.orch.roles || []).some((r) => r.state === "working" || r.state === "waits"));
 
-  window.hubOrch = { on, has, line, busy, chatBox, placeholder, sheet: homeSheet, needRow, moreNeeds, crew, later, planKey, picker, mark: roleMark, feed, watch };
+  window.hubOrch = { on, has, line, busy, chatBox, placeholder, sheet: homeSheet, needRow, moreNeeds, crew, later, planKey, picker, runAs, runAsRow, mark: roleMark, feed, watch };
 })();

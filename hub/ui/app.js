@@ -3543,6 +3543,7 @@ function composer({ name, full, splitWith, pick, unpicked = false }) {
   const p = project(name);
   let agents = [], shell = false, touched = false, isolate = false, skipHint = false, repo = p.repos[0], startError = "";
   const orchPick = full && !p.hub && window.hubOrch ? window.hubOrch.picker(name, () => paint()) : null;  // One session | With an orchestrator (ui/orch.js)
+  const runAs = !p.hub && window.hubOrch ? window.hubOrch.runAs(name, { paint: () => paint(), setAgent: (a) => { prefs.agent = a; }, orch: () => !!(orchPick && orchPick.chosen()) }) : null;  // Run as: Claude, roles, agent files (ui/orch.js)
   // What you've typed stays with the project until it's started. The dock shows the first task and holds on to the rest.
   const draftKey = `draft:${unpicked ? "" : name}`, later = [];
   let offered = "";  // the last idea placed in the box: replacing it loses nothing you typed
@@ -3603,7 +3604,7 @@ function composer({ name, full, splitWith, pick, unpicked = false }) {
   };
   const tile = (item, on, run) => h("button", { type: "button", class: `tile ${on ? "on" : ""}`, role: "radio", "aria-checked": on ? "true" : "false", tabIndex: on ? 0 : -1, onclick: run, onkeydown: radioKeys }, h("b", { textContent: item.name }), h("span", { textContent: item.say }));
   function paint() {
-    const flags = [p.hub ? "--dangerously-skip-permissions" : `--permission-mode ${prefs.mode}`, `--model ${prefs.model}`, prefs.effort ? `--effort ${prefs.effort}` : null, prefs.agent ? `--agent ${prefs.agent}` : null].filter(Boolean).join(" ");
+    const flags = [p.hub ? "--dangerously-skip-permissions" : `--permission-mode ${prefs.mode}`, `--model ${prefs.model}`, prefs.effort ? `--effort ${prefs.effort}` : null, runAs ? runAs.flag(prefs.agent) : prefs.agent ? `--agent ${prefs.agent}` : null].filter(Boolean).join(" ");
     preview.textContent = shell ? "zsh" : `${codeMode() ? "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1 " : ""}claude ${flags}`;
     const first = boxes[0].value.trim();
     const working = busy();
@@ -3611,13 +3612,13 @@ function composer({ name, full, splitWith, pick, unpicked = false }) {
     fill(note,
       startError ? h("span", { textContent: startError }) : !shell && working && !wantsTree() ? [h("span", { textContent: `${working} ${working === 1 ? "session is" : "sessions are"} already working in ${repoName()}.` }), h("button", { type: "button", textContent: "Give this one a worktree", onclick: () => { touched = true; isolate = true; paint(); } })]
       : !shell && !p.hub && !skipHint && prefs.mode !== "plan" && READS_LIKE_A_QUESTION.test(first) ? [h("span", { textContent: "This reads like a question. Plan keeps it read-only." }), h("button", { type: "button", textContent: "Use Plan", onclick: () => { prefs.mode = "plan"; keep(); paint(); } }), h("button", { type: "button", class: "dim", textContent: "Keep " + modeName(prefs.mode), onclick: () => { skipHint = true; paint(); } })]
-      : null);
+      : null, runAs && !shell ? runAs.note(prefs.agent, prefs.mode, p.display) : null);
     if (!full && unpicked) {  // how it runs belongs to a project: those choices come with it
       fill(toolbar, projectPill_(), h("button", { type: "button", class: "more", textContent: "More options", onclick: () => { carried = { texts: [boxes[0].value].filter((t) => t.trim()), from: "" }; if (!carried.texts.length) carried.texts = null; boxes[0].value = ""; keepDraft(); newSession(); } }), h("span", { class: "grow" }), improve, startBtn);
       return;
     }
     if (!full) {
-      fill(toolbar, projectPill_(), pill(modeName(prefs.mode), "Mode", modeMenu), pill(modelName(prefs.model), "Model", modelMenu), agents.length ? pill(prefs.agent || "Claude", "Run as", agentMenu) : null, folderPill(),
+      fill(toolbar, projectPill_(), pill(modeName(prefs.mode), "Mode", modeMenu), pill(modelName(prefs.model), "Model", modelMenu), runAs ? runAs.pill(prefs.agent, agents) : agents.length ? pill(prefs.agent || "Claude", "Run as", agentMenu) : null, folderPill(),
         wantsTree() ? h("span", { class: "tree", title: "Gets its own worktree" }, svg(UI.branch)) : null,
         codeMode() ? h("span", { class: "code-on", title: "Starts in Code Mode" }, "Code Mode") : null,
         h("a", { class: "more", href: `#/p/${P(name)}/new`, title: "Several agents, effort and worktrees", onclick: () => { carried = { from: name, agent: prefs.agent, isolate, touched }; }, textContent: waitingTasks ? `${waitingTasks} more ${waitingTasks === 1 ? "task" : "tasks"}` : "More options" }), h("span", { class: "grow" }), p.hub ? null : improve, startBtn);
@@ -3632,10 +3633,11 @@ function composer({ name, full, splitWith, pick, unpicked = false }) {
           boxes.length < 8 && S.projects.length > 1 ? h("button", { type: "button", class: "quiet", "aria-haspopup": "menu", "data-key": "add-elsewhere", onclick: (e) => projectsMenu(e.currentTarget, "", (to) => addAgent(to)) }, uiIcon("folderPlus"), "Add one in another project") : null),
         p.hub ? null : h("div", { class: "choice" }, h("h2", { textContent: "Mode" }), h("div", { class: "tiles modes", role: "radiogroup", "aria-label": "Mode" }, MODES.map((m) => tile(m, prefs.mode === m.id, () => { prefs.mode = m.id; keep(); paint(); })))),
         orchPick ? orchPick.el({ tasks: boxes.length, agent: prefs.agent, mode: prefs.mode }) : null,
+        runAs ? runAs.row(prefs.agent, agents) : null,
         h("div", { class: "choice" }, h("h2", { textContent: "Model" }), h("div", { class: "tiles", role: "radiogroup", "aria-label": "Model" }, MODELS.map((m) => tile(m, prefs.model === m.id, () => { prefs.model = m.id; keep(); paint(); })))),
         h("div", { class: "choice row" },
           h("div", {}, h("h2", { textContent: "Effort" }), h("div", { class: "seg", role: "radiogroup", "aria-label": "Effort" }, [["", "Default"], ...EFFORTS.map((e) => [e, e === "xhigh" ? "Extra high" : e[0].toUpperCase() + e.slice(1)])].map(([id, text]) => h("button", { type: "button", class: prefs.effort === id ? "on" : "", role: "radio", "aria-checked": prefs.effort === id ? "true" : "false", tabIndex: prefs.effort === id ? 0 : -1, textContent: text, onclick: () => { prefs.effort = id; keep(); paint(); }, onkeydown: radioKeys })))),
-          agents.length ? h("div", {}, h("h2", { textContent: "Run as" }), pill(prefs.agent || "Claude", "Run as", agentMenu)) : null,
+          !runAs && agents.length ? h("div", {}, h("h2", { textContent: "Run as" }), pill(prefs.agent || "Claude", "Run as", agentMenu)) : null,
           p.repos.length > 1 ? h("div", {}, h("h2", { textContent: "Folder" }), folderPill()) : null),
         p.hub ? null : h("div", { class: "choice extras" },
           h("label", { class: "check" }, h("input", { type: "checkbox", checked: wantsTree(), onchange: (e) => { touched = true; isolate = e.target.checked; paint(); } }), h("span", { textContent: boxes.length > 1 ? "Give each agent its own worktree" : "Give it its own worktree" })),
@@ -3661,7 +3663,7 @@ function composer({ name, full, splitWith, pick, unpicked = false }) {
       const here = job.project === name;
       const apart = here && jobs.length === 1 ? wantsTree() : !shell && !p.hub && (touched ? isolate : job.tasks.length > 1 || pref("default_worktree", false));
       try {
-        const done = await api("/api/sessions", { project: job.project, repo: job.repo, tasks: job.tasks, isolate: apart, kind: shell ? "shell" : "claude", mode: prefs.mode, model: prefs.model, effort: prefs.effort, agent: here ? prefs.agent : "", code: codeMode(), ...(here && orchPick ? orchPick.body() : {}) });
+        const done = await api("/api/sessions", { project: job.project, repo: job.repo, tasks: job.tasks, isolate: apart, kind: shell ? "shell" : "claude", mode: prefs.mode, model: prefs.model, effort: prefs.effort, agent: here ? prefs.agent : "", ...(runAs && !shell ? runAs.body(prefs.agent, here) : {}), code: codeMode(), ...(here && orchPick ? orchPick.body() : {}) });
         done.ids.forEach((id, i) => started.push({ id, at: job.at[i] ?? 0 }));
       } catch (error) { failed.push(job); startError = `${jobs.length > 1 ? `${(project(job.project) || {}).display || job.project}: ` : ""}${error.known ? error.message : NO_ANSWER}`; }
     }
@@ -11051,6 +11053,7 @@ const overviewPanel = {
         claude ? spRow("Model", h("span", { textContent: modelName(now.model) || now.model || "Default" })) : spRow("Kind", h("span", { textContent: "Terminal" })),
         claude && now.mode ? spRow("Mode", h("span", { textContent: modeName(now.mode) || now.mode })) : null,
         claude && now.effort ? spRow("Effort", h("span", { textContent: now.effort })) : null,
+        window.hubOrch ? window.hubOrch.runAsRow(now, spRow) : null,  // what it was started as: a role and its version, or an agent file (ui/orch.js)
         spRow("Started", spWhen(now.created)),
         o.active || now.changedAt ? spRow("Active", spWhen(o.active || now.changedAt)) : null,
         o.transcript ? spRow("Transcript", h("code", { class: "sp-id", title: o.transcript, textContent: o.transcript.slice(0, 8) }),

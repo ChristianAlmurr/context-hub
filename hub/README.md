@@ -1830,7 +1830,11 @@ handed over and how it ended. The team appears once: on approval with the page o
 (kept in `localStorage`), never for a team that has ended. `p` there opens the plan; Enter on a tile opens its detail;
 one Esc closes either. A role that didn't finish offers "Ask the orchestrator to carry on", which types that request
 into the conversation's box, not sent (the spec's choice; the resume route isn't used). The sidebar and Home show
-`line`. With the feature off nothing of it is drawn and nothing asks `/api/orch`. `tests/orch_browser_check.py` drives all of it in headless
+`line`. New session's Run as lists Claude, the roles that are on (a role starts with `{role}`: a normal session with
+its text added) and the agent files (`--agent`, as before); the line under the box says what an agent file replaces
+and links to its "Make it a role", or names the skills a role lacks in the project; With an orchestrator sets it
+aside. The panel's Session block says what a session ran as. With the feature off nothing of it is drawn and nothing
+asks `/api/orch`, and Run as is the old flat menu. `tests/orch_browser_check.py` drives all of it in headless
 Chrome against made-up sessions; `--seed` leaves every state in a project called orch-states and prints each address.
 
 ## Sync between devices

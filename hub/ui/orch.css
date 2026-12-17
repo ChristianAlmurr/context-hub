@@ -170,6 +170,19 @@
 .or-start .seg { flex-wrap: wrap; }
 .or-start .or-note { margin-top: 8px; max-width: 64ch; }
 .or-start .or-warn { margin-top: 8px; max-width: 72ch; }
+/* Run as [108]: the pill ellipses at 18 characters; the list scrolls inside 60% of the window; a label's line is faint. */
+.or-runas-pill > span { max-width: 18ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.or-runas-row .or-note { margin: 0; max-width: 64ch; }
+.popup.menu.or-runas { max-width: min(340px, calc(100vw - 16px)); max-height: min(60vh, var(--menu-room, 340px)); }
+.or-runas .menu-text b { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.or-runas .menu-text b .tag { flex: none; }
+.or-runas .menu-text small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.or-runas button > .mark { flex: none; width: 14px; height: 14px; color: var(--soft); }
+.or-runas-line { padding: 0 8px 4px; color: var(--faint); font-size: calc(12 * var(--tp)); line-height: calc(16 * var(--tp)); }
+.or-runas-skel { padding: 10px 8px; }
+.or-runas-note { color: var(--soft); }
+.or-runas-note .rv-link { white-space: nowrap; }
+.composer .note .or-warn { margin-top: 4px; }
 
 /* ── Motion: the three moments. Each is a "from" only, so the resting style is the end state, and reduced motion
    gets that end state at once. transform and opacity only, fixed delays, every one over by 500 ms. ── */
@@ -219,6 +232,10 @@ dialog.or-sheet:not([open]) { display: none; }
 .or-sheet .sheet-head .mark { width: 15px; height: 15px; }
 .or-sheet .sheet-body { padding: 16px 20px 20px; overflow-y: auto; overscroll-behavior: contain; min-height: 0; }
 @media (max-width: 760px) {
+  .or-runas .menu-text small { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+  .popup.menu.or-runas { max-width: none; max-height: 72dvh; }
+  .or-runas-line { padding: 0 12px 4px; }
+  .or-runas-note .rv-link { display: flex; align-items: center; min-height: 44px; }
   dialog.or-sheet { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; margin: 0; padding-top: env(safe-area-inset-top); }
   .or-sheet .sheet-head .icon { width: 44px; height: 44px; }
   .or-sheet .sheet-body { padding: 16px; flex: 1; }
