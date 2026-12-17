@@ -15,7 +15,7 @@ Updated at the end of each phase. A fresh session reads this section first.
 | Phase | What | Branch | State |
 |---|---|---|---|
 | 0 | Helpers in worktrees reach memory and start from the orchestrator's commit | `feat/orch-0-worktrees` | built, pull request open |
-| 1 | Orchestrator, roles, Settings › Roles, Brief, evidence | `feat/orch-1-roles` | designed below |
+| 1 | Orchestrator, roles, Settings › Roles, Brief, evidence | `feat/orch-1-roles` | built; see "As built" |
 | 2 | Pull request tracker | `feat/orch-2-prs` | designed below |
 | 3 | Learning: evidence → proposals → did it help | `feat/orch-3-learning` | designed below |
 | 4 | Templates | `feat/orch-4-templates` | designed below |
@@ -230,9 +230,24 @@ In plan mode nothing can be written, so the plan goes as `propose --json "…"`.
 `memwrite.py` takes `--role <id>@<version>` and `--step <id>` and writes them in its log row; the session archive's
 header for a helper's run names its role and version. Without the variable, everything is as today.
 
-**As built** (`hub/README.md`, "Orchestrator", has the tables of routes and hooks). The run id is the agent id. The
-person's decisions (an approved plan, a gate's answer) are kept in `person.json`, signed with a key only the server
-can read (`<state>/orch-key`); the hooks trust nothing else, so a session can't forge an approval by writing a file.
+**As built** (`hub/README.md`, "Orchestrator", has the tables of routes and hooks). The run id is the agent id. **The person's
+decisions** are the hub server's own record (in memory and `<state>/orch-ledger/<sid>.json`, signed with
+`<state>/orch-key`); `person.json` is a signed copy bound to the session, which the hooks read only while no hub is
+running, and otherwise they ask the running hub (`GET /api/orch/<sid>/person?token=`, with `HUB_ORCH_SERVER` and
+`HUB_ORCH_TOKEN` from the session's environment; any failure but "nothing listens" refuses the launch or the wake). A
+session whose tools are asked about can't write either file; one that may run commands without asking can, as any
+program running as the person can: while the hub runs that is detected, put back, shown as "Changed outside the hub:
+not your approval", written to evidence as `changed-outside`, in Health, and starts nothing; while the hub isn't
+running it is not detected. Also not prevented: such a session deleting an open question's gate file (run and gate
+files are written by the session's own scripts), editing its own settings file to drop the hooks, or doing the work
+itself without a role; and any role with Bash, the Reviewer included, can change files with a command. Roles have the
+same shape of guard: every version the hub wrote is in `<state>/roles-ledger.json` (signed with `<state>/roles-key`),
+anything else is "changed outside the hub" and a session runs the hub's last version; a role or a project's version
+left out of a team is said (`dropped`). In an orchestrator session only roles launch: a helper that isn't a role is
+refused, before and after approval. A message to a role passes the gate whether sent by id or by name; a stopped role
+whose question is open can't be resumed past it; "say what to change" withdraws an approval; the person's approval of
+a new version lifts Stop everything. Each session has its own settings file (`<state>/orch/<sid>/settings.json`), which
+allows writes to its own drafts folder only.
 `plan-approved.json` is a readable copy. The folder also holds `team.json`, `launches.jsonl` and `tell.jsonl` (what
 the hub queued for the session). A plan row may carry `reads`. `hub_step.py finding --run <reviewer run> --text …`
 records a Reviewer's finding. Routes besides the plan and gates: `GET /api/orch/check` (roles and missing skills

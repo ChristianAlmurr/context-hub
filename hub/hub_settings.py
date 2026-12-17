@@ -650,6 +650,14 @@ def _parts() -> list:
         row = None
     if row:
         rows.append(row)
+    # ── orchestrator ── a decision or a file of an orchestrator session changed outside the hub (none while all is well, or the feature is off)
+    try:
+        import hub_orch
+        row = hub_orch.health_row()
+    except Exception:  # Health still lists the rest
+        row = None
+    if row:
+        rows.append(row)
     # ── browser ── whether the person's devices can reach the preview listener (none while the browser and preview are off)
     try:
         import hub_browser
