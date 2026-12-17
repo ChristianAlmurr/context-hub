@@ -151,7 +151,8 @@ from your commit:
   It says nothing when your tree is clean, and nothing in a repo listed as `no_vcs` in Context Hub's config.
 
 Install and sync write both keys, and keep a repo's own: other directories are added to, and a `baseRef` the repo set
-is left alone (`amk status` says what that means). A worktree made with `git worktree add` (Context Hub's way) is linked
+is left alone (`amk status` says what that means). Context Hub's sessions carry both keys in their `--settings`, which
+win over the repo's file, so there a helper starts from the session's commit whatever the repo chose. A worktree made with `git worktree add` (Context Hub's way) is linked
 by the `post-checkout` hook, and `link-worktrees.sh` links worktrees that already exist. Every link points at the same
 store and the same lock, so the hash check still protects them.
 
@@ -159,8 +160,8 @@ Where it can't work, or works only in part:
 
 - **The kit not committed:** the worktree is made from a commit with no `scripts/`. A helper still gets `memory/` and
   the memory at start, because Claude Code reads the settings and `CLAUDE.md` from the main checkout. Its start note
-  sends it to the main checkout's `memwrite.py`, which writes the same store, and the machine's local settings allow
-  that path. A `claude --worktree` session there gets `memory/` and nothing else of the kit, because it reads the
+  sends it to the main checkout's `memwrite.py`, which writes the same store. An allow rule for that path in the
+  machine's local settings lets it run without asking; any other unlisted command still needs approval. A `claude --worktree` session there gets `memory/` and nothing else of the kit, because it reads the
   worktree's own settings. Commit the kit to give it the rest.
 - **jj:** in a colocated repo the helper's worktree is a git worktree at git's `HEAD`, which is jj's `@-`. What is in `@`
   is missing, and the hook names it. In a repo with no `.git`, Claude Code makes no worktree and the helper doesn't start.

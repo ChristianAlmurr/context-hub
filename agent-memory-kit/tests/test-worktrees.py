@@ -15,7 +15,10 @@ Before the fix (settings from before the worktree keys) and after it, for each r
   4. the settings that do it, from the installer and from a sync of an existing project (a second sync changes nothing)
 
 and: `claude --worktree`, a worktree made with `git worktree add` (the hub's way), a repo where the kit isn't committed,
-jj colocated and not, a no_vcs repo, and the PreToolUse hook that says what uncommitted work the helper won't see.
+the allow rule for the main checkout's memwrite.py (with no --allowedTools: the rule lets it through, another command is
+denied, and without the rule it is denied too), --settings baseRef "head" (as every hub session has) winning over a repo
+whose settings say "fresh", jj colocated and not, a no_vcs repo, and the PreToolUse hook that says what uncommitted work
+the helper won't see.
 Skipped with one line, not failed, when claude isn't installed.
 """
 import json, os, shutil, subprocess, sys, tempfile, time
@@ -166,10 +169,11 @@ RUNS = []
 PROTOCOL = "Memory protocol (all agents, including subagents)"  # the kit's CLAUDE.md block, as Claude Code passes it on
 
 
-def claude(case: str, scenario: dict, cwd: Path, *args) -> dict:
-    """Run claude -p once against the stand-in; returns the run with its record and timing. Every run must be clean of trouble."""
+def claude(case: str, scenario: dict, cwd: Path, *args, allow_bash=True) -> dict:
+    """Run claude -p once against the stand-in; returns the run with its record and timing. Every run must be clean of trouble.
+    allow_bash=False leaves Bash to the settings' own rules: in -p nobody can be asked, so a command no rule allows is denied."""
     record = T / "records" / f"{case}.jsonl"
-    result = standin.run(scenario, str(record), str(HOME), str(cwd), ["-p", *args, "--allowedTools", "Bash"], claude=CLAUDE, timeout=120,
+    result = standin.run(scenario, str(record), str(HOME), str(cwd), ["-p", *args, *(["--allowedTools", "Bash"] if allow_bash else [])], claude=CLAUDE, timeout=120,
                          extra_env={"AGENT_KIT_NO_SCHEDULE": "1"})
     result["rows"] = standin.load(str(record))
     RUNS.append((case, result["seconds"]))
@@ -247,6 +251,25 @@ try:
     status = sh(KIT / "bin" / "amk", "status", "own-keys").stdout
     check("amk status says that repo's helpers start from the remote's default branch, and that it is the repo's own choice",
           "worktree.baseRef to \"fresh\"" in status and "the repo's own choice" in status, status)
+
+    # ══ the settings a hub session starts with (--settings) win over the repo's own baseRef ══
+    w = world("hub-base")
+    path = w["repo"] / ".claude" / "settings.json"
+    data = json.loads(path.read_text())
+    data["worktree"]["baseRef"] = "fresh"  # the repo's own choice, which a sync keeps
+    path.write_text(json.dumps(data, indent=2))
+    sh("git", "commit", "-qam", "this repo chooses fresh", cwd=w["repo"])
+    w["head"] = git(w["repo"], "rev-parse", "HEAD")
+    hub_like = T / "hub-session-settings.json"  # what hub_data.prepare() writes for every hub session (hub/tests/worktree_health_check.py checks it)
+    hub_like.write_text(json.dumps({"worktree": {"symlinkDirectories": ["memory"], "baseRef": "head"}}))
+    run = claude("repo-fresh", helper_scenario("BF", [LOOK]), w["repo"], "ORCH-BF go")
+    look = (helper_said(run, "BF") or [""])[0]
+    check("a repo whose settings say baseRef fresh: its helper starts from the remote's commit (the repo's choice, outside the hub)",
+          w["base"] in look and w["head"] not in look, look)
+    run = claude("hub-settings-head", helper_scenario("BH", [LOOK]), w["repo"], "ORCH-BH go", "--settings", str(hub_like))
+    look = (helper_said(run, "BH") or [""])[0]
+    check("the same repo with --settings baseRef head, as a hub session: its helper starts from the orchestrator's commit (--settings wins)",
+          w["head"] in look and w["base"] not in look and lines_of(look).get("REAL") == os.path.realpath(w["store"]), look)
 
     # ══ claude --worktree ══
     for arm, fixed in (("before", False), ("after", True)):
@@ -348,6 +371,31 @@ try:
     check("kit not committed, claude --worktree: the session has memory/ and nothing else of the kit (no index, no protocol, no scripts)",
           lines_of(look).get("REAL") == os.path.realpath(w["store"]) and "Memory index" not in json.dumps(asked[0]["messages"]) and "scripts: No such file" in look, look)
 
+    # ══ the allow rule for the main checkout's memwrite.py, with no --allowedTools: only the settings decide ══
+    w = world("rule", remote=False, committed=False)
+    main_memwrite = str(w["repo"] / "scripts" / "memwrite.py")
+    denied_marker = "DENIED-MARKER"
+    steps = [memwrite("helper-r", "RULE-WROTE", main_memwrite), f"touch {denied_marker}.txt"]
+    run = claude("rule-on", helper_scenario("AR", steps), w["repo"], "ORCH-AR go", allow_bash=False)
+    said = helper_said(run, "AR")
+    scratch = w["store"] / "agents" / "helper-r" / "scratch.md"
+    check("allow rule: with no --allowedTools, the helper's memwrite by the main checkout's path runs, and writes the store",
+          scratch.is_file() and "RULE-WROTE" in scratch.read_text(), said)
+    trees = list((w["repo"] / ".claude" / "worktrees").glob("*"))
+    check("allow rule: and a command no rule allows is denied (nothing made)", len(said) > 1 and "approval" in said[1]
+          and not any((t / f"{denied_marker}.txt").exists() for t in trees) and not (w["repo"] / f"{denied_marker}.txt").exists(), said[1:])
+    TOUCHED = said[1][:400] if len(said) > 1 else ""
+    local = w["repo"] / ".claude" / "settings.local.json"
+    data = json.loads(local.read_text())
+    rule = f"Bash(python3 {main_memwrite} *)"
+    data["permissions"]["allow"] = [a for a in data["permissions"]["allow"] if a != rule]
+    local.write_text(json.dumps(data, indent=2))
+    run = claude("rule-off", helper_scenario("AO", [memwrite("helper-o", "NO-RULE-WROTE", main_memwrite)]), w["repo"], "ORCH-AO go", allow_bash=False)
+    said = helper_said(run, "AO")
+    check("allow rule: the same memwrite with that one rule taken out is denied, so the rule is what lets it through",
+          not (w["store"] / "agents" / "helper-o" / "scratch.md").exists() and bool(said) and "requires approval" in said[0], said)
+    DENIAL = said[0][:200] if said else ""
+
     # ══ jj ══
     if JJ:
         jenv = {"PATH": f"{Path(JJ).parent}:{PATH}"}
@@ -431,5 +479,7 @@ finally:
         shutil.rmtree(T, ignore_errors=True)
 
 took = time.time() - began
+if "DENIAL" in globals():
+    print(f"--- what a denied command returns to the helper: memwrite without its rule {DENIAL!r}; touch {TOUCHED!r}")
 print(f"--- worktrees: claude {VERSION}, {len(RUNS)} runs against the stand-in in {sum(s for _, s in RUNS):.1f} s, {took:.0f} s in all; failures: {fails}")
 sys.exit(1 if fails else 0)
