@@ -2549,17 +2549,26 @@ const noticeBox = h("div", { id: "notices", "aria-live": "polite" });
 document.body.append(noticeBox);
 const NOTICE_MS = { needs: 8000, done: 5000, closed: 8000, catcher: 6000 };
 const dropNotice = (card) => { if (!card.isConnected) return; card.classList.add("leaving"); setTimeout(() => card.remove(), stillMotion() ? 0 : 160); };
-const showNotice = ({ key, kind, orb, icon, title, line, open }) => {
+// Two at most on screen: the newest goes on top and pushes out the oldest. Pointing at one (or focus in it) holds it;
+// a click goes to its session; visiting a session takes its notices away (clearNoticesOf).
+const NOTICES_MOST = 2;
+const showNotice = ({ key, kind, orb, icon, title, line, open, sid }) => {
   const old = noticeBox.querySelector(`[data-notice="${CSS.escape(key)}"]`);
-  const card = h("div", { class: `notice n-${kind}`, "data-notice": key, "data-kind": kind, "data-left": noticeLeft(kind, NOTICE_MS[kind] || 6000) },
+  const card = h("div", { class: `notice n-${kind}`, "data-notice": key, "data-kind": kind, "data-sid": sid || (key.startsWith("s:") ? key.slice(2) : undefined), "data-left": noticeLeft(kind, NOTICE_MS[kind] || 6000) },
     h("button", { class: "notice-open", type: "button", "data-key": `notice:${key}`, onclick: () => { dropNotice(card); if (open) open(); } },
       slot(orb ? rowOrb(orb) : icon ? uiIcon(icon) : null),
       h("span", { class: "alert-text" }, h("b", { dir: "auto", textContent: title }), line ? h("small", { dir: "auto", textContent: line }) : null)),
     h("button", { class: "icon", type: "button", title: "Dismiss", "aria-label": "Dismiss", onclick: () => dropNotice(card) }, uiIcon("close")));
   if (old) old.replaceWith(card); else noticeBox.prepend(card);
   if (!old && !stillMotion() && card.animate) card.animate([{ opacity: 0, transform: "translateY(8px)" }, { opacity: 1, transform: "none" }], { duration: 200, easing: "cubic-bezier(.23, 1, .32, 1)" });
-  [...noticeBox.querySelectorAll(".notice")].slice(3).forEach((extra) => extra.remove());
+  [...noticeBox.querySelectorAll(".notice:not(.leaving)")].slice(NOTICES_MOST).forEach(dropNotice);
 };
+// You came to the session: what told you about it has done its work, in the hub and in the system's notification centre.
+const clearNoticesOf = (ids) => ids.forEach((id) => {
+  noticeBox.querySelectorAll(`.notice[data-sid="${CSS.escape(id)}"]`).forEach(dropNotice);
+  [alerts.native, notices.native].forEach((list) => { const note = list.get(id); if (note) { note.close(); list.delete(id); } });
+});
+window.addEventListener("hashchange", () => { const r = route(); if (r.name === "session") clearNoticesOf(r.ids); });
 // A notice waits while the hub is out of sight, and while you point at it or it holds focus.
 setInterval(() => {
   if (document.visibilityState !== "visible") return;
@@ -10564,7 +10573,7 @@ const noticeTriggers = () => {
     const title = s ? bareTitle(s) : where;
     const open = () => { if (session(t.sid)) goTo(t.sid); };
     tell("system", { native: { title: `${title}: ${t.line}`.slice(0, 120), body: `Matched ${t.pattern}`, tag: `hub-trigger-${t.id}`, open },
-      banner: { key: `t:${t.id}`, kind: "trigger", icon: "bell", title, line: `${where} · ${t.line}`, open } });
+      banner: { key: `t:${t.id}`, kind: "trigger", icon: "bell", title, line: `${where} · ${t.line}`, open, sid: t.sid } });
   });
 };
 

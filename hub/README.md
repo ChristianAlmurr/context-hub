@@ -512,7 +512,9 @@ take shows on Home and in Settings; one that is running or stopped shows everywh
 `system` is the browser's notification while the hub isn't in front, and a card in the hub while it is (for needs, the
 sidebar's card already says it, or the question itself, when it lies over its terminal in a pane you can see); `banner` is only ever the card in the hub. A state is told only once it has held for two
 polls, so a permission auto mode approves at once never rings. A newer notice replaces the same session's older one,
-and a notice goes when the wait ends or the finish is read. Nothing is told for the session you are looking at, or for
+and a notice goes when the wait ends or the finish is read. Two are on screen at most: the newest goes on top and pushes
+out the oldest. Pointing at one (or focus in it) holds it, a click goes to its session, and visiting a session takes its
+notices away, the system's notifications too. Nothing is told for the session you are looking at, or for
 a project in `muted_projects` (a project's `⋯` menu mutes it). Closing a session and the Dream Catcher follow
 `notify_closed` and `notify_catcher` the same way; both default to `system`, as they behaved before the settings.
 
