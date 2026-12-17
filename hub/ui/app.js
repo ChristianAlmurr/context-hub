@@ -300,7 +300,7 @@ const inline = (text, ctx = {}) => {
 // Code as a block, with a button that copies it: the thing you most often want from an answer, above all on a phone.
 const codeBlock = (code, lang = "") => {
   const button = h("button", { type: "button", class: "code-copy", title: "Copy", "aria-label": "Copy this code", onclick: async () => {
-    try { await navigator.clipboard.writeText(code); } catch { toast("The browser didn't allow copying.", true); return; }
+    try { await navigator.clipboard.writeText(code); } catch { toast("The browser didn't allow copying", true); return; }
     fill(button, svg(UI.check)); say("Copied");
     setTimeout(() => { if (button.isConnected) fill(button, uiIcon("copy")); }, 1400);
   } }, uiIcon("copy"));
@@ -637,7 +637,7 @@ const sayDropped = (r) => {
   if (asked <= shown) return;
   saidDropped.add(text);
   const bySetting = MAX_PANES < 6 && window.innerWidth >= WIDE_SCREEN;
-  toast(`Showing ${shown} of ${asked}. The others are in the sidebar.`, false, bySetting ? { href: "#/settings/sidebar", text: "Show up to six" } : null);
+  toast(`Showing ${shown} of ${asked}. The others are in the sidebar`, false, bySetting ? { href: "#/settings/sidebar", text: "Show up to six" } : null);
 };
 const layoutHash = (n) => { keepSizes(n); return `#/s/${layoutText(n)}`; };
 const goLayout = (n) => n ? go(layoutHash(n)) : go("#/");
@@ -1380,7 +1380,7 @@ const closeSession = guard(async (s) => {
     watchClose(s.id);
     const done = await api(`/api/sessions/${s.id}/close`, { note: box.checked, commit, hint: commit ? hint.value.trim() : "", ...(tree && treeBox.checked ? { removeTree: true } : {}) });
     dialog.close();
-    if (done.closing) toast(done.commit ? "Committing, tidying up, then closing. You'll hear when it's done." : "Tidying up, then closing. You'll hear when it's done.");
+    if (done.closing) toast(done.commit ? "Committing, tidying up, then closing. You'll hear when it's done" : "Tidying up, then closing. You'll hear when it's done");
     await tick();
   }, agree);
   hint.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); agree.click(); } });
@@ -1612,7 +1612,7 @@ const removeCheckout = guard(async (name, repo, t, after) => {
       if (row) return removeCheckout(name, repo, row, after);
       throw error;
     }
-    toast(`Removed the checkout. ${t.branch} is kept.`);
+    toast(`Removed the checkout. ${t.branch} is kept`);
     if (after) after();
     return tick();
   }
@@ -1622,7 +1622,7 @@ const removeCheckout = guard(async (name, repo, t, after) => {
   agree.onclick = once("Removing…", async () => {
     await api(`/api/p/${P(name)}/worktrees/remove`, { ...ask, force: true, expect: t.changed });
     dialog.close();
-    toast(`Removed the checkout and ${countOf(t.changed, "uncommitted file")}. ${t.branch} is kept.`);
+    toast(`Removed the checkout and ${countOf(t.changed, "uncommitted file")}. ${t.branch} is kept`);
     if (after) after();
     await tick();
   }, agree);
@@ -1650,7 +1650,7 @@ const deleteBranch = guard(async (name, repo, t, after) => {
   agree.onclick = once("Deleting…", async () => {
     await api(`/api/p/${P(name)}/worktrees/branch`, { repo, branch: t.branch, force: true, expect: t.ahead });
     dialog.close();
-    toast(`Deleted ${t.branch} and its ${countOf(t.ahead, "unmerged commit")}.`);
+    toast(`Deleted ${t.branch} and its ${countOf(t.ahead, "unmerged commit")}`);
     if (after) after();
     await tick();
   }, agree);
@@ -3339,7 +3339,7 @@ function pageNow() {
   const byKey = (key) => () => { if (!needs.inside()) jump(key); };  // in the sheet a number is a choice, and the sheet takes it
   const toggleRead = (row) => { if (!row || !row.onRead) return; kept.add(row.sid); setRead([row.sid], !row.read); toast(row.read ? "Marked unread" : "Marked read"); draw(true); };
   page.ownSpace = true;
-  bind(() => needs.inside() ? askHints(needs) : [["1 2 3", "needs you, working, finished"], ["j k", "move"], ["↵", "open"], ["space", "answer or peek"], ["e", "read"], ...(markDoneOn() ? [["d", "done"]] : []), ["i", "prompt"], ["n", "new session"]], {
+  bind(() => needs.inside() ? askHints(needs) : [["1 2 3", "needs you, working, finished"], ["j k", "move"], ["↵", "open"], ["space", "answer or peek"], ...(markDoneOn() ? [["d", "done"]] : []), ["i", "prompt"], ["n", "new session"]], {
     n: () => newSession(), N: () => go("#/new"), i: () => compose && compose.focus(), tab: jump, 1: byKey("needs"), 2: byKey("working"), 3: byKey("done"),
     e: () => { const row = rows.done.find((r) => r.nav === navKey); if (row) toggleRead(row); else if (session(navKey)) toast(isHandled(session(navKey)) ? "It's marked done. d brings it back" : "e marks a finished session read"); },
     // The row may leave its place (into the Earlier fold): the selection goes on to the next one rather than nowhere.
@@ -3390,7 +3390,7 @@ function pageNow() {
   const placeRow = (p) => {
     const now = doing(p), days = data && data.projects[p.name] && data.projects[p.name].days;
     return place_(p.name, [p.display, p.icon, now, p.lessons, p.setup.length, days, days && data.projects[p.name].until], () => h("div", { class: "rv-row hm-project", "data-nav": `p:${p.name}`, onclick: (e) => { if (!e.target.closest("a, button")) go(`#/p/${P(p.name)}`); } },
-      mark(p, 25), h("span", { class: "q-main" }, h("a", { class: "q-t", href: `#/p/${P(p.name)}`, dir: "auto", title: p.display, textContent: p.display }), h("span", { class: `q-line is-${now.state || "still"}` }, now.word, p.setup.length ? h("span", { class: "hm-lessons", textContent: "Setup isn't finished" }) : p.lessons ? h("span", { class: "hm-lessons", textContent: countOf(p.lessons, "lesson") }) : null)),
+      mark(p, 25), h("span", { class: "q-main" }, h("a", { class: "q-t", href: `#/p/${P(p.name)}`, dir: "auto", title: p.display, textContent: p.display }), h("span", { class: `q-line is-${now.state || "still"}` }, now.word, p.setup.length ? h("span", { class: `hm-lessons hm-setup ${now.word ? "" : "alone"}`, textContent: "Setup isn't finished" }) : p.lessons ? h("span", { class: `hm-lessons ${now.word ? "" : "alone"}`, textContent: countOf(p.lessons, "lesson") }) : null)),
       days && days.some(Boolean) ? pulseButton(p, data.projects[p.name], showDay) : null));
   };
   // One project's day, in place of everybody's latest, until you close it.
@@ -3984,7 +3984,7 @@ const newSessionWith = (name, text) => {
   render();
 };
 function newSession(projectName, thenSplitWith) {
-  if (!S.projects.length && projectName !== HUB) return toast("Create a project first.");
+  if (!S.projects.length && projectName !== HUB) return toast("Create a project first");
   const name = projectName || projectForNew();
   go(`#/p/${P(name)}/new${thenSplitWith ? `/${thenSplitWith}` : ""}`);
 }
@@ -5063,7 +5063,7 @@ const termExtras = (state, copied) => {
     if (!held) return false;
     const text = held;
     drop();
-    navigator.clipboard.writeText(text).then(copied.say, () => toast("The browser didn't allow the copy. Try once more."));
+    navigator.clipboard.writeText(text).then(copied.say, () => toast("The browser didn't allow the copy. Try once more"));
     return true;
   };
   note.addEventListener("click", (e) => { e.stopPropagation(); take(); state.term.focus(); });
@@ -6265,7 +6265,7 @@ function pageSession(startLayout) {
       setTimeout(go, 60);
     } else if (entry.recordBody) {
       const target = turnAt(entry.recordBody, p);
-      if (target) flashTurn(target); else toast("That prompt is too far back to show here.");
+      if (target) flashTurn(target); else toast("That prompt is too far back to show here");
     }
   };
   const switchView = (entry, view, how = "click") => {
@@ -6567,7 +6567,7 @@ function pageSession(startLayout) {
         if (target) { log.dataset.stuck = "0"; flashTurn(target); return; }
         if (tries++ < 4 && feed.n < 1500 && body.querySelector('[data-key="earlier"]')) { feed.more(); loadRecord(true); setTimeout(look, 700); return; }
         if (tries < 6) { setTimeout(look, 500); return; }
-        toast("That prompt is too far back to show here.");
+        toast("That prompt is too far back to show here");
       };
       look();
     };
@@ -7140,7 +7140,7 @@ function pageSession(startLayout) {
       const rect = side === "left" ? { left: box.left, top: box.top, width: w, height: box.height } : side === "right" ? { left: box.right - w, top: box.top, width: w, height: box.height }
         : side === "top" ? { left: box.left, top: box.top, width: box.width, height: hgt } : { left: box.left, top: box.bottom - hgt, width: box.width, height: hgt };
       return { frame: box, rect, full, label: full ? limitWords() : `${{ left: "Along the left", right: "Along the right", top: "Across the top", bottom: "Across the bottom" }[side]}`,
-        drop: () => { if (full) return toast(`${limitWords()}. Close one to add another.`); goLayout(next); say(`${title} placed ${side === "top" || side === "bottom" ? `across the ${side}` : `along the ${side}`}`); } };
+        drop: () => { if (full) return toast(`${limitWords()}. Close one to add another`); goLayout(next); say(`${title} placed ${side === "top" || side === "bottom" ? `across the ${side}` : `along the ${side}`}`); } };
     }
     const paneEl = document.elementFromPoint(x, y);
     const target = paneEl && paneEl.closest(".panes .pane");
@@ -7157,7 +7157,7 @@ function pageSession(startLayout) {
       : side === "top" ? { left: r.left, top: r.top, width: r.width, height: r.height / 2 } : { left: r.left, top: r.top + r.height / 2, width: r.width, height: r.height / 2 };
     const words = { left: "Split left", right: "Split right", top: "Split up", bottom: "Split down" }[side];
     return { frame: r, rect, full, label: full ? limitWords() : words,
-      drop: () => { if (full) return toast(`${limitWords()}. Close one to add another.`); goLayout(layoutBeside(layout, tid, sid, side)); say(`${title} opened ${{ left: "to the left of", right: "to the right of", top: "above", bottom: "below" }[side]} ${nameOf(tid, "the pane")}`); } };
+      drop: () => { if (full) return toast(`${limitWords()}. Close one to add another`); goLayout(layoutBeside(layout, tid, sid, side)); say(`${title} opened ${{ left: "to the left of", right: "to the right of", top: "above", bottom: "below" }[side]} ${nameOf(tid, "the pane")}`); } };
   };
   // A phone has one bar over a session: the menu, the name (it opens the switcher) with what the session is doing under
   // it, Chat and Terminal, and ⋯. The pane's own head moves up into it, so nothing else stands above the conversation.
@@ -9739,7 +9739,7 @@ const groupedText = (text, cls, label) => h("div", { class: cls, role: "img", "a
 const syncCopy = (text) => {
   const button = h("button", { type: "button", class: "btn copy-btn" }, uiIcon("copy"), h("span", { textContent: "Copy" }));
   button.addEventListener("click", async () => {
-    try { await navigator.clipboard.writeText(text); } catch { toast("Couldn't copy here. Select the text and copy it yourself."); return; }
+    try { await navigator.clipboard.writeText(text); } catch { toast("Couldn't copy here. Select the text and copy it yourself"); return; }
     button.replaceChildren(uiIcon("check"), h("span", { textContent: "Copied" }));
     say("Copied");
     clearTimeout(button.timer);
@@ -11557,7 +11557,7 @@ const copyText = async (text, said = "Copied") => {
     area.select();
     const ok = document.execCommand && document.execCommand("copy");
     area.remove();
-    if (!ok) { toast("This browser didn't let the hub copy. Select the text instead.", true); return; }
+    if (!ok) { toast("This browser didn't let the hub copy. Select the text instead", true); return; }
   }
   toast(said);
 };
@@ -11918,7 +11918,7 @@ const artReveal = (item) => {
       return;
     }
     if (++tries < 30) setTimeout(look, 200);
-    else if (log) toast("That point of the conversation is too far back to show here.");
+    else if (log) toast("That point of the conversation is too far back to show here");
   };
   setTimeout(look, 250);
 };
@@ -12727,7 +12727,7 @@ function openNoticeLog() {
   (dialog.querySelector(".log-row:not(:disabled)") || dialog.querySelector(".log-close")).focus();
 }
 // After a rename: when Claude couldn't be told yet, say when it will be.
-function renamed(answer) { if (answer && answer.pending) toast("Renamed. Claude gets the new name once its input is empty."); }
+function renamed(answer) { if (answer && answer.pending) toast("Renamed. Claude gets the new name once its input is empty"); }
 
 // ── Where worktrees go (worktree_path): a field with the placeholders, and a live preview of where one would go ──
 // The fonts offered by name. Whether this device has one is seen by its width against two stand-ins: no list of

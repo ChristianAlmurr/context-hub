@@ -384,7 +384,7 @@ try:
     check("in four narrow panes the message box takes the pane's width", len(wide) == 4 and all(not t or t > p - 60 for p, t in wide) and sum(1 for p, t in wide if t) >= 2, wide)
     go(f"#/s/{','.join(ids)}", 1)
     note = "document.querySelector('#toast.show') && document.querySelector('#toast').textContent"
-    check("a split says how many it left out", (c.js(note) or "").startswith("Showing 4 of 5. The others are in the sidebar."), c.js(note))
+    check("a split says how many it left out", (c.js(note) or "").startswith("Showing 4 of 5. The others are in the sidebar"), c.js(note))
     c.js("hideToast()"); go("#/"); go(f"#/s/{','.join(ids)}", 1)
     check("once for each address", not c.js(note), c.js(note))
     c.js("saved.set('deskView', 'terminal')")
