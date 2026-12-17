@@ -362,6 +362,21 @@ Each of these was wrong in a PNG and is fixed in the mock-up and the spec.
      block that says "set Run as back to Claude first" gives the person the machine's work. (The lead's decision on
      what each starts; by the designer on where it shows.)
 
+### After the second look at the orchestrator pages and Run as, 17 Dec
+
+109. **"Changed outside the hub" is said where the decision lives**: a note in the conversation per change, one
+     warning line above the plan in Crew however many, with the list behind "What changed". Never on Home or in
+     the session's line. Why: it is the one thing that says an approval wasn't the person's; the built page showed
+     nothing, though every seeded session carried it. It asks nothing of the person, so it must not count as a need.
+110. **Switched off, a session that was waiting says so in its own conversation**, and nowhere else. Why: "off
+     means no trace" would otherwise leave a session stalled with no word; one line in the one place the person
+     looks at that session is the truth about their own work, not a trace of the feature.
+111. **A role left out of a team is said under "Why this team"**, in the server's words.
+112. **A role's number keys work while focus is inside its card or question** (replaces "the hub's own rule" in
+     106). Why: built that way and it holds; from the pane's own focus the numbers do nothing, as on Home.
+113. **Run as: no "already made from this file" variant** (the hub doesn't record it), and the preview prints the
+     role's file as `…/<session id>/role.md` (written at the start).
+
 ### Open, with the default taken
 
 - Does the merge (moment 4) read at 460 ms? Three beats, timed but never watched at speed; if not, drop a beat or allow it 600 ms. Default: 460 ms.

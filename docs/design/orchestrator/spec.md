@@ -281,9 +281,9 @@ checkbox "At the same time as the row above" for joining a step without dragging
 region: "Took the Researcher out of the plan."
 
 **Number keys [106].** A number drawn on a control is a key that works there: `1` `2` `3` on Home's card and in the
-sheet over Crew; a role's choices by their numbers on Home, in the conversation and in Crew's detail, by the hub's own
-rule for a question (not while typing, not in the moment the card came up). Where the keys can't work, the numbers
-aren't drawn.
+sheet over Crew; a role's choices by their numbers on Home, in the conversation and in Crew's detail, while focus is
+inside that card or question (not while typing, not in the moment the card came up). Where the keys can't work, the
+numbers aren't drawn.
 
 **Handle's name:** "Designer, step 1 of 3. Enter changes it, Space lifts it to move". `aria-expanded` when open.
 
@@ -419,6 +419,27 @@ on", no Answer button and no rose edge; the lead tile reads "Passing your answer
 | A plain session | exactly today's Crew. No rail, no plan line, no marks |
 
 **Motion.** Moment 1 when the team first shows; moment 2 on a handover (`motion.md`).
+
+**Changed outside the hub [109].** When the hub finds that something other than the person changed this session's
+decisions or files (`outside` in `GET /api/orch/<sid>`: `at`, `what`), it has already put its own record back; the
+page says so, in the trouble colour, where the decision lives:
+
+- In the conversation, one `.turn.note` per change at its time, with the warning mark: "20:35 · Something other than
+  you changed this session's record (`person.json`: another session's decisions). The hub put its own back: it
+  doesn't count as your approval." `role="alert"` only when it arrives while the page is open.
+- In Crew and on the plan (waiting or approved), one `.or-warn` above the plan line however many changes: "Changed
+  outside the hub, 2 times, last at 20:35: not your approval. The hub put its own record back." + **What changed**,
+  which opens the list (time · what) in place. It stays for the life of the session; it has no dismiss.
+- The session's line and Home are unchanged: nothing waits for the person because of it. Health has its own row.
+
+**A role left out [111]** (`plan.dropped`): under "Why this team" in the plan, one `.or-note` per role, in the
+server's own words: "The Reviewer role's own version for tidepool was left out (changed outside the hub): it runs
+as it is everywhere."
+
+**With the switch off [110].** Everything of the orchestrator is gone from the page, except in a session that was
+waiting for the person when it was switched off: its conversation ends with one `.turn.note`, "This session waits
+for your answer, and Orchestrator and roles is switched off. **Turn it on to answer**" (to Settings › Features).
+Its line in the sidebar says "Orchestrator is switched off". Not on Home, not in any count.
 
 **Colour in Crew.** The section label "Waits for you" and its tile's edge are rose; jade is only for "Working now".
 The lead tile's edge follows what the orchestrator does: jade while a role works, rose while it waits with a role
@@ -726,16 +747,16 @@ the warning colour:
 
 - An agent file is chosen: "`reviewer` is an agent file: it runs in place of Claude Code's own instructions. A role
   adds to them instead. **Make it a role**". The link opens Settings › Roles with focus on that file's "Make it a
-  role" (the same words, the same button); nothing is made from here, and what was typed in the box is still there
-  on the way back. If a role was already made from that file: "… The Reviewer was made from it. **Run as the
-  Reviewer**" switches the choice.
+  role" (the same words, the same button); nothing is made from here, and what was typed in the box and the choice
+  itself are still there on the way back. (No "a role was already made from it" variant: the hub doesn't record
+  which file a role came from.)
 - A role is chosen and it names skills this project lacks: the plan's own `.or-warn` line, once however many skills:
   "The Designer names the skill `web-design-guidelines`, which isn't installed for tidepool. It would start without
   it and say nothing. Open the role". Asked again when the project changes. Start stays possible.
 - A role is chosen and nothing is missing, or Claude: no line.
 
-**The preview line** prints what the hub will really run: `claude … --append-system-prompt-file <the role's file,
-its last two parts>` for a role, `claude … --agent reviewer` for a file, today's line for Claude.
+**The preview line** prints what the hub will really run: `claude … --append-system-prompt-file …/<session id>/role.md`
+for a role (the file is written at the start, in the session's own folder), `claude … --agent reviewer` for a file, today's line for Claude.
 
 **With an orchestrator.** Choosing "With an orchestrator" sets "Run as" aside by itself: the pill leaves the
 toolbar, the row in More options reads "Run as · The orchestrator hands the work to roles itself. You see its plan
