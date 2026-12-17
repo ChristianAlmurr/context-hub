@@ -239,9 +239,20 @@ try:
         codes = [raw("HEAD", "http://example.com/"), raw("PATCH", "https://example.com/x"), raw("OPTIONS", "http://example.com/"),
                  raw("POST", "/v1/messagesX", {"content-length": "2"}, b"{}"), raw("POST", "/v1/messages", {"content-length": "abc"})]
         trouble = list(probe.trouble)
+        looks = [raw("GET", "/"), raw("HEAD", "/favicon.ico"), raw("POST", "/api/state", {"content-length": "2"}, b"{}")]
+        after_looks = list(probe.trouble)
+    probes = [row for row in standin.load(str(T / "records" / "refusals.jsonl")) if "probe" in row]
     check("stand-in: HEAD, PATCH and OPTIONS to another host are trouble, refused", codes[:3] == [404, 404, 404] and sum("another host" in t for t in trouble) == 3, (codes, trouble))
     check("stand-in: only the exact /v1/messages path is answered (/v1/messagesX is trouble)", codes[3] == 404 and any("/v1/messagesX" in t for t in trouble), (codes, trouble))
     check("stand-in: a content-length it can't read is trouble and a 400, not a traceback", codes[4] == 400 and len(trouble) == 5, (codes, trouble))
+    check("stand-in: GET /, HEAD /favicon.ico and a POST off the model paths, to its own host, are probes: answered 404, recorded, not trouble",
+          looks == [404, 404, 404] and after_looks == trouble and [row["probe"] for row in probes] == ["/", "/favicon.ico", "/api/state"], (looks, after_looks, probes))
+    w = world("probed", remote=False)
+    run = claude("probed", session_scenario("PR", ["/usr/bin/curl -s -o /dev/null -w '%{http_code}' \"$ANTHROPIC_BASE_URL/\""]), w["repo"], "WT-PR go")
+    asked = standin.requests(run["rows"], user="WT-PR")
+    check("stand-in: a GET / during a run (as a dev-server probe on the Mac) doesn't fail the run, and is recorded as a probe",
+          run["code"] == 0 and not run["trouble"] and any(row.get("probe") == "/" for row in run["rows"]) and "404" in (standin.tool_results(asked[-1], "Bash") or [""])[0],
+          (run["trouble"], [r for r in run["rows"] if "probe" in r], asked and standin.tool_results(asked[-1], "Bash")))
 
     # ══ states only a person can put right: the check names them, offers no sync, and the sync leaves them and says so ══
     w = world("hand", remote=False)

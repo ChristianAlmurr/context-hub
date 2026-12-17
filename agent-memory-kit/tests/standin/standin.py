@@ -153,13 +153,15 @@ class Standin:
                 self.other()
 
             def other(self):
+                # Another host is trouble. A request to this one that isn't for the model (GET /, /favicon.ico, ...) is a probe:
+                # something on the Mac looking at listening loopback ports, as Context Hub does to find dev servers. Recorded, not trouble.
                 foreign = self.path.startswith("http://") or self.path.startswith("https://")
-                standin.note({"foreign" if foreign else "unexpected": self.path, "method": self.command})
+                standin.note({"foreign" if foreign else "probe": self.path, "method": self.command})
                 self.answer(404, {"type": "error", "error": {"type": "not_found_error", "message": "standin: nothing here"}})
 
             def do_POST(self):
-                if self.path.startswith("http://") or self.path.startswith("https://"):
-                    return self.other()
+                if self.path.startswith("http://") or self.path.startswith("https://") or not self.path.startswith("/v1/messages"):
+                    return self.other()  # another host is trouble; a POST here that isn't for the model is a probe
                 try:
                     size = int(self.headers.get("content-length") or 0)
                     if size < 0:
