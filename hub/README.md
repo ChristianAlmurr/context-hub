@@ -1634,7 +1634,11 @@ folders. Every hook call in an orchestrator session costs a Python start (about 
 `tests/orch_check.py` checks all of it offline (no claude; the roles part faked with the contract's shape, then the
 real one). `tests/orch_claude_check.py` runs the real `claude` against the kit's stand-in model in a throwaway HOME:
 the start, the plan gate, steps, the send-back, a gate and its answer through `--resume`, refused forgeries, a
-compaction, and a crashing hook. Run it with the system's `TMPDIR`.
+compaction, and a crashing hook. Run it with the system's `TMPDIR`. `tests/orch_story_check.py` walks the owner's
+story end to end: a real second hub (`server.py` on port 8670, socket `agent-hub-orch-b2`) whose sessions run the real
+`claude` in its tmux against the stand-in, driven only over HTTP: start, plan gate, approval told through tmux, a gate
+answered, the Coder in its worktree, a finding, a close and a resume, stopping one role and everything, a restart of
+the hub, and the evidence (about 25 seconds; `ORCH_STORY_DIR` holds the instance's state).
 
 ## Sync between devices
 

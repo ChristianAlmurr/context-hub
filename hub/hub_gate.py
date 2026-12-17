@@ -113,7 +113,7 @@ def gate_send(o, e):
         add = _answer_text(o, gate, answer)
         with o.lock():
             fresh = o.run(run["id"]) or run
-            fresh.update(state="working", waits=None, sent_back=0, missing=[])
+            fresh.update(state="working", waits=None, sent_back=0, missing=[], resumed=(fresh.get("resumed") or 0) + 1)
             o.save_run(fresh)
             gate = o.gate(gate["id"]) or gate
             gate["delivered"] = time.time()

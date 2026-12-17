@@ -135,6 +135,10 @@ check("the kit's own placeholders are nobody's rules", "<" not in hub.unfilled((
 # ── deleting a session: through the hub's own request handler, with a temporary home, Trash and kit state ──
 import server  # noqa: E402  (reads this instance's config; serves nothing until asked below)
 
+hub.prepare()  # what server.py's start does before it serves: on a fresh state folder the handler below wrote into folders nobody made
+check("a fresh state folder: the server's start makes the folders the hub writes (sessions, events, records, uploads)",
+      all(folder.is_dir() for folder in (hub.META, hub.EVENTS, hub.RECORDS, hub.UPLOADS)))
+
 home = Path(tempfile.mkdtemp(prefix="delete-home.", dir=f"/private/tmp/claude-{os.getuid()}"))
 real = (hub.HOME, hub.TRASH, hub.kit.HOME, hub.kit.KIT_STATE)
 made_ids = []
