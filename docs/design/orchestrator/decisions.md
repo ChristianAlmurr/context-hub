@@ -276,6 +276,25 @@ Each of these was wrong in a PNG and is fixed in the mock-up and the spec.
 83. **Nothing announces the features on an update**: no tour, no "New" tag, no first-run card. Settings › About
     already says what is new.
 
+84. **What it receives has five parts, as the hub's API gives them**: the role, skills read at its start, principles
+    and memory, Claude Code's own system prompt (named, not shown), the task. Why: my six cut one text into four and
+    left out Claude Code's own prompt, so "nothing else is added" was untrue. Numbers stay only if they are the real
+    order. (Phase 1 review of the built page.)
+85. **On a phone a role's way back is the hub's crumb ("Roles / Designer")**, not a back arrow of the page's own.
+    Why: one way back across the product; the crumb was already there and tested.
+86. **A project's own version is shown and cleared on the role's page, never made there.** It comes from a proposal
+    answered "Only in tidepool" (phase 3). Why: an "editing for tidepool" mode doubles every state of the page, and
+    nobody has needed it yet.
+87. **A project's skill is grouped "In tidepool" and says "Only tidepool has it. In another project the role starts
+    without it."** Why: Settings has no "this project", and a role that is the same everywhere can name a skill that
+    is not.
+88. **The list never says "0 runs"**, and "The four here are drafts" shows only while that is true. Why: true data,
+    and a line that says nothing on every row is noise.
+89. **"What it cares about" shows five lines until asked for more.** Why: the starters' text pushed step 1 under the
+    fold at 1440 by 900 (seen on the built page), and the steps are what the page is for.
+90. **Phase 1 leaves out Try it and "How it is doing"** (no endpoint, no run data yet); their jump link and key stay
+    out with them. Off, `#/settings/roles` falls back to Appearance, the hub's way with a tab it doesn't know.
+
 ### Open, with the default taken
 
 - Does the merge (moment 4) read at 460 ms? Three beats, timed but never watched at speed; if not, drop a beat or allow it 600 ms. Default: 460 ms.

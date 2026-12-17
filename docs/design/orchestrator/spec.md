@@ -363,10 +363,13 @@ In the Sessions group after New sessions; hidden when the feature is off. `.set-
 
 - `h1.set-title` "Roles" with `.btn` **New role** on the right.
 - `.set-lead`: "A role is a way of working: its steps, where it waits for you, and the skills it brings. An
-  orchestrator picks from these. The four here are drafts. Change them until they work the way you do."
+  orchestrator picks from these." Only while every role listed is a starter still marked Draft, it goes on: "The four
+  here are drafts. Change them until they work the way you do." (With other roles in the list that sentence is false.)
 - `.ro-list` of `a.rv-row.ro-item`: grid `30px 1fr auto`, gap 16, padding 12 8. Mark 30 · name (600) + `.tag` "Draft"
   + `.tag.warn` "1 skill missing" / "1 proposal" · under it "use when" (13 `--soft`, 2 lines at most) · right, stacked
-  and right-aligned: the step line, then "6 steps · version 3" (12 `--faint`).
+  and right-aligned: the step line, then "6 steps · version 3" (12 `--faint`), with "· 14 runs" after it only when
+  the role ran in the last 30 days (never "0 runs"). The right column has one width for every row (the widest
+  meta line), so the text beside it wraps at the same place in each.
 - `section.rv-sec` "Agents Claude Code already has" + count: `.or-note` "Files in `.claude/agents`. An orchestrator
   can use them as they are. They have no steps here until you make one a role." Rows `.ro-item.plain`: a plain mark,
   the file's name (mono), its description, where it lives, and `.rv-link` "Make it a role" [38].
@@ -388,7 +391,8 @@ Phone: the right column drops under the text as one line (step line · "6 steps 
 The parts are sections of one page; a part's address scrolls to it [27]. Top to bottom:
 
 1. **Head** `.ro-head`, grid `40px 1fr auto`, gap 16: mark 40 in `--ink` · `h1.set-title` name + `.tag` "Draft" +
-   "Version 3" (mono 12 `--faint`) · `.acts`: `.btn` **Try it** `kbd t`, `.icon` More (Duplicate, Turn off, Delete).
+   "Version 3" (mono 12 `--faint`) · `.acts`: `.btn` **Try it** `kbd t`, `.icon` More (Duplicate, Turn off, Reset to
+   the starter on a role that came with the hub, Delete).
    Second row, from column 2: `.ro-when` 15/22 `--soft`, with `b` "Use when" in `--faint`.
 2. **Warnings and proposals**, only if any, margin-top 16: a missing skill (`.or-warn`), a project's own version
    (`.fail-line.calm` + old/new rows), a waiting proposal (`.rv-sheet.lp-sheet`, phase 3).
@@ -397,12 +401,14 @@ The parts are sections of one page; a part's address scrolls to it [27]. Top to 
    their own skill." [26]
 4. **`.ro-jump`**: `.rv-link`s "Skills 4", "What it receives", "How it is doing", "History 3". 13 px, gap 16.
 5. **`.ro-two`**: grid `1fr 232px`, gap 24 40, margin-top 24; one column when the body is under 640 px.
-   - Left: `.ro-cares` (`b` "What it cares about" 13 `--faint`, then text `--soft`, max 64ch), then the line.
+   - Left: `.ro-cares` (`b` "What it cares about" 13 `--faint`, then text `--soft`, max 64ch), then the line. Longer
+     than five lines, it shows five and a `.rv-link` "Show all" (then "Show less"); focus in the text shows all of
+     it. Why: the starters' own text runs to three paragraphs, and the steps are what the page is for.
    - Right: `dl.ro-facts`, each fact padded 10 0 with a hairline above: **Model** (`select.inp`: "Default: the
      session's" and the models), **Effort** (Default, Low, Medium, High), **Tools** (words + "Change"), **Room** ("3,680 of
      8,000 characters" with both numbers in mono, `.meter` 4 px with `--accent-ink` to `--v`, and 13 `--soft`: "Its
      instructions, steps and proof. Skills aren't counted here. When it is full, a change must also take something
-     out."), **Used** ("Ran 6 times in the last two weeks" + "The
+     out."), **Used** ("Ran 6 times in the last 30 days" + "The
      same in every project." or a link "tidepool has its own version").
 
 **The line** (`ol.ro-line`), label "The Designer's steps, in order" [25]:
@@ -435,14 +441,19 @@ The parts are sections of one page; a part's address scrolls to it [27]. Top to 
   in focus.
 - The handle opens the step's edit (`.or-edit`): **After this step** (`.seg`, `role=radiogroup`: Carry on · Check the
   list · Wait for me), **Skill at this step** (`select`: None, or one of the role's skills), then Add a step below ·
-  Remove step · Done [32]. "Check the list" opens a field for the list, one line each.
+  Remove step · Done [32]. "Check the list" opens a field for the list, one line each. The panel opens in view: it
+  scrolls until all of it, or its top with the control that takes focus, is above the bar. On a phone the three
+  choices are one to a row, 44 px each. A field's change never redraws the page under the pointer: the press that
+  follows typing lands on what was pressed.
 - Move a step: drag, Space-lift-arrows, or ⌥↑ ⌥↓.
 - **The bar**, `.ro-bar`: `position: sticky; bottom: 0`, padding 12 16, `--raise`, 1 px `--line2`, a shadow upward;
   appears with `crew-in` when the first change is made. `b` "3 changes, not in use yet" · `input.inp` "What changed,
   in a few words" (optional) · `.btn` Discard · `.btn.primary` **Use them**. `role="region"`, label "Changes not in
   use yet". Use them makes one version and says "Designer: a new version is in use. New sessions get it; running ones
   keep theirs." Leaving the page with changes keeps them as a draft on this device and says so on return ("You left
-  3 changes here on 17 Dec.").
+  3 changes here on 17 Dec."). Discard says "Your changes were discarded." with Undo. The bar animates in once, when
+  the first change is made, and never again while it stays. On a phone it is two rows: the sentence with a
+  `.rv-link` "Add a note" (which opens the field above the buttons), then Discard and Use them, 44 px.
 
 **Skills** (`#…/skills`) [33] [34]
 
@@ -474,7 +485,7 @@ The parts are sections of one page; a part's address scrolls to it [27]. Top to 
 - Head "Add a skill to the Designer" + close. `.ro-search`: a search icon and a field, "Find a skill by name or what
   it does"; typing filters both name and description.
 - `.ro-pick`: grid `320px 1fr`. Left `.ro-pick-list` (`role=listbox`, "Skills on this Mac"), grouped under 12 px
-  `--faint` headings "Yours", "This project, tidepool", "Plugins"; each `.ro-opt` (`role=option`): name (mono 13) and
+  `--faint` headings "Yours", "In tidepool" (one group for each project that has skills), "Plugins"; each `.ro-opt` (`role=option`): name (mono 13) and
   its line (13 `--soft`); selected = `--accent-wash` + 2 px `--accent-ink`; one the role has says "on this role".
   Right `.ro-read`: name, where it lives and "about 1,900 words", **How the Designer gets it** (`.seg`: May use · At a
   step · Always, in that order, May use chosen), a sentence for the choice (for Always: "**Always has a cost.** Its
@@ -482,6 +493,8 @@ The parts are sections of one page; a part's address scrolls to it [27]. Top to 
   step, a `select` of the steps), then the skill's own text in `pre.txt` (mono 12/18, `--term`, scrolls).
 - Foot: "It joins your other changes until you press Use them." · Cancel · primary **Add plain-words** (disabled, with
   "The Designer already has this one.", when it has).
+- A project's skill says so in the reading pane, under where it lives: "Only tidepool has it. In another project the
+  role starts without it." Why: a role is the same everywhere, a project's skill is not.
 - Phone: the list alone; a tap opens the reading pane in its place with "All skills" to go back. Options 56 px.
 - The search field has no box of its own, so its focus is drawn on its row: the hairline under it becomes 2 px
   `--accent-ink` and the search icon takes the same colour (`.ro-search:focus-within`).
@@ -493,12 +506,26 @@ The parts are sections of one page; a part's address scrolls to it [27]. Top to 
 
 **What it receives** (`#…/receives`) [35]
 
-"The text a Designer starts with, in this order. Nothing else is added." Then six `details.ro-part` (summary 44 px:
-chevron, `b` "1. Who it is", a 13 `--soft` gloss, and at the right "about 96 words" in mono 12 `--faint`), each
-opening to `pre.txt` with the real text: 1 Who it is · 2 Its steps · 3 Skills · 4 Done means · 5 From the hub (its
-run, its scratchpad, how to record a step, the project's memory index) · 6 The task ("varies": "Not part of the role.
-The orchestrator writes it at launch: the brief, word for word, as a file, and this role's row of the approved plan.",
-with the last real one as an example).
+"Everything the Designer starts with. Nothing else is added." and, with changes waiting, "It is the version in use:
+your changes aren't in it until you press Use them." A `select` "In the project" ("None picked: the role alone", then
+each project) fills the parts that depend on one. Then five `details.ro-part`, the parts as the hub's API gives them
+(summary 44 px: chevron, `b` the name, a 13 `--soft` gloss, and at the right its size in mono 12 `--faint`, at the
+right on a phone too, where the gloss is left out):
+
+1. **The role** ("Version 3: what it cares about, its steps and where it waits, done means, and how to record a
+   step." · "about 880 words"): the one text the hub writes, in `pre.txt`.
+2. **Skills read at its start** (their names, or "None read whole"; the size only when there is one, never "about 0
+   words").
+3. **Principles and memory**: what the project's memory kit adds, or "This project has no memory kit, so a role
+   starts there with no principles and no memory."
+4. **Claude Code's own system prompt, which the hub doesn't change** ("not shown"): "Named, not shown: it is Claude
+   Code's own, and the hub doesn't change it. Every session starts with it."
+5. **The task** ("varies"): "Not part of the role. The orchestrator writes it at launch: the brief, word for word, as
+   a file, and this role's row of the approved plan."
+
+The numbers say order only if it is the order the parts really arrive in; if that can't be shown, the parts carry
+no numbers. A part that is open stays open when the project changes. (Was six parts cut from the role's own text.
+The role's text is one text, and leaving out Claude Code's own prompt made "nothing else is added" untrue.)
 
 **History** (`#…/history`) [30] [31]
 
@@ -523,14 +550,15 @@ it. Stopped: "Stopped. Its scratch folder was removed."
 |---|---|
 | Changes not in use yet | ticks on changed text, the bar |
 | A missing skill | the three warnings [34] |
-| A project's own version | `.fail-line.calm`: "In tidepool this role differs in one place. Everywhere else it is as shown here." + "Use this one in tidepool too", and the old/new rows (signs labelled "Everywhere" and "In tidepool") |
+| A project's own version | `.fail-line.calm`: "In tidepool this role differs in one place. Everywhere else it is as shown here." + "Use this one in tidepool too", and the old/new rows (signs labelled "Everywhere" and "In tidepool"; an empty model or effort reads "Default", never "nothing"). Shown and cleared here, never made here: one comes from a proposal answered "Only in tidepool" (phase 3) |
 | Full | Room "7,680 of 8,000 characters" and "It is nearly full: a change must also take something out." A proposal shows a second old/new pair for what it would take out, and says so in `.dr-from` |
 | Hasn't run | "How it is doing": **It hasn't run yet** "After its first run, each one is listed here with how it ended: accepted, sent back, or changed by you." |
 | Loading | head and three `.skel`; never an empty line |
 | Changed outside the hub | `.fail-line`: "This role's file was changed outside the hub. What you see is the file as it is now." + "Keep it as a new version" · "Go back to version 3" |
 | Turned off | the head says "Off: an orchestrator can't pick it." with "Turn on" |
 
-**Widths.** 1440 and 1024: line and facts side by side. 900 with the panel open, and anything where the body is under
+**Widths.** On a phone the way back is the hub's own crumb in the top bar ("Roles / Designer"), not an arrow of this
+page's. Texts changed in place are 16 px on a phone, like every field. 1440 and 1024: line and facts side by side. 900 with the panel open, and anything where the body is under
 640: facts under the line. Phone: head stacks (mark 30, name; "use when"; then Try it full width), handles are 44 px
 "more" buttons, the Skills choice drops under the skill at 44 px high, History's button drops under its text, the bar
 is full-bleed with the safe area under it. The jump links are a two-column grid (44 px rows, no row gap), and a role's
