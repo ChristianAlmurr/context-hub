@@ -593,7 +593,8 @@ browser lets a page play sound only after a click or a key on it: the first one 
 was due before that, the hub says so once.
 
 **On a phone,** a session's page has one bar: the menu (a dot says something needs you), the session's name with what it
-is doing, Chat | Terminal and ⋯. The name opens the other open sessions, and from there Go to; ⋯ is a sheet from the
+is doing (no project chip: the name keeps at least half the bar, and the drawer shows the project), the crew pill as its
+count alone, one button to the view you aren't on (Chat or Terminal, still a tab of the pair) and ⋯. The name opens the other open sessions, and from there Go to; ⋯ is a sheet from the
 bottom with the mode, the model, files and links, pin, rename, the project, and opening another beside. `drawPhoneTop` moves the
 pane's head into the top bar, and back into the pane when the screen becomes a desk's. Every other page has a bottom bar:
 Home (with the inbox's one count, or Home's own when the inbox is off), Sessions, New, Projects (the drawer, with Settings at its foot) and Brief, and Go to at its top. Menus are sheets from

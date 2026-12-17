@@ -397,6 +397,8 @@ try:
     check("phone: the top bar's ring leads the line under the name, with the orb inside", top and top["size"] == 16 and top["kind"] == "rk-work" and top["orb"], top)
     check("phone: it says the state, so the state's word goes to screen readers only, and the name keeps its room", phone.js("(() => { const w = document.querySelector('#top .top-word'); return !!w && w.classList.contains('sr-only') && !document.querySelector('#top .top-line .ring'); })()"))
     check("phone: nothing in the top bar is wide or cut", not overflow(phone, "#top *") and phone.js("document.documentElement.scrollWidth <= innerWidth"), overflow(phone, "#top *"))
+    room = phone.js("(() => { const t = document.querySelector('#top .top-switch'), bar = document.querySelector('#top'); return t && [Math.round(t.getBoundingClientRect().width), Math.round(bar.getBoundingClientRect().width), document.querySelector('#top .top-title').scrollWidth > document.querySelector('#top .top-title').clientWidth + 1]; })()")
+    check("phone: the session's title gets at least half the bar, with no project chip beside it", room and room[0] * 2 >= room[1] and phone.js("[...document.querySelectorAll('#top .proj-pill')].every((e) => !e.offsetParent)"), room)
     phone.shot("on-phone-session")
     phone.js("location.hash = '#/'"); time.sleep(0.8)
     phone.js("setSide(true)"); time.sleep(0.6)

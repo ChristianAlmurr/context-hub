@@ -6200,14 +6200,16 @@ function pageSession(startLayout) {
     if (pick) entry.crew.pick(pick);
     drawHead(entry);
     setActive(entry.id);
-    const tab = entry.head.querySelector('.view-seg [aria-selected="true"]');
+    const tab = segTab(entry);
     if (how === "key" && tab) tab.focus(); else if (how === "sheet") entry.crew.el.focus({ preventScroll: true });  // a reload leaves the focus where it is
   };
+  // The view tab that takes the keys: the chosen one, or on a phone (whose bar shows only the view you aren't on) the other.
+  const segTab = (entry) => { const tabs = [...entry.head.querySelectorAll(".view-seg [role=tab]")]; return tabs.find((t) => t.getAttribute("aria-selected") === "true" && t.offsetParent) || tabs.find((t) => t.offsetParent) || null; };
   // Esc in the layer: back to the conversation (chat or terminal, as the pane had it), its tab taking the keys
   const leaveCrew = (entry) => {
     hideCrew(entry);
     drawHead(entry);
-    const tab = entry.head.querySelector('.view-seg [aria-selected="true"]');
+    const tab = segTab(entry);
     if (tab) tab.focus(); else if (entry.terminal && !entry.chat) entry.terminal.term.focus();
   };
   // After going back to a prompt, one button takes you back to the crew as you left it (the same view, the same tile)
@@ -6272,7 +6274,7 @@ function pageSession(startLayout) {
     drawStrip(entry);
     setActive(entry.id);
     // A key in the tabs keeps focus on them (the chosen tab); a click hands it to what it opened, as a terminal wants.
-    const tab = entry.head.querySelector('.view-seg [aria-selected="true"]');
+    const tab = segTab(entry);
     if (inSeg && how === "key" && tab) tab.focus();
     else if (!chat && document.activeElement !== terminal.term.textarea) terminal.term.focus();
     else if (chat && !phone.matches && inSeg) entry.chat.input.focus({ preventScroll: true });
@@ -6688,9 +6690,9 @@ function pageSession(startLayout) {
       dropBack(entry);
       hideCrew(entry);
       if (!!entry.chat !== chat) switchView(entry, chat ? "chat" : "terminal", how);
-      else if (was) { drawHead(entry); const tab = entry.head.querySelector('.view-seg [aria-selected="true"]'); if (how === "key" && tab) tab.focus(); else if (!chat && entry.terminal) entry.terminal.term.focus(); }
+      else if (was) { drawHead(entry); const tab = segTab(entry); if (how === "key" && tab) tab.focus(); else if (!chat && entry.terminal) entry.terminal.term.focus(); }
     };
-    const crewTo = (mode, how) => () => { if (entry.crewMode !== mode) showCrew(entry, mode, null, how); else if (how === "key") { const tab = entry.head.querySelector('.view-seg [aria-selected="true"]'); if (tab) tab.focus(); } };
+    const crewTo = (mode, how) => () => { if (entry.crewMode !== mode) showCrew(entry, mode, null, how); else if (how === "key") { const tab = segTab(entry); if (tab) tab.focus(); } };
     const viewNow = entry.crewMode ? "crew" : entry.chat ? "chat" : "terminal";  // Tiles and Map are both the Crew tab
     // Chat|Terminal is a pair of tabs: the chosen one is filled, bold, in ink, with a bar under it; ← → move between them
     // and show at once. A pointer resting on Chat fetches the conversation, so a first switch finds it drawn; a finger
@@ -6717,7 +6719,9 @@ function pageSession(startLayout) {
       [[true, "Chat", "Show as a chat"], [false, "Terminal", "Show the terminal"]].map(([chat, word, title]) => {
         const on = viewNow === (chat ? "chat" : "terminal");
         const first = chat && !VIEWS.includes(viewNow);  // the crew showing with no tab for it (a phone): Chat keeps the tab stop
-        return h("button", { type: "button", role: "tab", class: on ? "on" : "", id: `view-${entry.id}-${chat ? "chat" : "term"}`, "aria-selected": on ? "true" : "false", tabindex: on || first ? "0" : "-1",
+        // A phone's bar shows one of them, the view you aren't on (CSS), so the session's name keeps half the bar: that one takes the tab stop.
+        const stop = phone.matches ? !on && (VIEWS.includes(viewNow) || chat) : on || first;
+        return h("button", { type: "button", role: "tab", class: on ? "on" : "", id: `view-${entry.id}-${chat ? "chat" : "term"}`, "aria-selected": on ? "true" : "false", tabindex: stop ? "0" : "-1",
           "aria-controls": chat ? (entry.chatKept ? `chat-${entry.id}` : undefined) : `term-${entry.id}`, "data-key": on ? "view-on" : "view", "data-word": word, title,
           onclick: viewTo(chat), onpointerenter: chat ? warm : undefined, onfocus: chat ? warm : undefined, onpointerdown: chat ? undefined : () => behindChat(entry) }, uiIcon(chat ? "chat" : "term"), h("span", { textContent: word }));
       }),
@@ -7142,12 +7146,13 @@ function pageSession(startLayout) {
   const drawTopState = () => {
     const s = session(activeId), entry = entries.get(activeId);
     if (!phone.matches || !s || !entry) return;
-    const { word, detail, tool } = stripFacts(s, entry), p = ownerOf(s);
+    const { word, detail, tool } = stripFacts(s, entry);
     if (ringOn()) setOrb(topRing, s.kind === "claude" ? orbState(s) : shownState(s), s.kind !== "claude" ? "Terminal" : word || DOT_WORDS[shownState(s)] || "");
-    if (!differs(topState, s.id, s.state, word, detail, s.turn && s.state === "working" ? s.turn.since : 0, p && p.display, iconStamp)) return;
+    if (!differs(topState, s.id, s.state, word, detail, s.turn && s.state === "working" ? s.turn.since : 0, iconStamp)) return;
     topState.className = `top-state st-${shownState(s)} ${asksYou(s) ? "st-needs" : ""}`;
     const ringed = ringOn(), quiet = ringed && s.kind === "claude" && !(tool || s.state === "error");
-    fill(topState, ringed ? topRing : null, p ? projectPill(p, false) : null, h("span", { class: `top-word ${quiet ? "sr-only" : ""}`, dir: "auto", textContent: s.kind !== "claude" ? "Terminal" : [word || DOT_WORDS[shownState(s)] || "", tool || s.state === "error" ? detail : ""].filter(Boolean).join(" ") }),
+    // No project chip here: the name gets the room, and the drawer shows the session under its project.
+    fill(topState, ringed ? topRing : null, h("span", { class: `top-word ${quiet ? "sr-only" : ""}`, dir: "auto", textContent: s.kind !== "claude" ? "Terminal" : [word || DOT_WORDS[shownState(s)] || "", tool || s.state === "error" ? detail : ""].filter(Boolean).join(" ") }),
       s.state === "working" && s.turn && s.turn.since ? turnClock(s.turn.since, { class: "strip-time", "aria-label": "Time this turn" }) : null);
   };
   const drawPhoneTop = () => {
