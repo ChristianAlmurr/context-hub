@@ -291,7 +291,7 @@ try:
     edge = c.js("getComputedStyle(document.querySelector('.preset-chip.skips')).boxShadow")
     trouble = c.js("getComputedStyle(document.documentElement).getPropertyValue('--trouble').trim()")
     check("its chip carries the rose edge, the hub's warning", edge and "2px 0px 0px" in edge, (edge, trouble))
-    check("a screen reader hears that it skips permissions", "skips permissions" in c.js("document.querySelector('.preset-chip.skips').textContent"))
+    check("a screen reader hears that it skips permissions", "Skip permissions" in c.js("document.querySelector('.preset-chip.skips').textContent"))
     c.js(PICK + "('Mode', 'Auto')")
     c.click(".preset-chip.skips")
     check("choosing it only sets the mode, as the tile does; Claude Code still asks as it does today", c.js(CHOSEN)["mode"] == "Skip permissions" and len(api("GET", "/api/state")[1].get("sessions", [])) == sessions_before)
@@ -310,7 +310,7 @@ try:
     # ── Settings: the list ──
     check("Settings › New sessions opens", go(c, "#/settings/sessions", "document.querySelector('[data-setting=start_presets]')"))
     rows = c.js("[...document.querySelectorAll('.preset-row')].map((r) => [r.dataset.preset, r.classList.contains('skips'), r.querySelector('.preset-facts').textContent])")
-    check("the presets are listed, each with what it holds", rows and [r[0] for r in rows] == ["Careful review", LONG] and "Accept edits · Sonnet 5.5 · High effort · own worktree" == rows[0][2] and rows[1][2].startswith("Skips permissions"), rows)
+    check("the presets are listed, each with what it holds", rows and [r[0] for r in rows] == ["Careful review", LONG] and "Accept edits · Sonnet 5.5 · High effort · own worktree" == rows[0][2] and rows[1][2].startswith("Skip permissions") and rows[1][1], rows)
     check("one that skips permissions has no way to be the default", c.js(f"!document.querySelector('[data-key=\"preset-default:{LONG}\"]') && /Never the default/.test(document.querySelector('.preset-row.skips').textContent)"))
     c.js("document.querySelector('[data-setting=start_presets]').scrollIntoView({ block: 'center' })"); time.sleep(0.2)
     c.shot("6-settings-list")

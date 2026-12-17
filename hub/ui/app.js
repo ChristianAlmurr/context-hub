@@ -3627,8 +3627,8 @@ function composer({ name, full, splitWith, pick, unpicked = false }) {
       h("div", { class: "preset-chips", role: "group", "aria-labelledby": "presets-h" }, list.map((x) => {
         const on = presetOn(x), skips = x.mode === "bypassPermissions";
         return h("button", { type: "button", class: `preset-chip ${on ? "on" : ""} ${skips ? "skips" : ""} ${x.name === justSaved ? "new" : ""}`, "aria-pressed": on ? "true" : "false", "data-key": `preset:${x.name}`,
-          title: `${x.name}: ${skips ? "skips permissions · " : ""}${presetFacts(x)}`, onclick: () => { if (!presetOn(x)) usePreset(x); } },
-          h("span", { class: "preset-label", dir: "auto", textContent: x.name }), h("span", { class: "sr-only", textContent: `${skips ? ", skips permissions" : ""}: ${presetFacts(x)}` }));
+          title: `${x.name}: ${presetFacts(x)}`, onclick: () => { if (!presetOn(x)) usePreset(x); } },
+          h("span", { class: "preset-label", dir: "auto", textContent: x.name }), h("span", { class: "sr-only", textContent: `: ${presetFacts(x)}` }));
       })));
   };
   const presetSave = () => {
@@ -12500,7 +12500,7 @@ var SETTING_CONTROLS = {
         onchange: (e) => { const v = e.target.value.trim().replace(/\s+/g, " "); if (v && v !== x.name) put(list.map((y, j) => j === i ? { ...y, name: v } : y), `preset-name:${v}`); else e.target.value = x.name; },
         onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); e.target.blur(); } if (e.key === "Escape") { e.stopPropagation(); e.target.value = x.name; } } });
       return h("li", { class: `preset-row ${skips ? "skips" : ""}`, "data-preset": x.name },
-        h("div", { class: "preset-main" }, rename, h("span", { class: "preset-facts", textContent: `${skips ? "Skips permissions · " : ""}${presetFacts(x)}` })),
+        h("div", { class: "preset-main" }, rename, h("span", { class: "preset-facts", textContent: presetFacts(x) })),
         h("div", { class: "preset-acts" },
           skips ? h("span", { class: "preset-never", textContent: "Never the default" })
           : h("button", { type: "button", class: `btn preset-default ${x.default ? "on" : ""}`, "aria-pressed": x.default ? "true" : "false", "data-key": `preset-default:${x.name}`,
