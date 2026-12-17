@@ -37,7 +37,9 @@ standin.tool_results(helper, "Bash")
 - on macOS, `sandbox-exec` with a profile that denies every outbound connection except to localhost.
 
 It returns `{code, stdout, stderr, trouble, seconds}`. `trouble` lists every request that went wrong: a foreign host, a
-request no rule matched, a path it doesn't know. Each row's `key_ok` says whether the dummy key came through. The command-line `run` exits 3 when there was trouble. A test should fail on it,
+request no rule matched, a path it doesn't know (only `/v1/messages` and `/v1/messages/count_tokens` exactly, any query aside), a method
+to another host (CONNECT, GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS), a content-length it can't read, and any request it
+failed on (a client hanging up is not trouble). Each row's `key_ok` says whether the dummy key came through. The command-line `run` exits 3 when there was trouble. A test should fail on it,
 because a quiet stand-in could be hiding a request it never answered.
 
 When there is no `claude` (`--claude`, then `$CLAUDE`, then the `PATH`), `run` raises `FileNotFoundError` and the

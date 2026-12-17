@@ -143,6 +143,15 @@ class Standin:
             def do_DELETE(self):
                 self.other()
 
+            def do_HEAD(self):
+                self.other()
+
+            def do_PATCH(self):
+                self.other()
+
+            def do_OPTIONS(self):
+                self.other()
+
             def other(self):
                 foreign = self.path.startswith("http://") or self.path.startswith("https://")
                 standin.note({"foreign" if foreign else "unexpected": self.path, "method": self.command})
@@ -151,7 +160,14 @@ class Standin:
             def do_POST(self):
                 if self.path.startswith("http://") or self.path.startswith("https://"):
                     return self.other()
-                size = int(self.headers.get("content-length") or 0)
+                try:
+                    size = int(self.headers.get("content-length") or 0)
+                    if size < 0:
+                        raise ValueError(size)
+                except ValueError:  # a length that can't be read: trouble to report, not a traceback
+                    standin.note({"unexpected": self.path, "method": "POST", "why": f"content-length {self.headers.get('content-length')!r}"})
+                    self.close_connection = True
+                    return self.answer(400, {"type": "error", "error": {"type": "invalid_request_error", "message": "standin: bad content-length"}})
                 raw = self.rfile.read(size)
                 try:
                     body = json.loads(raw)
@@ -161,10 +177,11 @@ class Standin:
                     standin.note({"unexpected": self.path, "method": "POST", "why": "body is not a JSON object"})
                     return self.answer(400, {"type": "error", "error": {"type": "invalid_request_error", "message": "standin: not JSON"}})
                 key = self.headers.get("x-api-key") or ""
-                if self.path.startswith("/v1/messages/count_tokens"):
+                where = self.path.split("?", 1)[0]  # the query (?beta=true) aside, only these two paths are answered
+                if where == "/v1/messages/count_tokens":
                     standin.note({"count_tokens": True, "key_ok": key == DUMMY_KEY})
                     return self.answer(200, {"input_tokens": max(1, len(raw) // 4)})
-                if not self.path.startswith("/v1/messages"):
+                if where != "/v1/messages":
                     standin.note({"unexpected": self.path, "method": "POST"})
                     return self.answer(404, {"type": "error", "error": {"type": "not_found_error", "message": "standin: nothing here"}})
                 rule, blocks = standin.reply(body)
@@ -216,7 +233,13 @@ class Standin:
                 self.end_headers()
                 self.wfile.write(out)
 
-        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler)
+        class Server(http.server.ThreadingHTTPServer):
+            def handle_error(self, request, client_address):  # a client that hangs up is no trouble; anything else is, without a traceback
+                kind, error = sys.exc_info()[:2]
+                if not isinstance(error, (ConnectionResetError, BrokenPipeError)):
+                    standin.trouble.append(f"the stand-in failed on a request: {kind.__name__}: {error}")
+
+        self.server = Server(("127.0.0.1", port), Handler)
         self.server.daemon_threads = True
         self.port = self.server.server_address[1]
         self.url = f"http://127.0.0.1:{self.port}"
