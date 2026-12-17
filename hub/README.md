@@ -1719,15 +1719,20 @@ decisions, nothing else, and changes nothing.
 - *Detected while the hub runs*, not prevented: a program running as you can write any file of yours, and a session
   allowed to run commands without asking (Skip permissions, or a command you allow) is such a program; inline code can
   build a path from pieces no hook sees, and a script file it wrote isn't read at all. So it can read the key and write
-  a signed `person.json`, `meta.json`, `team.json` or the record. The hub keeps its record in memory from its start,
-  compares the files with it each time it looks, and puts back its own: the session's page shows each change as
-  "Changed outside the hub: not your approval" (`outside` in `GET /api/orch/<sid>`), evidence gets a `changed-outside`
-  row by `outside`, and `hub_orch.health_row()` has a line for Settings › Health (which `hub_settings._parts` doesn't ask
-  yet). Such an approval or answer never shows as
-  yours and, as far as the hooks are concerned, starts or wakes nothing: they ask the hub, which holds its own record.
+  a signed `person.json`, `meta.json`, `team.json` or the record, or delete or rewrite the files of its own runs and
+  questions (`runs/`, `gates/`, which its scripts write). The hub keeps its record in memory from its start, notes each
+  question and run the first time it sees them (each look: the state loop, a page, a hook's question; and `hub_step.py
+  wait` tells the running hub the moment it opens a question), compares the files with it each time it looks, and puts
+  back its own: an open question deleted or rewritten, a run deleted, a step taken back, an unanswered wait cleared. The
+  session's page shows each change as "Changed outside the hub: not your approval" (`outside` in `GET
+  /api/orch/<sid>`), evidence gets a `changed-outside` row by `outside`, and Settings › Health a line
+  (`hub_orch.health_row()`). Such an approval or answer never shows as yours and, as far as the hooks are concerned,
+  starts or wakes nothing: they ask the hub, which answers from its own record, questions included.
 - *Not detected*: anything written while the hub isn't running. The hub believes its signed record when it starts, and
-  the hooks fall back to `person.json` while no hub listens, so a program with the key can forge an approval or an answer
-  then, and it counts (`orch_check.py` shows it, labelled residual). The same program can also call the hub's own API as
+  the hooks fall back to `person.json` and the session's files while no hub listens, so a program with the key can forge
+  an approval or an answer then, and it counts (`orch_check.py` shows it, labelled residual). Nor a question the hub
+  never saw: one opened while the hub wasn't running or didn't answer `hub_step.py wait` within 2 seconds, and deleted
+  (or its run's wait cleared) before the hub's next look. The same program can also call the hub's own API as
   you while it runs (see Access): that is recorded in `person-actions.jsonl` as done in your name, and the hub can't
   tell it from you.
 
@@ -1772,7 +1777,8 @@ role, name, run, step, question, options}]`, `[]` when nothing waits. The `/api/
 carries `orch: {line, plan, needs, roles: [{id, name, state, step, steps_done, steps}]}`, one entry per plan row (state:
 to come, working, waits, finished, not finished, stopped, closed). The state loop reads a session's files only when its
 folder, `runs/` or `gates/`, the files it keeps an eye on, or the small-plans setting changed: 30 orchestrator sessions
-cost about 20 ms the first time (each file the hub watches is compared with its record) and about 1 ms after (`orch_check.py` prints it). An orchestrator that ended its turn, or
+cost about 40 ms the first time the hub sees them (each file it watches is compared with its record, and each run and
+question noted in it) and about 1.5 ms after (`orch_check.py` prints it). An orchestrator that ended its turn, or
 closed, without a plan reads "No plan yet"; "Planning" while it works. Your action log (`person-actions.jsonl`) gets a
 press once it did something, never a refused one. Off, `/api/orch` answers 404, an orchestrator start is refused, a
 resume is a plain one, and the scripts record nothing; the hooks let everything pass except starting or waking a role,

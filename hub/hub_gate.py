@@ -126,13 +126,10 @@ def gate_send(o, e):
     to = str(given.get("to") or given.get("recipient") or "")
     found = runs_for(o, to)
     if not found:
-        gates = o.gates()
-        if not gates:
-            return  # not a role, and no question open: not the plan's business
         person, why = decisions(o)
         if why:
             return deny(why)
-        asking = hub_orch.open_gates(o, person, gates=gates)
+        asking = hub_orch.open_gates(o, person)
         if asking:
             ids = ", ".join(dict.fromkeys(g.get("run") or "" for g in asking))
             return deny(f"Context Hub: no role here was launched as «{to}», and a role waits for the person ({ids}). While a question is open, "
@@ -141,7 +138,7 @@ def gate_send(o, e):
     person, why = decisions(o)
     if why:
         return deny(why)
-    gates = o.gates()
+    gates = hub_orch.gates_of(o, person)
     for run in found:
         name = hub_orch.role_name(o, run.get("role"))
         asking = hub_orch.open_gates(o, person, run["id"], gates)

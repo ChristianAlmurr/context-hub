@@ -184,6 +184,8 @@ def main(args: list) -> int:
         if verb is None:
             raise Refused("Use done, wait or finding.")
         print(verb(o, a))
+        if a["verb"] == "wait":
+            hub_orch.ask_hub(o, timeout=2.0)  # best effort: the running hub notes the gate now, not at its next look
         return 0
     except Refused as problem:
         print(problem)

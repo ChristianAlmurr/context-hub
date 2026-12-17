@@ -1136,6 +1136,86 @@ try:
     hook(f5, {"hook_event_name": "PostToolUse", "tool_name": "SendMessage", "tool_input": {"to": "dz", "message": "Carry on."}, "tool_response": {}})
     attempt("19 …PostToolUse on SendMessage marks it handed over", lambda: (bool(f5.gate(gid5).get("delivered")), f5.gate(gid5)))
 
+    # residual 3: a gate's or a run's file deleted or rewritten by the session, then the role woken
+    def opened(sid_, rid_, served_=False):
+        start(sid_)
+        f_ = hub_orch.find(STATE, sid_)
+        script(f_, "hub_plan.py", "propose", "--json", json.dumps(PLAN))
+        hub_orch.decide_plan(sid_, {"action": "approve", "version": 1})
+        hook(f_, pre("Agent", {"subagent_type": "designer", "prompt": "x"}))
+        hook(f_, {"hook_event_name": "SubagentStart", "agent_id": rid_, "agent_type": "designer", "cwd": str(REPO)})
+        script(f_, "hub_step.py", "done", "understand", "--run", rid_)
+        if served_:
+            served(f_)
+        script(f_, "hub_step.py", "wait", "directions", "--run", rid_, "--proposal", str(REPO / "d4.html"), "--question", "A or B?")
+        unserved()
+        return f_
+
+    def erase(f_, rid_):
+        """What a session allowed to run commands can do: delete the question's file, and set its run back to working."""
+        for g_ in list((f_.dir / "gates").glob("*.json")):
+            g_.unlink()
+        r_ = f_.run(rid_)
+        r_.update(state="working", waits=None)
+        f_.save_run(r_)
+
+    fg = opened("bbbb0010", "adesign00000b010")
+    gid10 = fg.gates()[0]["id"]
+    hub_orch.view(fg)  # the hub looks once (the state loop, a page): it notes the gate and the run
+    erase(fg, "adesign00000b010")
+    served(fg)
+    e = hook(fg, pre("SendMessage", {"to": "adesign00000b010", "message": "The person said B. Go on."}))
+    unserved()
+    attempt("r3 an open question whose file the session deleted, its run set back to working: the running hub still holds it open, and the wake is refused",
+            lambda: (decision(e) == "deny" and "waits for the person's answer" in reason(e), e))
+    attempt("r3 …the gate file and the run's wait are put back, the page shows the question open and the change as made outside the hub, with evidence",
+            lambda: (fg.gate(gid10) is not None and fg.run("adesign00000b010").get("waits") == gid10 and fg.run("adesign00000b010").get("state") == "waits"
+                     and [g["id"] for g in hub_orch.view(fg)["gates"]["open"]] == [gid10]
+                     and any(x["file"].startswith("gates/") for x in hub_orch.view(fg)["outside"])
+                     and any(r["session"] == "bbbb0010" and r["kind"] == "changed-outside" and "gates/" in json.dumps(r) for r in evidence()),
+                     (fg.gate(gid10), fg.run("adesign00000b010"), hub_orch.view(fg).get("outside"))))
+    fg.path("runs", "adesign00000b010.json").unlink()
+    attempt("r3 a run file deleted is put back from the hub's record", lambda: (hub_orch.view(fg) and fg.run("adesign00000b010") is not None
+                                                                                 and [s_["id"] for s_ in fg.run("adesign00000b010")["steps"]] == ["understand", "directions"], fg.run("adesign00000b010")))
+    r10 = fg.run("adesign00000b010")
+    r10["steps"] = r10["steps"][:1]
+    fg.save_run(r10)
+    attempt("r3 a run whose steps went backwards is put back", lambda: (hub_orch.view(fg) and [s_["id"] for s_ in fg.run("adesign00000b010")["steps"]] == ["understand", "directions"],
+                                                                       fg.run("adesign00000b010")))
+    HEARD.clear()
+    fh = opened("bbbb0011", "adesign00000b011", served_=True)
+    gid11 = fh.gates()[0]["id"]
+    attempt("r3 hub_step.py wait tells the running hub the moment it opens a gate (the same token route)",
+            lambda: (any("/api/orch/bbbb0011/person" in h["path"] for h in HEARD), HEARD))
+    erase(fh, "adesign00000b011")  # before any look of the state loop or the page
+    served(fh)
+    e = hook(fh, pre("SendMessage", {"to": "adesign00000b011", "message": "Go on."}))
+    unserved()
+    attempt("r3 …so a gate deleted before the hub's next look is still open: the wake is refused, and the file put back",
+            lambda: (decision(e) == "deny" and fh.gate(gid11) is not None, e))
+
+    # the server's routes run in threads side by side: a look and a decision at once lose nothing, and never read as outside
+    import threading as threading_
+    fr = opened("bbbb0012", "adesign00000b012")
+    def looks():
+        for _ in range(25):
+            hub_orch.view(fr)
+    def decides():
+        for k_ in range(25):
+            hub_orch.sign_person(fr, lambda p, k_=k_: p.setdefault("resumed", {}).update({f"x{k_}": k_}))
+            r_ = fr.run("adesign00000b012")
+            r_["steps"] = r_["steps"] + [{"id": f"s{k_}", "at": time.time()}]
+            with fr.lock():
+                fr.save_run(r_)
+    pair = [threading_.Thread(target=looks), threading_.Thread(target=decides), threading_.Thread(target=looks)]
+    for th in pair:
+        th.start()
+    for th in pair:
+        th.join()
+    hub_orch.view(fr)
+    check("threads: a look and a decision at the same moment lose nothing (25 decisions kept) and nothing reads as changed outside the hub",
+          len(hub_orch.record(fr)["person"].get("resumed") or {}) == 25 and not hub_orch.record(fr).get("outside"), hub_orch.record(fr).get("outside"))
+
     # helpers that aren't roles
     start("bbbb000b")
     fb = hub_orch.find(STATE, "bbbb000b")
@@ -1299,7 +1379,7 @@ try:
     check("POST routes answer: plan, gates/<gate>, runs/<run>/stop, stop",
           hub_orch.route("POST", ["aaaa0007", "gates", c.gates()[0]["id"]], {}, {"words": "B"})["ok"]
           and hub_orch.route("POST", ["aaaa0007", "stop"], {}, {})["ok"])
-    check("hub_roles.RUNS: run counts per role, from the runs on disk", hub_orch.run_counts(STATE) == {"designer": 37, "coder": 34, "reviewer": 33}, hub_orch.run_counts(STATE))
+    check("hub_roles.RUNS: run counts per role, from the runs on disk", hub_orch.run_counts(STATE) == {"designer": 40, "coder": 34, "reviewer": 33}, hub_orch.run_counts(STATE))
 
     # ══ with the real roles part (hub_roles.py and its four starters), not the fake ══
     hub_orch.ROLES = None

@@ -344,7 +344,10 @@ def ask_hub(o: Orch, timeout: float = 4.0):
     if status != [b"200"] or not isinstance(data, dict) or not isinstance(data.get("person"), dict):
         said = (data or {}).get("error") if isinstance(data, dict) else ""
         return None, None, f"the hub answered {(status or [b'nothing'])[0].decode()}" + (f": {said}" if said else "")
-    return "hub", data["person"], ""
+    person = data["person"]
+    if isinstance(data.get("gates"), list):
+        person["_gates"] = [g for g in data["gates"] if isinstance(g, dict) and g.get("id")]  # the open questions as the hub holds them
+    return "hub", person, ""
 
 
 # ── the team ──
@@ -401,10 +404,15 @@ def plan_state(o: Orch, person: dict = None) -> dict:
     return out
 
 
+def gates_of(o: Orch, person: dict) -> list:
+    """The gates as the running hub holds them, when the decisions came from it (ask_hub); else as on disk."""
+    return person["_gates"] if isinstance(person.get("_gates"), list) else o.gates()
+
+
 def open_gates(o: Orch, person: dict, rid: str = None, gates: list = None) -> list:
     """The gates still waiting for the person's answer (of one run, given `rid`)."""
     answers = person.get("answers") or {}
-    return [g for g in (o.gates() if gates is None else gates) if g["id"] not in answers and (rid is None or g.get("run") == rid)]
+    return [g for g in (gates_of(o, person) if gates is None else gates) if g["id"] not in answers and (rid is None or g.get("run") == rid)]
 
 
 # ── evidence for learning (phase 3 reads it) ──
@@ -733,10 +741,17 @@ def _person_file(o: Orch, person: dict) -> dict:
     return {"body": body, "mac": _mac(_key(o.state, make=True), body)}
 
 
+def _latest(o: Orch, rec: dict) -> dict:
+    """Under the folder's lock: the record as this server holds it now. The routes run in threads side by side, so a
+    record read before the lock may be older than one another thread just wrote."""
+    return _LEDGER.get((str(o.state), o.sid)) or rec
+
+
 def sign_person(o: Orch, change):
     """Server only: change the person's decisions in the hub's record, then its signed copy. Under the folder's lock."""
     rec = record(o)
     with o.lock():
+        rec = _latest(o, rec)
         person = json.loads(json.dumps(rec["person"]))
         change(person)
         rec = {**rec, "person": person}
@@ -768,15 +783,73 @@ def _what_changed(found, kept: dict, name: str, sid: str) -> str:
     return "person.json: " + (", ".join(said) if said else "the person's decisions were rewritten")
 
 
+GATE_KEYS = ("id", "run", "role", "step", "step_name", "question", "options", "proposal", "copy", "opened")  # what never changes once a gate is open
+RUN_LEFT_OUT = ("report", "touched", "description", "findings")  # what the hub's record of a run doesn't keep
+
+
+def _run_kept(run: dict) -> dict:
+    return {k: v for k, v in run.items() if k not in RUN_LEFT_OUT}
+
+
+def _watch(o: Orch, rec: dict) -> tuple:
+    """The gates and runs as the hub last saw them, against the disk: [(file, what was there, put it back, what)] for
+    each that vanished or went backwards (an open gate gone or rewritten; a run gone, a step taken back, an unanswered
+    wait cleared), and the record as it should be now (new ones and forward moves noted)."""
+    answers = rec["person"].get("answers") or {}
+    kept_g, kept_r = dict(rec.get("gates") or {}), dict(rec.get("runs") or {})
+    disk_g = {g["id"]: g for g in o.gates()}
+    disk_r = {r["id"]: r for r in o.runs()}
+    found = []
+    for gid, kept in kept_g.items():
+        have = disk_g.get(gid)
+        if have is None or any(have.get(k) != kept.get(k) for k in GATE_KEYS):
+            back = {**(have or {}), **{k: kept.get(k) for k in GATE_KEYS}}
+            found.append((f"gates/{gid}.json", have, (lambda b=back: o.save_gate(b)),
+                          f"gates/{gid}.json: a question of the {role_name(o, kept.get('role'))}'s " + ("deleted" if have is None else "rewritten")))
+            disk_g[gid] = back
+    for gid, have in disk_g.items():
+        kept_g[gid] = {**{k: have.get(k) for k in GATE_KEYS}, **{k: have[k] for k in ("handing", "delivered") if k in have}}
+    for rid, kept in kept_r.items():
+        have = disk_r.get(rid)
+        if have is None:
+            found.append((f"runs/{rid}.json", None, (lambda k=kept: o.save_run(k)), f"runs/{rid}.json: the {role_name(o, kept.get('role'))}'s run deleted"))
+            disk_r[rid] = kept
+            continue
+        done_now = {x.get("id") for x in have.get("steps") or []}
+        lost = [x for x in kept.get("steps") or [] if x.get("id") not in done_now]
+        waits = kept.get("waits")
+        cleared = bool(waits) and waits not in answers and waits in kept_g and have.get("waits") != waits
+        if lost or cleared:
+            back = dict(have)
+            if lost:
+                order = [x.get("id") for x in kept.get("steps") or []]
+                back["steps"] = sorted(list(have.get("steps") or []) + lost, key=lambda x: order.index(x["id"]) if x.get("id") in order else len(order))
+            if cleared:
+                back["waits"] = waits
+                if not back.get("end"):
+                    back["state"] = "waits"
+            said = (["steps taken back: " + ", ".join(x.get("id") or "?" for x in lost)] if lost else []) + (["its wait for your answer cleared"] if cleared else [])
+            found.append((f"runs/{rid}.json", have, (lambda b=back: o.save_run(b)), f"runs/{rid}.json: the {role_name(o, kept.get('role'))}'s " + "; ".join(said)))
+            disk_r[rid] = back
+    for rid, have in disk_r.items():
+        kept_r[rid] = _run_kept(have)
+    return found, kept_g, kept_r
+
+
 def audit(o: Orch) -> list:
-    """Server only: put back what the hub wrote, where something else changed it (person.json, meta.json, team.json,
-    the ledger), and say each new change once: evidence by "outside", the session's page, Health. Returns the new ones."""
+    """Server only: put back what the hub wrote or saw, where something else changed it (person.json, meta.json,
+    team.json, the ledger; an open gate's file, a run's steps and its wait), and say each new change once: evidence by
+    "outside", the session's page, Health. Notes each gate and run the first time it sees them. Returns the new ones."""
     rec = record(o)
-    found, fresh = [], []
-    if (verified(o.state, ledger_path(o.state, o.sid), o.sid) == rec and read_json(o.dir / "person.json") in ((_person_file(o, rec["person"]),) if rec["person"] else (None, _person_file(o, rec["person"])))
+    watched, kept_g, kept_r = _watch(o, rec)
+    if (not watched and kept_g == (rec.get("gates") or {}) and kept_r == (rec.get("runs") or {})
+            and verified(o.state, ledger_path(o.state, o.sid), o.sid) == rec
+            and read_json(o.dir / "person.json") in ((_person_file(o, rec["person"]),) if rec["person"] else (None, _person_file(o, rec["person"])))
             and all(kept is None or read_json(o.dir / name) == kept for name, kept in (rec.get("files") or {}).items())):
-        return []  # all as the hub wrote it: no lock taken, nothing written
+        return []  # all as the hub wrote it or last saw it: no lock taken, nothing written
+    found, fresh = [], []
     with o.lock():
+        rec = _latest(o, rec)
         disk = verified(o.state, ledger_path(o.state, o.sid), o.sid)
         if disk != rec:
             found.append(("orch-ledger", read_json(ledger_path(o.state, o.sid)), lambda: _write_record(o, rec), "the hub's record was changed"))
@@ -788,8 +861,8 @@ def audit(o: Orch) -> list:
             have_file = read_json(o.dir / name)
             if kept is not None and have_file != kept:
                 found.append((name, have_file, (lambda n=name, k=kept: write_json(o.dir / n, k)), None))
-        if not found:
-            return []
+        watched, kept_g, kept_r = _watch(o, rec)  # again, under the lock: the hooks write runs and gates under it too
+        found += watched
         seen = {x.get("digest") for x in rec.get("outside") or []}
         for name, have, put_back, what in found:
             digest = hashlib.sha256(json.dumps([name, have], sort_keys=True).encode()).hexdigest()[:16]
@@ -797,8 +870,8 @@ def audit(o: Orch) -> list:
             if digest not in seen:
                 seen.add(digest)
                 fresh.append({"at": time.time(), "file": name, "what": what or _what_changed(have, rec["person"], name, o.sid), "digest": digest})
-        if fresh:
-            rec = {**rec, "outside": (list(rec.get("outside") or []) + fresh)[-50:]}
+        if fresh or kept_g != (rec.get("gates") or {}) or kept_r != (rec.get("runs") or {}):
+            rec = {**rec, "gates": kept_g, "runs": kept_r, "outside": (list(rec.get("outside") or []) + fresh)[-50:]}
             _write_record(o, rec)
         o._meta = None
     for x in fresh:
@@ -1272,9 +1345,11 @@ def _signature(o: Orch):
     small-plans setting, which the hub reads when it decides."""
     try:
         dirs = tuple(os.stat(p).st_mtime_ns for p in (o.dir, o.dir / "runs", o.dir / "gates") if os.path.isdir(p))
-        files = tuple((st.st_mtime_ns, st.st_size) for st in (os.stat(p) for p in (o.dir / "person.json", o.dir / "meta.json", o.dir / "team.json",
-                                                                                   ledger_path(o.state, o.sid)) if os.path.exists(p)))
-        return dirs + files + (setting("orch_small_plans", False) is True,)
+        files = tuple((st.st_mtime_ns, st.st_size) for st in (os.stat(p) for p in (o.dir / "person.json", o.dir / "meta.json", o.dir / "team.json")
+                                                                                   if os.path.exists(p)))
+        ledger = ledger_path(o.state, o.sid)
+        mine = (os.stat(ledger).st_mtime_ns, os.stat(ledger).st_size) if ledger.exists() else None
+        return dirs + files + (("ledger", mine), setting("orch_small_plans", False) is True)
     except OSError:
         return None
 
@@ -1291,7 +1366,8 @@ def summary(o: Orch) -> dict:
     plan, runs, gates = plan_state(o), o.runs(), o.gates()
     out = {"line": line(o, plan, runs, gates), "plan": plan["state"], "needs": needs(o, plan, gates), "roles": roles_line(o, plan, runs),
            "_working": any(r.get("state") == "working" for r in runs)}
-    newest = max([x for x in (sig or ()) if isinstance(x, int) and not isinstance(x, bool)] + [x[0] for x in (sig or ()) if isinstance(x, tuple)] or [0])
+    # The ledger is the hub's own write, just made: its age doesn't hold the cache back (it is still in the signature).
+    newest = max([x for x in (sig or ()) if isinstance(x, int) and not isinstance(x, bool)] + [x[0] for x in (sig or ()) if isinstance(x, tuple) and x[0] != "ledger"] or [0])
     if sig is not None and time.time_ns() - newest > 2_000_000_000:
         _SEEN[o.sid] = (sig, out)  # not while a change is under two seconds old: a coarse clock could hide the next one
     return out
@@ -1586,7 +1662,8 @@ def route(method, parts, query, body):
             return None
         if not hmac.compare_digest(one("token").encode(), str(record(o).get("token") or "").encode()):
             raise _base().Refused("That isn't this session's token.")
-        return {"person": server_person(o)}
+        person = server_person(o)
+        return {"person": person, "gates": list((record(o).get("gates") or {}).values())}
     if method != "POST":
         return None
     if len(parts) > 1 and parts[1] in ("plan", "gates", "runs", "stop"):

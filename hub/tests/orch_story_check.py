@@ -543,7 +543,7 @@ try:
         seen = call("GET", f"/api/orch/{sid}")[1]
         check("8 the roles folder is unchanged, and the person's file is the hub's own: signed for this session, your approval and your one answer in it, "
               "and nothing changed outside the hub", digest(roles_file) == roles_before and (kept.get("plan") or {}).get("decision") == "approve"
-              and (kept.get("plan") or {}).get("by", "person") == "person" and len(kept.get("answers") or {}) == 1 and seen.get("outside") == [], (kept, seen.get("outside")))
+              and (kept.get("plan") or {}).get("by", "person") == "person" and len(kept.get("answers") or {}) == 1 and seen.get("outside") == [], (seen.get("outside"), kept))
         # ══ 8b. the reviewer's forgery, against the running hub: a person.json signed with the key, the hook asked as the session asks ══
         shown = subprocess.run(TMUX + ["show-environment", "-t", f"hub-{sid}"], capture_output=True, text=True).stdout.splitlines()
         senv = dict(x.split("=", 1) for x in shown if "=" in x and x.split("=", 1)[0].startswith("HUB_"))
