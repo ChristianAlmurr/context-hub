@@ -471,7 +471,8 @@ Home and the inbox, the tabs, Go to, a pane's strip and head, a peek, the crew (
 countdown in the crew pill) and the phone's top bar, where it leads the line under the session's name in place of the
 state's word (kept for screen readers; what Claude is doing to which file, or an error, keeps its words), so the name
 keeps its room. Shape carries the meaning before colour
-does: an empty ring is idle; a ring that breathes, with the pixel orb inside it saying what kind of work, is working
+does: an empty ring is idle; an open arc with the pixel orb inside it saying what kind of work is working (held still,
+since the orb moves; where there is no orb, as on a crew tile, the arc breathes)
 (its arc takes the orb's colour: jade, violet for thinking, and so on); an arc that fills is progress (a running
 workflow's agents done of all, the loop's time to its next wake-up); a filled rose disc needs you (a question, a
 permission, a finished turn that asks); a ring with a check finished and unread, in blue; the check alone, faint, is read;

@@ -207,7 +207,8 @@ body.dragging, body.dragging * { cursor: col-resize !important; user-select: non
 .ring:is([data-ring=closing], [data-ring=dreaming]) { color: var(--done); }
 .ring.rk-work .rg-track { opacity: .3; }
 .ring.rk-work .rg-arc { display: block; animation: ring-breathe 2.4s ease-in-out infinite; }
-.ring.rk-work:not(.rk-progress) .rg-arc { stroke-dasharray: 70 30; }  /* an open arc on its track: working reads as working even held still */
+.ring.rk-work:not(.rk-progress) .rg-arc { stroke-dasharray: 70 30; }
+.ring.rk-work:has(svg.orb) .rg-arc { animation: none; }  /* the orb inside already moves: one motion, not two */  /* an open arc on its track: working reads as working even held still */
 .ring.rk-progress .rg-arc { stroke-dasharray: calc(var(--p, 0) * 100) 100; }
 .ring.rk-progress:not(.rk-work) .rg-track { opacity: .3; }
 .ring.rk-progress:not(.rk-work) .rg-arc { display: block; }

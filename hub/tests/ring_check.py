@@ -5,7 +5,7 @@ headless Chrome.
 - Off (the default): no ring anywhere; the orbs show as they always did.
 - On: one ring for every session mark, in the sidebar, Home, the tabs, a pane's head and strip, the crew (tiles, the
   workflow's progress, the loop's time) and the phone's top bar (leading the line under the name, in the word's place). Each state has its shape and its colour: idle an empty
-  ring; working a ring that breathes with the orb inside; needs you a filled rose disc; finished unread a ring with a
+  ring; working a ring with the orb inside (held still: the orb moves; without an orb the ring breathes); needs you a filled rose disc; finished unread a ring with a
   check; read the check alone, faint; an error a ring with a cross; ended a broken ring; progress an arc that fills.
 - A pane under 420 px lets the strip's word go: the ring, named with that word, says it.
 - No overflow or cut text at a desk, in two and four panes and on a phone; the light theme has its own colours;
@@ -336,7 +336,9 @@ try:
         r = waited(lambda: (lambda x: x if x and x["kind"] == kind_ and x["parts"] == parts else None)(ring(desk, ROW(sid))), 6) or ring(desk, ROW(sid))
         check(f"sidebar, {label}", r and r["kind"] == kind_ and r["parts"] == parts and r["color"] == token(desk, colour) and not r["orb"], [r, token(desk, colour)])
     w = waited(lambda: (lambda x: x if x and x["kind"] == "rk-work" else None)(ring(desk, ROW(CREW))), 10) or ring(desk, ROW(CREW))
-    check("sidebar, working: a ring that breathes, the pixel orb inside", w and w["kind"] == "rk-work" and w["parts"] == ["track", "arc"] and w["orb"] and w["breathing"] and w["color"] != token(desk, "--faint"), w)
+    check("sidebar, working: a ring with the pixel orb inside, held still (the orb moves: one motion, not two)", w and w["kind"] == "rk-work" and w["parts"] == ["track", "arc"] and w["orb"] and not w["breathing"] and w["color"] != token(desk, "--faint"), w)
+    bare = made(desk, "working", "{ orb: false }")
+    check("a working ring with no orb in it (a crew tile's) breathes", bare and bare["kind"] == "rk-work" and not bare["orb"] and bare["breathing"], bare)
     check("rows' rings are 16 px, named for a screen reader", all((ring(desk, ROW(x)) or {}).get("size") == 16 for x in ids + [CREW]) and (ring(desk, ROW(ASK)) or {}).get("label") == "Needs you")
     gone = made(desk, "ended")
     check("ended: a broken ring", gone and gone["kind"] == "rk-off" and gone["parts"] == ["track"] and gone["dashed"], gone)
@@ -421,13 +423,15 @@ try:
     check("the light theme is on", waited(lambda: light.js("document.documentElement.dataset.theme === 'light'"), 5))
     a = waited(lambda: ring(light, ROW(ASK)), 8)
     check("light: the rose disc takes the light theme's rose, its pip the page's ground", a and a["color"] == token(light, "--trouble") != dark_rose and light.js(f"getComputedStyle(document.querySelector('{ROW(ASK)} .rg-pip')).fill") == token(light, "--ground"), a)
-    lw = waited(lambda: ring(light, ROW(CREW)), 8)
+    lw = made(light, "working", "{ orb: false }")
     check("reduced motion: the working ring holds still", lw and lw["kind"] == "rk-work" and not lw["breathing"], lw)
+    light.js("document.getElementById('ring-test')?.remove()")
     light.shot("on-light")
     put({"theme": kept_settings["theme"] or "dark"})
     put({"reduce_motion": "on"})
     desk.settle(); time.sleep(0.4)
-    check("the hub's own motion setting stops the breathing too", waited(lambda: (lambda x: x and x["kind"] == "rk-work" and not x["breathing"])(ring(desk, ROW(CREW))), 5), ring(desk, ROW(CREW)))
+    check("the hub's own motion setting stops the breathing too", waited(lambda: (lambda x: x and x["kind"] == "rk-work" and not x["breathing"])(made(desk, "working", "{ orb: false }")), 5), made(desk, "working", "{ orb: false }"))
+    desk.js("document.getElementById('ring-test')?.remove()")
     put({"reduce_motion": "system"})
     desk.settle()
 
