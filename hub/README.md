@@ -1097,15 +1097,22 @@ under that, while agents run, their list: "⏺ main" and a row each, which is no
 above it; `tests/screens/` holds captures from 2.1.330, and of questions from 2.1.346 (`ask-*.ansi`), which writes their
 steps after "Ask" ("Ask  Layout ✔   Parts   Submit"), without boxes, and its key hints in lower case. Both are read.
 
-**A pane's head.** Two rows. The first says what the session is for: its title and its project as a pill, with Chat |
-Terminal and `⋯` for the session, then, after a rule, what moves the pane: add or arrange, fill the split (or show every
-pane again), and close. The second, the strip, says what it does now: the orb, what it's doing to which file,
-the turn's time and `esc` Stop (sends Esc). It says Needs you with the question, Asks you with the question a finished
-turn ends on, Error with its sentence and Clear, and Done (Idle once you've seen it) with the last thing Claude said and
+**A pane's head.** Two rows, each about one thing. The first is the session and the pane: its title, its project as a
+pill and its folder, then `⋯` for the session and, after a rule, what moves the pane: add or arrange, fill the split (or
+show every pane again), and close. The second, the strip, is what happens in it and how to see it: the orb, what it's
+doing to which file, the turn's time and `esc` Stop (sends Esc), then the crew's pill and Chat | Terminal | Crew at its
+end, just above the body they switch. It says Needs you with the question, Asks you with the question a finished turn
+ends on, Error with its sentence and Clear, and Done (Idle once you've seen it) with the last thing Claude said and
 **Review N files**, the uncommitted changes in its folder. It keeps its height, so the terminal never resizes as turns
 start and end, and the dot stands down while it shows. Mode, model, the scratch terminal, Rename and the phone are in
-`⋯`. In a split only the pane you're in, or point at, shows its controls. Below 560px the pill leads the second row and
-splitting moves into `⋯`; below 420px so does filling, and the chat's message box takes the whole width with its buttons under it; below 360px so does Chat | Terminal. A session on its own, with the tabs hidden, has no bar above its head.
+`⋯`. In a split only the pane you're in, or point at, shows its controls.
+
+As a pane narrows, parts give way in a set order instead of squeezing the title: below 900px the folder and the crew
+pill's words; below 760px the tabs' words (their icons stay, with their names for screen readers) and Stop's `esc`;
+below 560px what Claude is doing to which file, the loop's countdown and the goal, the project's width, and splitting
+(into `⋯`); below 420px filling, the turn's time and all of the crew pill but its count, and the chat's message box
+takes the whole width with its buttons under it; below 360px the project's name (its mark stays) and the tabs (into
+`⋯`); below 300px the project moves to the second row. A session on its own, with the tabs hidden, has no bar above its head.
 
 **Answering from the head.** In Terminal view at a desk, what Claude asks lies over the top of the terminal with up to
 five choices as buttons; **More…** opens the whole panel (descriptions, several questions, your own words). It lies over
@@ -1196,46 +1203,55 @@ session. `GET /api/sessions/<id>/crew` (`crew`) returns the whole picture for on
 every helper with its agents, the loop, the goal and messages to agents. A page asks for it every 2.5 s, and only while
 something shows it.
 
-**The strip.** Once a session has helpers, a loop, a goal or a recent failure, a pill sits at the end of its head's
-second row:
+**The strip.** Once a session has helpers, a loop, a goal or a recent failure, a pill sits in its head's second row,
+just before the tabs:
 
-- an orb for each helper (jade working, periwinkle done, rose failed);
-- the number working;
-- a workflow's phases;
-- the loop's ring, emptying toward the next wake-up, with its countdown;
+- the number of helpers working (a workflow counts once; a timer waiting for its hour is on repeat, not working);
+- the number that failed in the last hour, with the error's X, which also turns the pill's edge rose;
+- the loop's ring, emptying from its last sleep toward the next wake-up, with its countdown;
 - the goal's checks.
 
-A timer waiting for its hour counts as on repeat, not working. A workflow, command, monitor or timer that failed in the
-last hour turns the pill's edge rose. A pane narrower than 520 px drops the words, and one under 340 px drops the goal.
-On a phone the pill sits in the top bar, short: the count and the ring.
+The status line beside it keeps at least a few words. The pill gives way with the head: its words below 900 px, the
+countdown and the goal below 560, all but the count below 420 (the sheet keeps them all). On a phone the pill sits in the top bar, short (the counts and the ring), with a 44 px place to
+tap, and it is marked on while the crew shows.
 
-The pill opens a sheet with four sections: working now, on repeat (the loop and the goal), your latest prompts, and
-done. Below them, Crew view and Map buttons. A line in the sheet opens that helper in the Crew view, and a prompt takes
-you back to it. Esc or a click outside closes the sheet and puts focus back on the pill. On a phone the sheet comes up
-from the bottom.
+The pill opens a sheet: working now, on repeat (the loop, timers and the goal), your latest prompts, and done, with
+Crew and Map buttons below and a Close button at the top. Its counts are the pill's. A line opens that helper in the
+crew, and a prompt takes you back to it. Esc, Close, a click outside or tabbing out closes it, and the keys go back
+to the pill. On a phone it comes up from the bottom. While it is open its updates keep the focus where it was.
 
-**Crew and Map.** Two more tabs beside Chat | Terminal, with the same keys (← → Home End go round all four). They form a
-layer over the pane's body (`.crew-layer`), so the terminal and the chat stay as they were beneath it and come back at
-once. Which one a pane showed is kept per session (`crewBy`) and comes back after a reload. On a phone, and in a pane
-360 px wide or less, they are in the ⋯ menu and the sheet instead of tabs.
+**Crew.** One more tab beside Chat | Terminal (← → Home End go round the three), once a session has a prompt. Inside,
+**Tiles | Map** switches between two ways of seeing the same crew. It is a layer over the pane's body (`.crew-layer`),
+so the terminal and the chat stay as they were beneath it and come back at once. Which way a pane showed it is kept per
+session (`crewBy`) and comes back after a reload; the tab opens the way you last used. Esc in it goes back to the
+conversation, with the keys on its tab (an open detail closes first). On a phone, and in a pane 360 px wide or less, it
+opens from the sheet and the ⋯ menu instead of a tab.
 
-- **The timeline** runs along the top of both. It has one point per prompt, shaped by kind: a square for a prompt, a bar
-  for a command, a diamond for an answer, rose for an interrupt, a ring for what wasn't you, a hairline for a
-  compaction. A ring and a number show how many helpers the prompt started. Hover or focus shows the prompt, and a
-  click takes you back to it in the chat, scrolled into view and marked for a moment. A prompt older than what the chat
-  has loaded loads earlier turns first. One older than the record says so.
-- **Crew** shows live tiles: Claude itself (what it is doing, its model, its last steps), the loop with its ring, the
-  goal with its checks, each workflow as a group with a phase bar and its agents under their phase, then working now
-  and done (folded after 8, or 3 in a small pane). A tile opens its detail: now, what it reported, what it was asked,
-  and the prompt that started it. The detail sits beside the tiles, or over them in a small pane, and Esc closes it.
-- **Map** lists your prompts down the left. Beside each prompt is what it started, a workflow's phases run left to
-  right, and the loop and the goal sit beside Claude. At 720 px and wider it draws lines from each prompt to its
-  helpers (an image behind the boxes; the order carries the meaning). Below that, the map becomes an indented list.
+- **The timeline** runs along the top. It has one point per prompt, shaped by kind: a square for a prompt, a bar for a
+  command, a diamond for an answer, rose for an interrupt, a ring for what wasn't you, a hairline for a compaction. A
+  ring and "+N" mark a prompt that started N helpers. Hover or focus shows the prompt's card (one card, outside the
+  scrolling line, so nothing clips it); on touch the first tap shows it and a second goes back. A click takes you back
+  to the prompt in the chat, scrolled into view and marked for a moment (still, with reduced motion), and a **Back to
+  the crew** button at the top of the chat returns you to the crew as you left it, for 20 s. A prompt older than what
+  the chat has loaded loads earlier turns first; one older than the record says so. Redrawn, the line stays where you
+  scrolled it unless it was at its newest end.
+- **Tiles**: Claude itself (what it is doing, or its last words when idle, its model and last steps), the loop with its
+  ring, the goal with its checks, and timers (on repeat, with the loop's icon), then working now (each running workflow
+  as a group with a phase bar and its agents under their phase, then the other helpers) and done (folded after 8, or 3
+  when small). A tile's title is its one button, stretched over the tile, so the `#n` chip of the prompt that started
+  it is a control of its own. It opens the detail: now, what it reported, what it was asked. The detail sits beside the
+  tiles, or over them when small (its Close takes the keys), and Esc closes it.
+- **Map** lists your prompts with what each started beside it. A workflow's phases run left to right, and the loop and
+  the goal sit beside Claude. Where the tiles have 720 px or more it draws lines from each prompt to its helpers (an
+  image behind the boxes; the order carries the meaning). Below that it is an indented list, Claude first.
 
-The layer sizes itself by its own width (a container, not the window): xl from 1100 px, l from 720, m from 420, s
-below. So one pane gets five columns, half a screen gets three, a quarter gets one or two, and a phone gets one.
-Movement (tiles fading in, the running bar, the found prompt's mark) stops with reduced motion or the hub's own
-setting.
+The tiles size themselves by their own room (`.crew-main` is the container): xl from 1100 px, l from 720, m from 420, s
+below, so an open detail beside them never crams them. One pane gets five columns, half a screen three, a quarter one
+or two, a phone one. The layer's own width decides where the detail goes. Every redraw keeps the focused control (found
+again by its `data-id`, `data-n` or `data-key`) and draws only when the data changed, so nothing replays an entry
+animation. A helper that finishes or fails is said once through the polite live region; the countdowns never are. The
+crew's countdowns tick from their own attributes (`data-crew-until`, `data-crew-since`, `data-crew-ring`), apart from
+the hub's turn clock.
 
 **Not open.** A sidebar row's subagent line (`feature_subagents`) also counts a workflow, background commands and
 monitors, and shows the loop's countdown. Its rows link to the session's Crew view, or its Map for a workflow.

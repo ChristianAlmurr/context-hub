@@ -121,8 +121,8 @@ to see it full size. **Back to the hub's look** undoes it all.
 **See what Claude runs beside itself.** When a session starts helpers, a pill appears in its header. Helpers include
 subagents, a workflow in phases, background commands, monitors, a `/loop` that wakes itself, timers and a `/goal`. The
 pill shows how many are working, the workflow's phases, the loop's countdown and the goal's checks, and it turns rose
-when one fails. Click it for what is working now, what repeats and your latest prompts. **Crew** shows each helper as a
-live tile. **Map** shows what each of your prompts started. Both tabs sit beside Chat and Terminal. Every prompt you
+when one fails. Click it for what is working now, what repeats and your latest prompts. The **Crew** tab, beside Chat and
+Terminal, shows each helper as a live tile, or, switched to **Map**, what each of your prompts started. Every prompt you
 sent is a point on a timeline along the top; click one to go back to it in the chat. Both views fit the pane: one, two
 or four panes, or a phone.
 

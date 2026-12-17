@@ -5854,14 +5854,16 @@ function pageSession(startLayout) {
   };
   // ── Crew and Map: a layer over the pane's body (crew.js). The terminal and the chat stay as they were beneath it, so
   // leaving the layer is instant and a terminal never redraws for it. Which layer a pane showed is kept per session. ──
-  const crewKept = (id, mode) => { const all = { ...saved.get("crewBy", {}) }; if (mode) all[id] = mode; else delete all[id]; saved.set("crewBy", all); };
+  const crewKept = (id, mode) => { const all = { ...saved.get("crewBy", {}) }; if (mode) { all[id] = mode; saved.set("crewModeLast", mode); } else delete all[id]; saved.set("crewBy", all); };
   const showCrew = (entry, mode, pick, how) => {
     if (!entry.body || !window.hubCrew) return;
     closeReader(entry, false);
     if (!entry.crew) {
-      entry.crew = hubCrew.view(entry.id, mode, { onJump: (p) => jumpTo(entry, p), session });
+      entry.crew = hubCrew.view(entry.id, mode, { onJump: (p) => jumpTo(entry, p), onMode: (m) => { entry.crewMode = m; crewKept(entry.id, m); }, session });
+      entry.crew.el.crewLeave = () => leaveCrew(entry);
       entry.body.append(entry.crew.el);
     } else { entry.crew.el.hidden = false; entry.crew.resume(); entry.crew.setMode(mode); }
+    dropBack(entry);
     entry.crewMode = mode;
     entry.pane.classList.add("crewing");
     if (entry.chatKept && entry.chat) entry.chatKept.hide();
@@ -5872,6 +5874,22 @@ function pageSession(startLayout) {
     setActive(entry.id);
     const tab = entry.head.querySelector('.view-seg [aria-selected="true"]');
     if (how === "key" && tab) tab.focus(); else if (how === "sheet") entry.crew.el.focus({ preventScroll: true });  // a reload leaves the focus where it is
+  };
+  // Esc in the layer: back to the conversation (chat or terminal, as the pane had it), its tab taking the keys
+  const leaveCrew = (entry) => {
+    hideCrew(entry);
+    drawHead(entry);
+    const tab = entry.head.querySelector('.view-seg [aria-selected="true"]');
+    if (tab) tab.focus(); else if (entry.terminal && !entry.chat) entry.terminal.term.focus();
+  };
+  // After going back to a prompt, one button takes you back to the crew as you left it (the same view, the same tile)
+  const dropBack = (entry) => { const old = entry.pane.querySelector(".crew-back"); if (old) old.remove(); clearTimeout(entry.backTimer); };
+  const offerBack = (entry, mode) => {
+    dropBack(entry);
+    const back = h("button", { type: "button", class: "btn crew-back", "data-key": "crew-back", onclick: () => { dropBack(entry); showCrew(entry, mode, null, "sheet"); } },
+      uiIcon(mode === "map" ? "flow" : "grid"), h("span", { textContent: mode === "map" ? "Back to the map" : "Back to the crew" }));
+    entry.body.append(back);
+    entry.backTimer = setTimeout(() => dropBack(entry), 20000);
   };
   const hideCrew = (entry) => {
     if (!entry.crewMode) return;
@@ -5884,7 +5902,9 @@ function pageSession(startLayout) {
   };
   const jumpTo = (entry, p) => {
     hubCrew.closeSheet(false);
+    const from = entry.crewMode;
     hideCrew(entry);
+    if (from) offerBack(entry, from);
     if (entry.terminal) {
       if (!entry.chat) switchView(entry, "chat");
       else drawHead(entry);
@@ -6336,41 +6356,48 @@ function pageSession(startLayout) {
     // renaming, the phone and closing live in ⋯, so the title keeps the room.
     const viewTo = (chat, how) => () => {
       const was = !!entry.crewMode;
+      dropBack(entry);
       hideCrew(entry);
       if (!!entry.chat !== chat) switchView(entry, chat ? "chat" : "terminal", how);
       else if (was) { drawHead(entry); const tab = entry.head.querySelector('.view-seg [aria-selected="true"]'); if (how === "key" && tab) tab.focus(); else if (!chat && entry.terminal) entry.terminal.term.focus(); }
     };
     const crewTo = (mode, how) => () => { if (entry.crewMode !== mode) showCrew(entry, mode, null, how); else if (how === "key") { const tab = entry.head.querySelector('.view-seg [aria-selected="true"]'); if (tab) tab.focus(); } };
-    const viewNow = entry.crewMode || (entry.chat ? "chat" : "terminal");
+    const viewNow = entry.crewMode ? "crew" : entry.chat ? "chat" : "terminal";  // Tiles and Map are both the Crew tab
     // Chat|Terminal is a pair of tabs: the chosen one is filled, bold, in ink, with a bar under it; ← → move between them
     // and show at once. A pointer resting on Chat fetches the conversation, so a first switch finds it drawn; a finger
     // or pointer coming down on Terminal reconnects a terminal the chat let go, in the moment before the click.
-    const crewTabs = crewOn() && !phone.matches;  // on a phone Crew and Map open from the strip's sheet and the ⋯ menu
+    // One Crew tab beside Chat and Terminal, once the session has a prompt to show; Tiles | Map switch inside it. On a
+    // phone it opens from the strip's sheet and the ⋯ menu instead.
+    const crewTabs = crewOn() && !phone.matches && (!!(s.agents && s.agents.prompts) || !!entry.crewMode);
+    const crewLast = () => entry.crewMode || (saved.get("crewModeLast", "crew") === "map" ? "map" : "crew");
     const crewStrip = () => {
       const pill = crewOn() && s.alive && window.hubCrew ? hubCrew.strip(s, { open: (anchor) => hubCrew.sheet(anchor, s.id, { onJump: (p) => jumpTo(entry, p), onView: (mode, pick) => showCrew(entry, mode, pick, "sheet") }) }) : null;
+      if (pill && entry.crewMode) { pill.classList.add("on"); pill.setAttribute("aria-pressed", "true"); }  // the crew is what shows: say so where its tab would be
       return pill ? keyed(pill, "crew-strip") : null;
     };
-    const VIEWS = crewTabs ? ["chat", "terminal", "crew", "map"] : ["chat", "terminal"];
+    const VIEWS = crewTabs ? ["chat", "terminal", "crew"] : ["chat", "terminal"];
     const viewKeys = (e) => {
       if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
       e.preventDefault();
       const at = VIEWS.indexOf(viewNow);
       const to = VIEWS[e.key === "Home" ? 0 : e.key === "End" ? VIEWS.length - 1 : (at + (e.key === "ArrowRight" ? 1 : -1) + VIEWS.length) % VIEWS.length];
-      if (to === "chat" || to === "terminal") viewTo(to === "chat", "key")(); else crewTo(to, "key")();
+      if (to === "chat" || to === "terminal") viewTo(to === "chat", "key")(); else crewTo(crewLast(), "key")();
     };
     const warm = () => { if (!entry.chatKept && entry.terminal && entry.body && s.alive) openChat(entry, true); };
     const viewSeg = s.kind === "claude" && s.alive ? h("div", { class: "seg view-seg", role: "tablist", "aria-label": "Show this session as", onkeydown: viewKeys },
       [[true, "Chat", "Show as a chat"], [false, "Terminal", "Show the terminal"]].map(([chat, word, title]) => {
         const on = viewNow === (chat ? "chat" : "terminal");
-        return h("button", { type: "button", role: "tab", class: on ? "on" : "", id: `view-${entry.id}-${chat ? "chat" : "term"}`, "aria-selected": on ? "true" : "false", tabindex: on ? "0" : "-1",
+        const first = chat && !VIEWS.includes(viewNow);  // the crew showing with no tab for it (a phone): Chat keeps the tab stop
+        return h("button", { type: "button", role: "tab", class: on ? "on" : "", id: `view-${entry.id}-${chat ? "chat" : "term"}`, "aria-selected": on ? "true" : "false", tabindex: on || first ? "0" : "-1",
           "aria-controls": chat ? (entry.chatKept ? `chat-${entry.id}` : undefined) : `term-${entry.id}`, "data-key": on ? "view-on" : "view", "data-word": word, title,
           onclick: viewTo(chat), onpointerenter: chat ? warm : undefined, onfocus: chat ? warm : undefined, onpointerdown: chat ? undefined : () => behindChat(entry) }, uiIcon(chat ? "chat" : "term"), h("span", { textContent: word }));
       }),
-      crewTabs ? [["crew", "Crew", "Every helper as a live tile", "grid"], ["map", "Map", "Who started whom, from your prompts", "flow"]].map(([mode, word, title, icon]) => {
-        const on = viewNow === mode;
-        return h("button", { type: "button", role: "tab", class: `crew-tab ${on ? "on" : ""}`, id: `view-${entry.id}-${mode}`, "aria-selected": on ? "true" : "false", tabindex: on ? "0" : "-1",
-          "aria-controls": entry.crew ? `crew-${entry.id}` : undefined, "data-key": on ? "view-on" : `view-${mode}`, "data-word": word, title, onclick: crewTo(mode) }, uiIcon(icon), h("span", { textContent: word }));
-      }) : null) : null;
+      crewTabs ? (() => {
+        const on = viewNow === "crew";
+        return h("button", { type: "button", role: "tab", class: `crew-tab ${on ? "on" : ""}`, id: `view-${entry.id}-crew`, "aria-selected": on ? "true" : "false", tabindex: on ? "0" : "-1",
+          "aria-controls": entry.crew ? `crew-${entry.id}` : undefined, "data-key": on ? "view-on" : "view-crew", "data-word": "Crew", title: "What Claude runs beside itself: tiles or a map, and your prompts",
+          onclick: crewTo(crewLast()) }, uiIcon("grid"), h("span", { textContent: "Crew" }));
+      })() : null) : null;
     const menuAnchor = () => entry.head.querySelector('[data-key="more"]') || entry.head;
     const moreItems = () => [
       ...(!phone.matches ? [
@@ -6415,9 +6442,7 @@ function pageSession(startLayout) {
       h("button", { class: `name ${entry.full ? "full" : ""}`, type: "button", dir: "auto", textContent: bareTitle(s), title: s.title, "data-key": "name",
         onpointerenter: (e) => markName(e.currentTarget), onfocus: (e) => markName(e.currentTarget),
         onclick: (e) => { if (entry.full || cut(e.currentTarget)) { entry.full = !entry.full; drawHead(entry); } else if (entry.terminal && e.detail) entry.terminal.term.focus(); } }),
-      ownerOf(s) ? projectPill(ownerOf(s)) : null, h("span", { class: "strip-fill" }),
-      phone.matches ? crewStrip() : null,  // a phone has no second row: the strip sits up here, short
-      viewSeg ? keyed(viewSeg, "view-seg") : null,
+      ownerOf(s) ? projectPill(ownerOf(s)) : null, ...now.filter((e) => !e.classList.contains("connect-word")), h("span", { class: "strip-fill" }),
       phone.matches || !scratchLive.has(s.id) ? null : scratchButton(s, () => showScratch(s, stage)),
       live || closable || phone.matches ? keyed(h("button", { class: "icon pane-more", title: "Mode, model, rename, close session", "aria-label": "More for this session", "aria-haspopup": "menu", onclick: (e) => popover(e.currentTarget, moreItems()) }, uiIcon("dots")), "more") : null,
       // After the rule: this pane in the window. Beside it, filling the split, and out of view.
@@ -6428,8 +6453,9 @@ function pageSession(startLayout) {
       phone.matches ? null : ids.length > 1
         ? h("button", { class: "icon", title: s.alive ? "Close pane. The session keeps running" : "Close pane", "data-key": "close", onclick: () => goLayout(layoutWithout(layout, s.id)) }, uiIcon("close"))
         : s.alive && s.kind !== "claude" ? h("button", { class: "icon", title: "Stop terminal…", "data-key": "stop", onclick: () => stopTerminal(s) }, uiIcon("stop")) : null),
-      // In a narrow pane the pill leads the second row, so the title and the project both keep their words.
-      h("div", { class: "head-now" }, ownerOf(s) ? projectPill(ownerOf(s), true, true) : null, entry.strip || null, now, phone.matches ? null : crewStrip()));
+      // The second row is what happens in the pane and how to see it: the status, then the crew and the view's tabs at
+      // its end, just above the body they change. In a narrow pane the project pill leads it, so the title keeps its words.
+      h("div", { class: "head-now" }, ownerOf(s) ? projectPill(ownerOf(s), true, true) : null, entry.strip || null, ...now.filter((e) => e.classList.contains("connect-word")), crewStrip(), viewSeg ? keyed(viewSeg, "view-seg") : null));
     const nameEl = entry.head.querySelector(".name");
     if (nameEl) markName(nameEl);
   };
@@ -11144,8 +11170,10 @@ window.addEventListener("keydown", (e) => {
   }
   // This listener runs first (capture). Esc inside something that closes itself on Esc is that thing's, not "go up a page".
   if (key === "Escape" && e.target.closest && e.target.closest(".review, .peek-pop, .line-note-edit, .side-panel")) return;
-  const crewDetail = key === "Escape" && !isTyping(e.target) && document.querySelector(".crew-layer.with-detail:not([hidden])");
+  const crewDetail = key === "Escape" && !isTyping(e.target) && !document.querySelector(".crew-sheet") && document.querySelector(".crew-layer.with-detail:not([hidden])");
   if (crewDetail && crewDetail.crewClose) { e.preventDefault(); crewDetail.crewClose(); return; }  // a helper's detail closes before the page goes up
+  const crewIn = key === "Escape" && !isTyping(e.target) && !document.querySelector(".crew-sheet") && e.target.closest && e.target.closest(".crew-layer:not([hidden])");
+  if (crewIn && crewIn.crewLeave) { e.preventDefault(); crewIn.crewLeave(); return; }  // and Esc in the crew goes back to the conversation
   if (key === "Escape" && document.querySelector("dialog.keys-help") && !(e.target.closest && e.target.closest(".xterm"))) { e.preventDefault(); document.querySelector("dialog.keys-help").close(); return; }
   if (key === "Escape" && toastEl.classList.contains("sticky") && !(e.target.closest && e.target.closest(".xterm"))) { e.preventDefault(); hideToast(); return; }
   if (document.querySelector("dialog[open]:not(.keys-help), .popup, .crew-sheet")) return;
@@ -11847,12 +11875,12 @@ function crewOf(s) {
   const working = running + busy.reduce((n, [kind, v]) => n + (kind === "timer" ? 0 : v), 0) + (more && more.flow ? 1 : 0);
   const chip = h("button", { class: `crew-fold ${working ? "running" : ""} ${open ? "open" : ""}`, type: "button", "aria-expanded": open ? "true" : "false", "data-key": `crew:${s.id}`, "data-crew": s.id, onclick: toggle, title: `${word}. ${open ? "Fold them" : "Show them"}` },
     uiIcon("crew"), h("span", { "aria-hidden": "true", textContent: working || total || "" }),
-    more && more.loop ? h("span", { class: "crew-fold-loop", "aria-hidden": "true", "data-until": more.loop.next, textContent: hubCrew.until(more.loop.next) }) : null,
+    more && more.loop ? h("span", { class: "crew-fold-loop", "aria-hidden": "true", "data-crew-until": more.loop.next, textContent: hubCrew.until(more.loop.next) }) : null,
     h("span", { class: "crew-word sr-only", textContent: word }));
   const toCrew = (mode) => (e) => { e.preventDefault(); saved.set("crewBy", { ...saved.get("crewBy", {}), [s.id]: mode }); go(`#/s/${s.id}`); };
   const extraRows = more ? [
     more.flow ? h("li", { class: "crew-row c-running" }, h("span", { class: "crew-mark", role: "img", "aria-label": "Running" }), h("a", { class: "crew-what", href: `#/s/${s.id}`, dir: "auto", onclick: toCrew("map"), textContent: `Workflow: ${more.flow.title}` }), h("span", { class: "crew-state", textContent: "Running" })) : null,
-    more.loop ? h("li", { class: "crew-row c-loop" }, h("span", { class: "crew-mark", role: "img", "aria-label": "Loop" }), h("a", { class: "crew-what", href: `#/s/${s.id}`, onclick: toCrew("crew"), textContent: "Loop" }), h("span", { class: "crew-state", "data-until": more.loop.next, textContent: hubCrew.until(more.loop.next) })) : null,
+    more.loop ? h("li", { class: "crew-row c-loop" }, h("span", { class: "crew-mark", role: "img", "aria-label": "Loop" }), h("a", { class: "crew-what", href: `#/s/${s.id}`, onclick: toCrew("crew"), textContent: "Loop" }), h("span", { class: "crew-state", "data-crew-until": more.loop.next, textContent: hubCrew.until(more.loop.next) })) : null,
     ...busy.map(([kind, n]) => h("li", { class: "crew-row c-running" }, h("span", { class: "crew-mark", role: "img", "aria-label": "Running" }), h("a", { class: "crew-what", href: `#/s/${s.id}`, onclick: toCrew("crew"), textContent: countOf(n, kind === "command" ? "background command" : kind) }), h("span", { class: "crew-state", textContent: "Running" }))),
   ].filter(Boolean) : [];
   const rows = open ? h("ul", { class: "crew-list", "data-crew": s.id, "aria-label": `What runs beside ${bareTitle(s)}` }, extraRows, list.map((a) => h("li", { class: `crew-row c-${a.state}`, title: `${a.type}: ${a.what}` },
