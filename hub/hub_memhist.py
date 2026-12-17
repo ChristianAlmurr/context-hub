@@ -13,7 +13,8 @@ and agents' scratchpads show their history with no Undo; the kit refuses them to
 
 The audit runs the kit's checks of a store, read-only, on demand (hub_kit.audit); nothing is changed by it.
 """
-import re
+import re, subprocess
+from datetime import datetime
 from pathlib import Path
 
 import hub_data as hub
@@ -23,7 +24,7 @@ from hub_base import Refused, run
 LISTED = 300  # rows the page is sent, newest first: a store's busiest month is well under this
 NOT_REPEATED = "[content this store refuses, not repeated]"  # memwrite.NOT_REPEATED: the log keeps no copy of such text
 DISTINCT = re.compile(r' · distinct: "(?:[^"\\]|\\.)*"')
-WHO = {"human": "you", "dreamer": "dream", hub.CATCHER: "Dream Catcher"}
+WHO = hub.WHO_NAMES
 
 
 def kind_of(row: dict) -> str:
@@ -90,6 +91,13 @@ def row_of(store: Path, number) -> dict:
 def git_diff(store: Path, number: int, file: str):
     """The change one log row's commit made to its file, as [[sign, text]], sign one of "@" (a hunk: its first line in
     the new file), " ", "+", "-". None when git can't place the row."""
+    try:
+        return _git_diff(store, number, file)
+    except (OSError, subprocess.TimeoutExpired):  # no git here, or it hung: the log's own before and after stand in
+        return None, ""
+
+
+def _git_diff(store: Path, number: int, file: str):
     blamed = run("git", "-C", store, "blame", "--porcelain", "-L", f"{number},{number}", "--", "CHANGELOG.md")
     commit = blamed.stdout.split(" ", 1)[0] if blamed.returncode == 0 else ""
     if not re.fullmatch(r"[0-9a-f]{40}", commit) or set(commit) == {"0"}:
@@ -136,6 +144,16 @@ def audit(name: str) -> dict:
     return {**found, "start": {"limit": start["limit"], "wanted": start["wanted"]} if start else None}
 
 
+def undo_reason(row: dict, today=None) -> str:
+    """What the undo's own log row says: "Undid reviewer's edit from 12:43", with the day when it wasn't today."""
+    who = WHO.get(row["agent"], row["agent"])
+    whose = "your" if who == "you" else f"{who}'" if who.endswith("s") else f"{who}'s"
+    when = str(row.get("when") or "")
+    day, clock = when[:10], when[11:16]
+    today = today or datetime.now().strftime("%Y-%m-%d")
+    return f"Undid {whose} edit from {clock}" + ("" if day == today or not day else f" on {day}")
+
+
 def undo(name: str, body: dict) -> dict:
     """The person undoes one write, through the kit's own guarded undo."""
     store = hub.store_of(name)
@@ -146,8 +164,7 @@ def undo(name: str, body: dict) -> dict:
     held = kit.dreamer(store)
     if held:
         raise Refused(f"A dream is working on this memory, so nothing is changed now. {held}")
-    who = WHO.get(row["agent"], row["agent"])
     with hub.write_lock:
-        done = kit.undo(store, row["file"], row["row"], f"Undid the change of {row['when'][:16].replace('T', ' ')} by {who}, from the hub")
+        done = kit.undo(store, row["file"], row["row"], undo_reason(row))
     hub.record_action(name, "undo", f"Undid a write to {row['file']}")
     return {"ok": True, "commit": done.get("commit", "")}

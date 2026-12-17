@@ -258,7 +258,7 @@ try:
     check("the removed line is back in its file", DECISION in (store / "project" / "decisions.md").read_text())
     status, after = api("GET", f"/api/p/{NAME}/changes")
     top = after["rows"][0]
-    check("the undo is a new row of the log, by you", top["agent"] == "human" and top["who"] == "you" and top["kind"] == "restore" and "Undid" in top["why"], top)
+    check("the undo is a new row of the log, by you, saying whose write it turned round", top["agent"] == "human" and top["who"] == "you" and top["kind"] == "restore" and top["why"].startswith("Undid tests' edit from "), top)
     check("the store committed it", subprocess.run(["git", "-C", str(store), "log", "-1", "--format=%s"], capture_output=True, text=True).stdout.startswith("memory(human)"))
     check("the delete is not offered again", not next(row for row in after["rows"] if row["row"] == delete_row["row"])["undo"])
     status, said = api("POST", f"/api/p/{NAME}/undo", {"row": delete_row["row"]})
@@ -282,9 +282,15 @@ try:
     check("the lessons view holds no history rows while History isn't shown", c.js("document.querySelectorAll('.mh-row, .mh-day').length") == 0)
     c.shot("1-desk-lessons")
     c.click("[data-key=audit]")
-    check("Check this memory opens a short list", waited(lambda: c.js("document.querySelectorAll('.mem-audit .ma-item').length >= 4"), 20), c.js("document.querySelector('.mem-audit') && document.querySelector('.mem-audit').textContent"))
-    check("its findings say the repeat, the missing file and the old line", c.js("(() => { const t = document.querySelector('.mem-audit').textContent; return /pair of lines says nearly the same/.test(t) && /name[s]? a file no folder has/.test(t) && /over 180 days old/.test(t); })()"), c.js("document.querySelector('.mem-audit').textContent"))
+    check("Check this memory opens a short list", waited(lambda: c.js("document.querySelectorAll('.mem-audit .ma-item').length >= 3"), 20), c.js("document.querySelector('.mem-audit') && document.querySelector('.mem-audit').textContent"))
+    check("its findings say the repeat, the missing file and the old line", c.js("(() => { const t = document.querySelector('.mem-audit').textContent; return /pair of lines says nearly the same/.test(t) && /name[s]? a missing file/.test(t) && /over 180 days old/.test(t); })()"), c.js("document.querySelector('.mem-audit').textContent"))
     check("the keyboard lands on the check's heading", c.js("document.activeElement === document.querySelector('.mem-audit h3')"))
+    check("the check's link names the box it opens", c.js("(() => { const b = document.querySelector('[data-key=audit]'); return b.getAttribute('aria-expanded') === 'true' && document.getElementById(b.getAttribute('aria-controls')) === document.querySelector('.mem-audit'); })()"))
+    c.key("Escape")
+    check("Escape in the check closes it and says so on its link", waited(lambda: c.js("document.querySelector('.mem-audit').hidden && document.querySelector('[data-key=audit]').getAttribute('aria-expanded') === 'false' && document.activeElement === document.querySelector('[data-key=audit]')"), 3))
+    c.click("[data-key=audit]")
+    waited(lambda: c.js("document.querySelectorAll('.mem-audit .ma-item').length >= 3"), 20)
+    check("a pair in one file reads as lines N and M, the second link named in full", c.js("[...document.querySelectorAll('.mem-audit a')].some((a) => /^gotchas\\.md line \\d+$/.test(a.getAttribute('aria-label') || '') && /^\\d+$/.test(a.textContent))") and "lines" in c.js("document.querySelector('.mem-audit').textContent"), c.js("document.querySelector('.mem-audit').textContent"))
     c.shot("2-desk-check")
     check("no overflow on the desk page with the check open", not c.js(SPILLS), c.js(SPILLS))
     c.click(".mem-audit .ma-item a[href$='architecture.md']")
@@ -299,6 +305,8 @@ try:
     check("a row says what happened, by whom", first and "Put a line back in decisions" in first[0] and "you" in first[0] and "Changed gotchas" in first[1] and "dream" in first[1], first)
     c.click(f"[data-key='change:{edit_row['row']}']")
     check("a row opens to its diff", waited(lambda: c.js(f"document.querySelectorAll('#mh-{edit_row['row']} .mh-dl.a, #mh-{edit_row['row']} .mh-dl.d').length >= 2"), 10))
+    check("the diff draws its text as written: no ligatures", c.js("getComputedStyle(document.querySelector('.mh-diff')).fontVariantLigatures") == "none")
+    check("a screen reader hears added and removed, not the signs", c.js("(() => { const d = document.querySelector('.mh-dl.d'); return d.querySelector('.mh-sign').getAttribute('aria-hidden') === 'true' && /^removed: /.test(d.querySelector('code').textContent); })()"))
     check("an edit still as it was offers Undo", c.js(f"!!document.querySelector('#mh-{edit_row['row']} [data-key=\"undo:{edit_row['row']}\"]')"))
     c.shot("4-desk-history-diff")
     check("no overflow in History at the desk", not c.js(SPILLS), c.js(SPILLS))
@@ -307,6 +315,7 @@ try:
     c.key("Enter")
     asked = waited(lambda: c.js("(() => { const d = document.querySelector('dialog.confirm[open]'); return d && d.textContent; })()"), 5)
     check("Undo asks once, in words", asked and "Undo this write?" in asked and "reviewer" in asked, asked)
+    check("while the question is open the button still says Undo this write", c.js(f"document.querySelector('[data-key=\"undo:{edit_row['row']}\"]').textContent") == "Undo this write")
     check("the question's focus is on the way out", c.js("document.activeElement && document.activeElement.textContent") == "Keep it")
     c.shot("5-desk-undo-ask")
     c.key("Escape")
@@ -336,7 +345,7 @@ try:
         check(f"no overflow or cut text in History at {label} px", not n.js(SPILLS), n.js(SPILLS))
         n.shot(f"6-history-{label}")
         go(n, f"#/p/{NAME}/memory", "document.querySelector('.mem-start [data-key=audit]')")
-        n.click("[data-key=audit]"); waited(lambda: n.js("document.querySelectorAll('.mem-audit .ma-item').length >= 4"), 20)
+        n.click("[data-key=audit]"); waited(lambda: n.js("document.querySelectorAll('.mem-audit .ma-item').length >= 3"), 20)
         check(f"no overflow or cut text in the check at {label} px", not n.js(SPILLS), n.js(SPILLS))
         n.shot(f"7-check-{label}")
         check(f"no script errors at {label} px", not n.errors, n.errors[:3])
@@ -347,7 +356,7 @@ try:
     check("History's targets are 44 px on a phone", not p.js(SMALL), p.js(SMALL))
     p.shot("8-phone-history")
     go(p, f"#/p/{NAME}/memory", "document.querySelector('.mem-start [data-key=audit]')")
-    p.click("[data-key=audit]"); waited(lambda: p.js("document.querySelectorAll('.mem-audit .ma-item').length >= 4"), 20)
+    p.click("[data-key=audit]"); waited(lambda: p.js("document.querySelectorAll('.mem-audit .ma-item').length >= 3"), 20)
     check("no overflow or cut text in the check on a phone", not p.js(SPILLS), p.js(SPILLS))
     check("the check's targets are 44 px on a phone", not p.js(SMALL), p.js(SMALL))
     p.shot("9-phone-check")
@@ -362,7 +371,7 @@ try:
     check("with reduced motion the opened change doesn't move", l.js("getComputedStyle(document.querySelector('.mh-more:not([hidden])')).animationName") == "none")
     l.shot("10-light-history")
     go(l, f"#/p/{NAME}/memory", "document.querySelector('.mem-start [data-key=audit]')")
-    l.click("[data-key=audit]"); waited(lambda: l.js("document.querySelectorAll('.mem-audit .ma-item').length >= 4"), 20)
+    l.click("[data-key=audit]"); waited(lambda: l.js("document.querySelectorAll('.mem-audit .ma-item').length >= 3"), 20)
     check("with reduced motion the check doesn't move", l.js("getComputedStyle(document.querySelector('.mem-audit')).animationName") == "none")
     l.shot("11-light-check")
     api("PUT", "/api/settings", {"theme": held_theme})
@@ -388,10 +397,18 @@ try:
             other = candidate.name
             break
     if other:
+        # The pages before this one each hold a connection open to the hub; Chrome allows six to one host, so close
+        # them first or this page's requests wait behind them for good
+        for t in json.load(urllib.request.urlopen(f"http://127.0.0.1:{PORT}/json/list")):
+            if t.get("type") == "page":
+                urllib.request.urlopen(f"http://127.0.0.1:{PORT}/json/close/{t['id']}").read()
         q = page_of(1440, 900, False)
         go(q, f"#/p/{other}/memory", "document.querySelector('.mem-bar')")
         time.sleep(1.5)
-        check("a store with no writes yet offers no History", q.js("(() => { const b = document.querySelector('[data-key=memory-changes]'); return !b || b.hidden; })()"))
+        check("History is offered before the log answers, so the bar never shifts", q.js("(() => { const b = document.querySelector('[data-key=memory-changes]'); return !!b && !b.hidden; })()"))
+        q.click("[data-key=memory-changes]")
+        check("a store with no writes says so in History", waited(lambda: q.js("(() => { const m = document.querySelector('.mh'); return !!m && !m.hidden && /No changes yet/.test(m.textContent); })()"), 10),
+              q.js("[location.hash, (document.querySelector('.mh') || {}).hidden, ((document.querySelector('.mh') || {}).textContent || '').slice(0, 120), document.activeElement && document.activeElement.outerHTML.slice(0, 120)]"))
     else:
         print("NOTE  no store without writes in this lab, so the quiet History isn't seen in a page")
 except Exception as error:

@@ -7163,7 +7163,7 @@ function lessonsView(name, { search, write }) {
     if (!has) { fill(start, h("p", { textContent: "Sessions start with nothing from this memory yet." })); return; }
     fill(start, h("p", {}, `Every session starts with ${has}. `,
       h("span", { class: "mem-size", title: `${n(s.wanted)} of ${n(s.limit)} characters`, textContent: over ? "That is more than fits, so some is left out." : `${roomWords(s.wanted / s.limit)} of the room is used.` }),
-      check && data.lessons.length ? [" ", h("button", { type: "button", class: "mem-check", "data-key": "audit", "aria-expanded": check.box.hidden ? "false" : "true", textContent: "Check this memory", onclick: (e) => { e.currentTarget.setAttribute("aria-expanded", "true"); check.run(); } })] : null),
+      check && data.lessons.length ? [" ", h("button", { type: "button", class: "mem-check", "data-key": "audit", "aria-controls": check.box.id, "aria-expanded": check.box.hidden ? "false" : "true", textContent: "Check this memory", onclick: (e) => { e.currentTarget.setAttribute("aria-expanded", "true"); check.run(); } })] : null),
     h("div", { class: `mem-meter ${over ? "over" : ""}`, "aria-hidden": "true" }, h("i", { style: `width:${Math.min(100, Math.round(100 * s.wanted / s.limit))}%` })));
   };
   const draw = () => {
@@ -7180,7 +7180,7 @@ function lessonsView(name, { search, write }) {
     cue();
     drawStart();
     start.hidden = !!q || (!!kind && kind !== "rule");
-    if (check && start.hidden) check.box.hidden = true;
+    if (check && start.hidden) check.hide(false);
     let at = 0;
     const section = (key, word, rows, whole) => {
       const few = whole || q ? rows : rows.slice(0, MEM_FEW), rule = key === "rule";
@@ -7227,7 +7227,7 @@ const MH_FEW = 60;  // rows shown before "Show older"
 const mhFile = (file) => file === "ORG.md" ? "your principles" : file === "STEERING.md" ? "Steering" : file.replace(/^(project|inbox)\//, "").replace(/^agents\/(.*)\/scratch\.md$/, "$1's notes").replace(/\.md$/, "");
 const mhSaid = (row) => {
   const f = mhFile(row.file);
-  return { add: `Added a line to ${f}`, edit: `Edited a line in ${f}`, remove: `Removed a line from ${f}`, restore: `Put a line back in ${f}`, retire: `Moved a line of ${f} to history` }[row.kind]
+  return { add: `Added a line to ${f}`, edit: `Edited a line in ${f}`, remove: `Removed a line from ${f}`, restore: `Put a line back in ${f}`, retire: `Retired a line of ${f}` }[row.kind]
     || (row.file === "ORG.md" || row.file === "STEERING.md" ? `Changed ${f}` : row.file.startsWith("inbox/") ? `Took ${f} out of the inbox` : `Changed ${f}`);
 };
 const mhDay = (when) => { const t = Date.parse(when); if (Number.isNaN(t)) return when.slice(0, 10); const d = new Date(t), now = new Date(), y = new Date(now); y.setDate(now.getDate() - 1); return d.toDateString() === now.toDateString() ? "Today" : d.toDateString() === y.toDateString() ? "Yesterday" : dayOf(t / 1000); };
@@ -7255,13 +7255,17 @@ function historyView(name, { search }) {
   const holds = (row, q) => !q || [row.file, row.who, row.agent, row.why, row.was, row.now, row.added, mhSaid(row)].some((part) => (part || "").toLowerCase().includes(q));
   const diffOf = (got) => h("div", { class: "mh-diff", role: "group", "aria-label": "What changed" }, got.diff.map(([sign, text]) => sign === "@"
     ? h("div", { class: "mh-hunk", textContent: text ? `line ${text}` : "" })
-    : h("div", { class: `mh-dl ${sign === "+" ? "a" : sign === "-" ? "d" : ""}` }, h("span", { class: "mh-sign", "aria-label": sign === "+" ? "added" : sign === "-" ? "removed" : undefined, textContent: sign === " " ? "" : sign === "-" ? "−" : "+" }), h("code", { dir: "auto", textContent: text || " " }))),
+    : h("div", { class: `mh-dl ${sign === "+" ? "a" : sign === "-" ? "d" : ""}` }, h("span", { class: "mh-sign", "aria-hidden": "true", textContent: sign === " " ? "" : sign === "-" ? "−" : "+" }), h("code", { dir: "auto" }, sign === "+" || sign === "-" ? h("span", { class: "sr-only", textContent: sign === "+" ? "added: " : "removed: " }) : null, text || " "))),
     got.cut ? h("div", { class: "mh-hunk", textContent: "The rest is in the commit." }) : null);
+  // Asked first, and only the write itself says "Undoing…": the button reads as it is while the question is open
   const undo = async (row, button) => {
     const ok = await confirmStep({ title: "Undo this write?", body: `${mhSaid(row)}, by ${row.who}. Undo puts the line back as it was before. It is a new write, so it shows here too and can be undone in turn.`, yes: "Undo", no: "Keep it" });
     if (!ok) { button.focus(); return; }
+    await once("Undoing…", () => undone(row), button)();
+  };
+  const undone = async (row) => {
     await api(`/api/p/${P(name)}/undo`, { row: row.row });
-    toast("Undone");
+    toast(`Undone. The line is back in ${mhFile(row.file)}.`);
     opened.clear();
     diffs.clear();
     await load();
@@ -7276,7 +7280,7 @@ function historyView(name, { search }) {
     }
     const got = diffs.get(row.row);
     const undoBtn = row.undo ? h("button", { type: "button", class: "btn", "data-key": `undo:${row.row}`, textContent: "Undo this write" }) : null;
-    if (undoBtn) undoBtn.onclick = once("Undoing…", () => undo(row, undoBtn), undoBtn);
+    if (undoBtn) undoBtn.onclick = () => undo(row, undoBtn);
     fill(box, got.diff.length ? diffOf(got) : h("p", { class: "empty-line", textContent: "The log kept no text for this change." }),
       h("div", { class: "mh-acts" }, undoBtn,
         row.file.endsWith(".md") ? h("a", { class: "rv-link", href: `${base}/${row.file}`, textContent: `Open ${mhFile(row.file)}` }) : null,
@@ -7305,7 +7309,7 @@ function historyView(name, { search }) {
     const now = JSON.stringify([q, shown, data.rows.map((row) => [row.row, row.undo])]);
     if (now === sig) return;
     sig = now;
-    said.textContent = q ? (rows.length ? `${rows.length} ${rows.length === 1 ? "change" : "changes"}` : `No changes say ${search.value.trim()}`) : "";
+    said.textContent = q ? (rows.length ? `${rows.length} ${rows.length === 1 ? "change" : "changes"}` : `No change says “${search.value.trim()}”`) : "";
     if (!data.rows.length) { fill(list, emptyState("No changes yet", "Each time an agent, a dream or you write to this memory, the change shows here with who made it and why.")); return; }
     const days = [];
     few.forEach((row) => { const day = mhDay(row.when); if (!days.length || days[days.length - 1][0] !== day) days.push([day, []]); days[days.length - 1][1].push(row); });
@@ -7330,19 +7334,25 @@ function historyView(name, { search }) {
 // The check: asked for, never run by itself. A short list, each finding a link to its line.
 function auditBox(name) {
   const base = `#/p/${P(name)}/memory`, n = (x) => x.toLocaleString("en");
-  const box = h("div", { class: "mem-audit", role: "region", "aria-label": "Memory check", hidden: true });
-  const link = (one, words) => h("a", { class: "rv-link", href: `${base}/${one.file}`, title: one.text || one.file, onclick: () => { memMark = { file: one.file, text: one.text, at: Date.now() }; } }, words || `${fileWord(one.file)} line ${one.line}`);
+  const box = h("div", { class: "mem-audit", id: "mem-audit", role: "region", "aria-label": "Memory check", hidden: true });
+  // Closed or hidden, the link that opens it says so; Escape inside it closes it and gives the keys back to that link
+  const opener = () => document.querySelector("[data-key=audit]");
+  const hide = (focus = true) => { box.hidden = true; const b = opener(); if (b) { b.setAttribute("aria-expanded", "false"); if (focus) b.focus(); } };
+  box.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); hide(); } });
+  const link = (one, words, label) => h("a", { class: "rv-link", href: `${base}/${one.file}`, title: one.text || one.file, "aria-label": label, onclick: () => { memMark = { file: one.file, text: one.text, at: Date.now() }; } }, words || `${fileWord(one.file)} line ${one.line}`);
   const finding = (title, note, links, more) => h("li", { class: "ma-item" }, h("b", { textContent: title }), note ? h("span", { class: "ma-note", textContent: note }) : null,
     links && links.length ? h("span", { class: "ma-links" }, links.flatMap((l, i) => i ? [", ", l] : [l]), more ? ` and ${more} more` : null) : null);
   const draw = (a) => {
     const s = a.start, over = s && s.wanted > s.limit;
     const items = [
-      s ? finding(over ? "More loads at start than fits" : "What loads at start", `${n(s.wanted)} of ${n(s.limit)} characters`) : null,
-      a.pairs ? finding(`${a.pairs} ${a.pairs === 1 ? "pair of lines says" : "pairs of lines say"} nearly the same thing`, "", a.same.slice(0, 4).map(([x, y]) => h("span", { class: "nb" }, link(x), " and ", link(y, x.file === y.file ? String(y.line) : null))), Math.max(0, a.pairs - 4)) : null,
-      a.counts.missing ? finding(`${a.counts.missing} ${a.counts.missing === 1 ? "line names a file" : "lines name a file"} no folder has`, "", a.missing.slice(0, 5).map((x) => link(x, h("span", {}, `${fileWord(x.file)} line ${x.line}`, " (", h("code", { textContent: x.name }), ")"))), Math.max(0, a.counts.missing - 5)) : null,
+      over ? finding("More loads at start than fits", `${n(s.wanted)} of ${n(s.limit)} characters`) : null,  // under the limit, the start line above already says it
+      a.pairs ? finding(`${a.pairs} ${a.pairs === 1 ? "pair of lines says" : "pairs of lines say"} nearly the same thing`, "", a.same.slice(0, 4).map(([x, y]) => h("span", { class: "nb" }, x.file === y.file
+        ? [link(x, `${fileWord(x.file)} lines ${x.line}`, `${fileWord(x.file)} line ${x.line}`), " and ", link(y, String(y.line), `${fileWord(y.file)} line ${y.line}`)]
+        : [link(x), " and ", link(y)])), Math.max(0, a.pairs - 4)) : null,
+      a.counts.missing ? finding(`${a.counts.missing} ${a.counts.missing === 1 ? "line names a missing file" : "lines name a missing file"}`, "", a.missing.slice(0, 5).map((x) => link(x, h("span", {}, `${fileWord(x.file)} line ${x.line}`, " (", h("code", { textContent: x.name }), ")"))), Math.max(0, a.counts.missing - 5)) : null,
       a.counts.old ? finding(`${a.counts.old} ${a.counts.old === 1 ? "line is" : "lines are"} over ${a.days} days old with no write since`, "Kept unless a dream finds them wrong.", a.old.slice(0, 5).map((x) => link(x)), Math.max(0, a.counts.old - 5)) : null];
     const clean = !a.pairs && !a.counts.missing && !a.counts.old && !over;
-    fill(box, h("div", { class: "ma-head" }, h("h3", { textContent: "Memory check" }), h("button", { type: "button", class: "icon", "data-key": "audit-close", title: "Close the check", "aria-label": "Close the check", onclick: () => { box.hidden = true; const b = document.querySelector("[data-key=audit]"); if (b) b.focus(); } }, uiIcon("close"))),
+    fill(box, h("div", { class: "ma-head" }, h("h3", { textContent: "Memory check" }), h("button", { type: "button", class: "icon", "data-key": "audit-close", title: "Close the check", "aria-label": "Close the check", onclick: () => hide() }, uiIcon("close"))),
       h("ul", { class: "ma-list" }, items, clean ? h("li", { class: "ma-item ma-clean", textContent: `Nothing to tidy in ${a.lines} ${a.lines === 1 ? "line" : "lines"}: no repeats, no missing files, nothing old.` }) : null),
       h("p", { class: "ma-foot", textContent: "Nothing is changed by the check. The next dream looks at the same things." }));
   };
@@ -7356,7 +7366,7 @@ function auditBox(name) {
     const head = box.querySelector("h3");
     if (head) { head.tabIndex = -1; head.focus({ preventScroll: true }); }
   };
-  return { box, run };
+  return { box, run, hide };
 }
 function pageMemory(name, rest) {
   const drawTop = () => { const now = project(name); if (now && differs(top_, "memory", tabsKey(now))) projectTop(now, "memory", []); };
@@ -7364,6 +7374,7 @@ function pageMemory(name, rest) {
   // Two ways to read one store: its lessons, which is the way in, and its files as they are, where yours are edited.
   // A third, with feature_memory_history: its history, the kit's log of writes (memory/changes; history/ is a folder of the store).
   const logs = feature("memory_history"), inLog = (at) => logs && at === "changes";
+  if (!logs && rest === "changes") rest = "";  // an old link to History with the feature off opens Lessons, not a file called "changes"
   const inFiles = (at) => !!at && at !== "lessons" && !at.startsWith("lessons/") && !inLog(at), kindIn = (at) => at && at.startsWith("lessons/") ? at.slice(8) : "";
   let filed = inFiles(rest), logged = inLog(rest), listed = false, editNext = "", heard = 0;
   page.update = () => {
@@ -7411,8 +7422,8 @@ function pageMemory(name, rest) {
   const modeOf = () => filed ? "files" : logged ? "changes" : "lessons";
   const ways = [["lessons", "Lessons", `#/p/${P(name)}/memory`], ["files", "Files", `#/p/${P(name)}/memory/ORG.md`], ...(logs ? [["changes", "History", `#/p/${P(name)}/memory/changes`]] : [])]
     .map(([key, word, href]) => h("button", { type: "button", textContent: word, "data-key": `memory-${key}`, onclick: () => { if (key !== modeOf()) go(href); } }));
-  // History is offered once the store's log has a write in it, and stays while you are in it.
-  const paintWays = () => ways.forEach((b) => { if (b.dataset.key === "memory-changes") b.hidden = !logged && hist.has() !== true; });
+  // History is offered whenever the feature is on, so the bar never shifts as the log answers; an empty log says so in it.
+  const paintWays = () => {};
   const filesBox = h("div", { class: "mem-filed" }, listPicker(list, "File"), found, results, split);
   const turn = () => {
     ways.forEach((b) => { const on = b.dataset.key === `memory-${modeOf()}`; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on ? "true" : "false"); });
@@ -7448,8 +7459,8 @@ function pageMemory(name, rest) {
       fill(detail,
         h("div", { class: "doc-top" }, own ? h("h2", { class: "doc-title", dir: "auto", textContent: own.textContent }) : h("h2", { textContent: titleOf }), file.editable ? h("button", { class: "btn", textContent: "Edit", "data-key": "edit", onclick: edit }) : null),
         doc || h("p", { class: "empty-line", textContent: path === "steering" ? "Tell dreaming what to look for and what to ignore." : "Nothing here yet" }),
-        file.history.length ? h("section", { class: "history" }, h("h3", { textContent: "History" }), file.history.map((row) => h("div", { class: "h-row" },
-          h("time", { dateTime: row.when, textContent: `${dayOf(Date.parse(`${row.when.slice(0, 10)}T12:00:00`) / 1000)} ${row.when.slice(11, 16)}` }), h("span", { class: "who", textContent: row.agent }), h("span", { class: "why", dir: "auto" }, row.why, changeLine(row))))) : null);
+        file.history.length ? h("section", { class: "history" }, h("h3", { textContent: "Changes" }), file.history.map((row) => h("div", { class: "h-row" },
+          h("time", { dateTime: row.when, textContent: `${dayOf(Date.parse(`${row.when.slice(0, 10)}T12:00:00`) / 1000)} ${row.when.slice(11, 16)}` }), h("span", { class: "who", title: row.agent, textContent: row.who || row.agent }), h("span", { class: "why", dir: "auto" }, row.why, changeLine(row))))) : null);
     };
     const edit = () => {
       const area = h("textarea", { class: "edit", value: file.content, spellcheck: false, "aria-label": `Edit ${titleOf}`, onkeydown: (e) => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") { e.preventDefault(); saveNow(); } } });
@@ -11327,7 +11338,7 @@ window.addEventListener("keydown", (e) => {
     return;
   }
   // This listener runs first (capture). Esc inside something that closes itself on Esc is that thing's, not "go up a page".
-  if (key === "Escape" && e.target.closest && e.target.closest(".review, .peek-pop, .line-note-edit, .side-panel")) return;
+  if (key === "Escape" && e.target.closest && e.target.closest(".review, .peek-pop, .line-note-edit, .side-panel, .mem-audit")) return;
   const crewDetail = key === "Escape" && !isTyping(e.target) && !document.querySelector(".crew-sheet") && document.querySelector(".crew-layer.with-detail:not([hidden])");
   if (crewDetail && crewDetail.crewClose) { e.preventDefault(); crewDetail.crewClose(); return; }  // a helper's detail closes before the page goes up
   const crewIn = key === "Escape" && !isTyping(e.target) && !document.querySelector(".crew-sheet") && e.target.closest && e.target.closest(".crew-layer:not([hidden])");

@@ -110,6 +110,7 @@ def _built() -> str:
 
 
 CATCHER = "dream-catcher"  # who acted, in the log, when the Dream Catcher's verdict was carried out (hub_catcher.py)
+WHO_NAMES = {"human": "you", "dreamer": "dream", CATCHER: "Dream Catcher"}  # a writer in the log as the Memory page names it, in History and a file's Changes alike
 
 
 def record_action(name: str, action: str, what: str, by: str = "", why: str = ""):
@@ -555,7 +556,7 @@ def read_memory(name: str, rel: str) -> dict:
     path = safe_path(store, rel)
     text = path.read_text(errors="ignore")
     # Newest first. An edit carries the line before and after, a removal the line that went: the kit's log says which.
-    history = [{key: row[key] for key in ("when", "agent", "session", "why", "was", "now")} for row in reversed(kit.log_rows(store)) if row["file"] == rel] if rel != "CHANGELOG.md" else []
+    history = [{**{key: row[key] for key in ("when", "agent", "session", "why", "was", "now")}, "who": WHO_NAMES.get(row["agent"], row["agent"])} for row in reversed(kit.log_rows(store)) if row["file"] == rel] if rel != "CHANGELOG.md" else []
     return {"path": rel, "content": text, "hash": sha(text), "editable": rel == "ORG.md", "history": history[:30]}
 
 
