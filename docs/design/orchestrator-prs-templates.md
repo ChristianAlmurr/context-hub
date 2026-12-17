@@ -193,11 +193,15 @@ hub_roles.snapshot(project, mode) -> {
   "agents":   {id: {description, prompt, tools?, disallowedTools?, model?, effort?, skills?, isolation?}}
   "isolated": [id, …]              roles that work in a worktree of their own
   "missing":  [{role, skill, how: "always"|"may"|"step"}]   named skills that aren't installed
+  "outside":  [id, …]              roles whose file was changed outside the hub; the session still gets the last version the hub wrote
 }
+hub_roles.RUNS = None | () -> {role id: runs in the last 30 days}      set by the run
 hub_roles.wish(ids) -> text         the "use it when" lines of the roles the person ticked, for the orchestrator's text
 ```
 
-`mode` is the session's permission mode: a role's tools are cut to what it allows. A role with no write tools gets
+A role may also carry `off` (left out of the snapshot), `worktree` (it works in a worktree of its own; the Coder
+does) and, on a wait step, `wait_if` ("wait only if…"). A role's size limit counts its own text, not the hub's command
+lines or its skills. `mode` is the session's permission mode: a role's tools are cut to what it allows. A role with no write tools gets
 `disallowedTools` for Write, Edit and NotebookEdit as well, since a missing `tools` list means "all".
 
 **What a compiled role is told to run** (the scripts are the run's; the role's text names them by absolute path):
