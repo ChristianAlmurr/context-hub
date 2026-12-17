@@ -54,12 +54,14 @@
 }
 
 @media (max-width: 760px), (pointer: coarse) and (max-height: 500px) {
-  .brief .quiet-line .rv-link, .br-team-box .or-warn .rv-link { display: inline-block; padding: 13px 0; }
+  .brief .quiet-line .rv-link { display: inline-block; padding: 13px 0; }
+  .br-team-box .or-warn .rv-link { display: flex; align-items: center; min-height: 44px; width: max-content; }  /* on its own line: a 44 px link inside a sentence opens a gap */
   .br-go { padding-inline: 4px; }
   .br-radio { width: 18px; height: 18px; margin-top: 1px; }
   .br-role { min-height: 44px; padding: 6px 4px; }
   .br-role input { width: 22px; height: 22px; }
   .br-role .br-two { display: grid; gap: 0; }
-  .br-role-name { max-width: 100%; }
+  .br-role-name { max-width: 100%; min-width: 0; }
+  .br-role-name > span:first-child { min-width: 0; flex: 0 1 auto; }
   .br-more { margin-inline-start: 4px; padding: 13px 0; }
 }
