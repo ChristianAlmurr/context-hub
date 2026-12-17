@@ -1456,7 +1456,10 @@ Settings writes the same file, so there is one switch. `"dream_catcher_auto"` at
 starting point before the switch is first used, and Health says when the two disagree.
 
 Health lists what is wrong with the config and whether Claude Code, tmux, the hub's hooks, the kit and the launchd job
-are in place, each with a fix. `python3 hub/server.py --check` prints the same in a terminal and exits 1 when
+are in place, each with a fix. **Helpers in worktrees** says whether a helper Claude Code starts in a worktree of its
+own can reach memory and starts from your commit, in every project. It names any project where one can't, with the
+kit's sync as the fix. It reads settings files and runs no git (the kit's `worktree_context.py check`), and leaves out
+repos listed as `no_vcs`. `tests/worktree_health_check.py` checks it offline. `python3 hub/server.py --check` prints the same in a terminal and exits 1 when
 something is wrong. About shows the version and the branch followed, checks for updates, and lists what changed since
 the version you last saw; after an update a banner offers it once. The server keeps the commit it started from
 (`running.json`): when its clone has moved on and the hub's code with it, the notice offers the restart, and `update.sh`
@@ -1692,4 +1695,11 @@ they say).
 
 - One Mac only, and macOS only (launchd, `sips`, `chflags`, `lsof` as macOS ships it).
 - Terminal state on a phone browser is workable, but the Claude app through Remote Control is the better phone route.
-- Worktrees are made with plain `git worktree add`, because `claude --worktree` didn't get the kit's memory link.
+- The hub makes its worktrees with plain `git worktree add`, which runs the kit's `post-checkout` hook. Claude Code's own
+  worktrees (a helper with `isolation: "worktree"`, `claude --worktree`) now get the memory link too: the kit's settings
+  name `memory` in `worktree.symlinkDirectories` and set `worktree.baseRef` to `"head"`. Every session the hub starts
+  carries `symlinkDirectories` as well, so a project whose settings a sync hasn't reached still gets the link. It doesn't
+  carry the `baseRef`, which stays the repo's: until a sync, such a helper starts from the remote's default branch, and
+  Health says so. In a jj repo with no `.git`, Claude Code makes no worktree at all, and a helper that asks for one
+  doesn't start. In a repo where the kit isn't committed, a helper gets the memory and is sent to the main checkout's
+  scripts to write. A `claude --worktree` session there gets only the link.

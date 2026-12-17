@@ -635,6 +635,7 @@ def _parts() -> list:
         rows.append({"name": "launchd", "ok": ok, "text": "Starts the hub at login and restarts it if it stops." if ok else
                      ("The job is there but not loaded." if plist.exists() else "No launchd job: the hub stops when you log out."),
                      "fix": "" if ok else (f"launchctl bootstrap gui/$(id -u) {pasteable(plist)}" if plist.exists() else "Run install.sh and say yes to the launchd job.")})
+    rows.append(_worktree_row())
     # ── browser ── whether the person's devices can reach the preview listener (none while the browser and preview are off)
     try:
         import hub_browser
@@ -644,6 +645,48 @@ def _parts() -> list:
     if row:
         rows.append(row)
     return rows
+
+
+WORKTREE_TITLE = "Helpers in worktrees"
+WORKTREE_OK = "Helpers in their own worktree can reach memory and start from your commit"
+
+
+def _worktree_row() -> dict:
+    """Whether a helper Claude Code starts in a worktree of its own (Agent isolation, claude --worktree) can reach memory
+    and starts from the person's commit, in every project. The kit's check reads files and starts no git, and Health keeps
+    its rows for a minute, so this costs nothing per poll. A repo the hub never runs git in (no_vcs) is left out: the one
+    command that puts the others right, the kit's sync, runs git in each repo."""
+    import hub_base, hub_data, hub_kit
+    try:
+        found = hub_kit.worktree_trouble([store.name for store in hub_data.stores()])
+    except Exception as stop:  # Health still lists the rest, and says this one couldn't be read
+        return {"name": WORKTREE_TITLE, "ok": False, "text": f"The kit couldn't say whether helpers in worktrees reach memory: {stop}",
+                "fix": "Run python3 " + pasteable(KIT / "scripts" / "worktree_context.py") + " check, and read what it says."}
+    failing, own = {}, []
+    for name, repos in found.items():
+        for repo, said in (repos or {}).items():
+            if hub_base.off_limits(repo):
+                continue
+            kinds = {one.get("kind") for one in said if isinstance(one, dict)}
+            if kinds - {"base_own"}:
+                failing.setdefault(name, set()).update(kinds)
+            if "base_own" in kinds:
+                own.append(repo)
+    if not failing and not own:
+        return {"name": WORKTREE_TITLE, "ok": True, "text": WORKTREE_OK, "fix": ""}
+    shown = lambda names: " and ".join(filter(None, [", ".join(names[:-1]), names[-1]])) if names else ""
+    projects = [hub_data.profile_of(name).get("display") or name for name in failing]
+    lacks = set().union(*failing.values()) if failing else set()
+    what = []
+    if lacks & {"link", "worktree"}:
+        what.append("can't reach memory")
+    if "base" in lacks:
+        what.append("start from the remote's default branch, not your commit")
+    text = f"In {shown(projects)}, helpers in their own worktree {' and '.join(what)}." if failing else ""
+    if own:
+        text += (" " if text else "") + f"{shown([Path(repo).name for repo in own])} set{'s' if len(own) == 1 else ''} worktree.baseRef itself, so helpers there start from the remote's default branch."
+    fix = f"sh {pasteable(KIT / 'sync-kit.sh')} {' '.join(failing)}" if failing else f"Set \"worktree\": {{\"baseRef\": \"head\"}} in {pasteable(Path(own[0]) / '.claude' / 'settings.json')}."
+    return {"name": WORKTREE_TITLE, "ok": False, "text": text, "fix": fix}
 
 
 # ── about: the version, the branch followed, and what's new since the version the person last saw ──
