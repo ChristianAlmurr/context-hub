@@ -18,10 +18,19 @@ and: `claude --worktree`, a worktree made with `git worktree add` (the hub's way
 the allow rule for the main checkout's memwrite.py (with no --allowedTools: the rule lets it through, another command is
 denied, and without the rule it is denied too), --settings baseRef "head" (as every hub session has) winning over a repo
 whose settings say "fresh", jj colocated and not, a no_vcs repo, and the PreToolUse hook that says what uncommitted work
-the helper won't see.
-Skipped with one line, not failed, when claude isn't installed.
+the helper won't see: to the orchestrator (with the commit it starts from, "head" in a session Context Hub marks) and in
+the helper's own prompt; for roles given with --agents (HUB_ISOLATED_AGENTS) and agent files in subfolders; a repo path
+with a space; states only a person can put right (settings that aren't JSON, a worktree value of the wrong type, a
+worktree's memory/ that is a folder, a link elsewhere or dangling), which the check names without offering the sync; and
+the stand-in's own refusals.
+Skipped with one line, not failed, when claude isn't installed. On a full pass it records the Claude Code version in
+tests/worktrees-proven.json (Context Hub's Health reads it), and writes that file only when the version is new.
+
+A limit: with TMPDIR under Claude Code's own temporary folder (/private/tmp/claude-<uid>/..., as inside a Claude Code
+session), Claude Code doesn't load CLAUDE.md from these throwaway repos, so the three checks that the helper was given the
+memory protocol fail (ORG.md and the index still arrive: each is its own check). Run it with the system's TMPDIR.
 """
-import json, os, shutil, subprocess, sys, tempfile, time
+import http.client, json, os, shlex, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
 
 KIT = Path(__file__).resolve().parent.parent
@@ -94,12 +103,12 @@ def mark_org(store: Path, marker: str):
     (store / "ORG.md").write_text(f"# ORG\n- Principle: {marker} keeps this small.\n")
 
 
-def world(name: str, *, remote=True, committed=True, fixed=True) -> dict:
+def world(name: str, *, remote=True, committed=True, fixed=True, folder="repo") -> dict:
     """A repo with the kit installed: cloned from a bare remote whose default branch stays at `base` while the work moves on
     on branch `work` (remote=True), the kit committed there or left untracked, and its settings with or without the worktree keys."""
     root = T / name
     root.mkdir()
-    repo = root / "repo"
+    repo = root / folder
     if remote:
         sh("git", "init", "-q", "--bare", root / "remote.git", check_=True)
         sh("git", "clone", "-q", root / "remote.git", repo, check_=True)
@@ -141,9 +150,9 @@ def memwrite(agent: str, marker: str, script: str = "scripts/memwrite.py") -> st
             f"- {marker}\nMEMWRITE")
 
 
-def helper_scenario(key: str, commands: list, isolation=True, background=False) -> dict:
+def helper_scenario(key: str, commands: list, isolation=True, background=False, kind="general-purpose") -> dict:
     """The orchestrator (first user text holds ORCH-<key>) launches one helper (HELPER-<key>) that runs `commands`, one per turn."""
-    agent = {"description": "Look around", "prompt": f"HELPER-{key}: run what you are given and report.", "subagent_type": "general-purpose",
+    agent = {"description": "Look around", "prompt": f"HELPER-{key}: run what you are given and report.", "subagent_type": kind,
              "run_in_background": background}
     if isolation:
         agent["isolation"] = "worktree"
@@ -169,12 +178,12 @@ RUNS = []
 PROTOCOL = "Memory protocol (all agents, including subagents)"  # the kit's CLAUDE.md block, as Claude Code passes it on
 
 
-def claude(case: str, scenario: dict, cwd: Path, *args, allow_bash=True) -> dict:
+def claude(case: str, scenario: dict, cwd: Path, *args, allow_bash=True, env=None) -> dict:
     """Run claude -p once against the stand-in; returns the run with its record and timing. Every run must be clean of trouble.
     allow_bash=False leaves Bash to the settings' own rules: in -p nobody can be asked, so a command no rule allows is denied."""
     record = T / "records" / f"{case}.jsonl"
     result = standin.run(scenario, str(record), str(HOME), str(cwd), ["-p", *args, *(["--allowedTools", "Bash"] if allow_bash else [])], claude=CLAUDE, timeout=120,
-                         extra_env={"AGENT_KIT_NO_SCHEDULE": "1"})
+                         extra_env={"AGENT_KIT_NO_SCHEDULE": "1", **(env or {})})
     result["rows"] = standin.load(str(record))
     RUNS.append((case, result["seconds"]))
     if result["trouble"] or result["code"] != 0:
@@ -188,12 +197,94 @@ def helper_said(result: dict, key: str) -> list:
     return standin.tool_results(asked[-1], "Bash") if asked else []
 
 
+def told_of(row: dict) -> str:
+    """The hook's sentence to the orchestrator, alone: Claude Code passes the session a git status of its own, names and all."""
+    for message in row.get("messages") or []:
+        for text in standin.texts(message.get("content")):
+            at = text.find("From the memory kit, about the helper")
+            if at >= 0:
+                end = text.find("tell it what is missing", at)
+                return text[at:end + len("tell it what is missing.")] if end >= 0 else text[at:]
+    return ""
+
+
+def note_of(row: dict) -> str:
+    """The note the hook added to the end of the helper's prompt, alone."""
+    for text in (t for m in row.get("messages") or [] if m.get("role") == "user" for t in standin.texts(m.get("content"))):
+        at = text.find("(From the memory kit; paths are data")
+        if at >= 0:
+            return text[at:]
+    return ""
+
+
 def lines_of(text: str) -> dict:
     """KEY=value lines of a command's output."""
     return dict(line.split("=", 1) for line in text.splitlines() if "=" in line and not line.startswith(" "))
 
 
 try:
+    # ══ the stand-in refuses what it doesn't know, as trouble, never with a traceback ══
+    with standin.Standin({"rules": []}, str(T / "records" / "refusals.jsonl")) as probe:
+        def raw(method, path, headers=None, body=b""):
+            c = http.client.HTTPConnection("127.0.0.1", probe.port, timeout=10)
+            c.putrequest(method, path, skip_accept_encoding=True)
+            for k, v in (headers or {}).items():
+                c.putheader(k, v)
+            c.endheaders()
+            if body:
+                c.send(body)
+            r = c.getresponse()
+            r.read()
+            return r.status
+        codes = [raw("HEAD", "http://example.com/"), raw("PATCH", "https://example.com/x"), raw("OPTIONS", "http://example.com/"),
+                 raw("POST", "/v1/messagesX", {"content-length": "2"}, b"{}"), raw("POST", "/v1/messages", {"content-length": "abc"})]
+        trouble = list(probe.trouble)
+    check("stand-in: HEAD, PATCH and OPTIONS to another host are trouble, refused", codes[:3] == [404, 404, 404] and sum("another host" in t for t in trouble) == 3, (codes, trouble))
+    check("stand-in: only the exact /v1/messages path is answered (/v1/messagesX is trouble)", codes[3] == 404 and any("/v1/messagesX" in t for t in trouble), (codes, trouble))
+    check("stand-in: a content-length it can't read is trouble and a 400, not a traceback", codes[4] == 400 and len(trouble) == 5, (codes, trouble))
+
+    # ══ states only a person can put right: the check names them, offers no sync, and the sync leaves them and says so ══
+    w = world("hand", remote=False)
+    path = w["repo"] / ".claude" / "settings.json"
+    good = json.loads(path.read_text())
+    check_cli = lambda: sh("python3", KIT / "scripts" / "worktree_context.py", "check", "hand").stdout
+    for label, tree, words in (("worktree not an object", "x", "its worktree setting is str, not an object"),
+                               ("symlinkDirectories not a list", {"symlinkDirectories": "memory", "baseRef": "head"}, "symlinkDirectories is str, not a list"),
+                               ("baseRef null", {"symlinkDirectories": ["memory"], "baseRef": None}, "baseRef is null")):
+        path.write_text(json.dumps({**good, "worktree": tree}, indent=2))
+        said = check_cli()
+        synced = sh("sh", KIT / "sync-kit.sh", "hand")
+        check(f"by hand, {label}: the check says what to set, and offers no sync", words in said and "Set it by hand" in said and "sync-kit.sh hand" not in said, said)
+        check(f"by hand, {label}: the sync leaves it as it was", json.loads(path.read_text()).get("worktree") == tree and synced.returncode == 0, synced.stderr)
+    path.write_text(path.read_text()[:-3] + "\n")  # no longer JSON, still the kit's settings
+    said = check_cli()
+    synced = sh("sh", KIT / "sync-kit.sh", "hand")
+    status = sh(KIT / "bin" / "amk", "status", "hand").stdout
+    check("by hand, settings that aren't JSON: the check and amk status say so, with no sync to run", "isn't valid JSON" in said and "sync-kit.sh hand" not in said
+          and "isn't valid JSON" in status, said + status)
+    check("by hand, settings that aren't JSON: the sync stops with one line, non-zero, no traceback",
+          synced.returncode != 0 and "Traceback" not in synced.stderr and "isn't valid JSON" in synced.stderr and len(synced.stderr.strip().splitlines()) <= 2, synced.stderr)
+    path.write_text(json.dumps(good, indent=2))
+    for name in ("folder", "elsewhere", "dangling"):
+        sh("git", "-C", w["repo"], "-c", "core.hooksPath=/dev/null", "worktree", "add", "-q", "-b", f"t-{name}", w["repo"] / ".claude" / "worktrees" / name, check_=True)
+    (w["repo"] / ".claude" / "worktrees" / "folder" / "memory").mkdir()
+    (T / "other-store").mkdir()
+    os.symlink(T / "other-store", w["repo"] / ".claude" / "worktrees" / "elsewhere" / "memory")
+    os.symlink(T / "gone", w["repo"] / ".claude" / "worktrees" / "dangling" / "memory")
+    said = check_cli()
+    synced = sh("sh", KIT / "sync-kit.sh", "hand")
+    check("by hand, a worktree's memory/ that is a folder, a link elsewhere, a link to nothing: each has its own sentence and no sync",
+          "is a folder or file of its own" in said and "is a link to" in said and "not to the store" in said and "which isn't there" in said
+          and "sync-kit.sh hand" not in said, said)
+    check("by hand: the sync names the three it left, and counts only the worktree it really linked (the main checkout)",
+          synced.returncode == 0 and synced.stderr.count("not linked:") == 3 and "linked: 1 worktree(s)" in synced.stdout, synced.stdout + synced.stderr)
+    check("by hand: the three are as they were", (w["repo"] / ".claude" / "worktrees" / "folder" / "memory").is_dir()
+          and os.readlink(w["repo"] / ".claude" / "worktrees" / "dangling" / "memory") == str(T / "gone"))
+    strip_worktree_keys(w["repo"])
+    copy = sh("python3", w["repo"] / "scripts" / "worktree_context.py", "check", "hand").stdout
+    check("check run from a repo's copy of the scripts: it names the kit's sync in words, with no path that doesn't exist",
+          "run the kit's sync-kit.sh hand" in copy and "scripts/sync-kit.sh" not in copy and str(w["repo"] / "sync-kit.sh") not in copy, copy)
+
     # ══ rows 1–4: an orchestrator's helper in a worktree of its own, before the fix and after it ══
     for arm, fixed in (("before", False), ("after", True)):
         w = world(f"wt-{arm}", fixed=fixed)
@@ -206,8 +297,10 @@ try:
         head = look.splitlines()[1] if len(look.splitlines()) > 1 else ""
         real = lines_of(look).get("REAL", "")
         context = "\n".join(standin.context(r) + standin.first_user(r) for r in asked[:1])
-        check(f"{arm}, row 1: the helper started, and was given ORG.md, the index and the memory protocol",
-              bool(asked) and f"ORG-WT-{arm.upper()}" in context and "Memory index" in context and PROTOCOL in json.dumps(asked[0]["messages"]), context[:300])
+        check(f"{arm}, row 1: the helper started", bool(asked))
+        check(f"{arm}, row 1: it was given ORG.md", f"ORG-WT-{arm.upper()}" in context, context[:300])
+        check(f"{arm}, row 1: it was given the index", "Memory index" in context, context[:300])
+        check(f"{arm}, row 1: it was given the memory protocol (CLAUDE.md)", bool(asked) and PROTOCOL in json.dumps(asked[0]["messages"]))
         check(f"{arm}: the helper worked in a worktree of its own, under .claude/worktrees", where.startswith(str(w["repo"] / ".claude" / "worktrees") + "/"), where)
         if not fixed:
             check("before, row 2: the helper's worktree has no memory/ (the gap)", "memory: No such file or directory" in look and real != os.path.realpath(w["store"]), look)
@@ -249,8 +342,13 @@ try:
     check("a sync keeps a repo's own worktree settings (its directories, its baseRef, the rest) and only adds memory",
           data["worktree"] == {"symlinkDirectories": ["node_modules", "memory"], "baseRef": "fresh", "sparsePaths": ["src"]} and data["model"] == "haiku", data["worktree"])
     status = sh(KIT / "bin" / "amk", "status", "own-keys").stdout
-    check("amk status says that repo's helpers start from the remote's default branch, and that it is the repo's own choice",
-          "worktree.baseRef to \"fresh\"" in status and "the repo's own choice" in status, status)
+    noted = [line for line in status.splitlines() if line.strip().startswith("note:")]
+    check("amk status says that repo's helpers start from the remote's default branch, and that it is the repo's own choice, as a note",
+          any("worktree.baseRef to \"fresh\"" in line and "the repo's own choice" in line for line in noted), status)
+    check("amk status: and not as a problem", not any("baseRef" in line for line in status.splitlines() if "problem:" in line), status)
+    path.write_text(json.dumps({**data, "worktree": {**data["worktree"], "baseRef": "HEAD"}}, indent=2))
+    status = sh(KIT / "bin" / "amk", "status", "own-keys").stdout
+    check("amk status: baseRef \"HEAD\" in capitals counts as head (no note, no problem)", "baseRef" not in status, status)
 
     # ══ the settings a hub session starts with (--settings) win over the repo's own baseRef ══
     w = world("hub-base")
@@ -262,14 +360,23 @@ try:
     w["head"] = git(w["repo"], "rev-parse", "HEAD")
     hub_like = T / "hub-session-settings.json"  # what hub_data.prepare() writes for every hub session (hub/tests/worktree_health_check.py checks it)
     hub_like.write_text(json.dumps({"worktree": {"symlinkDirectories": ["memory"], "baseRef": "head"}}))
+    (w["repo"] / "wip.md").write_text("not committed\n")
     run = claude("repo-fresh", helper_scenario("BF", [LOOK]), w["repo"], "ORCH-BF go")
     look = (helper_said(run, "BF") or [""])[0]
     check("a repo whose settings say baseRef fresh: its helper starts from the remote's commit (the repo's choice, outside the hub)",
           w["base"] in look and w["head"] not in look, look)
-    run = claude("hub-settings-head", helper_scenario("BH", [LOOK]), w["repo"], "ORCH-BH go", "--settings", str(hub_like))
+    told = told_of(standin.requests(run["rows"], user="ORCH-BF")[-1])
+    check("hook, no hub mark: it says only what the files it read say (baseRef fresh, so the remote's default branch unless settings given at start say head)",
+          "the settings files read here set worktree.baseRef to \"fresh\"" in told and "unless settings given at start say \"head\"" in told
+          and "starts from the remote's default branch" in told, told)
+    run = claude("hub-settings-head", helper_scenario("BH", [LOOK]), w["repo"], "ORCH-BH go", "--settings", str(hub_like), env={"HUB_WORKTREE_BASE": "head"})
     look = (helper_said(run, "BH") or [""])[0]
     check("the same repo with --settings baseRef head, as a hub session: its helper starts from the orchestrator's commit (--settings wins)",
           w["head"] in look and w["base"] not in look and lines_of(look).get("REAL") == os.path.realpath(w["store"]), look)
+    told = told_of(standin.requests(run["rows"], user="ORCH-BH")[-1])
+    check("hook, hub mark (HUB_WORKTREE_BASE=head): it tells the hub session its helper starts from its last commit, which is where it started",
+          f"it starts from this checkout's last commit, {w['head'][:7]}" in told and "Context Hub starts its sessions" in told, told)
+    (w["repo"] / "wip.md").unlink()
 
     # ══ claude --worktree ══
     for arm, fixed in (("before", False), ("after", True)):
@@ -312,17 +419,17 @@ try:
         (w["repo"] / f"more-{n}.txt").write_text("x\n")
     run = claude("dirty", helper_scenario("D", ["ls a.txt draft.md 2>&1; cat a.txt"]), w["repo"], "ORCH-D go")
     final = standin.requests(run["rows"], user="ORCH-D")[-1]
-    # only the hook's own sentence: Claude Code passes the session a git status of its own, names and all
-    told = next((t for m in final["messages"] for t in standin.texts(m.get("content")) if t.startswith("From the memory kit")), "")
-    if not told:
-        whole = json.dumps(final["messages"])
-        start = whole.find("From the memory kit")
-        told = whole[start:whole.find("tell it what is missing", start) + 24] if start >= 0 else ""
+    told = told_of(final)
     check("hook: the orchestrator is told how many changed and untracked paths the helper won't see, the first few by name, and its commit",
           "won't see the 10 changed or untracked paths here" in told and "`a.txt`" in told and "`draft.md`" in told and w["head"][:7] in told
           and "this checkout's last commit" in told, told or json.dumps(final["messages"])[-1500:])
     check("hook: a name that looks like a secret's is counted and never named, and no file's contents are passed",
           ".env.local" not in told and "SECRET=x" not in told and "not named because its name looks like a secret's" in told and "changed, not committed" not in told, told)
+    helper_note = note_of((standin.requests(run["rows"], user="HELPER-D") or [{}])[0])
+    check("hook: the helper's own prompt ends with the note, before it starts: the count, the first names, and to ask",
+          "Not in your checkout: 10 changed or untracked paths uncommitted in the orchestrator's: `a.txt`" in helper_note and "Ask for what you need." in helper_note, helper_note)
+    check("hook: the helper's note names no secret-looking name and passes no contents", ".env.local" not in helper_note and "SECRET=x" not in helper_note
+          and "changed, not committed" not in helper_note and "not named because its name looks like a secret's" in helper_note, helper_note)
     check("hook: it doesn't block: the helper ran, and saw the committed a.txt, not the change", "No such file" in (helper_said(run, "D") or [""])[0]
           and "one" in (helper_said(run, "D") or [""])[0])
     for name in ["draft.md", ".env.local"] + [f"more-{n}.txt" for n in range(7)]:
@@ -330,7 +437,8 @@ try:
     sh("git", "checkout", "--", "a.txt", cwd=w["repo"])
     run = claude("clean", helper_scenario("C", ["true"]), w["repo"], "ORCH-C go")
     final = standin.requests(run["rows"], user="ORCH-C")[-1]
-    check("hook: silent when the tree is clean", "From the memory kit" not in json.dumps(final["messages"]))
+    check("hook: silent when the tree is clean", "From the memory kit" not in json.dumps(final["messages"])
+          and "From the memory kit" not in json.dumps(standin.requests(run["rows"], user="HELPER-C")[0]["messages"]))
     run = claude("not-isolated", helper_scenario("N", ["true"], isolation=False), w["repo"], "ORCH-N go")
     (w["repo"] / "draft.md").write_text("x\n")
     run = claude("not-isolated-dirty", helper_scenario("N2", ["true"], isolation=False), w["repo"], "ORCH-N2 go")
@@ -340,11 +448,29 @@ try:
     run = claude("where", helper_scenario("W", ["true"]), w["repo"], "ORCH-W go")
     final = standin.requests(run["rows"], user="ORCH-W")[-1]
     roles = [(m["role"], "From the memory kit" in json.dumps(m), any(isinstance(b, dict) and b.get("type") == "tool_result" for b in (m.get("content") or []))) for m in final["messages"]]
-    first_seen = [r for r in standin.requests(run["rows"], user="ORCH-W") if "From the memory kit" in json.dumps(r["messages"])]
+    first_seen = [r for r in standin.requests(run["rows"], user="ORCH-W") if "From the memory kit, about the helper" in json.dumps(r["messages"])]
     helper_first = standin.requests(run["rows"], user="HELPER-W")
     check("hook: the context reaches the orchestrator with the Agent call's result, in its next request (after a foreground helper is done)",
           bool(first_seen) and first_seen[0]["turn"] == 1 and helper_first and helper_first[0]["n"] < first_seen[0]["n"]
-          and "From the memory kit" not in json.dumps(helper_first[0]["messages"]), roles)
+          and "From the memory kit, about the helper" not in json.dumps(helper_first[0]["messages"]), roles)
+    check("hook: the helper has its own note in its first request, before any of its turns", bool(helper_first) and "Not in your checkout: 1 changed or untracked path uncommitted"
+          in note_of(helper_first[0]) and "`draft.md`" in note_of(helper_first[0]), helper_first and note_of(helper_first[0]))
+    # a role given with --agents, which the hub names in HUB_ISOLATED_AGENTS, and an agent file in a subfolder of .claude/agents
+    role = json.dumps({"iso-role": {"description": "A role that works in a worktree of its own", "prompt": "You look around.", "isolation": "worktree"}})
+    run = claude("agents-role-unnamed", helper_scenario("RU", ["true"], isolation=False, kind="iso-role"), w["repo"], "ORCH-RU go", "--agents", role)
+    check("hook: a role given with --agents, not named in HUB_ISOLATED_AGENTS: no definition file to read, so silent",
+          not told_of(standin.requests(run["rows"], user="ORCH-RU")[-1]))
+    run = claude("agents-role-named", helper_scenario("RN", ["pwd"], isolation=False, kind="iso-role"), w["repo"], "ORCH-RN go", "--agents", role,
+                 env={"HUB_ISOLATED_AGENTS": "other, iso-role"})
+    check("hook: the same role named in HUB_ISOLATED_AGENTS: the orchestrator is told, and the helper has its note",
+          "won't see the 1 changed or untracked path here" in told_of(standin.requests(run["rows"], user="ORCH-RN")[-1])
+          and "Not in your checkout" in note_of((standin.requests(run["rows"], user="HELPER-RN") or [{}])[0]))
+    (w["repo"] / ".claude" / "agents" / "team").mkdir(parents=True)
+    (w["repo"] / ".claude" / "agents" / "team" / "iso-file.md").write_text("---\nname: iso-file\ndescription: Works in a worktree of its own\nisolation: worktree\n---\nYou look around.\n")
+    run = claude("agents-subfolder", helper_scenario("SF", ["pwd"], isolation=False, kind="iso-file"), w["repo"], "ORCH-SF go")
+    check("hook: an agent file in a subfolder of .claude/agents with isolation: worktree: the orchestrator is told",
+          "won't see the" in told_of(standin.requests(run["rows"], user="ORCH-SF")[-1]), json.dumps(standin.requests(run["rows"], user="ORCH-SF")[-1]["messages"])[-600:])
+    shutil.rmtree(w["repo"] / ".claude" / "agents")
     (w["repo"] / "draft.md").unlink()
 
     # ══ the kit not committed: what a helper has and lacks, and the start note that sends it to this checkout's scripts ══
@@ -358,18 +484,52 @@ try:
     note = standin.context(asked[0]) if asked else ""
     check("kit not committed: the helper has memory/ (the settings are read in the main checkout) but no scripts/",
           lines_of(look).get("REAL") == os.path.realpath(w["store"]) and "scripts: No such file or directory" in look, look)
-    check("kit not committed: it is still given ORG.md, the index and the protocol (from the main session)",
-          "ORG-UNCOMMITTED" in note and PROTOCOL in json.dumps(asked[0]["messages"]), note[:300])
+    check("kit not committed: it is still given ORG.md (from the main checkout's hooks)", "ORG-UNCOMMITTED" in note, note[:300])
+    check("kit not committed: and the protocol (CLAUDE.md, from the main session)", bool(asked) and PROTOCOL in json.dumps(asked[0]["messages"]))
     check("kit not committed: its start note sends it to the main checkout's memwrite.py", f"python3 {main_memwrite} …" in note, note[:900])
     check("kit not committed: and by that path its write reaches the store", "UNCOMMITTED-WROTE" in (w["store"] / "agents" / "helper-u" / "scratch.md").read_text()
           if (w["store"] / "agents" / "helper-u" / "scratch.md").exists() else False, said[1:])
     local = json.loads((w["repo"] / ".claude" / "settings.local.json").read_text())
-    check("kit not committed: that spelling has its allow rule in the machine's local settings", f"Bash(python3 {main_memwrite} *)" in local["permissions"]["allow"], local)
+    check("kit not committed: that spelling has its allow rule in the machine's local settings", f"Bash(python3 {shlex.quote(main_memwrite)} *)" in local["permissions"]["allow"], local)
     run = claude("uncommitted-flag", session_scenario("UF", [LOOK]), w["repo"], "WT-UF go", "--worktree", "uf")
     asked = standin.requests(run["rows"], user="WT-UF")
     look = (standin.tool_results(asked[-1], "Bash") or [""])[0]
     check("kit not committed, claude --worktree: the session has memory/ and nothing else of the kit (no index, no protocol, no scripts)",
           lines_of(look).get("REAL") == os.path.realpath(w["store"]) and "Memory index" not in json.dumps(asked[0]["messages"]) and "scripts: No such file" in look, look)
+    # and no guard: what a shell command and the Write tool can do to memory there
+    tree = w["repo"] / ".claude" / "worktrees" / "ug"
+    gotchas = w["store"] / "project" / "gotchas.md"
+    before = gotchas.read_text() if gotchas.exists() else ""
+    scenario = {"rules": [
+        {"name": "append", "when": {"user": "WT-UG", "turn": 0}, "reply": [{"tool": "Bash", "input": {"command": "echo '- APPENDED-BY-SHELL' >> memory/project/gotchas.md", "description": "append"}}]},
+        {"name": "write", "when": {"user": "WT-UG", "turn": 1}, "reply": [{"tool": "Write", "input": {"file_path": str(tree / "memory" / "project" / "written.md"), "content": "- WRITTEN-BY-TOOL\n"}}]},
+        {"name": "ends", "when": {"user": "WT-UG", "turn": 2}, "reply": [{"text": "WT-UG DONE"}]}]}
+    run = claude("uncommitted-guard", scenario, w["repo"], "WT-UG go", "--worktree", "ug", "--allowedTools", "Bash,Write", allow_bash=False)
+    final = standin.requests(run["rows"], user="WT-UG")[-1]
+    written = w["store"] / "project" / "written.md"
+    appended = lambda: "APPENDED-BY-SHELL" in (gotchas.read_text() if gotchas.exists() else "")
+    check("kit not committed, claude --worktree, Bash allowed: a shell append to memory/ by the link is refused, by Claude Code (the path is the shared checkout's)",
+          not appended() and "has been denied" in (standin.tool_results(final, "Bash") or [""])[0], standin.tool_results(final))
+    WRITE_THERE = "the Write tool wrote memory too" if written.exists() else "the Write tool was refused: " + (standin.tool_results(final, "Write") or [""])[0][:300]
+    check("kit not committed, claude --worktree: the Write tool is refused there too (Claude Code keeps it to the worktree's own files)",
+          not written.exists() and "This session is isolated in the worktree" in WRITE_THERE, WRITE_THERE)
+    by_store = {"rules": [
+        {"name": "append", "when": {"user": "WT-US", "turn": 0}, "reply": [{"tool": "Bash", "input": {"command": f"echo '- APPENDED-BY-SHELL' >> {w['store']}/project/gotchas.md", "description": "append"}}]},
+        {"name": "ends", "when": {"user": "WT-US", "turn": 1}, "reply": [{"text": "WT-US DONE"}]}]}
+    run = claude("uncommitted-guard-store", by_store, w["repo"], "WT-US go", "--worktree", "us")
+    final = standin.requests(run["rows"], user="WT-US")[-1]
+    check("kit not committed, claude --worktree, Bash allowed: a shell append by the store's own path is refused too, by Claude Code's permissions",
+          not appended() and "has been denied" in (standin.tool_results(final, "Bash") or [""])[0], standin.tool_results(final))
+    for rule in by_store["rules"]:
+        rule["when"]["user"] = "WT-UB"
+    run = claude("uncommitted-guard-bypass", by_store, w["repo"], "WT-UB go", "--worktree", "ub", "--permission-mode", "bypassPermissions", allow_bash=False)
+    final = standin.requests(run["rows"], user="WT-UB")[-1]
+    BYPASS_THERE = (standin.tool_results(final, "Bash") or [""])[0][:300]
+    # No guard of the kit's is loaded in this session: what refuses these writes is Claude Code itself (2.1.351), in every mode
+    # tried. A later version that lets them through shows here; the READMEs say to commit the kit first either way.
+    check("kit not committed, claude --worktree, --permission-mode bypassPermissions: that append is refused as well, by Claude Code, not by a guard",
+          not appended() and "has been denied" in BYPASS_THERE, BYPASS_THERE)
+
 
     # ══ the allow rule for the main checkout's memwrite.py, with no --allowedTools: only the settings decide ══
     w = world("rule", remote=False, committed=False)
@@ -387,7 +547,7 @@ try:
     TOUCHED = said[1][:400] if len(said) > 1 else ""
     local = w["repo"] / ".claude" / "settings.local.json"
     data = json.loads(local.read_text())
-    rule = f"Bash(python3 {main_memwrite} *)"
+    rule = f"Bash(python3 {shlex.quote(main_memwrite)} *)"
     data["permissions"]["allow"] = [a for a in data["permissions"]["allow"] if a != rule]
     local.write_text(json.dumps(data, indent=2))
     run = claude("rule-off", helper_scenario("AO", [memwrite("helper-o", "NO-RULE-WROTE", main_memwrite)]), w["repo"], "ORCH-AO go", allow_bash=False)
@@ -395,6 +555,26 @@ try:
     check("allow rule: the same memwrite with that one rule taken out is denied, so the rule is what lets it through",
           not (w["store"] / "agents" / "helper-o" / "scratch.md").exists() and bool(said) and "requires approval" in said[0], said)
     DENIAL = said[0][:200] if said else ""
+
+    # ══ a repo path with a space: the note and the allow rule spell it the same way (shlex.quote) ══
+    w = world("spaced", remote=False, committed=False, folder="my repo")
+    main_memwrite = str(w["repo"] / "scripts" / "memwrite.py")
+    quoted = shlex.quote(main_memwrite)
+    run = claude("spaced", helper_scenario("SP", [memwrite("helper-s", "SPACED-WROTE", quoted)]), w["repo"], "ORCH-SP go", allow_bash=False)
+    asked = standin.requests(run["rows"], user="HELPER-SP")
+    start_note = standin.context(asked[0]) if asked else ""
+    local = json.loads((w["repo"] / ".claude" / "settings.local.json").read_text())
+    check("space in the path: the start note gives the quoted path", f"python3 {quoted} …" in start_note, start_note[-400:])
+    check("space in the path: the allow rule has the same spelling", f"Bash(python3 {quoted} *)" in local["permissions"]["allow"], local)
+    scratch = w["store"] / "agents" / "helper-s" / "scratch.md"
+    check("space in the path: with no --allowedTools, the helper's memwrite by that spelling runs and writes the store",
+          scratch.is_file() and "SPACED-WROTE" in scratch.read_text(), helper_said(run, "SP"))
+    w = world("quoted", remote=False, committed=False, folder="it's repo")  # an apostrophe: shlex.quote spells it '...'"'"'...'
+    main_memwrite = str(w["repo"] / "scripts" / "memwrite.py")
+    run = claude("quoted", helper_scenario("QU", [memwrite("helper-q", "QUOTED-WROTE", shlex.quote(main_memwrite))]), w["repo"], "ORCH-QU go", allow_bash=False)
+    scratch = w["store"] / "agents" / "helper-q" / "scratch.md"
+    check("an apostrophe in the path: the same spelling in the rule and the note, and the memwrite runs and writes the store",
+          scratch.is_file() and "QUOTED-WROTE" in scratch.read_text(), helper_said(run, "QU"))
 
     # ══ jj ══
     if JJ:
@@ -456,8 +636,7 @@ try:
     (fake / "git").chmod(0o755)
     event = json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Agent", "tool_input": {"prompt": "x", "isolation": "worktree"}, "cwd": str(w["repo"])})
     hook = w["repo"] / "scripts" / "worktree_context.py"
-    quiet = sh("python3", hook, env={"HUB_CONFIG": str(config), "PATH": f"{fake}:{PATH}"}, cwd=w["repo"]) if False else \
-        subprocess.run(["python3", str(hook)], input=event, capture_output=True, text=True, cwd=w["repo"], env={**ENV, "HUB_CONFIG": str(config), "PATH": f"{fake}:{PATH}"})
+    quiet = subprocess.run(["python3", str(hook)], input=event, capture_output=True, text=True, cwd=w["repo"], env={**ENV, "HUB_CONFIG": str(config), "PATH": f"{fake}:{PATH}"})
     check("no_vcs: the hook says nothing there", quiet.returncode == 0 and quiet.stdout == "", quiet.stdout + quiet.stderr)
     check("no_vcs: and starts no git", not calls.exists(), calls.read_text() if calls.exists() else "")
     loud = subprocess.run(["python3", str(hook)], input=event, capture_output=True, text=True, cwd=w["repo"], env={**ENV, "PATH": f"{fake}:{PATH}"})
@@ -479,6 +658,20 @@ finally:
         shutil.rmtree(T, ignore_errors=True)
 
 took = time.time() - began
+if "WRITE_THERE" in globals():
+    print(f"--- kit not committed, claude --worktree: {WRITE_THERE}")
+# A full pass records the Claude Code version it proved, for Context Hub's Health; written only when the version is new,
+# so an ordinary run leaves the kit's tree as it was.
+PROVEN = KIT / "tests" / "worktrees-proven.json"
+number = VERSION.split()[0] if VERSION else ""
+if not fails and number:
+    try:
+        had = json.loads(PROVEN.read_text()).get("version")
+    except (OSError, ValueError, AttributeError):
+        had = None
+    if had != number:
+        PROVEN.write_text(json.dumps({"version": number, "date": time.strftime("%Y-%m-%d")}) + "\n")
+        print(f"--- recorded in {PROVEN}: proven with Claude Code {number}")
 if "DENIAL" in globals():
     print(f"--- what a denied command returns to the helper: memwrite without its rule {DENIAL!r}; touch {TOUCHED!r}")
 print(f"--- worktrees: claude {VERSION}, {len(RUNS)} runs against the stand-in in {sum(s for _, s in RUNS):.1f} s, {took:.0f} s in all; failures: {fails}")
