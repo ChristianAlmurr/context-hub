@@ -8,11 +8,13 @@ Claude Code runs the agents; this module only holds files. Everything of one orc
   team.json           the roles as they were at the start, whole: steps, gates, proof, mark (hooks check against these)
   agents.json         the compiled --agents JSON, passed again on every resume
   orchestrator.md     the orchestrator's text (--append-system-prompt-file)
-  meta.json           the session, its project, folder, brief id, missing skills, "small plans start by themselves"
+  meta.json           the session, its project, folder, brief id, missing skills and roles left out
   plan.json           each version of the plan, as proposed (hub_plan.py) or as the person changed it
-  person.json         the person's decisions, signed: the approved plan, gate answers, what they stopped. Only the hub
-                      server writes it, on the person's press; hooks believe nothing else
+  person.json         a signed copy of the person's decisions (the approved plan, gate answers, what they stopped), bound
+                      to this session. The hub server's own record is <state>/orch-ledger/<sid>.json and its memory;
+                      this copy is what the hooks read only while the hub isn't running
   plan-approved.json  a readable copy of the approved plan, for the orchestrator
+  settings.json       the session's own --settings: the orchestrator hooks and rules, and its own drafts folder
   runs/<agent-id>.json each role run: role, version, plan row, worktree, steps with what each produced, how it ended
   gates/<gate>.json   a role's question, opened by hub_step.py wait; its answer is in person.json
   launches.jsonl      role launches the Agent hook let through, matched to a run by SubagentStart
@@ -22,7 +24,7 @@ The top of this module needs nothing of the hub's server: the hooks (hub_gate.py
 (hub_plan.py, hub_step.py) import it in a session's environment, where hub_base can't be imported. What only the
 server does imports the hub lazily, further down.
 """
-import contextlib, fcntl, hashlib, hmac, json, os, re, shlex, time
+import contextlib, fcntl, hashlib, hmac, json, os, re, shlex, sys, time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -31,6 +33,9 @@ RUN = re.compile(r"^[A-Za-z0-9_-]{4,64}\Z")
 GATE = re.compile(r"^[a-z0-9][a-z0-9-]{2,90}\Z")
 ENDED = ("finished", "not finished", "stopped", "stopped when the session closed")
 WORDS = 4000  # the most of the person's words a gate answer keeps
+MOST_VERSIONS = 50  # the versions of one plan a session keeps
+AGENTS_MOST = 200_000  # the compiled --agents JSON goes on Claude Code's command line: bytes at most
+OUTSIDE = "Changed outside the hub: not your approval"
 
 # Seams for the tests, and for the parts built beside this one: the roles module (hub_roles: on(), snapshot(project,
 # mode), wish(ids)), how text reaches a running session, and a setting's value.
@@ -122,8 +127,9 @@ class Orch:
         return read_json(self.dir / "plan.json", {"versions": []}) or {"versions": []}
 
     def person(self) -> dict:
-        """The person's decisions, only if the hub's signature holds. Anything else counts as no decision at all."""
-        return verified(self.state, self.dir / "person.json")
+        """The person's decisions: in the hub server, its own record (record()); in a hook or a script, the signed copy,
+        only if the signature holds and names this session. Anything else counts as no decision at all."""
+        return decisions(self)
 
     def runs(self) -> list:
         folder = self.dir / "runs"
@@ -171,11 +177,7 @@ class Unreadable(ValueError):
 def read_text_file(o: Orch, path: str, most: int) -> str:
     """A file a session hands a script (--produced-file, --text-file, --ask, a plan): text, at most `most` bytes, and
     never one of the hub's own files under the state folder (its drafts folder aside), whatever link leads there."""
-    real = os.path.realpath(path or "")
-    state = os.path.realpath(o.state)
-    drafts = os.path.realpath(drafts_of(o))
-    if (real == state or real.startswith(state + "/")) and not real.startswith(drafts + "/"):
-        raise Unreadable(f"{path} is one of Context Hub's own files: hand over a file of yours.")
+    real = own_file(o, path)
     if not os.path.isfile(real):
         raise Unreadable(f"{path} isn't a file. Write it first, with the Write tool.")
     if os.path.getsize(real) > most:
@@ -195,6 +197,23 @@ def from_env():
     return Orch(folder)
 
 
+def own_file(o: Orch, path: str) -> str:
+    """The real path of a file a session hands a script, if it is one of its own: in the session's checkout (its
+    worktrees are inside it) or its own drafts folder, and never one of the hub's files under the state folder."""
+    real = os.path.realpath(path or "")
+    state = os.path.realpath(o.state)
+    drafts = os.path.realpath(drafts_of(o))
+    inside = lambda root: bool(root) and (real == root or real.startswith(root.rstrip("/") + "/"))
+    if inside(drafts):
+        return real
+    if inside(state):
+        raise Unreadable(f"{path} is one of Context Hub's own files: hand over a file of yours.")
+    roots = [os.path.realpath(r) for r in (o.meta.get("folder"), o.meta.get("repo")) if isinstance(r, str) and r]
+    if not any(inside(r) for r in roots):
+        raise Unreadable(f"{path} isn't in this session's checkout or its drafts folder ({drafts_of(o)}/): hand over a file of yours.")
+    return real
+
+
 def switched_on(o: Orch) -> bool:
     """For hooks and scripts: the feature switch as the hub's config says now (feature_orchestrator, on by default).
     They can't ask the hub, so they read the config the hub named at the start."""
@@ -205,11 +224,17 @@ def switched_on(o: Orch) -> bool:
     return not (isinstance(settings, dict) and settings.get("feature_orchestrator") is False)
 
 
-# ── the person's decisions, signed ──
-# person.json is written by the hub server alone, on the person's press. Sessions can't write it (deny rules, and the
-# Bash hook refuses commands that name the folder), and its signature is made with a key the sessions are denied to
-# read. A program that runs as the person can still read the key and write the file: detected by nothing, prevented by
-# nothing (hub/README.md, "Orchestrator", what this can't prevent).
+SWITCHED_OFF = "Context Hub: the Orchestrator is switched off, so nothing can answer its questions or approve its plan. Turn it on in Settings › Features to answer; until then no role starts or is woken."
+
+
+# ── the person's decisions ──
+# The hub server is their source of truth: it keeps its own record of every decision it made, in memory and in
+# <state>/orch-ledger/<sid>.json (signed), and the pages, the state row and evidence are read from that. person.json is
+# a signed copy, bound to the session, which the hooks ask the running hub instead of (ask_hub) and read only while the
+# hub isn't running. A program that runs as the person (a session's own Bash among them, when it may run commands
+# without asking) can read the key and write both files: while the hub runs that is seen, put back and said as
+# "Changed outside the hub" (audit); while it doesn't, nothing tells it apart (hub/README.md, Orchestrator, what this
+# can't prevent).
 
 def key_path(state) -> Path:
     return Path(state) / "orch-key"
@@ -233,22 +258,93 @@ def _mac(key: bytes, body: dict) -> str:
     return hmac.new(key, json.dumps(body, sort_keys=True, separators=(",", ":")).encode(), hashlib.sha256).hexdigest()
 
 
-def verified(state, path) -> dict:
+def verified(state, path, sid: str = None) -> dict:
+    """The signed body of a file, if the hub's signature holds and (given `sid`) it names that session; else {}."""
     raw = read_json(path)
     key = _key(state)
     if not isinstance(raw, dict) or not key or not isinstance(raw.get("body"), dict):
         return {}
+    if sid is not None and raw["body"].get("sid") != sid:
+        return {}
     return raw["body"] if hmac.compare_digest(str(raw.get("mac", "")), _mac(key, raw["body"])) else {}
 
 
-def sign_person(o: Orch, change):
-    """Server only: change the person's decisions and sign them again. Under the folder's lock."""
-    key = _key(o.state, make=True)
-    with o.lock():
-        body = o.person()
-        change(body)  # a file whose signature doesn't hold reads as {}: replaced, never trusted
-        write_json(o.dir / "person.json", {"body": body, "mac": _mac(key, body)})
-    return body
+def ledger_path(state, sid: str) -> Path:
+    return Path(state) / "orch-ledger" / f"{sid}.json"
+
+
+def _server() -> bool:
+    """In the hub server's process (it imports hub_base), not in a hook or a script a session runs."""
+    return "hub_base" in sys.modules
+
+
+def decisions(o: Orch) -> dict:
+    """The person's decisions. In the server: its own record. Elsewhere: the signed copy bound to this session."""
+    if _server():
+        return record(o)["person"]
+    body = verified(o.state, o.dir / "person.json", o.sid)
+    return {k: v for k, v in body.items() if k != "sid"}
+
+
+def person_now(o: Orch) -> dict:
+    """The person's decisions as ask_hub has them, or {} (nothing decided) when the hub couldn't confirm."""
+    source, person, _ = ask_hub(o)
+    return person if source else {}
+
+
+def ask_hub(o: Orch, timeout: float = 4.0):
+    """For a hook or a script: the person's decisions as the running hub holds them. Returns (source, person, why):
+    ("hub", {...}) from the hub; ("file", {...}) from the signed copy, only when no hub answers at its address (it isn't
+    running) or the session predates this; (None, None, why) when the hub is there but couldn't confirm (a wrong token,
+    an error, too slow): then nothing is let through. The question carries the session's own token (HUB_ORCH_TOKEN),
+    which the session can read too: replayed, it gets that session's decisions and nothing else."""
+    if _server():
+        return "hub", server_person(o), ""
+    where, token = os.environ.get("HUB_ORCH_SERVER", ""), os.environ.get("HUB_ORCH_TOKEN", "")
+    if not where:
+        return "file", decisions(o), ""
+    import socket
+    config = read_json(o.meta.get("config") or "", {}) or {}
+    origin = str(config.get("origin") or "")
+    host = origin.split("://", 1)[-1].split("/", 1)[0]
+    head = [f"GET /api/orch/{o.sid}/person?token={token} HTTP/1.1", f"Host: {host}", "Connection: close"]
+    if config.get("login"):
+        head.append(f"Tailscale-User-Login: {config['login']}")
+    elif config.get("key"):
+        head.append(f"Cookie: hub_key={config['key']}")
+    try:
+        if where.startswith("unix:"):
+            conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            conn.settimeout(timeout)
+            conn.connect(where[5:])
+        else:
+            addr, _, port = where[4:].rpartition(":")
+            conn = socket.create_connection((addr, int(port)), timeout=timeout)
+    except (ConnectionRefusedError, FileNotFoundError):
+        return "file", decisions(o), ""  # nothing listens there: the hub isn't running
+    except (OSError, ValueError) as error:
+        return None, None, f"the hub didn't answer ({type(error).__name__})"
+    try:
+        with conn:
+            conn.sendall(("\r\n".join(head) + "\r\n\r\n").encode())
+            raw = b""
+            while len(raw) < 2_000_000:
+                got = conn.recv(65536)
+                if not got:
+                    break
+                raw += got
+    except OSError as error:
+        return None, None, f"the hub didn't answer ({type(error).__name__})"
+    top, _, body = raw.partition(b"\r\n\r\n")
+    status = top.split(b" ", 2)[1:2]
+    try:
+        data = json.loads(body.decode() or "null")
+    except ValueError:
+        data = None
+    if status != [b"200"] or not isinstance(data, dict) or not isinstance(data.get("person"), dict):
+        said = (data or {}).get("error") if isinstance(data, dict) else ""
+        return None, None, f"the hub answered {(status or [b'nothing'])[0].decode()}" + (f": {said}" if said else "")
+    return "hub", data["person"], ""
 
 
 # ── the team ──
@@ -275,13 +371,13 @@ def is_reviewer(role: dict) -> bool:
 
 # ── the plan ──
 
-def plan_state(o: Orch) -> dict:
-    """Where the plan stands: none (nothing proposed), alone (working alone, recorded), waits (for the person),
-    approved (by the person, or by the hub for a small plan when that setting was on), refused (the person said to work
-    alone), stopped (the person stopped everything). With the version and rows in force."""
-    import hub_plan
+def plan_state(o: Orch, person: dict = None) -> dict:
+    """Where the plan stands: none (nothing proposed), alone (working alone, recorded), waits (for the person, also
+    after they asked for a change), approved (by the person, or by the hub for a small plan, which only the hub server
+    decides, from its own setting), refused (the person said to work alone), stopped (the person stopped everything).
+    With the version and rows in force. `person`: the decisions to judge by (default: decisions(o))."""
     versions = o.plan_file().get("versions") or []
-    person = o.person()
+    person = decisions(o) if person is None else person
     decided = person.get("plan") if isinstance(person.get("plan"), dict) else {}
     out = {"state": "none", "version": 0, "plan": None, "by": "", "at": None, "changed": [], "halted": person.get("halted")}
     if not versions:
@@ -290,23 +386,31 @@ def plan_state(o: Orch) -> dict:
     out.update(version=latest.get("n"), plan=latest.get("plan"))
     if (latest.get("plan") or {}).get("alone"):
         out.update(state="alone", by="orchestrator", at=latest.get("at"))
-    elif decided and decided.get("proposed") == latest.get("n"):
+    elif decided and decided.get("proposed") == latest.get("n") and decided.get("decision") in ("approve", "alone"):
         state = "approved" if decided.get("decision") == "approve" else "refused"
-        out.update(state=state, by="person", at=decided.get("at"), changed=decided.get("changed") or [],
+        out.update(state=state, by=decided.get("by") or "person", at=decided.get("at"), changed=decided.get("changed") or [],
                    plan=decided.get("plan") if state == "approved" else latest.get("plan"), version=decided.get("version") or latest.get("n"))
-    elif o.meta.get("small_plans") and hub_plan.small(latest.get("plan") or {}, o.meta.get("folder", ""), o.roles()):
-        out.update(state="approved", by="hub", at=latest.get("at"), small=True)
+        if decided.get("small"):
+            out["small"] = True
     else:
         out.update(state="waits", at=latest.get("at"))
+        if decided and decided.get("proposed") == latest.get("n") and decided.get("decision") == "say":
+            out["asked"] = decided.get("words") or ""
     if person.get("halted") and out["state"] == "approved" and (decided.get("at") or 0) < person["halted"]:
         out["state"] = "stopped"
     return out
 
 
+def open_gates(o: Orch, person: dict, rid: str = None, gates: list = None) -> list:
+    """The gates still waiting for the person's answer (of one run, given `rid`)."""
+    answers = person.get("answers") or {}
+    return [g for g in (o.gates() if gates is None else gates) if g["id"] not in answers and (rid is None or g.get("run") == rid)]
+
+
 # ── evidence for learning (phase 3 reads it) ──
 
 KINDS = ("plan-approved", "plan-changed", "plan-refused", "gate-answered", "step-sent-back", "run-not-finished",
-         "run-finished", "run-stopped", "run-resumed", "review-finding")
+         "run-finished", "run-stopped", "run-resumed", "review-finding", "changed-outside")
 BY = ("person", "hub", "reviewer", "outside")
 
 
@@ -403,8 +507,7 @@ def line(o: Orch, plan: dict = None, runs: list = None, gates: list = None) -> s
     plan = plan or plan_state(o)
     runs = o.runs() if runs is None else runs
     gates = o.gates() if gates is None else gates
-    answers = (o.person().get("answers") or {})
-    waiting = [g for g in gates if g["id"] not in answers]
+    waiting = open_gates(o, o.person(), gates=gates)
     parts = []
     if plan["state"] == "waits":
         parts.append("The plan waits for you")
@@ -504,9 +607,10 @@ def overlaps(o: Orch, plan: dict) -> list:
 
 
 def view(o: Orch) -> dict:
-    plan = plan_state(o)
+    """Server only: everything the session's page reads, from the hub's own record of the person's decisions."""
+    person = server_person(o)
+    plan = plan_state(o, person)
     runs, gates = o.runs(), o.gates()
-    person = o.person()
     answers = person.get("answers") or {}
     by_id = {g["id"]: g for g in gates}
     versions = o.plan_file().get("versions") or []
@@ -519,7 +623,9 @@ def view(o: Orch) -> dict:
                  "rows": (shown or {}).get("roles") or [], "summary": (shown or {}).get("summary"), "why": (shown or {}).get("why"),
                  "alone": bool((shown or {}).get("alone")), "small": bool(plan.get("small")),
                  "versions": [{"n": v.get("n"), "at": v.get("at"), "by": v.get("by"), "plan": v.get("plan")} for v in versions],
-                 "overlaps": overlaps(o, shown), "missing": o.meta.get("missing") or [], "halted": person.get("halted")},
+                 "overlaps": overlaps(o, shown), "missing": o.meta.get("missing") or [], "dropped": o.meta.get("dropped") or [],
+                 "halted": person.get("halted"), "asked": plan.get("asked")},
+        "outside": [{**{k: v for k, v in x.items() if k != "digest"}, "said": OUTSIDE} for x in record(o).get("outside") or []],
         "runs": [run_view(o, r, by_id) for r in runs],
         "gates": {"open": [gate_view(o, g, answers) for g in gates if g["id"] not in answers],
                   "answered": [gate_view(o, g, answers) for g in gates if g["id"] in answers]},
@@ -583,6 +689,185 @@ def _roles():
     return hub_roles
 
 
+# ── the hub's own record of the person's decisions ──
+
+_LEDGER = {}  # (state, sid) -> the record this server keeps: what it believes, whatever the files on disk say now
+
+
+def _blank(o: Orch) -> dict:
+    import secrets
+    return {"sid": o.sid, "token": secrets.token_hex(16), "person": {}, "files": {}, "outside": []}
+
+
+def _files_now(o: Orch) -> dict:
+    return {name: read_json(o.dir / name) for name in ("meta.json", "team.json")}
+
+
+def record(o: Orch) -> dict:
+    """Server only: the hub's record for a session, from memory; else from its ledger (signed, bound to the session),
+    read once; else, for a session from before the ledger, made from what is there now."""
+    key = (str(o.state), o.sid)
+    rec = _LEDGER.get(key)
+    if rec is not None:
+        return rec
+    with o.lock():
+        rec = _LEDGER.get(key) or verified(o.state, ledger_path(o.state, o.sid), o.sid) or None
+        if rec is None:
+            rec = _blank(o)
+            old = verified(o.state, o.dir / "person.json")
+            rec["person"] = {k: v for k, v in old.items() if k != "sid"} if (not old.get("sid") or old.get("sid") == o.sid) else {}
+            rec["files"] = _files_now(o)
+            _write_record(o, rec)
+        _LEDGER[key] = rec
+    return rec
+
+
+def _write_record(o: Orch, rec: dict):
+    key = _key(o.state, make=True)
+    write_json(ledger_path(o.state, o.sid), {"body": rec, "mac": _mac(key, rec)})
+    _LEDGER[(str(o.state), o.sid)] = rec
+
+
+def _person_file(o: Orch, person: dict) -> dict:
+    body = {**person, "sid": o.sid}
+    return {"body": body, "mac": _mac(_key(o.state, make=True), body)}
+
+
+def sign_person(o: Orch, change):
+    """Server only: change the person's decisions in the hub's record, then its signed copy. Under the folder's lock."""
+    rec = record(o)
+    with o.lock():
+        person = json.loads(json.dumps(rec["person"]))
+        change(person)
+        rec = {**rec, "person": person}
+        _write_record(o, rec)
+        write_json(o.dir / "person.json", _person_file(o, person))
+    return person
+
+
+def _what_changed(found, kept: dict, name: str, sid: str) -> str:
+    if name != "person.json":
+        if name == "meta.json" and isinstance(found, dict) and found.get("small_plans") and not (kept or {}).get("small_plans"):
+            return "meta.json: small plans turned on"
+        return f"{name}: the hub's file was changed"
+    body = (found or {}).get("body") if isinstance(found, dict) else None
+    if not isinstance(body, dict):
+        return "person.json: replaced by something the hub didn't sign"
+    said = []
+    plan, was = body.get("plan") if isinstance(body.get("plan"), dict) else {}, (kept.get("plan") or {})
+    if plan and (plan.get("decision"), plan.get("proposed")) != (was.get("decision"), was.get("proposed")):
+        said.append(f"a plan decision ({plan.get('decision')}, version {plan.get('proposed')})")
+    extra = set((body.get("answers") or {})) - set(kept.get("answers") or {})
+    if extra:
+        said.append("an answer to " + ", ".join(sorted(extra)))
+    for part, words in (("resumed", "a role resumed"), ("stopped", "a role's stop"), ("halted", "stop everything")):
+        if body.get(part) != kept.get(part):
+            said.append(words)
+    if body.get("sid") != sid:
+        said.append("another session's decisions")
+    return "person.json: " + (", ".join(said) if said else "the person's decisions were rewritten")
+
+
+def audit(o: Orch) -> list:
+    """Server only: put back what the hub wrote, where something else changed it (person.json, meta.json, team.json,
+    the ledger), and say each new change once: evidence by "outside", the session's page, Health. Returns the new ones."""
+    rec = record(o)
+    found, fresh = [], []
+    if (verified(o.state, ledger_path(o.state, o.sid), o.sid) == rec and read_json(o.dir / "person.json") in ((_person_file(o, rec["person"]),) if rec["person"] else (None, _person_file(o, rec["person"])))
+            and all(kept is None or read_json(o.dir / name) == kept for name, kept in (rec.get("files") or {}).items())):
+        return []  # all as the hub wrote it: no lock taken, nothing written
+    with o.lock():
+        disk = verified(o.state, ledger_path(o.state, o.sid), o.sid)
+        if disk != rec:
+            found.append(("orch-ledger", read_json(ledger_path(o.state, o.sid)), lambda: _write_record(o, rec), "the hub's record was changed"))
+        want = _person_file(o, rec["person"])
+        have = read_json(o.dir / "person.json")
+        if have != want and (have is not None or rec["person"]):
+            found.append(("person.json", have, lambda: write_json(o.dir / "person.json", want), None))
+        for name, kept in (rec.get("files") or {}).items():
+            have_file = read_json(o.dir / name)
+            if kept is not None and have_file != kept:
+                found.append((name, have_file, (lambda n=name, k=kept: write_json(o.dir / n, k)), None))
+        if not found:
+            return []
+        seen = {x.get("digest") for x in rec.get("outside") or []}
+        for name, have, put_back, what in found:
+            digest = hashlib.sha256(json.dumps([name, have], sort_keys=True).encode()).hexdigest()[:16]
+            put_back()
+            if digest not in seen:
+                seen.add(digest)
+                fresh.append({"at": time.time(), "file": name, "what": what or _what_changed(have, rec["person"], name, o.sid), "digest": digest})
+        if fresh:
+            rec = {**rec, "outside": (list(rec.get("outside") or []) + fresh)[-50:]}
+            _write_record(o, rec)
+        o._meta = None
+    for x in fresh:
+        evidence_for(o, "changed-outside", "outside", text=f"{x['what']}. {OUTSIDE}; the hub put back its own.", more={"file": x["file"]})
+    return fresh
+
+
+def decide_small(o: Orch, person: dict) -> dict:
+    """Server only: a plan that waits, is small (hub_plan.small, from the plan itself) and was proposed while the hub's
+    own setting says small plans start by themselves, is approved by the hub, now. Never while the person stopped
+    everything, and never over their own word on that version."""
+    import hub_plan
+    plan = plan_state(o, person)
+    decided = person.get("plan") if isinstance(person.get("plan"), dict) else {}
+    if plan["state"] != "waits" or person.get("halted") or (decided and decided.get("proposed") == plan["version"]):
+        return person
+    if setting("orch_small_plans", False) is not True or not hub_plan.small(plan.get("plan") or {}, o.meta.get("folder", ""), o.roles()):
+        return person
+    at, n, rows = time.time(), plan["version"], plan.get("plan") or {}
+    person = sign_person(o, lambda p: p.update(plan={"proposed": n, "version": n, "decision": "approve", "by": "hub", "small": True, "at": at,
+                                                      "plan": rows, "changed": []}))
+    write_json(o.path("plan-approved.json"), {"version": n, "approved": now_iso(at), "changed": [], "by": "hub", **rows})
+    evidence_for(o, "plan-approved", "hub", more={"version": n, "small": True, "roles": [r.get("role") for r in rows.get("roles") or []]})
+    return person
+
+
+def server_person(o: Orch) -> dict:
+    """Server only: the person's decisions as the hub holds them, after putting back anything changed outside it and
+    deciding a small plan."""
+    audit(o)
+    return decide_small(o, record(o)["person"])
+
+
+def health_row():
+    """Settings › Health (hub_settings._parts): a row only when something changed an orchestrator's decisions or files
+    outside the hub in the last 7 days."""
+    try:
+        if not available():
+            return None
+        state, since, hit = _base().STATE, time.time() - 7 * 86400, []
+        for path in sorted(Path(state, "orch-ledger").glob("*.json")):
+            sid = path.stem
+            o = find(state, sid)
+            if o is None:
+                continue
+            if any((x.get("at") or 0) >= since for x in record(o).get("outside") or []):
+                hit.append(sid)
+    except Exception:
+        return {"name": "Orchestrator", "ok": None, "text": "Couldn't check the orchestrator sessions.", "fix": ""}
+    if not hit:
+        return None
+    return {"name": "Orchestrator", "ok": False, "text": f"{OUTSIDE}: something other than you in the hub changed the decisions or files of "
+            f"{len(hit)} orchestrator session{'s' if len(hit) > 1 else ''} ({', '.join(hit[:5])}). The hub put back its own record; none of it counts as yours.",
+            "fix": "Open the session: its plan says what changed. The evidence file has each change, by outside."}
+
+
+def abandon(sid: str):
+    """A start that failed: take away what begin() wrote, so nothing half made is left."""
+    import shutil
+    if not SID.match(sid or ""):
+        return
+    state = _base().STATE
+    for folder in (state / "orch" / sid, state / "drafts" / sid):
+        shutil.rmtree(folder, ignore_errors=True)
+    with contextlib.suppress(OSError):
+        ledger_path(state, sid).unlink()
+    _LEDGER.pop((str(state), sid), None)
+
+
 def available() -> bool:
     """The feature switch: hub_roles.on(). Off while the roles part isn't there."""
     try:
@@ -620,9 +905,10 @@ def _rule_paths(path: Path) -> list:
     return out
 
 
-def session_settings(base: dict, state: Path, app: Path = HERE) -> dict:
+def session_settings(base: dict, state: Path, app: Path = HERE, sid: str = None) -> dict:
     """An orchestrator session's --settings: a project session's (base), plus the gate hooks and the deny rules that keep
-    sessions out of the person's decisions. A plain session never gets any of it."""
+    sessions out of the person's decisions, and (given `sid`) leave to write its own drafts folder. A plain session
+    never gets any of it."""
     gate = f"/usr/bin/python3 -S {shlex.quote(str(app / 'hub_gate.py'))}"
     hook = lambda **more: {"type": "command", "command": gate, **more}
     hooks = {name: list(entries) for name, entries in (base.get("hooks") or {}).items()}
@@ -630,7 +916,7 @@ def session_settings(base: dict, state: Path, app: Path = HERE) -> dict:
     # stops a session's ordinary work (Claude Code 2.1.351 honours onFailure, tested in orch_claude_check.py).
     hooks["PreToolUse"] = hooks.get("PreToolUse", []) + [{"matcher": "Agent|Task|SendMessage", "hooks": [hook(onFailure="block")]},
                                                         {"matcher": "Bash|Edit|Write|NotebookEdit|MultiEdit", "hooks": [hook()]}]
-    hooks["PostToolUse"] = hooks.get("PostToolUse", []) + [{"matcher": "Agent|Task", "hooks": [hook()]}]
+    hooks["PostToolUse"] = hooks.get("PostToolUse", []) + [{"matcher": "Agent|Task|SendMessage", "hooks": [hook()]}]
     for name in ("SubagentStart", "SubagentStop", "SessionStart", "UserPromptSubmit"):
         hooks[name] = hooks.get(name, []) + [{"hooks": [hook()]}]
     perms = dict(base.get("permissions") or {})
@@ -640,24 +926,28 @@ def session_settings(base: dict, state: Path, app: Path = HERE) -> dict:
             allow.append(f"Bash({runner} {shlex.quote(str(app / script))} *)")
     deny = list(perms.get("deny") or [])
     for folder in _rule_paths(Path(state)):
-        deny += [f"Edit({folder}/orch/**)", f"Edit({folder}/evidence/**)", f"Edit({folder}/orch-key)", f"Read({folder}/orch-key)"]
-        # The drafts folder: where the orchestrator and its roles write a plan, a sentence or a question as a file, so the
-        # commands that hand them to hub_plan.py and hub_step.py carry only paths and never ask (an Edit rule covers every
-        # file-editing tool). Nothing there is trusted: the scripts check what they read, as they would an argument.
-        allow.append(f"Edit({folder}/drafts/**)")
+        deny += [f"Edit({folder}/orch/**)", f"Edit({folder}/evidence/**)", f"Edit({folder}/orch-key)", f"Read({folder}/orch-key)",
+                 f"Edit({folder}/orch-ledger/**)", f"Read({folder}/orch-ledger/**)"]
+        # The session's own drafts folder: where the orchestrator and its roles write a plan, a sentence or a question as
+        # a file, so the commands that hand them to hub_plan.py and hub_step.py carry only paths and never ask (an Edit
+        # rule covers every file-editing tool). Only its own: another session's drafts are asked about like any file.
+        # Nothing there is trusted: the scripts check what they read, as they would an argument.
+        if sid:
+            allow.append(f"Edit({folder}/drafts/{sid}/**)")
     return {**base, "permissions": {**perms, "allow": list(dict.fromkeys(allow)), "deny": list(dict.fromkeys(deny))}, "hooks": hooks}
 
 
-def write_settings(base: dict = None) -> Path:
-    """Write the orchestrator sessions' settings beside the plain ones (hub_data.prepare), only while the feature is on."""
+def write_settings(base: dict = None, sid: str = None) -> Path:
+    """Write the orchestrator sessions' settings beside the plain ones (hub_data.prepare), only while the feature is on;
+    given `sid`, that session's own (<state>/orch/<sid>/settings.json), which adds its drafts folder."""
     hub = _hub()
     if base is None:
         base = read_json(hub.HOOKS)
         if not isinstance(base, dict):
             hub.prepare()
             base = read_json(hub.HOOKS) or {}
-    text = json.dumps(session_settings(base, _base().STATE))
-    path = settings_path()
+    text = json.dumps(session_settings(base, _base().STATE, sid=sid))
+    path = orch_root() / sid / "settings.json" if sid else settings_path()
     if not path.exists() or path.read_text() != text:
         spare = path.with_suffix(".tmp")
         spare.write_text(text)
@@ -666,7 +956,14 @@ def write_settings(base: dict = None) -> Path:
 
 
 def wire():
-    """Give the roles part the run counts per role (hub_roles.RUNS), if it is there."""
+    """At the server's start: read every session's record into memory, so a ledger changed on disk from now on is seen;
+    and give the roles part the run counts per role (hub_roles.RUNS), if it is there."""
+    with contextlib.suppress(Exception):
+        state = _base().STATE
+        for path in Path(state, "orch-ledger").glob("*.json"):
+            o = find(state, path.stem)
+            if o is not None:
+                record(o)
     try:
         import hub_roles
         hub_roles.RUNS = lambda: run_counts(_base().STATE)
@@ -684,7 +981,24 @@ def check(project: str, mode: str = "", ticked=None) -> dict:
     snap = _roles().snapshot(project, mode or "")
     roles = [{"id": r.get("id"), "name": r.get("name"), "mark": r.get("mark"), "use_when": r.get("use_when"), "version": r.get("version"),
               "ticked": r.get("id") in (ticked or [])} for r in snap.get("roles") or [] if isinstance(r, dict)]
-    return {"roles": roles, "missing": snap.get("missing") or []}
+    return {"roles": roles, "missing": snap.get("missing") or [], "dropped": _dropped(snap)}
+
+
+def _dropped(snap: dict) -> list:
+    """What the roles part left out ({role, what: role | project, project?, why}), as it said it."""
+    return [{k: str(d[k])[:300] for k in ("role", "what", "project", "why") if d.get(k) is not None}
+            for d in snap.get("dropped") or [] if isinstance(d, dict) and d.get("role")][:30]
+
+
+def dropped_said(dropped: list) -> str:
+    """The dropped roles in sentences: never a role silently absent."""
+    said = []
+    for d in dropped or []:
+        if d.get("what") == "project":
+            said.append(f"The {d['role']} role's own version for {d.get('project') or 'this project'} was left out ({d.get('why') or 'no reason given'}): it runs as it is everywhere.")
+        else:
+            said.append(f"The {d['role']} role was left out: {d.get('why') or 'no reason given'}")
+    return " ".join(said)
 
 
 def _missing_lines(missing: list, names: dict) -> str:
@@ -703,12 +1017,14 @@ def compose(o: Orch, snap: dict, wish: str) -> str:
     roles = "\n".join(f"- `{r.get('id')}`, {r.get('name') or r.get('id')}: {(snap.get('agents') or {}).get(r.get('id'), {}).get('description') or r.get('use_when') or ''}"
                       for r in snap.get("roles") or [] if isinstance(r, dict)) or "- (no roles: work alone)"
     python = "/usr/bin/python3"
-    small = ("Small plans start by themselves here: one role besides a Reviewer, touching nothing outside this session's folder, "
-             "starts at once without the person's approval. Context Hub decides what counts as small, not you."
-             if o.meta.get("small_plans") else "")
+    small = ("Small plans may start by themselves here: one role besides a Reviewer, touching only named paths inside this session's "
+             "folder, may start without the person's approval while their setting says so. Context Hub decides that, not you: you are told."
+             if setting("orch_small_plans", False) is True else "")
+    dropped = dropped_said(_dropped(snap))
     versions = ", ".join(f"{r.get('id')}@{r.get('version')}" for r in snap.get("roles") or [] if isinstance(r, dict)) or "none"
     text = Template((HERE / "orchestrator.md").read_text()).safe_substitute(
         brief=f"`{o.path('brief.md')}`", roles=roles, missing=_missing_lines(snap.get("missing"), names),
+        dropped=(f"Left out of this session: {dropped} Say so in your plan if it matters.\n" if dropped else ""),
         wish=(("\n" + wish.strip() + "\n") if wish.strip().startswith("The person ticked") else
               f"\nThe person ticked these roles. It is a wish, not a plan: follow it, or say in the plan why not.\n{wish.strip()}\n") if wish and wish.strip() else "",
         plan_cmd=f"{python} {shlex.quote(str(HERE / 'hub_plan.py'))} propose", drafts=str(drafts_of(o)),
@@ -722,10 +1038,15 @@ def begin(sid: str, project: str, repo: str, folder: str, task: str, mode: str, 
     flags, the environment, and the skills that are missing."""
     base = _base()
     o = Orch(orch_root() / sid)
-    o.dir.mkdir(parents=True, exist_ok=True)
-    drafts_of(o).mkdir(parents=True, exist_ok=True)
     roles = _roles()
     snap = roles.snapshot(project, mode or "")
+    agents = json.dumps(snap.get("agents") or {})
+    if len(agents.encode()) > AGENTS_MOST:
+        raise base.Refused(f"The roles' text is too long to hand to Claude Code ({len(agents.encode()) // 1000} KB, at most {AGENTS_MOST // 1000} KB). "
+                           "Shorten a role's instructions in Settings › Roles, or tick fewer roles.")
+    o.dir.mkdir(parents=True, exist_ok=True)
+    (o.dir / ".lock").touch()  # made now, so taking the lock later never changes the folder (summary's signature)
+    drafts_of(o).mkdir(parents=True, exist_ok=True)
     ticked = _list(body.get("roles"))
     wish = roles.wish(ticked) if ticked and hasattr(roles, "wish") else ""
     brief_id = body.get("brief") if isinstance(body.get("brief"), str) and re.match(r"^[A-Za-z0-9_-]{1,64}\Z", body.get("brief") or "") else None
@@ -735,26 +1056,41 @@ def begin(sid: str, project: str, repo: str, folder: str, task: str, mode: str, 
     write_json(o.dir / "team.json", team)
     write_json(o.dir / "roles.json", {r["id"]: {"version": r.get("version"), "name": r.get("name") or r["id"], "steps": [s["id"] for s in steps_of(r)]}
                                       for r in team["roles"]})
-    (o.dir / "agents.json").write_text(json.dumps(snap.get("agents") or {}))
+    (o.dir / "agents.json").write_text(agents)
+    dropped = _dropped(snap)
     write_json(o.dir / "meta.json", {"sid": sid, "project": project, "repo": repo, "folder": folder, "created": time.time(), "mode": mode,
-                                     "brief": brief_id, "ticked": ticked, "missing": team["missing"], "config": str(base.CONFIG),
-                                     "small_plans": setting("orch_small_plans", False) is True})
+                                     "brief": brief_id, "ticked": ticked, "missing": team["missing"], "dropped": dropped, "config": str(base.CONFIG)})
     o._meta = None
     (o.dir / "orchestrator.md").write_text(compose(o, snap, wish))
     _key(o.state, make=True)
+    rec = _blank(o)
+    rec["files"] = _files_now(o)
+    _write_record(o, rec)
     outside = [r for r in snap.get("outside") or [] if isinstance(r, str)]
     names = {r["id"]: r.get("name") or r["id"] for r in team["roles"]}
     said = (f"{', '.join(names.get(r, r) for r in outside)} {'was' if len(outside) == 1 else 'were'} changed outside the hub; this session "
             "gets the last version the hub wrote.") if outside else ""
-    return {**launch(o), "missing": team["missing"], "outside": outside, "said": said}
+    said = " ".join(x for x in (said, dropped_said(dropped)) if x)
+    return {**launch(o), "missing": team["missing"], "outside": outside, "dropped": dropped, "said": said}
 
 
 def launch(o: Orch) -> dict:
     """The parts of the command a start and a resume share: the same two files, every time."""
     isolated = ",".join(o.team().get("isolated") or [])
-    env = ["-e", f"HUB_ORCH={o.dir}", "-e", f"HUB_ROLES_FILE={o.path('roles.json')}", "-e", f"HUB_ISOLATED_AGENTS={isolated}"]
+    env = ["-e", f"HUB_ORCH={o.dir}", "-e", f"HUB_ROLES_FILE={o.path('roles.json')}", "-e", f"HUB_ISOLATED_AGENTS={isolated}",
+           "-e", f"HUB_ORCH_SERVER={server_address()}", "-e", f"HUB_ORCH_TOKEN={record(o)['token']}"]
     tail = f" --append-system-prompt-file {shlex.quote(str(o.path('orchestrator.md')))} --agents \"$(cat {shlex.quote(str(o.path('agents.json')))})\""
-    return {"settings": str(write_settings()), "tail": tail, "env": env}
+    write_settings()
+    return {"settings": str(write_settings(sid=o.sid)), "tail": tail, "env": env}
+
+
+def server_address() -> str:
+    """Where this hub listens, for the hooks' questions: tcp:127.0.0.1:<port>, or unix:<path> (config "listen")."""
+    base = _base()
+    listen = (read_json(base.CONFIG, {}) or {}).get("listen")
+    if isinstance(listen, str) and listen.startswith("unix:"):
+        return "unix:" + os.path.expanduser(listen[5:])
+    return f"tcp:127.0.0.1:{base.PORT}"
 
 
 def resume_parts(meta: dict):
@@ -930,10 +1266,15 @@ _SEEN = {}  # sid -> (signature, summary): what overlay() worked out, kept while
 
 
 def _signature(o: Orch):
-    """What changes when anything the summary reads changes. Every file that counts is written whole and renamed into
-    place (write_json), which changes its folder's mtime: three stats, not a read of every file."""
+    """What changes when anything the summary reads changes. Every file the hub and its scripts write is written whole
+    and renamed into place (write_json), which changes its folder's mtime; the files the hub keeps an eye on (its
+    record, person.json, meta.json, team.json) are stat'ed too, since something else may write them in place; and the
+    small-plans setting, which the hub reads when it decides."""
     try:
-        return tuple(os.stat(p).st_mtime_ns for p in (o.dir, o.dir / "runs", o.dir / "gates") if os.path.isdir(p)) + (os.path.getsize(o.dir / "meta.json"),)
+        dirs = tuple(os.stat(p).st_mtime_ns for p in (o.dir, o.dir / "runs", o.dir / "gates") if os.path.isdir(p))
+        files = tuple((st.st_mtime_ns, st.st_size) for st in (os.stat(p) for p in (o.dir / "person.json", o.dir / "meta.json", o.dir / "team.json",
+                                                                                   ledger_path(o.state, o.sid)) if os.path.exists(p)))
+        return dirs + files + (setting("orch_small_plans", False) is True,)
     except OSError:
         return None
 
@@ -945,10 +1286,13 @@ def summary(o: Orch) -> dict:
     seen = _SEEN.get(o.sid)
     if sig is not None and seen and seen[0] == sig:
         return seen[1]
+    server_person(o)
+    sig = _signature(o)  # what the hub put back, or decided, is part of what it has seen
     plan, runs, gates = plan_state(o), o.runs(), o.gates()
     out = {"line": line(o, plan, runs, gates), "plan": plan["state"], "needs": needs(o, plan, gates), "roles": roles_line(o, plan, runs),
            "_working": any(r.get("state") == "working" for r in runs)}
-    if sig is not None and time.time_ns() - max(sig[:-1]) > 2_000_000_000:
+    newest = max([x for x in (sig or ()) if isinstance(x, int) and not isinstance(x, bool)] + [x[0] for x in (sig or ()) if isinstance(x, tuple)] or [0])
+    if sig is not None and time.time_ns() - newest > 2_000_000_000:
         _SEEN[o.sid] = (sig, out)  # not while a change is under two seconds old: a coarse clock could hide the next one
     return out
 
@@ -957,10 +1301,16 @@ def overlay(meta: dict, row: dict):
     """For hub_data.sessions_state: an orchestrator session's quiet line, what waits for the person, its roles, and
     "needs you" while its plan or a role's gate waits. Only for orchestrator sessions, only while the feature is on.
     Reads the session's files only when they changed (summary)."""
-    if not meta.get("orch") or not available():
+    if not meta.get("orch"):
         return
     o = find(_base().STATE, meta.get("id", ""))
     if o is None:
+        return
+    if not available():
+        # Off: nothing can answer its plan or its roles' questions, and its hooks refuse to start or wake a role. Said
+        # on its row instead of letting it look finished.
+        waiting = bool(open_gates(o, verified(o.state, o.dir / "person.json", o.sid)))
+        row["orch"] = {"line": "Orchestrator is switched off" + (": turn it on to answer" if waiting else ""), "plan": None, "needs": [], "roles": [], "off": True}
         return
     seen = summary(o)
     if seen["_working"] and not row.get("alive"):
@@ -970,6 +1320,8 @@ def overlay(meta: dict, row: dict):
         if sweep(o, _alive(o.sid), checked):
             seen = summary(o)
     row["orch"] = {k: v for k, v in seen.items() if not k.startswith("_")}
+    if seen["plan"] == "none" and row["orch"]["line"] == "Planning" and not (row.get("alive") and row.get("state") == "working"):
+        row["orch"]["line"] = "No plan yet"  # it ended its turn, or closed, without proposing one
     waiting = seen["needs"]
     if waiting and row.get("alive") and row.get("state") in ("finished", "working") and (row["state"] == "finished" or (row.get("live") or {}).get("background")):
         first = waiting[0]
@@ -993,27 +1345,46 @@ def tell(o: Orch, text: str, kind: str = "note"):
         queue_tell(o, text, kind)
 
 
-def _person(sid: str, action: str, what: str) -> Orch:
-    hub = _hub()
-    hub.the_person(action)
+def _person(sid: str, action: str) -> Orch:
+    """A press only the person may make: who it is (hub_data.the_person), the session, and the hub's record made true
+    first. The action log is written by _did, once the press did something: what happened, not what was tried."""
+    _hub().the_person(action)
     o = find(_base().STATE, sid)
     if o is None:
         raise _base().Refused("That isn't an orchestrator session.")
+    server_person(o)
+    return o
+
+
+def _did(o: Orch, action: str, what: str):
     try:
-        hub.record_action(o.meta.get("project", ""), action, what)
+        _hub().record_action(o.meta.get("project", ""), action, what)
     except Exception:
         pass
-    return o
+
+
+def _body(body) -> dict:
+    if body is None:
+        return {}
+    if not isinstance(body, dict):
+        raise _base().Malformed("The request is a JSON object.")
+    return body
 
 
 def decide_plan(sid: str, body: dict) -> dict:
     """The person's answer to the plan: approve it as it is or as they changed it, ask to work alone, or say what to change."""
     import hub_plan
-    Refused = _base().Refused
+    Refused, Malformed = _base().Refused, _base().Malformed
+    body = _body(body)
     action = body.get("action")
     if action not in ("approve", "alone", "say"):
-        raise _base().Malformed("Say approve, alone or say.")
-    o = _person(sid, f"orchestrator plan: {action}", sid)
+        raise Malformed("Say approve, alone or say.")
+    words = body.get("words")
+    if words is not None and (not isinstance(words, str) or len(words) > WORDS):
+        raise Malformed("Your words must be text, 4000 characters at most.")
+    if "roles" in body and not isinstance(body["roles"], list):
+        raise Malformed("`roles` is a list of rows.")
+    o = _person(sid, f"orchestrator plan: {action}")
     versions = o.plan_file().get("versions") or []
     if not versions:
         raise Refused("There is no plan yet.")
@@ -1023,22 +1394,28 @@ def decide_plan(sid: str, body: dict) -> dict:
     state = plan_state(o)
     if state["state"] not in ("waits", "approved") and action != "say":
         raise Refused({"alone": "The orchestrator works alone: there is nothing to approve.", "refused": "You already asked it to work alone.",
-                       "stopped": "You stopped everything. Say what to do next in the session."}.get(state["state"], "The plan doesn't wait for you."))
-    words = body.get("words")
-    if words is not None and (not isinstance(words, str) or len(words) > WORDS):
-        raise _base().Malformed("Your words must be text, 4000 characters at most.")
+                       "stopped": "You stopped everything, so this version can't start again. To go on, ask the orchestrator in the session for a "
+                                  "new version of the plan, and approve it here: your approval of a new version lifts the stop."}.get(
+                           state["state"], "The plan doesn't wait for you."))
     if action == "say":
         if not (words or "").strip():
             raise Refused("Say what to change.")
-        evidence_for(o, "plan-changed", "person", text=words.strip(), more={"version": latest["n"], "how": "words"})
+        withdrawn = state["state"] == "approved"
+        sign_person(o, lambda p: p.update(plan={"proposed": latest["n"], "decision": "say", "at": time.time(), "words": words.strip()}))
+        with contextlib.suppress(OSError):
+            o.path("plan-approved.json").unlink()
+        evidence_for(o, "plan-changed", "person", text=words.strip(), more={"version": latest["n"], "how": "words", **({"withdrawn": True} if withdrawn else {})})
         tell(o, f"Context Hub: the person read plan version {latest['n']} and asks for a change, in their own words:\n«{words.strip()}»\n"
-                f"Propose a new version with hub_plan.py, then end your turn.", kind="plan")
-        return {"ok": True}
+                + ("Their approval of it is withdrawn: launch and wake no role for it. " if withdrawn else "")
+                + "Propose a new version with hub_plan.py, then end your turn.", kind="plan")
+        _did(o, f"orchestrator plan: say", sid)
+        return {"ok": True, "state": "waits"}
     if action == "alone":
         sign_person(o, lambda p: p.update(plan={"proposed": latest["n"], "decision": "alone", "at": time.time(), "words": (words or "").strip()}))
         evidence_for(o, "plan-refused", "person", text=(words or "").strip() or None, more={"version": latest["n"]})
         tell(o, "Context Hub: the person asks you to work alone instead of with a team" + (f", in their words: «{words.strip()}»" if (words or "").strip() else "")
              + ". Do the work yourself; launch no roles.", kind="plan")
+        _did(o, "orchestrator plan: alone", sid)
         return {"ok": True, "state": "refused"}
     proposed = latest.get("plan") or {}
     rows = body.get("roles", proposed.get("roles"))
@@ -1047,13 +1424,15 @@ def decide_plan(sid: str, body: dict) -> dict:
         raise Refused("The plan has no roles. Add one, or choose Work alone instead.")
     problems = hub_plan.validate(plan, o.roles())
     if problems:
-        raise Refused(problems[0], problems=problems)
+        raise (Malformed if "roles" in body else Refused)(problems[0], problems=problems)
     changed = hub_plan.changes(proposed.get("roles") or [], plan["roles"], o.roles())
     n = latest["n"]
     if changed:
         with o.lock():
             data = o.plan_file()
             n = len(data.get("versions") or []) + 1
+            if n > MOST_VERSIONS:
+                raise Refused(f"This plan has {MOST_VERSIONS} versions, the most a session keeps. Approve it as it is, or start a new session.")
             data.setdefault("versions", []).append({"n": n, "at": time.time(), "by": "person", "plan": plan, "changed": changed})
             write_json(o.path("plan.json"), data)
     at = time.time()
@@ -1065,6 +1444,7 @@ def decide_plan(sid: str, body: dict) -> dict:
     evidence_for(o, "plan-approved", "person", more={"version": n, "roles": [r.get("role") for r in plan["roles"]]})
     tell(o, f"Context Hub: the person approved the plan (version {n}" + (f", which they changed: {'; '.join(changed)}" if changed else "")
          + f"). The approved plan is {o.path('plan-approved.json')}. Follow that one, not yours. Launch the roles now.", kind="plan")
+    _did(o, "orchestrator plan: approve", f"{sid} version {n}")
     return {"ok": True, "state": "approved", "version": n, "changed": changed}
 
 
@@ -1072,7 +1452,8 @@ def answer_gate(sid: str, gid: str, body: dict) -> dict:
     """The person's answer to a role's question: kept in their own words, signed, and the orchestrator told to resume
     that same role. Only this opens a gate."""
     Refused = _base().Refused
-    o = _person(sid, "orchestrator gate: answer", f"{sid} {gid}")
+    body = _body(body)
+    o = _person(sid, "orchestrator gate: answer")
     gate = o.gate(gid)
     if gate is None:
         raise Refused("That question isn't open here.")
@@ -1080,7 +1461,9 @@ def answer_gate(sid: str, gid: str, body: dict) -> dict:
     if words is not None and (not isinstance(words, str) or len(words) > WORDS):
         raise _base().Malformed("Your words must be text, 4000 characters at most.")
     options = gate.get("options") or []
-    if isinstance(choice, int) and not isinstance(choice, bool):
+    if choice is not None and not isinstance(choice, (str, int)) or isinstance(choice, bool):
+        raise _base().Malformed("`choice` is an option's text or its number.")
+    if isinstance(choice, int):
         if not 1 <= choice <= len(options):
             raise Refused("That isn't one of the options.")
         choice = options[choice - 1]
@@ -1099,12 +1482,13 @@ def answer_gate(sid: str, gid: str, body: dict) -> dict:
     name = role_name(o, gate.get("role"))
     tell(o, f"Context Hub: the person answered the {name}'s question (gate {gid}). Resume that same {name} now with SendMessage to "
             f"{gate.get('run')}. Context Hub adds their own words to your message; don't retell them.", kind="gate")
+    _did(o, "orchestrator gate: answer", f"{sid} {gid}")
     return {"ok": True}
 
 
 def stop_run(sid: str, rid: str) -> dict:
     Refused = _base().Refused
-    o = _person(sid, "orchestrator: stop a role", f"{sid} {rid}")
+    o = _person(sid, "orchestrator: stop a role")
     with o.lock():
         run = o.run(rid)
         if run is None:
@@ -1119,11 +1503,12 @@ def stop_run(sid: str, rid: str) -> dict:
     tree = run.get("worktree") or {}
     tell(o, f"Context Hub: the person stopped the {name} (agent id {rid}). Stop it now with TaskStop if it still runs, and don't wake it "
             f"unless the person asks. Its work so far is kept" + (f" on branch {tree.get('branch')}" if tree.get("branch") else "") + ".", kind="stop")
+    _did(o, "orchestrator: stop a role", f"{sid} {rid}")
     return {"ok": True}
 
 
 def stop_all(sid: str) -> dict:
-    o = _person(sid, "orchestrator: stop everything", sid)
+    o = _person(sid, "orchestrator: stop everything")
     stopped = []
     with o.lock():
         for run in o.runs():
@@ -1138,6 +1523,7 @@ def stop_all(sid: str) -> dict:
     ids = ", ".join(f"{role_name(o, r.get('role'))} {r['id']}" for r in stopped) or "none were running"
     tell(o, f"Context Hub: the person stopped everything ({ids}). Stop each of them now with TaskStop, launch nothing new, and wait for "
             "the person. Their work so far is kept.", kind="stop")
+    _did(o, "orchestrator: stop everything", sid)
     return {"ok": True, "stopped": [r["id"] for r in stopped]}
 
 
@@ -1146,11 +1532,15 @@ def resume_run(sid: str, rid: str) -> dict:
     (now if it is idle, at its next hook if busy) to resume that same agent id with SendMessage, and why it stopped. A
     role the person stopped may be woken again from then on (person.json `resumed`, signed)."""
     Refused = _base().Refused
-    o = _person(sid, "orchestrator: resume a role", f"{sid} {rid}")
+    o = _person(sid, "orchestrator: resume a role")
     run = o.run(rid)
     if run is None:
         raise Refused("That role isn't part of this session.")
     name = role_name(o, run.get("role"))
+    asking = open_gates(o, o.person(), rid)
+    if asking:
+        raise Refused(f"The {name} waits for your answer to «{asking[0].get('question') or 'its proposal'}». Answer its question first: "
+                      "your answer is what lets it go on.", gate=asking[0]["id"])
     if _alive(sid) is False:
         raise Refused(f"The session is closed. Resume the session first, then the {name}.")
     if run.get("end") == "finished":
@@ -1168,6 +1558,7 @@ def resume_run(sid: str, rid: str) -> dict:
     tell(o, f"Context Hub: the person asks you to resume the {name} (agent id {rid}). It {why}"
             + (f", at step {hand['id']}" if hand else "") + f". Resume that same {name} now with SendMessage to {rid}: say where it "
             "stood and ask it to finish its steps. Don't start a new one.", kind="resume")
+    _did(o, "orchestrator: resume a role", f"{sid} {rid}")
     return {"ok": True}
 
 
@@ -1188,8 +1579,18 @@ def route(method, parts, query, body):
         checked = time.time()
         sweep(o, _alive(sid), checked)
         return view(o)
+    if method == "GET" and parts[1:] == ["person"]:
+        # The hooks' question (ask_hub): the person's decisions as this hub holds them, for one session, with its token.
+        o = find(_base().STATE, sid)
+        if o is None:
+            return None
+        if not hmac.compare_digest(one("token").encode(), str(record(o).get("token") or "").encode()):
+            raise _base().Refused("That isn't this session's token.")
+        return {"person": server_person(o)}
     if method != "POST":
         return None
+    if len(parts) > 1 and parts[1] in ("plan", "gates", "runs", "stop"):
+        _body(body)
     if parts[1:] == ["plan"]:
         return decide_plan(sid, body)
     if len(parts) == 3 and parts[1] == "gates":

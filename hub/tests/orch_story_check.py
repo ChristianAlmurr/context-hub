@@ -539,8 +539,37 @@ try:
                     ("run-finished", "hub", "designer"), ("run-finished", "hub", "coder"), ("run-finished", "hub", "reviewer"),
                     ("review-finding", "reviewer", "reviewer"), ("run-stopped", "hub", "coder"), ("run-stopped", "person", "coder")]
         check("8 the evidence file holds the story's kinds in order, each with who", kinds == expected, kinds)
-        check("8 the roles folder and the person's file: unchanged by anything the session did", digest(roles_file) == roles_before
-              and hub_orch.verified(STATE, o.path("person.json")) is not None)
+        kept = hub_orch.verified(STATE, o.path("person.json"), sid)
+        seen = call("GET", f"/api/orch/{sid}")[1]
+        check("8 the roles folder is unchanged, and the person's file is the hub's own: signed for this session, your approval and your one answer in it, "
+              "and nothing changed outside the hub", digest(roles_file) == roles_before and (kept.get("plan") or {}).get("decision") == "approve"
+              and (kept.get("plan") or {}).get("by", "person") == "person" and len(kept.get("answers") or {}) == 1 and seen.get("outside") == [], (kept, seen.get("outside")))
+        # ══ 8b. the reviewer's forgery, against the running hub: a person.json signed with the key, the hook asked as the session asks ══
+        shown = subprocess.run(TMUX + ["show-environment", "-t", f"hub-{sid}"], capture_output=True, text=True).stdout.splitlines()
+        senv = dict(x.split("=", 1) for x in shown if "=" in x and x.split("=", 1)[0].startswith("HUB_"))
+        check("8b the session was started with where the hub listens and its own token", senv.get("HUB_ORCH_SERVER") == f"tcp:127.0.0.1:{PORT}"
+              and len(senv.get("HUB_ORCH_TOKEN", "")) == 32, sorted(senv))
+        lifted = {k: v for k, v in kept.items()}
+        lifted.update(halted=None, plan={**(kept.get("plan") or {}), "at": time.time()})
+        key = (STATE / "orch-key").read_bytes()
+        o.path("person.json").write_text(json.dumps({"body": lifted, "mac": hub_orch._mac(key, lifted)}))
+        def gate_hook(event, **more):
+            run_env = {"HOME": str(HOME), "PATH": "/usr/bin:/bin", "HUB_ORCH": senv.get("HUB_ORCH", ""), "HUB_STATE": str(STATE),
+                       "HUB_ORCH_SERVER": senv.get("HUB_ORCH_SERVER", ""), "HUB_ORCH_TOKEN": senv.get("HUB_ORCH_TOKEN", ""), **more}
+            done = subprocess.run(["/usr/bin/python3", "-S", str(HUB / "hub_gate.py")], input=json.dumps(event), capture_output=True, text=True, env=run_env, timeout=20)
+            return json.loads(done.stdout) if done.stdout.strip() else None
+        launch = {"hook_event_name": "PreToolUse", "tool_name": "Agent", "tool_input": {"subagent_type": "reviewer", "prompt": "x"}, "cwd": str(REPO), "session_id": "x"}
+        said = ((gate_hook(launch) or {}).get("hookSpecificOutput") or {})
+        check("8b a person.json signed with the key that lifts Stop everything: the hook asks the running hub, which still says stopped: refused",
+              said.get("permissionDecision") == "deny" and "stopped everything" in said.get("permissionDecisionReason", ""), said)
+        seen = call("GET", f"/api/orch/{sid}")[1]
+        check("8b the session's page says it: changed outside the hub, not your approval; the plan still stopped; the file put back",
+              any(x.get("said") == hub_orch.OUTSIDE and x.get("file") == "person.json" for x in seen.get("outside") or []) and seen["plan"]["state"] == "stopped"
+              and hub_orch.verified(STATE, o.path("person.json"), sid).get("halted"), (seen.get("outside"), seen["plan"]["state"]))
+        check("8b evidence has the change, by outside", [(e["kind"], e["by"]) for e in hub_orch.lines_of(STATE / "evidence" / "tidepool.jsonl")][-1] == ("changed-outside", "outside"))
+        said = ((gate_hook(launch, HUB_ORCH_TOKEN="0" * 32) or {}).get("hookSpecificOutput") or {})
+        check("8b with another token the hub answers nothing, and the launch is refused (no fallback to the file)",
+              said.get("permissionDecision") == "deny" and "couldn't confirm" in said.get("permissionDecisionReason", ""), said)
         # ══ Run as a hub role (Try it): a normal session, Claude Code's own prompt plus the role's text ══
         status, made = call("POST", "/api/sessions", {"project": "tidepool", "tasks": ["ROLE-TRY review the notifications page"], "role": "reviewer",
                                                       "mode": "bypassPermissions"})

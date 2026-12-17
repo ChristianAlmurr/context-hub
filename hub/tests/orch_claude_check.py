@@ -147,7 +147,7 @@ try:
     env = {"HUB_SESSION": sid, "HUB_STATE": str(STATE), "HUB_ORCH": str(o.dir), "HUB_ROLES_FILE": str(o.path("roles.json")),
            "HUB_ISOLATED_AGENTS": ",".join(o.team().get("isolated") or []), "HUB_WORKTREE_BASE": "head", "AGENT_KIT_NO_SCHEDULE": "1"}
     check("the start's variables are the ones the hub's command gives (HUB_ORCH, HUB_ROLES_FILE, HUB_ISOLATED_AGENTS=coder)",
-          started["env"] == ["-e", f"HUB_ORCH={o.dir}", "-e", f"HUB_ROLES_FILE={o.path('roles.json')}", "-e", "HUB_ISOLATED_AGENTS=coder"], started["env"])
+          started["env"][:6] == ["-e", f"HUB_ORCH={o.dir}", "-e", f"HUB_ROLES_FILE={o.path('roles.json')}", "-e", "HUB_ISOLATED_AGENTS=coder"], started["env"])
 
     def flags():
         """What hub_orch.launch() puts on the command line, start and resume alike: the same two files every time."""
@@ -305,11 +305,11 @@ try:
     for n, mode in enumerate(("manual", "acceptEdits")):
         msid = f"c1a0d0f{n + 1}"
         (STATE / "sessions" / f"{msid}.json").write_text(json.dumps({"id": msid, "kind": "claude", "orch": True}))
-        hub_orch.begin(msid, "shop", str(repo), str(repo), "Add a notifications page.", mode, {})
+        mstarted = hub_orch.begin(msid, "shop", str(repo), str(repo), "Add a notifications page.", mode, {})
         m = hub_orch.find(STATE, msid)
         d = hub_orch.drafts_of(m)
         menv = {**env, "HUB_SESSION": msid, "HUB_ORCH": str(m.dir), "HUB_ROLES_FILE": str(m.path("roles.json")), "HUB_ISOLATED_AGENTS": ""}
-        mflags = ["--settings", started["settings"], "--append-system-prompt-file", str(m.path("orchestrator.md")), "--agents", m.path("agents.json").read_text(),
+        mflags = ["--settings", mstarted["settings"], "--append-system-prompt-file", str(m.path("orchestrator.md")), "--agents", m.path("agents.json").read_text(),
                   "--permission-mode", mode]
         cid = str(uuid.uuid4())
         mplan = {"summary": "A Designer, then a review", "why": "It's the {settings} page and the brief says \"saves by itself\".", "alone": False,
@@ -373,7 +373,7 @@ try:
     # plan mode: nothing can be written there, so the plan goes in the command (propose --json)
     msid = "c1a0d0f3"
     (STATE / "sessions" / f"{msid}.json").write_text(json.dumps({"id": msid, "kind": "claude", "orch": True}))
-    hub_orch.begin(msid, "shop", str(repo), str(repo), "Add a notifications page.", "plan", {})
+    mstarted = hub_orch.begin(msid, "shop", str(repo), str(repo), "Add a notifications page.", "plan", {})
     m = hub_orch.find(STATE, msid)
     menv = {**env, "HUB_SESSION": msid, "HUB_ORCH": str(m.dir), "HUB_ROLES_FILE": str(m.path("roles.json")), "HUB_ISOLATED_AGENTS": ""}
     inline = '"' + json.dumps(mplan).replace('\\', '\\\\').replace('"', '\\"') + '"'  # as orchestrator.md says: backslashes doubled, quotes escaped
@@ -381,7 +381,7 @@ try:
         {"name": "write", "when": {"user": "ORCH-Q", "turn": 0}, "reply": [{"tool": "Write", "input": {"file_path": str(hub_orch.drafts_of(m) / "plan-1.json"), "content": json.dumps(mplan)}}]},
         {"name": "propose inline", "when": {"user": "ORCH-Q", "turn": 1}, "reply": [{"tool": "Bash", "input": {"command": f"/usr/bin/python3 {HUB / 'hub_plan.py'} propose --json {inline}", "description": "plan"}}]},
         {"name": "ends", "when": {"user": "ORCH-Q", "turn": 2}, "reply": [{"text": "ORCH-Q waits."}]}], "default": [{"text": "ok"}]},
-        ["-p", "ORCH-Q go", "--settings", started["settings"], "--append-system-prompt-file", str(m.path("orchestrator.md")), "--agents", m.path("agents.json").read_text(),
+        ["-p", "ORCH-Q go", "--settings", mstarted["settings"], "--append-system-prompt-file", str(m.path("orchestrator.md")), "--agents", m.path("agents.json").read_text(),
          "--permission-mode", "plan"], menv, repo, m)
     rows_ = asked(third_, "ORCH-Q")
     got_ = (standin.tool_results(rows_[-1], "Write"), standin.tool_results(rows_[-1], "Bash")) if rows_ else ([], [])

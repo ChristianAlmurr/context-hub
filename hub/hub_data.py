@@ -76,6 +76,10 @@ def prepare():
     roles_deny = [f"Edit(/{roles_dir}/**)"]
     # The orchestrator's and the roles' own files under the state folder (an approved plan, a role's text) are the hub's.
     roles_deny += [f"Edit(/{path}/orch/**)" for path in dict.fromkeys((str(STATE), os.path.realpath(STATE)))]
+    # Their keys and records: the keys are never read, the records never written, by any session the hub starts.
+    roles_deny += [rule for path in dict.fromkeys((str(STATE), os.path.realpath(STATE))) for rule in (
+        f"Read(/{path}/roles-key)", f"Edit(/{path}/roles-key)", f"Edit(/{path}/roles-ledger.json)",
+        f"Read(/{path}/orch-key)", f"Edit(/{path}/orch-key)", f"Edit(/{path}/orch-ledger/**)")]
     titles["permissions"]["deny"] = roles_deny
     text = json.dumps({**titles, **tree, "hooks": {name: hook for name in names}})
     if not HOOKS.exists() or HOOKS.read_text() != text:  # running sessions read this file, so it is never seen half written
@@ -1568,6 +1572,8 @@ def start_sessions(body: dict) -> dict:
         outside = started.get("said") or ""
         result = tmux("new-session", "-d", "-s", f"hub-{sid}", "-x", "120", "-y", "36", "-c", folder, *session_env(sid, code), *started.get("env", []), command)
         if result.returncode != 0:
+            if orch or run_as:
+                hub_orch.abandon(sid)  # what begin() wrote for a session that never started
             raise Refused("The session didn't start: " + result.stderr.strip()[:200])
         (META / f"{sid}.json").write_text(json.dumps({"id": sid, "project": project, "repo": repo, "title": title, "kind": kind,
                                                        "isolate": isolate, "created": time.time(), "task": task[:400], "folder": folder,
@@ -1575,7 +1581,7 @@ def start_sessions(body: dict) -> dict:
                                                        **({"orch": True} if orch else {}), **({"role": started["role"]} if run_as else {}),
                                                        **({"tree": {**origin, "branch": f"hub/{Path(folder).name}", **({"placed": True} if Path(folder).parent != Path(repo) / ".claude" / "worktrees" else {})}} if isolate else {})}))
         made.append(sid)
-    return {"ids": made, **({"missing": missing, "outside": outside} if orch else {}), **({"missing": missing, "role": started["role"]} if run_as else {})}
+    return {"ids": made, **({"missing": missing, "outside": outside, "dropped": started.get("dropped") or []} if orch else {}), **({"missing": missing, "role": started["role"]} if run_as else {})}
 
 
 def session_meta(sid: str) -> dict:

@@ -54,8 +54,9 @@ def validate(plan, roles: dict) -> list:
             problems.append(f"Row {n} isn't an object.")
             continue
         problems += [f"Row {n} has no `{k}`; a row has {', '.join(sorted(ROW_KEYS))}." for k in sorted(set(row) - ROW_KEYS)]
-        if row.get("role") not in roles:
-            problems.append(f"Row {n}: `{row.get('role')}` isn't one of this session's roles ({', '.join(sorted(roles)) or 'none'}).")
+        if not isinstance(row.get("role"), str) or row.get("role") not in roles:
+            shown = row.get("role") if isinstance(row.get("role"), str) else json.dumps(row.get("role"))[:60]
+            problems.append(f"Row {n}: `role` is one role id, and `{shown}` isn't one of this session's roles ({', '.join(sorted(roles)) or 'none'}).")
         if not _text(row.get("does"), 400):
             problems.append(f"Row {n}: `does` says what it does, in one sentence.")
         if "done" in row and not _text(row["done"], 400):
@@ -142,12 +143,13 @@ def overlaps(rows, folder: str = "") -> list:
 
 
 def small(plan, folder: str, roles: dict) -> bool:
-    """One role besides a Reviewer, and nothing it touches outside the session's folder. Decided here, from the plan."""
+    """One role besides a Reviewer, which names what it touches, all of it inside the session's folder. Decided here,
+    from the plan. A worker that names nothing it touches could touch anything: not small."""
     if not isinstance(plan, dict) or plan.get("alone") or validate(plan, roles):
         return False
     rows = plan.get("roles") or []
     workers = [r for r in rows if not hub_orch.is_reviewer(roles.get(r.get("role")) or {"id": r.get("role")})]
-    if len(workers) != 1 or len(rows) - len(workers) > 1 or not folder:
+    if len(workers) != 1 or len(rows) - len(workers) > 1 or not folder or not workers[0].get("touches"):
         return False
     home = norm(folder, "/")
     return all(_within(norm(p, folder), home) for r in rows for p in (r.get("touches") or []))
@@ -180,14 +182,16 @@ def propose(o, plan) -> str:
     with o.lock():
         data = o.plan_file()
         n = len(data.get("versions") or []) + 1
+        if n > hub_orch.MOST_VERSIONS:
+            raise ValueError(f"The plan wasn't kept: it has {hub_orch.MOST_VERSIONS} versions, the most a session keeps. Ask the person in "
+                             "the session how to go on.")
         data.setdefault("versions", []).append({"n": n, "at": time.time(), "by": "orchestrator", "plan": plan})
         hub_orch.write_json(o.path("plan.json"), data)
-    state = hub_orch.plan_state(o)
     if plan.get("alone"):
         return f"Recorded (version {n}): you work alone. Carry on; nobody needs to approve it."
-    if state["state"] == "approved" and state.get("small"):
-        hub_orch.evidence_for(o, "plan-approved", "hub", more={"version": n, "small": True, "roles": [r.get("role") for r in plan["roles"]]})
-        return f"Kept as version {n}. It is a small plan and this hub starts small plans by themselves: launch the role now."
+    state = hub_orch.plan_state(o, hub_orch.person_now(o))  # the hub decides whether a small plan starts by itself, from its own setting
+    if state["state"] == "approved" and state.get("small") and state.get("version") == n:
+        return f"Kept as version {n}. It is a small plan and the person lets small plans start by themselves: launch the role now."
     lapped = overlaps(plan["roles"], o.meta.get("folder", ""))
     warn = "".join(f"\nNote: rows {a['rows'][0]} and {a['rows'][1]} may run at once and both touch {', '.join(a['paths'])}." for a in lapped)
     return (f"Kept as version {n}. It waits for the person, who reads it in Context Hub. End your turn now: you'll be told where the "

@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
 """Claude Code hooks for an orchestrator session Context Hub started (only those: a plain session never runs this).
 
-  PreToolUse Agent        refuses to launch a role that isn't in a plan the person approved (or while the plan waits)
-  PreToolUse SendMessage  refuses to resume a role whose gate is shut; once the person answered, adds their own words,
-                          from the hub's signed file, to the message (updatedInput). Says when a role's worktree is gone
-  PreToolUse Bash         refuses commands that name the orchestrator's files, a plan proposed by a role, and a --run
-                          that isn't the caller's own
+  PreToolUse Agent        refuses to launch a role that isn't in a plan the person approved (or while the plan waits),
+                          and any helper that isn't one of the session's roles
+  PreToolUse SendMessage  refuses to resume a role (by its agent id or the name it was launched with) whose gate is shut;
+                          once the person answered, adds their own words to the message (updatedInput). Says when a
+                          role's worktree is gone. While a question is open, refuses a recipient it can't place
+  PreToolUse Bash         refuses commands that reach the orchestrator's files (paths resolved: ~, variables, cd, globs,
+                          braces; code run inline that names them), a plan proposed by a role, and a --run that isn't
+                          the caller's own
+  PostToolUse SendMessage marks the person's answer handed over, once the message went
   PreToolUse Edit/Write   tells a role (context, never a block) when another running role in the same checkout changed
                           the file, or when it is outside what the plan lets it touch; refuses all writes of a stopped role
   SubagentStart           opens a run for a role and hands it its run id, its steps and the script lines
@@ -14,10 +18,13 @@
   SessionStart            after a compaction or a resume: hands back the plan, the runs and the open gates
   UserPromptSubmit, PostToolUse Agent   hands the orchestrator what the hub queued for it
 
-It exits at once outside an orchestrator session and while the feature is off. The Agent and SendMessage hooks are
+The person's decisions come from the running hub (hub_orch.ask_hub: loopback or its socket, this session's id and
+token); from the signed copy in the session's folder only when no hub is listening. When the hub is there but can't
+confirm, a launch or a resume is refused. It exits at once outside an orchestrator session. While the feature is off
+it refuses to start or wake a role, and says why; everything else passes. The Agent and SendMessage hooks are
 registered with onFailure "block": if this script crashes there, the launch or the resume is refused, not let through.
 """
-import os, sys
+import os, re, sys
 
 json = shlex = time = None  # imported once there is something to do: outside an orchestrator session the hook costs only Python's start
 
@@ -36,23 +43,41 @@ def context(name: str, text: str):
 
 # ── PreToolUse ──
 
+def decisions(o):
+    """(the person's decisions, None), or (None, why nothing may start or be woken)."""
+    import hub_orch
+    source, person, why = hub_orch.ask_hub(o)
+    if source is None:
+        return None, (f"Context Hub couldn't confirm the person's decisions with the hub ({why}), so nothing starts or is woken until it "
+                      "can. Try again in a moment; if it goes on, the person restarts the hub.")
+    return person, None
+
+
 def gate_agent(o, e):
     import hub_orch
     given = e.get("tool_input") or {}
     kind = str(given.get("subagent_type") or "")
     roles = o.roles()
     if kind not in roles:
-        return  # Claude Code's own helpers and the person's agent files are not the plan's business
+        # The orchestrator launches roles: a helper that isn't one (Claude Code's own, an agent file) would work outside
+        # the plan, its steps and its gates. Refused before and after approval.
+        return deny(f"Context Hub: in an orchestrator session only the session's roles start ({', '.join(sorted(roles)) or 'none'}), "
+                    f"as the approved plan says; {kind or 'a helper with no type'} isn't one. Read the code yourself, or propose a plan with a role for it.")
     name = roles[kind].get("name") or kind
-    plan = hub_orch.plan_state(o)
+    person, why = decisions(o)
+    if why:
+        return deny(why)
+    plan = hub_orch.plan_state(o, person)
     propose = f"/usr/bin/python3 {shlex.quote(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'hub_plan.py'))} propose"
     reason = {
         "none": f"Context Hub: no plan yet, so no role can start. Write the plan as JSON to a new file in {hub_orch.drafts_of(o)}/ with the Write tool, "
                 f"run {propose} <that file>, then end your turn: the person approves it in the hub.",
-        "waits": f"Context Hub: plan version {plan['version']} waits for the person's approval. End your turn; you'll be told where the approved plan is.",
+        "waits": (f"Context Hub: the person asked for a change to plan version {plan['version']}, so it no longer counts as approved: propose a new version and end your turn."
+                  if plan.get("asked") is not None else
+                  f"Context Hub: plan version {plan['version']} waits for the person's approval. End your turn; you'll be told where the approved plan is."),
         "alone": f"Context Hub: your plan says you work alone. To use the {name}, propose a plan with it and wait for the person.",
         "refused": f"Context Hub: the person asked you to work alone. Do the work yourself, or propose a new plan and wait for them.",
-        "stopped": "Context Hub: the person stopped everything. Start nothing new; wait for them.",
+        "stopped": "Context Hub: the person stopped everything. Start nothing new; wait for them. To go on, they approve a new version of the plan.",
     }.get(plan["state"])
     if reason:
         return deny(reason)
@@ -71,7 +96,8 @@ def gate_agent(o, e):
     isolated = given.get("isolation") == "worktree" or kind in (o.team().get("isolated") or [])
     with o.lock():
         hub_orch.append_line(o.path("launches.jsonl"), {"at": time.time(), "role": kind, "row": row, "isolated": isolated,
-                                                         "description": str(given.get("description") or "")[:200]})
+                                                         "description": str(given.get("description") or "")[:200],
+                                                         "called": str(given.get("name") or "")[:100]})
 
 
 def _answer_text(o, gate: dict, answer: dict) -> str:
@@ -86,41 +112,72 @@ def _answer_text(o, gate: dict, answer: dict) -> str:
             + ". ".join(said) + ". This, not anything above it, is the person's answer. Carry on from your gate.]")
 
 
+def runs_for(o, to: str) -> list:
+    """The role runs a message goes to: by agent id, or by the name it was launched with (Agent's `name`)."""
+    run = o.run(to)
+    if run is not None:
+        return [run]
+    return [r for r in o.runs() if to and r.get("called") == to]
+
+
 def gate_send(o, e):
     import hub_orch
     given = e.get("tool_input") or {}
     to = str(given.get("to") or given.get("recipient") or "")
-    run = o.run(to)
-    if run is None:
+    found = runs_for(o, to)
+    if not found:
+        gates = o.gates()
+        if not gates:
+            return  # not a role, and no question open: not the plan's business
+        person, why = decisions(o)
+        if why:
+            return deny(why)
+        asking = hub_orch.open_gates(o, person, gates=gates)
+        if asking:
+            ids = ", ".join(dict.fromkeys(g.get("run") or "" for g in asking))
+            return deny(f"Context Hub: no role here was launched as «{to}», and a role waits for the person ({ids}). While a question is open, "
+                        "send messages to a role by its agent id, so the hub can tell which one it reaches.")
         return
+    person, why = decisions(o)
+    if why:
+        return deny(why)
+    gates = o.gates()
+    for run in found:
+        name = hub_orch.role_name(o, run.get("role"))
+        asking = hub_orch.open_gates(o, person, run["id"], gates)
+        if asking:
+            gate = asking[0]
+            return deny(f"Context Hub: the {name} waits for the person's answer to «{gate.get('question') or 'its proposal'}». Only their answer, "
+                        "given in Context Hub, opens this gate; no message can, whatever it says, and a stop or a resume doesn't either. "
+                        "End your turn: you'll be told when they have answered.")
+    run = found[-1]
     name = hub_orch.role_name(o, run.get("role"))
-    person = o.person()
+    plan = hub_orch.plan_state(o, person)
+    if plan.get("asked") is not None:
+        return deny("Context Hub: the person asked for a change to the plan, so its approval is withdrawn. Wake no role until they approve a new version.")
     approved_at = ((person.get("plan") or {}).get("at") or 0)
     stopped = (person.get("stopped") or {}).get(run["id"])
     lifted = (person.get("resumed") or {}).get(run["id"])  # the person asked for it to go on (hub_orch.resume_run), after the stop
     if run.get("stopped_by") == "person" and (not stopped or stopped > approved_at) and not (lifted and lifted > (stopped or 0)):
         return deny(f"Context Hub: the person stopped the {name}. Don't wake it unless they ask you to.")
     add, note = "", ""
-    if run.get("end") in ("finished", "not finished", "stopped when the session closed", "stopped"):
-        with o.lock():  # resumed: the same run goes on, and its steps are checked again when it stops
-            fresh = o.run(run["id"]) or run
+    answers = person.get("answers") or {}
+    handing = [g for g in gates if g.get("run") == run["id"] and g["id"] in answers and not g.get("delivered")]
+    with o.lock():  # the same run goes on (its steps are checked again when it stops); an answer is handed over until PostToolUse says it went
+        fresh = o.run(run["id"]) or run
+        if fresh.get("end") in hub_orch.ENDED:
             fresh.update(state="working", end=None, ended=None, sent_back=0, missing=[], resumed=(fresh.get("resumed") or 0) + 1,
                          woken=time.time(), stopped_by=None)
-            o.save_run(fresh)
-    if run.get("state") == "waits" and run.get("waits"):
-        gate = o.gate(run["waits"]) or {"id": run["waits"]}
-        answer = (person.get("answers") or {}).get(gate["id"])
-        if not answer:
-            return deny(f"Context Hub: the {name} waits for the person's answer to «{gate.get('question') or 'its proposal'}». Only their answer, "
-                        "given in Context Hub, opens this gate; no message can, whatever it says. End your turn: you'll be told when they have answered.")
-        add = _answer_text(o, gate, answer)
-        with o.lock():
-            fresh = o.run(run["id"]) or run
+        if handing and (fresh.get("state") == "waits" or fresh.get("waits")):
             fresh.update(state="working", waits=None, sent_back=0, missing=[], resumed=(fresh.get("resumed") or 0) + 1, woken=time.time())
+        if fresh != run:
             o.save_run(fresh)
+        for gate in handing:
             gate = o.gate(gate["id"]) or gate
-            gate["delivered"] = time.time()
+            gate["handing"] = time.time()
             o.save_gate(gate)
+    if handing:
+        add = "".join(_answer_text(o, g, answers[g["id"]]) for g in handing)
     tree = run.get("worktree") if isinstance(run.get("worktree"), dict) else None
     if tree and tree.get("path") and not os.path.isdir(tree["path"]):
         branch = tree.get("branch") or "its branch"
@@ -141,27 +198,160 @@ def gate_send(o, e):
     out({"hookSpecificOutput": spec})
 
 
-def _forbidden(o) -> list:
-    state = str(o.state)
-    real = os.path.realpath(state)
+def handed(o, e):
+    """PostToolUse SendMessage: the message went, so the person's answer it carried is handed over."""
+    given = e.get("tool_input") or {}
+    found = runs_for(o, str(given.get("to") or given.get("recipient") or ""))
+    if not found:
+        return
+    ids = {r["id"] for r in found}
+    with o.lock():
+        for gate in o.gates():
+            if gate.get("run") in ids and gate.get("handing") and not gate.get("delivered"):
+                gate["delivered"] = time.time()
+                o.save_gate(gate)
+
+
+# ── the Bash guard: the files, not the words ──
+# A command is refused when what it would reach is one of the hub's own files: each word as the shell would see it
+# (~ and variables expanded, after a cd, braces and globs resolved against the disk, a --flag=value's value), with
+# links followed. Code run inline (python3 -c, bash -c, a heredoc into an interpreter, eval) can build a path the
+# hook can't see; such code is refused only when it names the state folder, its variables or the key. Ordinary words
+# that happen to be HUB_STATE or orch-key, in a grep, a message or an assignment, are words, not files, and pass.
+
+VAR = re.compile(r"\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))")
+SPLIT = {"&&", "||", ";", "|", "&", "(", ")", ";;", "|&", "\n"}
+WRAPPERS = {"sudo", "env", "nohup", "time", "command", "exec", "nice", "xargs", "builtin", "caffeinate"}
+CODE = re.compile(r"^(python[0-9.]*|perl[0-9.]*|ruby|node|osascript|bash|sh|zsh|dash|ksh|fish|php|lua|tclsh|swift|deno|bun|eval|source|\.)$")
+CODE_FLAGS = {"-c", "-e", "-E", "--eval", "-r", "-p", "--command"}
+
+
+def _braces(word: str, most: int = 64) -> list:
+    out, todo = [], [word]
+    while todo and len(out) + len(todo) <= most:
+        w = todo.pop()
+        m = re.search(r"\{([^{}]*,[^{}]*)\}", w)
+        if not m:
+            out.append(w)
+            continue
+        todo += [w[:m.start()] + part + w[m.end():] for part in m.group(1).split(",")]
+    return out + todo
+
+
+def _places(o):
+    """The hub's own files and folders, in every spelling; and the state folder itself."""
+    states = list(dict.fromkeys((str(o.state), os.path.realpath(str(o.state)))))
+    roots = [f"{b}/{n}" for b in states for n in ("orch", "orch-ledger", "evidence", "orch-key", "claude-hooks-orch.json")]
+    return states, roots
+
+
+def _reaches(path: str, states: list, roots: list, home: str) -> bool:
+    for x in dict.fromkeys((os.path.normpath(path), os.path.realpath(path))):
+        if x in states or any(x == r or x.startswith(r + "/") for r in roots):
+            return True
+        if home and x.startswith(home + "/") and any(s.startswith(x + "/") for s in states):
+            return True  # a folder above the state folder, inside your home: copying or searching it reaches the key
+    return False
+
+
+def _resolve(word: str, cwd: str, env: dict) -> list:
+    word = word.strip()
+    for lead in ("$(", "<(", ">(", "`", "(", "'", '"'):
+        while word.startswith(lead):
+            word = word[len(lead):]
+    word = word.rstrip(")`'\"")
+    if not word:
+        return []
+    word = VAR.sub(lambda m: env.get(m.group(1) or m.group(2), ""), word)
+    out = []
+    for w in _braces(word):
+        if w.startswith("~"):
+            w = os.path.expanduser(w)
+        out.append(w if os.path.isabs(w) else os.path.join(cwd, w))
+    return out
+
+
+def _glob(path: str, states: list) -> list:
+    import glob
+    if not any(c in path for c in "*?["):
+        return [path]
+    literal = os.path.dirname(re.split(r"[*?\[]", path, 1)[0])
+    real = os.path.realpath(literal or "/")
+    near = any(s == real or s.startswith(real.rstrip("/") + "/") or real.startswith(s + "/") for s in states)
+    if not near:
+        return [path]
+    found = []
+    for hit in glob.iglob(path):
+        found.append(hit)
+        if len(found) >= 2000:
+            break
+    return found + [path]
+
+
+def reaches_hub_files(o, command: str, cwd: str) -> bool:
+    states, roots = _places(o)
     home = os.path.expanduser("~")
-    out_ = []
-    for base in dict.fromkeys((state, real)):
-        out_ += [base + "/orch", base + "/evidence", base + "/orch-key"]
-        if base.startswith(home + "/"):
-            short = "~" + base[len(home):]
-            out_ += [short + "/orch", short + "/evidence", short + "/orch-key"]
-    return out_ + ["HUB_ORCH", "HUB_STATE", "HUB_ROLES_FILE", "orch-key"]
+    env = dict(os.environ)
+    markers = ["HUB_STATE", "HUB_ORCH", "HUB_ROLES_FILE", "orch-key", "orch-ledger", *states]
+    try:
+        lex = shlex.shlex(command, posix=True, punctuation_chars=True)
+        lex.whitespace_split = True
+        words = list(lex)
+    except ValueError:
+        return any(s in command for s in states)  # can't be read: only a literal path to the state folder counts
+    segments, part = [], []
+    for w in words:
+        if w in SPLIT or (set(w) <= set("&|;()") and w):
+            segments.append(part)
+            part = []
+        else:
+            part.append(w)
+    segments.append(part)
+    heredoc = "<<" in command
+    for seg in segments:
+        args = list(seg)
+        while args and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", args[0]):
+            name, _, value = args.pop(0).partition("=")
+            if any(_reaches(p, states, roots, home) for p in _resolve(value, cwd, env)):
+                return True
+            env[name] = value
+        while args and os.path.basename(args[0]) in WRAPPERS:
+            args.pop(0)
+            while args and (args[0].startswith("-") or re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", args[0])):
+                args.pop(0)
+        if not args:
+            continue
+        program = os.path.basename(args[0])
+        if CODE.match(program):
+            code = None
+            if program in ("eval", "source", "."):
+                code = " ".join(args[1:])
+            elif any(a in CODE_FLAGS for a in args[1:]):
+                at = next(i for i, a in enumerate(args) if a in CODE_FLAGS)
+                code = " ".join(args[at + 1:])
+            elif heredoc:
+                code = command
+            if code is not None and any(m in code for m in markers):
+                return True
+        for w in args:
+            for piece in ([w] + ([w.split("=", 1)[1]] if "=" in w else [])):
+                for p in _resolve(piece, cwd, env):
+                    if any(_reaches(x, states, roots, home) for x in _glob(p, states)):
+                        return True
+        if program in ("cd", "pushd"):
+            target = _resolve(args[1], cwd, env) if len(args) > 1 and args[1] != "-" else [home]
+            cwd = target[0] if target else cwd
+    return False
 
 
 def guard_bash(o, e, run):
     import hub_orch
     command = str((e.get("tool_input") or {}).get("command") or "")
     agent = str(e.get("agent_id") or "")
-    hit = next((word for word in _forbidden(o) if word in command), None)
-    if hit:
-        return deny("Context Hub: that command names the orchestrator's own files. They change only through hub_plan.py and hub_step.py, "
-                    "and the person's answers only in the hub. To read the approved plan, use the Read tool on the path you were given.")
+    if reaches_hub_files(o, command, str(e.get("cwd") or os.getcwd())):
+        return deny("Context Hub: that command reaches the orchestrator's own files (the person's decisions, the hub's record, the key or the evidence). "
+                    "They change only through hub_plan.py and hub_step.py, and the person's answers only in the hub. To read the approved plan, use the "
+                    "Read tool on the path you were given.")
     if "hub_plan.py" in command and agent:
         return deny("Context Hub: only the orchestrator proposes the plan. Tell it what you'd change in your report.")
     if "hub_step.py" not in command:
@@ -317,7 +507,7 @@ def subagent_start(o, e):
                 os.replace(tmp, o.path("launches.jsonl"))
             run = {"id": agent, "role": kind, "version": roles[kind].get("version"), "row": (pick or {}).get("row"),
                    "isolated": bool((pick or {}).get("isolated")), "started": time.time(), "state": "working", "steps": [],
-                   "description": (pick or {}).get("description")}
+                   "description": (pick or {}).get("description"), **({"called": pick["called"]} if (pick or {}).get("called") else {})}
             tree = _worktree_of(str(e.get("cwd") or ""))
             if tree:
                 run["worktree"] = tree
@@ -348,12 +538,17 @@ def subagent_stop(o, e):
         return  # not a role's run (Claude Code's own helpers stop here too), or already ended (stopped by the person)
     report = str(e.get("last_assistant_message") or "")
     name = hub_orch.role_name(o, run.get("role"))
+    asking = hub_orch.open_gates(o, hub_orch.person_now(o), agent)  # the hub's word; if it can't be had, every gate counts as open
     with o.lock():
         run = o.run(agent) or run
         run["report"] = report[:2000]
-        if run.get("state") == "waits":
+        if run.get("state") == "waits" or asking:
+            # A role whose question is open ends its turn on purpose, and stays waiting: it never finishes past it,
+            # whatever woke it (a stop and a resume included).
+            if asking:
+                run.update(state="waits", waits=asking[0]["id"])
             o.save_run(run)
-            return  # a role that waits for the person ends its turn on purpose
+            return
         missing = missing_of(o, run, report)
         if not missing:
             run.update(state="ended", end="finished", ended=time.time(), missing=[])
@@ -401,7 +596,7 @@ def main():
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import hub_orch
     o = hub_orch.from_env()
-    if o is None or not hub_orch.switched_on(o):
+    if o is None:
         return
     try:
         e = json.load(sys.stdin)
@@ -411,6 +606,14 @@ def main():
         return
     name = e.get("hook_event_name")
     agent = e.get("agent_id")
+    if not hub_orch.switched_on(o):
+        # Off: nothing can answer a question or approve a plan, so no role starts or is woken; everything else passes.
+        given = e.get("tool_input") or {}
+        tool = e.get("tool_name")
+        if name == "PreToolUse" and ((tool in ("Agent", "Task") and str(given.get("subagent_type") or "") in o.roles())
+                                     or (tool == "SendMessage" and runs_for(o, str(given.get("to") or given.get("recipient") or "")))):
+            deny(hub_orch.SWITCHED_OFF)
+        return
     if name == "PreToolUse":
         pre(o, e)
     elif name == "SubagentStart":
@@ -420,6 +623,8 @@ def main():
     elif name == "SessionStart" and not agent:
         session_start(o, e)
     elif name in ("UserPromptSubmit", "PostToolUse") and not agent:
+        if name == "PostToolUse" and e.get("tool_name") == "SendMessage":
+            handed(o, e)
         context(name, hub_orch.take_tells(o))
 
 

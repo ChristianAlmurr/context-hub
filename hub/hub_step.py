@@ -80,6 +80,7 @@ def _run_of(o, rid: str) -> dict:
 
 
 def done(o, a: dict) -> str:
+    person = hub_orch.person_now(o)  # the hub's word on the person's answers; nothing answered if it can't be had
     with o.lock():
         run = _run_of(o, a.get("run"))
         role = o.roles().get(run.get("role")) or {}
@@ -89,10 +90,10 @@ def done(o, a: dict) -> str:
             raise Refused(f"{a['step']!r} isn't one of the {role.get('name') or run.get('role')}'s steps: {', '.join(ids)}.")
         if run.get("end"):
             raise Refused(f"This run has ended ({run['end']}). Nothing was recorded.")
-        if run.get("state") == "waits":
+        if run.get("state") == "waits" or hub_orch.open_gates(o, person, run["id"]):
             raise Refused("You wait for the person: end your turn. You'll be resumed with their answer.")
         step = steps[ids.index(a["step"])]
-        answered = o.person().get("answers") or {}
+        answered = person.get("answers") or {}
         waited = any(g.get("run") == run["id"] and g.get("step") == a["step"] and g["id"] in answered for g in o.gates())
         if hub_orch.gate_of(step) == "wait" and not step.get("wait_if") and not waited:
             raise Refused(f"Step {a['step']} waits for the person: put your proposal in a file and record the gate with `wait` first. "
@@ -117,7 +118,10 @@ def wait(o, a: dict) -> str:
     proposal = a.get("proposal") or ""
     if not proposal:
         raise Refused("A gate needs your proposal: write it to a file and give --proposal <file>.")
-    path = os.path.abspath(proposal)
+    try:
+        path = hub_orch.own_file(o, os.path.abspath(proposal))
+    except hub_orch.Unreadable as problem:
+        raise Refused(str(problem))
     if not os.path.isfile(path):
         raise Refused(f"{proposal} isn't a file. Write the proposal first.")
     question = _clean(a.get("question"), 500)
@@ -131,7 +135,7 @@ def wait(o, a: dict) -> str:
             raise Refused(f"{a['step']!r} isn't one of the {role.get('name') or run.get('role')}'s steps: {', '.join(ids)}.")
         if run.get("end"):
             raise Refused(f"This run has ended ({run['end']}).")
-        if run.get("state") == "waits":
+        if run.get("state") == "waits" or hub_orch.open_gates(o, hub_orch.decisions(o), run["id"]):
             raise Refused("You already wait for the person. End your turn.")
         n = sum(1 for g in o.gates() if g.get("run") == run["id"]) + 1
         gid = re.sub(r"[^a-z0-9-]+", "-", f"{run.get('role')}-{a['step']}-{run['id'][:6]}-{n}".lower()).strip("-")[:90]
