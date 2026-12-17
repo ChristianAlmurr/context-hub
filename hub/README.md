@@ -102,7 +102,7 @@ and **Open session**. The others are rows; pressing one opens it in its place. A
 right there, and opens the next. If it was answered somewhere else, it says it is no longer waiting. New ones join below,
 so what you are reading doesn't move. A dream question is decided right there (Approve fix, Done or Reject, as in Dreams).
 `needsCount()` is the one count behind Home's line, its sidebar row, and a project's Overview and tab; the status bar
-counts sessions only, and says "sessions".
+counts sessions only, and says "sessions" (with the inbox off; with it on, the bell says it and the status bar doesn't).
 
 An answer goes only to the question you saw. `/peek` gives each question a `sign`, the page sends it back as `seen` with
 `/answer`, and the server refuses when another question is on Claude's screen. For a moment after a question appears
@@ -282,7 +282,7 @@ in the hover card; on a phone, which has none, the line stays. A finished turn y
 faint. A project row, and a folder that is shut, show one orb for what is under them: needs you, then a finish you
 haven't read, then working, then dreaming. The tab's title leads with the counts, `(1 waiting, 3 done, 2 working)`,
 and its icon gains a rose diamond, a blue check or a jade square. The status bar ends with the same numbers as buttons:
-`3 need you` goes to the next of them, `2 working` goes to Working on Home. These count sessions, one stopped by an error
+`3 need you` (only with the inbox off: on, the bell carries it) goes to the next of them, `2 working` goes to Working on Home. These count sessions, one stopped by an error
 included; Home's badge and its first line count everything that waits on you, proposals and dream questions too.
 
 **The peek.** Space on a session's row, or Answer, opens what it asks or said last with a reply box, at the row it was
@@ -550,9 +550,9 @@ and hover, focus and scroll stay put.
 or stopped with an error, what dreams left for you, and every finished turn you haven't read. Home is its home and
 leads with the same list. A bell on the sidebar's top row carries the sidebar's one number: what needs you (questions,
 permissions, errors, dream questions) in rose; only when nothing does, the finished work unread in the accent's calm
-blue; no number when nothing waits (the bell stays, faint). The bell, Home's heading and the status line say one
-number. It names what it counts ("Inbox, 2 need you, 1 finished"). On Home the bell opens nothing over Home: it takes
-the focus to Home's first waiting row. Elsewhere the bell, and anywhere `g i` or Go to's **Inbox**, opens a modal panel
+blue; no number when nothing waits (the bell stays, faint). The bell and Home's heading say one number, and the
+status line leaves it to them. It names what it counts ("Inbox, 2 need you, 1 finished"). On Home the bell opens nothing
+over Home: it takes the focus to Home's first waiting row, which gets a brief wash, and says so ("Go to what needs you"). Elsewhere the bell, and anywhere `g i` or Go to's **Inbox**, opens a modal panel
 over the sidebar, inside the window at any width and pane count; from the rail (where the bell is the rail's first item)
 it opens beside the rail, level with the bell. Filters (All, Needs you with the errors in it, Finished) show only once
 the list has seven rows or more. What needs you is Home's own list, `needsList()`, so it is answered in place the same
