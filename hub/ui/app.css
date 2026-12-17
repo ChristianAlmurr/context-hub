@@ -4882,7 +4882,7 @@ a.crew-what { color: inherit; text-decoration: none; }
 .pdiff .pdiff-dir { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pdiff .pdiff-path b { flex: none; max-width: 100%; overflow-wrap: anywhere; white-space: normal; }
 .pdiff-new { flex: none; color: var(--faint); font-size: calc(12 * var(--tp)); }
-@container pane (max-width: 600px) { .pdiff .pdiff-path { flex-wrap: wrap; } .pdiff .pdiff-dir { white-space: normal; overflow-wrap: anywhere; flex-basis: 100%; } }
+@container pane (max-width: 600px) { .pdiff .pdiff-path { display: block; overflow-wrap: normal; } .pdiff .pdiff-dir { white-space: normal; overflow: visible; } .pdiff .pdiff-path b { overflow-wrap: break-word; } }  /* wraps at a / (a <wbr> after each), never mid-name */
 .pdiff-sum .mono { font-variant-numeric: tabular-nums; }
 .pdiff-body { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; background: var(--term); }
 .pdiff .review-rows { font-variant-ligatures: none; }

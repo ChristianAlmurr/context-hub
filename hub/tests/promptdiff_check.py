@@ -190,6 +190,20 @@ SPILLS = """(() => { const out = [];
 # The long path's file name is drawn whole: nothing of it hidden, and inside the sheet.
 NAME_WHOLE = """(() => { const b = [...document.querySelectorAll('.pdiff .pdiff-path b')].find((x) => x.textContent === 'PlanRenewalReminderPreferences.tsx'); if (!b) return false;
   const r = b.getBoundingClientRect(), s = b.closest('.pdiff').getBoundingClientRect(); return b.scrollWidth <= b.clientWidth + 1 && r.right <= s.right + 1 && r.width > 0; })()"""
+# A path wraps only between folders (a <wbr> after each "/"): no folder or file name is split across lines, and a path
+# that fits on one line takes one. Answers the problems, and how many lines the long path takes.
+WRAP = """(() => { const out = []; let longLines = 0;
+  const tops = (rects) => new Set([...rects].filter((r) => r.width > 0).map((r) => Math.round(r.top))).size;
+  for (const path of document.querySelectorAll('.pdiff .pdiff-path')) {
+    if (!path.offsetParent) continue;
+    const dir = path.querySelector('.pdiff-dir'), b = path.querySelector('b'), range = document.createRange();
+    for (const node of dir ? [...dir.childNodes].filter((n) => n.nodeType === 3) : []) { range.selectNodeContents(node); if (tops(range.getClientRects()) > 1) out.push('folder split: ' + node.textContent); }
+    range.selectNodeContents(b); if (tops(range.getClientRects()) > 1) out.push('name split: ' + b.textContent);
+    range.selectNodeContents(path); const rects = [...range.getClientRects()].filter((r) => r.width > 0), lines = tops(rects), wide = rects.reduce((n, r) => n + r.width, 0);
+    if (lines > 1 && wide < path.parentNode.clientWidth * 0.5) out.push('wrapped though it fits: ' + path.textContent);
+    if (b.textContent === 'PlanRenewalReminderPreferences.tsx') longLines = lines;
+  }
+  return { out, longLines }; })()"""
 # A target's size, with what its ::after reaches beyond it (the bubble's line takes a finger's room outside itself).
 SMALL = """(() => [...document.querySelectorAll('.you-changed, .pdiff-top .icon, .pdiff .file-fold')].filter((b) => b.offsetParent).map((b) => { const r = b.getBoundingClientRect(), a = getComputedStyle(b, '::after'), y = a.content !== 'none' ? -parseFloat(a.top) || 0 : 0, x = a.content !== 'none' ? -parseFloat(a.left) || 0 : 0; return { width: r.width + 2 * x, height: r.height + 2 * y }; }).filter((r) => r.height < 44 || r.width < 44).map((r) => Math.round(r.width) + 'x' + Math.round(r.height)))()"""
 
@@ -325,6 +339,7 @@ try:
     check("the timeline's card for the prompt has one quiet line of what it changed", tip == "2 files · +7 −1", tip)
     check("the point's name says it too", "Changed 2 files" in (c.js("document.querySelector('.pane .crew-point[data-n=\"1\"]').getAttribute('aria-label')") or ""))
     c.shot("desk-4-tip")
+    check("the card's counts leave out a zero side, as the sheet does (no +0 or −0)", c.js("(() => { const t = document.querySelector('.pane .crew-tip-made'); return !!t.querySelector('.n-add') && !!t.querySelector('.n-del'); })()") and c.js("(() => { const d = document.createElement('div'); d.append(...someCounts({ added: 3, removed: 0 }).filter(Boolean)); const e = document.createElement('div'); e.append(...someCounts({ added: 0, removed: 2 }).filter(Boolean)); return d.textContent + '|' + e.textContent; })()") == "+3|−2")
     c.js("document.querySelector('.pane .crew-point[data-n=\"2\"]').focus()")
     check("a prompt that changed nothing has no such line", c.js("(() => { const t = document.querySelector('.pane .crew-tip'); return t && !t.hidden && !t.querySelector('.crew-tip-made'); })()"))
     check("no script errors at a desk", not errors_of(c), c.errors[:3])
@@ -343,11 +358,17 @@ try:
     c2.shot("four-1-chat")
     open_sheet(c2, 1)
     check("in a quarter pane the sheet fits, its title and files whole", not c2.js(SPILLS), c2.js(SPILLS))
+    wrap = c2.js(WRAP)
+    check("in a quarter pane short paths stay on one line and nothing splits mid-name", not wrap["out"], wrap)
+    c2.shot("four-2-sheet")
     c2.js("document.querySelector('.pdiff [data-key=pdiff-close]').click()")
     open_sheet(c2, 3)
     check("in a quarter pane a long path keeps its file's name whole", c2.js(NAME_WHOLE), c2.js(NAME_WHOLE))
+    c2.js("[...document.querySelectorAll('.pdiff .pdiff-path b')].find((x) => x.textContent === 'PlanRenewalReminderPreferences.tsx').closest('.review-file').scrollIntoView({ block: 'start' })"); time.sleep(0.3)
+    wrap = c2.js(WRAP)
+    check("in a quarter pane the long path wraps, and only at a /", wrap["longLines"] > 1 and not wrap["out"], wrap)
+    check("the long path is in view for its screenshot", c2.js("(() => { const b = [...document.querySelectorAll('.pdiff .pdiff-path b')].find((x) => x.textContent === 'PlanRenewalReminderPreferences.tsx'), r = b.getBoundingClientRect(), s = b.closest('.pdiff-body').getBoundingClientRect(); return r.top >= s.top - 1 && r.bottom <= s.bottom + 1; })()"))
     c2.shot("four-3-long-path")
-    c2.shot("four-2-sheet")
     check("no script errors in a split", not errors_of(c2), c2.errors[:3])
 
     # ── A phone ──
@@ -365,6 +386,9 @@ try:
     p.click(".pdiff [data-key=pdiff-close]")
     open_sheet(p, 3)
     check("on a phone a long path keeps its file's name whole", p.js(NAME_WHOLE), p.js(NAME_WHOLE))
+    p.js("[...document.querySelectorAll('.pdiff .pdiff-path b')].find((x) => x.textContent === 'PlanRenewalReminderPreferences.tsx').closest('.review-file').scrollIntoView({ block: 'start' })"); time.sleep(0.3)
+    wrap = p.js(WRAP)
+    check("on a phone the long path wraps only at a /, never mid-word", wrap["longLines"] > 1 and not wrap["out"], wrap)
     p.shot("phone-2b-long-path")
     p.click(".pdiff [data-key=pdiff-close]")
     open_sheet(p, 1)

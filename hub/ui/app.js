@@ -5535,7 +5535,7 @@ const openTurnChanges = async (sid, n, anchor) => {
     const fold = h("button", { type: "button", class: "file-fold", "aria-expanded": folded ? "false" : "true", "aria-controls": rows.id, "aria-label": `${folded ? "Show" : "Fold"} ${f.path}`,
       onclick: () => { const shut = section.classList.toggle("viewed"); fold.setAttribute("aria-expanded", shut ? "false" : "true"); fold.setAttribute("aria-label", `${shut ? "Show" : "Fold"} ${f.path}`); } }, uiIcon("chev"));
     section.append(h("header", { class: "review-file-top" }, fold,
-      h("span", { class: "file-path pdiff-path", title: f.full || f.path }, dir ? h("span", { class: "faint pdiff-dir", textContent: dir }) : null, h("b", { textContent: name })),
+      h("span", { class: "file-path pdiff-path", title: f.full || f.path }, dir ? h("span", { class: "faint pdiff-dir" }, (dir.match(/[^/]*\//g) || [dir]).flatMap((part) => [part, h("wbr")])) : null, h("b", { textContent: name })),
       f.status === "added" ? h("span", { class: "pdiff-new", textContent: "new" }) : null,
       f.helper ? h("span", { class: "pdiff-by", textContent: "helper" }) : null,
       h("span", { class: "mono file-counts" }, someCounts(f))), rows);
