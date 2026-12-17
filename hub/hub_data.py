@@ -110,6 +110,7 @@ def _built() -> str:
 
 
 CATCHER = "dream-catcher"  # who acted, in the log, when the Dream Catcher's verdict was carried out (hub_catcher.py)
+WHO_NAMES = {"human": "you", "dreamer": "dream", CATCHER: "Dream Catcher"}  # a writer in the log as the Memory page names it, in History and a file's Changes alike
 
 
 def record_action(name: str, action: str, what: str, by: str = "", why: str = ""):
@@ -555,7 +556,7 @@ def read_memory(name: str, rel: str) -> dict:
     path = safe_path(store, rel)
     text = path.read_text(errors="ignore")
     # Newest first. An edit carries the line before and after, a removal the line that went: the kit's log says which.
-    history = [{key: row[key] for key in ("when", "agent", "session", "why", "was", "now")} for row in reversed(kit.log_rows(store)) if row["file"] == rel] if rel != "CHANGELOG.md" else []
+    history = [{**{key: row[key] for key in ("when", "agent", "session", "why", "was", "now")}, "who": WHO_NAMES.get(row["agent"], row["agent"])} for row in reversed(kit.log_rows(store)) if row["file"] == rel] if rel != "CHANGELOG.md" else []
     return {"path": rel, "content": text, "hash": sha(text), "editable": rel == "ORG.md", "history": history[:30]}
 
 
@@ -2449,7 +2450,47 @@ def session_record(sid: str, count: str = "", have: str = "") -> dict:
     return {"title": meta["title"], "note": closed.get("note", ""), "closedAt": closed.get("at"), "closeResult": close_result(closed) if closed else None, "created": meta.get("created"),
             "folder": (meta.get("folder") or meta.get("repo") or "").replace(str(HOME), "~", 1), "kept": (RECORDS / sid / "transcript.jsonl").exists(),
             "running": still_running(meta.get("folder") or meta.get("repo") or "") if f"hub-{sid}" not in tmux_sessions() and meta.get("project") != HUB_PROJECT else [],  # every server runs somewhere under home
-            "items": items[-count:], "earlier": max(0, len(items) - count), "sign": sign}
+            "items": _with_changes(sid, items[-count:]), "earlier": max(0, len(items) - count), "sign": sign}
+
+
+def _with_changes(sid: str, items: list) -> list:
+    """Each prompt of yours that changed files carries what it changed (hub_agents.changed), found by its time: the chat
+    draws it as one quiet line under the prompt. Copies, so the kept record stays as read."""
+    if not settings.value("feature_prompt_changes"):
+        return items
+    transcript = transcript_of(sid)
+    made = agents.changed(sid, transcript) if transcript is not None else {}
+    if not made:
+        return items
+    by_ts = {p["ts"]: p["n"] for p in agents.digest_of(sid, transcript)["prompts"] if p.get("ts") and p["n"] in made}
+    out, seen = [], set()
+    for item in items:
+        n = by_ts.get(item.get("at")) if item.get("kind") == "you" else None
+        if n and n not in seen:
+            seen.add(n)
+            item = {**item, "changed": {**made[n], "n": n}}
+        out.append(item)
+    return out
+
+
+def session_turn(sid: str, n) -> dict:
+    """What one prompt changed, file by file with each edit's diff (hub_turns.py). Read from the transcript only."""
+    import hub_diff
+    import hub_turns as turns
+    if not settings.value("feature_prompt_changes"):
+        raise Refused("What each prompt changed is off in Settings › Features.")
+    meta = session_meta(sid)
+    try:
+        n = int(n)
+    except (TypeError, ValueError):
+        raise Refused("That isn't a prompt of this session.")
+    prompt, edits, shell = agents.turn_edits(sid, transcript_of(sid), n)
+    if prompt is None:
+        raise Refused("That prompt isn't in this session's transcript any more.")
+    root = str(Path(meta.get("folder") or meta.get("repo") or "").expanduser()) if (meta.get("folder") or meta.get("repo")) else ""
+    files = turns.diff_of(edits, root, hub_diff.hidden)
+    return {"n": n, "text": prompt["text"][:600], "kind": prompt["kind"], "at": prompt["at"], "shell": shell, "files": files,
+            "added": sum(f["added"] for f in files), "removed": sum(f["removed"] for f in files), "folder": root.replace(str(HOME), "~", 1)}
 
 
 def _seconds(stamp: str) -> float:

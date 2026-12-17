@@ -176,9 +176,30 @@ hub reads the kit's own line shapes (`lessons_in` in `hub_data.py`, `GET /api/p/
 is shown as it is. The line at the top, with its meter, is what a session starts with and how much of the kit's limit
 that uses, in words ("About a third of the room is used", the exact count on hover), counted by the kit's own code
 (`start_of` in `hub_kit.py`); when the kit can't say, it isn't shown. Lessons
-are read only. **Files** is the second view: every file as it is, its history, and the editor for `ORG.md` and
+are read only. **Files** is the second view: every file as it is, its Changes (the log's rows for it), and the editor for `ORG.md` and
 Steering, where **Edit rules** (`e`) and **Write your rules** lead too. Lines written while you read wait behind a
 notice at the foot of the page. `tests/guards_check.py` checks the reading, `tests/pages_check.py` the page.
+
+**History** is the third view (`#/p/<name>/memory/changes`; not `history`, which is a folder of the store), offered whenever
+the Features switch **Memory history and check** (`feature_memory_history`) is on; an empty log says so in the view, so
+the bar never shifts as the log answers.
+It is the kit's own record, never a log of the hub's: each row of the store's `CHANGELOG.md`, newest first and a day at a
+time, says what the write did ("Edited a line in gotchas"), who made it (an agent's name, `dream`, `you`) and its why. A
+row opens to its diff: `git blame` of the row's line in `CHANGELOG.md` names the commit that wrote it (the log only
+grows), and `git show` of that commit for the row's file is the change; a store outside git shows the log's own before
+and after. **Undo this write** is the kit's guarded undo (`memwrite.undo` as `human`, through `hub_kit.undo`), a new write
+under the store's lock with every check a write has, asked once in words. It is offered only for a line of `project/`
+that the write added, edited or removed and that is still as that write left it; your principles, Steering, the inbox
+and agents' notes show their changes with no Undo, the server refuses them and the kit's `resolve()` does too, and
+nothing is undone while a dream holds the store. The search box filters the rows. Routes: `GET /api/p/<name>/changes`,
+`GET /api/p/<name>/change?row=<n>`, `POST /api/p/<name>/undo` (`hub_memhist.py`).
+
+**Check this memory**, at the end of the start line, runs the kit's checks on demand (`GET /api/p/<name>/audit`,
+`hub_kit.audit`) and lists what it finds under that line: more loading at start than the kit's limit allows, pairs of lines
+that say the same thing by the rule that holds an append as SIMILAR (`build_index.same`, leaving out lines written with
+`--distinct`), lines naming a file no folder has (`check_stale.py`), and lines whose date and last write are further back
+than the session archive keeps sessions (`archive.KEEP_DAYS`, 180 days). Each finding links to its file with the line
+marked. Nothing is changed by it. `tests/memhist_check.py` checks both.
 
 ## Projects and sessions
 
@@ -1315,6 +1336,28 @@ the hub's turn clock.
 **Not open.** A sidebar row's subagent line (`feature_subagents`) also counts a workflow, background commands and
 monitors, and shows the loop's countdown. Its rows link to the session's Crew view, or its Map for a workflow.
 
+**What each prompt changed** (`hub_turns.py`, Settings › Features › **What each prompt changed**,
+`feature_prompt_changes`). From the transcript only: every Edit, MultiEdit, Write and NotebookEdit between one prompt and
+the next whose result came back without an error, plus a subagent's edits, which count for the prompt that started it
+(a workflow's agents don't). The reader (`hub_agents`) keeps counts and the byte offsets of each edit's call and result,
+never the text, so it stays as cheap as the rest of the digest; `GET /api/sessions/<id>/turn?n=<prompt>` reads those
+lines again and builds the diff: Claude Code's own `structuredPatch` (exact, with line numbers as the file was then),
+all lines added for a Write that made a file, or, with neither, the hunks rebuilt from `old_string` and `new_string`
+with no line numbers, said in the sheet. Counts add up each edit, so a line changed twice counts twice; the sheet shows
+each edit in turn ("edit 2 of 3"). A shell command can change files too, but the transcript can't say which: a turn
+that ran a command that isn't plainly read-only (`hub_turns.may_write`) says so in the sheet's footnote, and nothing is
+guessed. Files the hub never shows (`.env`, keys, `.npmrc`, `.netrc`, `credentials*.json`, `secrets.*`, `*.tfvars`,
+`id_rsa`…: `hub_diff.hidden`) are named with no text. Where it shows: one quiet line in your prompt's bubble in the
+chat and the record ("2 files +7 −1", its counts in the faint colour until pointed at), only when the prompt edited a
+file, and one line in the timeline's card. Neither says "commands". A prompt older than the oldest edit the reader
+kept says nothing rather than a short count. The line opens **What this prompt changed** over the conversation, under
+the pane's head: the whole pane up to 1100 px wide, as a dialog with the chat under it inert; a 760 px region beside
+the chat in a wider one; the screen's width on a phone with the files folded. A long path's folder gives way with an
+ellipsis and the file's name stays whole; under 600 px both wrap. Esc closes it wherever the focus is (a click on its
+text included) and gives the keys back to the line, and the page's letter keys wait while it's open; switching to
+Terminal or Crew closes it. Off in Settings, the server neither counts nor serves it. It never reverts, snapshots or
+touches git. `tests/promptdiff_check.py`.
+
 ## What a session shares
 
 Links and file paths on screen are clickable, including ones wrapped across two rows. In the chat they show inside the conversation (see The chat). Paste or drop a file into a
@@ -1508,6 +1551,26 @@ New sessions: a project keeps the mode, model, effort and Code Mode its last ses
 in Settings, and where those are empty, from what the browser remembered before. A start that names nothing (a
 script, Open Claude) takes the defaults on the server. **Use these everywhere** makes every project forget its own
 choice. The model list there replaces the built-in one in every picker; a session can start with any model in it.
+
+**Launch presets** (Settings › Features › Launch presets, `feature_presets`; the list is the `start_presets` setting,
+so every device has it and only the person writes it, through `PUT /api/settings`). A preset is a name and a set of
+what New session already offers: mode, model, effort, worktree on or off, Code Mode. Nothing new is offered. On the New
+session page (not a hub-wide one, not a plain terminal) the presets are a row of chips above Mode, shown only when there
+is one. The chips are a radio group (one Tab stop, arrows move the choice); a chip is on while the choices below are
+exactly its own, and choosing it sets them, nothing more: the project keeps them as its last-used choice only once Start
+starts a session with them, and a mode of Skip permissions still meets Claude Code's own question. A preset whose model
+the picker no longer offers says so under the chips and leaves the model as it was. **Save as preset**, at the end of
+the extras row, names the current choices in place (Enter saves, Esc puts the link back); it steps aside while the
+choices are a preset already, says "8 presets is the most" once there are eight, and it is the only trace of the
+feature for someone with none. A preset that skips permissions carries a warning mark before its name and the rose edge
+warnings carry, on its chip and its row. Settings › New sessions › Presets renames,
+reorders, deletes (no question: the toast's Undo, for 6 s, puts it back in its place) and makes one the default: New
+session then starts with it, over the project's last choice, and a line under Mode, Model and Effort says the default
+preset decides them. The
+server refuses a default that skips permissions, two defaults, two names alike (case aside), over eight, or a mode,
+effort or model id New session can't use; a model is checked for its form only, so a preset outlives a change to the
+model list (a model the picker no longer offers falls back to the first). On a phone the chips are one row that
+scrolls sideways, each 44 px tall, and the edge with more chips past it fades. `tests/profiles_check.py`.
 
 The Dream Catcher's switch is kept in its own file, `<state>/dream-catcher/settings.json`, as its page writes it;
 Settings writes the same file, so there is one switch. `"dream_catcher_auto"` at the top of the config is only the

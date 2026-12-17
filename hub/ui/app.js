@@ -48,6 +48,7 @@ const svg = (paths) => {
   return span.firstChild;
 };
 const UI = {
+  diff: '<path d="M5 2.5v6M2 5.5h6"/><path d="M8 12h6"/><path d="M11.5 2.5l-7 11" opacity=".5"/>',  // a plus over a minus: what a prompt changed
   dots: '<g fill="currentColor" stroke="none"><circle cx="3.5" cy="8" r="1.25"/><circle cx="8" cy="8" r="1.25"/><circle cx="12.5" cy="8" r="1.25"/></g>',
   bell: '<path d="M4 11.5V7a4 4 0 0 1 8 0v4.5"/><path d="M2.5 11.5h11"/><path d="M6.8 13.8a1.3 1.3 0 0 0 2.4 0"/>',
   phone: '<path d="M5 1.5h6a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-11a1 1 0 0 1 1-1Z"/><path d="M7 12.5h2"/>',
@@ -79,6 +80,7 @@ const UI = {
   brief: '<path d="M9.5 2.5h-6v11h9v-5"/><path d="M6 10.5 6.4 8 12 2.4l1.8 1.8-5.6 5.6Z"/>',
   catcher: '<circle cx="8" cy="6" r="4.5"/><path d="M8 3.6 10.4 6 8 8.4 5.6 6Z"/><path d="M5 10.4v4M8 10.5v4.5M11 10.4v4"/>',
 };
+UI.warn = '<path d="M8 2.5 14 13H2Z"/><path d="M8 6.5v3"/><path d="M8 11.3v.2"/>';  // a warning: what skips permissions
 UI.edit = '<path d="M3 13l.7-3L11 2.7l2.3 2.3L6 12.3 3 13Z"/><path d="m9.5 4.2 2.3 2.3"/>';
 // Header actions: a pane gains another beside it, fills the split, and goes back. Mode and model each have their own mark.
 UI.splitAdd = '<rect x="2" y="2.5" width="6" height="11" rx="1"/><path d="M12 5.5v5M9.5 8h5"/>';
@@ -121,13 +123,16 @@ const hideToast = () => {
   placeToast();
   if (hadFocus) { if (route().name === "session" && pageKeys.Enter) pageKeys.Enter(); else view.focus({ preventScroll: true }); }
 };
+// `link` is { text, href } for a link, or { text, run } for a button such as Undo, which gives a passing toast 6 s.
 function toast(text, sticky, link) {
   toastEl.classList.toggle("sticky", !!sticky);
   placeToast();
-  fill(toastEl, h("span", {}, text, link ? [" ", h("a", { href: link.href, textContent: link.text, onclick: hideToast })] : null), sticky ? h("button", { class: "icon", type: "button", title: "Dismiss", onclick: hideToast }, uiIcon("close")) : null);
+  const act = link && link.run ? h("button", { type: "button", class: "toast-act", "data-key": "toast-act", textContent: link.text, onclick: () => { hideToast(); link.run(); } })
+    : link ? h("a", { href: link.href, textContent: link.text, onclick: hideToast }) : null;
+  fill(toastEl, h("span", {}, text, act ? [" ", act] : null), sticky ? h("button", { class: "icon", type: "button", title: "Dismiss", onclick: hideToast }, uiIcon("close")) : null);
   toastEl.classList.add("show");
   clearTimeout(toast.timer);
-  if (!sticky) toast.timer = setTimeout(hideToast, noticeLeft("toast", 5000));
+  if (!sticky) toast.timer = setTimeout(hideToast, noticeLeft("toast", link && link.run ? 6000 : 5000));
 }
 const explain = (error) => toast(error.known ? error.message : "That didn't work. Reload the page and try again.", true);
 const guard = (fn) => async (...args) => { try { return await fn(...args); } catch (error) { explain(error); } };
@@ -3698,6 +3703,12 @@ function composer({ name, full, splitWith, pick, unpicked = false }) {
   const keep = () => keepStart(name, prefs);
   const p = project(name);
   let agents = [], shell = false, touched = false, isolate = false, skipHint = false, repo = p.repos[0], startError = "";
+  if (prefs.tree) { touched = true; isolate = true; }  // the default preset asks for a worktree (off, the usual rule stands)
+  // Launch presets (feature_presets): naming one is a field that stays the same element, so a repaint keeps its focus.
+  let naming = false, nameError = "", justSaved = "";
+  const nameInput = h("input", { type: "text", class: "preset-name-in", maxLength: 32, spellcheck: false, autocomplete: "off", placeholder: "Name it, such as Quick fix", "aria-label": "Name for these choices", "data-key": "preset-name",
+    onkeydown: (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); e.stopPropagation(); savePreset(); } if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); naming = false; nameError = ""; paint(); focusKey("preset-save"); } },
+    oninput: () => { if (nameError) { nameError = ""; const bad = choose.querySelector(".preset-error"); if (bad) bad.remove(); } } });
   // What you've typed stays with the project until it's started. The dock shows the first task and holds on to the rest.
   const draftKey = `draft:${unpicked ? "" : name}`, later = [];
   let offered = "";  // the last idea placed in the box: replacing it loses nothing you typed
@@ -3756,6 +3767,66 @@ function composer({ name, full, splitWith, pick, unpicked = false }) {
     group[(index + (["ArrowRight", "ArrowDown"].includes(e.key) ? 1 : place - 1)) % place].click();
     choose.querySelectorAll("[role=radiogroup]")[where].querySelector("[aria-checked=true]").focus();
   };
+  const focusKey = (key) => { const el = choose.querySelector(`[data-key="${CSS.escape(key)}"]`); if (el) el.focus(); };
+  // The chips' arrows, as Mode's tiles: the choice follows the focus. A row that scrolls (a phone) fades the edge that has more.
+  const presetKeys = (e) => {
+    const by = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+    if (!by) return;
+    e.preventDefault();
+    const group = [...e.currentTarget.parentNode.children], next = group[(group.indexOf(e.currentTarget) + by + group.length) % group.length];
+    const key = next.dataset.key;
+    next.click(); focusKey(key);
+  };
+  const presetFade = (row) => { row.classList.toggle("more-right", row.scrollLeft + row.clientWidth < row.scrollWidth - 2); row.classList.toggle("more-left", row.scrollLeft > 2); };
+  const presetsHere = () => full && !p.hub && !shell ? presets() : [];
+  const presetOn = (x) => x.mode === prefs.mode && x.model === prefs.model && (x.effort || "") === (prefs.effort || "") && !!x.code === codeMode() && !!x.worktree === wantsTree();
+  // A chip fills in the choices below; the project keeps them only once a session starts with them (Start keeps them).
+  let presetNote = "";
+  const usePreset = (x) => {
+    prefs.mode = x.mode; prefs.effort = x.effort || ""; prefs.code = !!x.code;
+    presetNote = knownModel(x.model) ? "" : `Its model, ${x.model}, isn't offered now. Pick one below.`;
+    if (!presetNote) prefs.model = x.model;
+    touched = true; isolate = !!x.worktree; justSaved = "";
+    paint(); focusKey(`preset:${x.name}`);
+  };
+  const savePreset = async () => {
+    const title = nameInput.value.trim().replace(/\s+/g, " ");
+    if (!title) { nameInput.focus(); return; }
+    const fresh = { name: title, mode: prefs.mode, model: prefs.model, effort: prefs.effort || "", worktree: wantsTree(), code: codeMode(), default: false };
+    try { await saveSettings({ start_presets: [...(pref("start_presets", []) || []), fresh] }); }
+    catch (error) { nameError = error.known ? error.message : NO_ANSWER; paint(); nameInput.focus(); return; }
+    naming = false; nameError = ""; justSaved = title; nameInput.value = "";
+    paint(); focusKey(`preset:${title}`); say(`Saved as a preset: ${title}`);
+  };
+  const presetRow = () => {
+    const list = presetsHere();
+    if (!list.length) return null;
+    // A radio group, as Mode is: one Tab stop (the chip that's on, else the first), arrows move the choice.
+    const anyOn = list.some(presetOn);
+    return h("div", { class: "choice presets" }, h("h2", { id: "presets-h", textContent: "Presets" }),
+      h("div", { class: "preset-chips", role: "radiogroup", "aria-labelledby": "presets-h", onscroll: (e) => presetFade(e.currentTarget) }, list.map((x, i) => {
+        const on = presetOn(x), skips = x.mode === "bypassPermissions";
+        return h("button", { type: "button", class: `preset-chip ${on ? "on" : ""} ${skips ? "skips" : ""} ${x.name === justSaved ? "new" : ""}`, role: "radio", "aria-checked": on ? "true" : "false", tabIndex: on || (!anyOn && !i) ? 0 : -1, "data-key": `preset:${x.name}`,
+          title: `${x.name}: ${presetFacts(x)}`, onclick: () => { if (!presetOn(x)) usePreset(x); }, onkeydown: presetKeys },
+          skips ? h("span", { class: "preset-warn-glyph", "aria-hidden": "true" }, uiIcon("warn")) : null,
+          h("span", { class: "preset-label", dir: "auto", textContent: x.name }), h("span", { class: "sr-only", textContent: `: ${presetFacts(x)}${skips ? ". Skips permissions" : ""}` }));
+      })), presetNote ? h("p", { class: "preset-note", role: "status", textContent: presetNote }) : null);
+  };
+  const presetSave = () => {
+    if (!full || p.hub || shell || !feature("presets")) return null;
+    if (naming) return h("div", { class: "preset-save" }, nameInput,
+      h("button", { type: "button", class: "btn", "data-key": "preset-keep", textContent: "Save", onclick: () => savePreset() }),
+      h("button", { type: "button", class: "quiet", textContent: "Cancel", onclick: () => { naming = false; nameError = ""; paint(); focusKey("preset-save"); } }),
+      nameError ? h("span", { class: "preset-error", role: "alert", textContent: nameError }) : prefs.mode === "bypassPermissions" ? h("span", { class: "preset-warn", textContent: "It skips permissions, so it can't be the default." }) : null);
+    if (presets().some(presetOn)) return null;  // these choices are a preset already: its chip is on
+    if ((pref("start_presets", []) || []).length >= PRESETS_MOST) return h("span", { class: "preset-full faint", "data-key": "preset-full" }, `${PRESETS_MOST} presets is the most. `, h("a", { class: "in-link", href: "#/settings/sessions", textContent: "Delete one in Settings" }), " to save another.");
+    return h("button", { type: "button", class: "quiet", "data-key": "preset-save", title: "Keep these choices under a name, to pick next time", onclick: () => { naming = true; nameError = ""; paint(); nameInput.focus(); } }, uiIcon("plus"), "Save as preset");
+  };
+  // A preset saved or changed on another device shows here too; a name being typed is left alone.
+  const presetsSeen = () => JSON.stringify(presets());
+  let presetsWas = presetsSeen();
+  const presetsMoved = () => { if (!el.isConnected) { window.removeEventListener("hub:settings", presetsMoved); return; } const now = presetsSeen(); if (now !== presetsWas && !naming) { presetsWas = now; paint(); } };
+  if (full) window.addEventListener("hub:settings", presetsMoved);
   const tile = (item, on, run) => h("button", { type: "button", class: `tile ${on ? "on" : ""}`, role: "radio", "aria-checked": on ? "true" : "false", tabIndex: on ? 0 : -1, onclick: run, onkeydown: radioKeys }, h("b", { textContent: item.name }), h("span", { textContent: item.say }));
   function paint() {
     const flags = [p.hub ? "--dangerously-skip-permissions" : `--permission-mode ${prefs.mode}`, `--model ${prefs.model}`, prefs.effort ? `--effort ${prefs.effort}` : null, prefs.agent ? `--agent ${prefs.agent}` : null].filter(Boolean).join(" ");
@@ -3785,17 +3856,21 @@ function composer({ name, full, splitWith, pick, unpicked = false }) {
         p.hub || boxes.length >= 8 ? null : h("div", { class: "more-agents" },
           boxes.length < 8 ? h("button", { type: "button", class: "quiet", "data-key": "add-agent", onclick: () => addAgent() }, uiIcon("plus"), "Add another agent") : null,
           boxes.length < 8 && S.projects.length > 1 ? h("button", { type: "button", class: "quiet", "aria-haspopup": "menu", "data-key": "add-elsewhere", onclick: (e) => projectsMenu(e.currentTarget, "", (to) => addAgent(to)) }, uiIcon("folderPlus"), "Add one in another project") : null),
+        presetRow(),
         p.hub ? null : h("div", { class: "choice" }, h("h2", { textContent: "Mode" }), h("div", { class: "tiles modes", role: "radiogroup", "aria-label": "Mode" }, MODES.map((m) => tile(m, prefs.mode === m.id, () => { prefs.mode = m.id; keep(); paint(); })))),
-        h("div", { class: "choice" }, h("h2", { textContent: "Model" }), h("div", { class: "tiles", role: "radiogroup", "aria-label": "Model" }, MODELS.map((m) => tile(m, prefs.model === m.id, () => { prefs.model = m.id; keep(); paint(); })))),
+        h("div", { class: "choice" }, h("h2", { textContent: "Model" }), h("div", { class: "tiles", role: "radiogroup", "aria-label": "Model" }, MODELS.map((m) => tile(m, prefs.model === m.id, () => { prefs.model = m.id; presetNote = ""; keep(); paint(); })))),
         h("div", { class: "choice row" },
           h("div", {}, h("h2", { textContent: "Effort" }), h("div", { class: "seg", role: "radiogroup", "aria-label": "Effort" }, [["", "Default"], ...EFFORTS.map((e) => [e, e === "xhigh" ? "Extra high" : e[0].toUpperCase() + e.slice(1)])].map(([id, text]) => h("button", { type: "button", class: prefs.effort === id ? "on" : "", role: "radio", "aria-checked": prefs.effort === id ? "true" : "false", tabIndex: prefs.effort === id ? 0 : -1, textContent: text, onclick: () => { prefs.effort = id; keep(); paint(); }, onkeydown: radioKeys })))),
           agents.length ? h("div", {}, h("h2", { textContent: "Run as" }), pill(prefs.agent || "Claude", "Run as", agentMenu)) : null,
           p.repos.length > 1 ? h("div", {}, h("h2", { textContent: "Folder" }), folderPill()) : null),
         p.hub ? null : h("div", { class: "choice extras" },
           h("label", { class: "check" }, h("input", { type: "checkbox", checked: wantsTree(), onchange: (e) => { touched = true; isolate = e.target.checked; paint(); } }), h("span", { textContent: boxes.length > 1 ? "Give each agent its own worktree" : "Give it its own worktree" })),
-          h("label", { class: "check", title: "Experimental. Claude writes code that calls its tools. No phone link." }, h("input", { type: "checkbox", checked: codeMode(), onchange: (e) => { prefs.code = e.target.checked; keep(); paint(); } }), h("span", { textContent: "Code Mode" }))),
+          h("label", { class: "check", title: "Experimental. Claude writes code that calls its tools. No phone link." }, h("input", { type: "checkbox", checked: codeMode(), onchange: (e) => { prefs.code = e.target.checked; keep(); paint(); } }), h("span", { textContent: "Code Mode" })),
+          presetSave()),
       ],
       p.hub ? null : h("div", { class: "choice extras end" }, h("button", { type: "button", class: "quiet", textContent: shell ? "Start a Claude session instead" : "Open a plain terminal instead", onclick: () => { shell = !shell; prompts.parentNode.style.display = shell ? "none" : ""; paint(); if (!shell) boxes[0].focus(); } })));
+    const chips = choose.querySelector(".preset-chips");
+    if (chips) requestAnimationFrame(() => presetFade(chips));
   }
   const startNow = once("Starting…", async () => {
     // One request for each project, in the order they were written; a project that refuses keeps its tasks here, and
@@ -3820,6 +3895,7 @@ function composer({ name, full, splitWith, pick, unpicked = false }) {
       } catch (error) { failed.push(job); startError = `${jobs.length > 1 ? `${(project(job.project) || {}).display || job.project}: ` : ""}${error.known ? error.message : NO_ANSWER}`; }
     }
     if (!started.length) { paint(); boxes[0].focus(); return; }
+    if (!shell) keep();  // what it started with is the project's last-used choice (a preset's chip alone keeps nothing)
     const result = { ids: started.sort((a, b) => a.at - b.at).map((x) => x.id) };
     const kept = failed.flatMap((job) => job.at.map((i) => ({ text: boxes[i].value, to: where[i] || "" })));
     if (failed.length) toast(startError, true);
@@ -3847,7 +3923,7 @@ function composer({ name, full, splitWith, pick, unpicked = false }) {
   if (full && carried) {
     if (carried.texts) saved.set(draftKey, [...carried.texts, ...(saved.get(draftKey, null) || [])]);
     if (carried.agent && carried.from === name) prefs.agent = carried.agent;
-    isolate = !!carried.isolate; touched = !!carried.touched;
+    if (carried.touched) { isolate = !!carried.isolate; touched = true; }
     carried = null;
   }
   (saved.get(draftKey, null) || []).forEach((text, i) => {
@@ -5577,6 +5653,95 @@ const flashTurn = (turn) => {
   turn.focus({ preventScroll: true });
   setTimeout(() => turn.classList.remove("crew-found"), 2400);
 };
+// ── What a prompt changed (feature_prompt_changes, hub_turns.py): one quiet line under the prompt, opening its diff ──
+// The line is there only when the prompt's turn edited a file. It opens a sheet over the pane: each file with its counts
+// and every edit as the Changes view draws a diff, built from the transcript (an edit's own patch, or what Claude sent).
+// A count of nothing isn't drawn: a file only added to says +12, not +12 −0.
+const someCounts = (c) => [c.added || !c.removed ? h("span", { class: "n-add", textContent: `+${c.added}` }) : null, c.added && c.removed ? " " : null, c.removed ? h("span", { class: "n-del", textContent: `−${c.removed}` }) : null];
+const closeTurnChanges = (where) => { const box = where && where.querySelector(".pdiff"); if (box && box.pdiffClose) box.pdiffClose(false); };
+const changedLink = (sid, c) => !c || !c.files || !feature("prompt_changes") ? null
+  : h("button", { type: "button", class: "you-changed", "data-key": `changed:${c.n}`, "aria-haspopup": "dialog", title: "What this prompt changed",
+    "aria-label": `What this prompt changed: ${countOf(c.files, "file")}, ${c.added} lines added, ${c.removed} removed`,
+    onclick: (e) => { e.stopPropagation(); openTurnChanges(sid, c.n, e.currentTarget); } },
+    uiIcon("diff"), h("span", { textContent: countOf(c.files, "file") }), h("span", { class: "mono you-changed-n" }, counts(c)));
+const openTurnChanges = async (sid, n, anchor) => {
+  const pane = anchor.closest(".pane-body") || anchor.closest(".pane") || document.body;  // over the conversation, under the pane's head
+  if (pane.pdiff) pane.pdiff.close(false);
+  const back = () => { const again = anchor.isConnected ? anchor : pane.querySelector(`[data-key="changed:${n}"]`); if (again) again.focus({ preventScroll: true }); };
+  const title = h("h2", { id: `pdiff-${sid}-h`, tabindex: "-1", textContent: "What this prompt changed" });
+  const sub = h("div", { class: "pdiff-sub" });
+  const body = h("div", { class: "pdiff-body" });
+  const box = h("section", { class: "pdiff", role: "dialog", tabindex: "-1", "aria-labelledby": title.id },
+    h("header", { class: "pdiff-top" }, h("div", { class: "pdiff-titles" }, title, sub), h("button", { type: "button", class: "icon", "data-key": "pdiff-close", title: "Close (Esc)", "aria-label": "Close", onclick: () => close() }, uiIcon("close"))), body);
+  // Over the whole pane it is a dialog and the chat under it is out of reach (inert); beside the chat on a wide pane it
+  // is a region you can Tab out of. It leaves with a short slide, and with the Chat view when you switch away.
+  let muted = [];
+  const close = (focus = true) => {
+    if (box.classList.contains("leaving")) return;
+    muted.forEach((el) => { el.inert = false; }); muted = [];
+    if (pane.pdiff && pane.pdiff.box === box) pane.pdiff = null;
+    const gone = () => box.remove();
+    if (stillMotion() || !box.isConnected) gone(); else { box.classList.add("leaving"); box.addEventListener("animationend", gone, { once: true }); setTimeout(gone, 200); }
+    if (focus) back();
+  };
+  box.pdiffClose = close;
+  pane.pdiff = { box, close };
+  box.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); } });
+  if (pane === document.body) box.classList.add("whole");
+  pane.append(box);
+  if (box.offsetWidth >= pane.clientWidth - 1) { muted = [...pane.children].filter((el) => el !== box && !el.inert); muted.forEach((el) => { el.inert = true; }); }
+  else box.setAttribute("role", "region");
+  requestAnimationFrame(() => title.focus({ preventScroll: true }));
+  const stop = loadingIn(body, "Reading the changes…", () => box.isConnected);
+  let got;
+  try { got = await api(`/api/sessions/${encodeURIComponent(sid)}/turn?n=${n}`); }
+  catch (error) { stop(); if (box.isConnected) fill(body, retryLine(error.known ? error.message : "The changes didn't load.", () => { close(false); openTurnChanges(sid, n, anchor); })); return; }
+  stop();
+  if (!box.isConnected) return;
+  const said = h("p", { class: "pdiff-said", dir: "auto", textContent: got.text || "" });
+  fill(sub, said,
+    h("p", { class: "pdiff-sum" }, h("span", { textContent: countOf(got.files.length, "file") }), " · ", h("span", { class: "mono" }, someCounts(got))));
+  if (said.scrollHeight > said.clientHeight + 1) {  // a long prompt shows three lines; More shows the rest
+    const more = h("button", { type: "button", class: "pdiff-more", "aria-expanded": "false", textContent: "More", onclick: () => { const open = said.classList.toggle("open"); more.setAttribute("aria-expanded", open ? "true" : "false"); more.textContent = open ? "Less" : "More"; } });
+    said.after(more);
+  }
+  const esc = (t) => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const rowsHtml = (f) => f.hunks.map((hunk, hi) => {
+    const edit = f.edits > 1 && (hi === 0 || f.hunks[hi - 1].edit !== hunk.edit) ? `edit ${hunk.edit} of ${f.edits}` : "";
+    return `<div class="dh" aria-hidden="true">${hi || hunk.old > 1 || hunk.new > 1 ? "⋯" : ""}${edit ? ` <span>${edit}</span>` : ""}</div>`
+      + hunk.rows.map((r) => `<div class="dl ${r[0] === "+" ? "a" : r[0] === "-" ? "d" : r[0] === "\\" ? "n" : ""}"><span class="ln">${r[1] ?? ""}</span><span class="ln">${r[2] ?? ""}</span>`
+        + `<code>${r[0] === "+" ? '<span class="sr-only">added: </span>' : r[0] === "-" ? '<span class="sr-only">removed: </span>' : ""}${esc(r[3]) || " "}</code></div>`).join("");
+  }).join("");
+  const split = (path) => { const at = path.lastIndexOf("/"); return at < 0 ? ["", path] : [path.slice(0, at + 1), path.slice(at + 1)]; };
+  const folded = phone.matches && got.files.length > 1;  // on a phone the files come folded: their names first, a tap opens one
+  let room = phone.matches ? 4000 : 12000;  // rows drawn in all: a phone stops sooner, and says so
+  const files = got.files.map((f, i) => {
+    const [dir, name] = split(shortPath(f.path));
+    const rows = h("div", { class: "review-rows", id: `pdiff-${sid}-${n}-${i}` });
+    const section = h("section", { class: `review-file ${folded ? "viewed" : ""}`, "aria-label": f.path });
+    const fold = h("button", { type: "button", class: "file-fold", "aria-expanded": folded ? "false" : "true", "aria-controls": rows.id, "aria-label": `${folded ? "Show" : "Fold"} ${f.path}`,
+      onclick: () => { const shut = section.classList.toggle("viewed"); fold.setAttribute("aria-expanded", shut ? "false" : "true"); fold.setAttribute("aria-label", `${shut ? "Show" : "Fold"} ${f.path}`); } }, uiIcon("chev"));
+    section.append(h("header", { class: "review-file-top" }, fold,
+      h("span", { class: "file-path pdiff-path", title: f.full || f.path }, dir ? h("span", { class: "faint pdiff-dir" }, (dir.match(/[^/]*\//g) || [dir]).flatMap((part) => [part, h("wbr")])) : null, h("b", { textContent: name })),
+      f.status === "added" ? h("span", { class: "pdiff-new", textContent: "new" }) : null,
+      f.helper ? h("span", { class: "pdiff-by", textContent: "helper" }) : null,
+      h("span", { class: "mono file-counts" }, someCounts(f))), rows);
+    if (f.hidden) fill(rows, h("div", { class: "empty-line", textContent: "Not shown: a file like this can hold keys." }));
+    else if (!f.hunks.length) fill(rows, h("div", { class: "empty-line", textContent: "The transcript doesn't hold this edit's text." }));
+    else {
+      const lines = f.hunks.reduce((n, hk) => n + hk.rows.length, 0), over = lines > room;
+      const hunks = over ? [] : f.hunks;
+      room -= over ? 0 : lines;
+      rows.innerHTML = over ? `<div class="empty-line">Too many lines to draw here. Open the file to read them.</div>`
+        : (f.exact ? "" : `<div class="empty-line pdiff-note">Rebuilt from what Claude sent, so line numbers aren't known.</div>`) + rowsHtml({ ...f, hunks })
+        + (f.cut ? `<div class="empty-line">More lines than fit here. Open the file to read the rest.</div>` : "");
+    }
+    return section;
+  });
+  fill(body, files,
+    got.shell ? h("p", { class: "pdiff-foot", textContent: "Claude also ran commands in this turn. What they changed isn't in the transcript, so it isn't shown here." }) : null,
+    !got.files.length ? h("div", { class: "empty-line", textContent: "This prompt changed no files." }) : null);
+};
 function pageSession(startLayout) {
   let layout = startLayout, ids = leavesOf(layout);
   const stage = h("div", { class: "stage" });
@@ -5871,7 +6036,7 @@ function pageSession(startLayout) {
   // A file shared through the hub goes in as its path under uploads/: what you said shows it as a picture or its name, not the path.
   const UPLOADED = /(?:^|\s)(\/\S*?\/uploads\/[0-9a-f]{8}\/(?:\\ |\S)+)/g;
   const CARRIED = /^This session is being continued from a previous conversation/;
-  const youTurn = (id, text, media) => {
+  const youTurn = (id, text, media, changed) => {
     if (/^\[Request interrupted by user[^\]]*\]$/.test(text.trim())) return h("div", { class: "turn stopped", textContent: "You stopped Claude" });
     if (CARRIED.test(text)) return h("details", { class: "turn carried" }, h("summary", {}, uiIcon("history"), h("span", { textContent: "Earlier conversation summarised here" }), uiIcon("chev")), markdown(text.replace(/<\/?system-reminder>/g, ""), { sid: id }));
     const shared = [...text.matchAll(UPLOADED)].map((m) => m[1].replace(/\\ /g, " "));
@@ -5884,7 +6049,7 @@ function pageSession(startLayout) {
     const more = long ? h("button", { type: "button", class: "linkish said-more", "aria-expanded": "false", textContent: "Show all",
       onclick: (e) => { const turn = e.currentTarget.closest(".turn"), open = turn.classList.toggle("open"); e.currentTarget.textContent = open ? "Show less" : "Show all"; e.currentTarget.setAttribute("aria-expanded", String(open)); } }) : null;
     return h("div", { class: `turn you ${long ? "long" : ""}`, role: "group", "aria-label": "You said" }, said ? h("div", { class: "said", dir: "auto" }, inline(said, { sid: id })) : null, more,
-      mediaBlock(id, media),
+      mediaBlock(id, media), changedLink(id, changed),
       rest.length ? h("div", { class: "you-files" }, rest.map((path) => {
         const name = path.split("/").pop().replace(/^[0-9a-f]{4}-/, "");
         return kindOf(path) === "image" ? h("button", { type: "button", class: "you-shot", title: name, onclick: () => openPreview({ sid: id, path, name }) }, h("img", { src: thumbUrl(id, { path }), alt: name, loading: "lazy" }))
@@ -5902,7 +6067,7 @@ function pageSession(startLayout) {
     turnKept.set(key, node);
     return node;
   };
-  const drawTurn = (id, item) => item.kind === "you" ? youTurn(id, item.text, item.media)
+  const drawTurn = (id, item) => item.kind === "you" ? youTurn(id, item.text, item.media, item.changed)
     : item.kind === "claude" ? h("div", { class: "turn claude" }, markdown(item.text, { sid: id }), mediaBlock(id, item.media))
     : item.kind === "image" ? h("button", { class: "turn shot", title: "Open this image", onclick: () => openPreview({ sid: id, blob: item.blob, name: "Pasted image" }) }, h("img", { src: thumbUrl(id, item), alt: "Pasted image", loading: "lazy" }))
     : item.kind === "ask" ? askTurn(item)
@@ -6019,6 +6184,7 @@ function pageSession(startLayout) {
   const crewKept = (id, mode) => { const all = { ...saved.get("crewBy", {}) }; if (mode) { all[id] = mode; saved.set("crewModeLast", mode); } else delete all[id]; saved.set("crewBy", all); };
   const showCrew = (entry, mode, pick, how) => {
     if (!entry.body || !window.hubCrew) return;
+    closeTurnChanges(entry.body);
     closeReader(entry, false);
     if (!entry.crew) {
       entry.crew = hubCrew.view(entry.id, mode, { onJump: (p) => jumpTo(entry, p), onMode: (m) => { entry.crewMode = m; crewKept(entry.id, m); }, session });
@@ -6078,6 +6244,7 @@ function pageSession(startLayout) {
     }
   };
   const switchView = (entry, view, how = "click") => {
+    if (view !== "chat") closeTurnChanges(entry.body);
     saved.set(viewKey(), view);
     const chat = view === "chat", terminal = entry.terminal;
     if (!terminal || chat === !!entry.chat) return;
@@ -7284,7 +7451,8 @@ function lessonsView(name, { search, write }) {
   const base = `#/p/${P(name)}/memory`, opened = new Set();
   const kinds = h("nav", { class: "mem-kinds", "aria-label": "Kinds of lesson" }), start = h("div", { class: "mem-start" }), list = h("div", { class: "mem-list" });
   const said = h("div", { class: "sr-only", role: "status" }), fresh = h("div", { class: "mem-fresh rv-sheet", role: "status", hidden: true });
-  const el = h("div", { class: "mem" }, kinds, h("div", { class: "mem-main" }, start, said, list, fresh));
+  const check = feature("memory_history") ? auditBox(name) : null;
+  const el = h("div", { class: "mem" }, kinds, h("div", { class: "mem-main" }, start, check ? check.box : null, said, list, fresh));
   let data = null, kind = "", asked = 0, seen = null;
   const cue = edgeCue(kinds);
   const needle = () => { const q = search.value.trim().toLowerCase(); return q.length > 1 ? q : ""; };
@@ -7331,7 +7499,8 @@ function lessonsView(name, { search, write }) {
     const has = [data.written.org || data.written.steering ? "your rules" : null, !s.titles ? null : over ? "lesson titles, pinned ones first" : "a list of lesson titles"].filter(Boolean).join(" and ");
     if (!has) { fill(start, h("p", { textContent: "Sessions start with nothing from this memory yet." })); return; }
     fill(start, h("p", {}, `Every session starts with ${has}. `,
-      h("span", { class: "mem-size", title: `${n(s.wanted)} of ${n(s.limit)} characters`, textContent: over ? "That is more than fits, so some is left out." : `${roomWords(s.wanted / s.limit)} of the room is used.` })),
+      h("span", { class: "mem-size", title: `${n(s.wanted)} of ${n(s.limit)} characters`, textContent: over ? "That is more than fits, so some is left out." : `${roomWords(s.wanted / s.limit)} of the room is used.` }),
+      check && data.lessons.length ? [" ", h("button", { type: "button", class: "mem-check", "data-key": "audit", "aria-controls": check.box.id, "aria-expanded": check.box.hidden ? "false" : "true", textContent: "Check this memory", onclick: (e) => { e.currentTarget.setAttribute("aria-expanded", "true"); check.run(); } })] : null),
     h("div", { class: `mem-meter ${over ? "over" : ""}`, "aria-hidden": "true" }, h("i", { style: `width:${Math.min(100, Math.round(100 * s.wanted / s.limit))}%` })));
   };
   const draw = () => {
@@ -7348,6 +7517,7 @@ function lessonsView(name, { search, write }) {
     cue();
     drawStart();
     start.hidden = !!q || (!!kind && kind !== "rule");
+    if (check && start.hidden) check.hide(false);
     let at = 0;
     const section = (key, word, rows, whole) => {
       const few = whole || q ? rows : rows.slice(0, MEM_FEW), rule = key === "rule";
@@ -7386,13 +7556,169 @@ function lessonsView(name, { search, write }) {
   };
   return { el, draw, load, update, show: (next) => { kind = next; draw(); const on = kinds.querySelector(".on"); if (on) inSight(kinds, on); } };
 }
+// ── Memory's history and its check (feature_memory_history, hub_memhist.py) ──
+// History is the kit's own log of writes, newest first, each opening to the commit's diff. Undo is the kit's guarded undo,
+// offered only where it can work. The check runs the kit's audit when asked and links each finding to its line.
+let memMark = null;  // a line a link asked to see: {file, text}, marked when that file opens
+const MH_FEW = 60;  // rows shown before "Show older"
+const mhFile = (file) => file === "ORG.md" ? "your principles" : file === "STEERING.md" ? "Steering" : file.replace(/^(project|inbox)\//, "").replace(/^agents\/(.*)\/scratch\.md$/, "$1's notes").replace(/\.md$/, "");
+const mhSaid = (row) => {
+  const f = mhFile(row.file);
+  return { add: `Added a line to ${f}`, edit: `Edited a line in ${f}`, remove: `Removed a line from ${f}`, restore: `Put a line back in ${f}`, retire: `Retired a line of ${f}` }[row.kind]
+    || (row.file === "ORG.md" || row.file === "STEERING.md" ? `Changed ${f}` : row.file.startsWith("inbox/") ? `Took ${f} out of the inbox` : `Changed ${f}`);
+};
+const mhDay = (when) => { const t = Date.parse(when); if (Number.isNaN(t)) return when.slice(0, 10); const d = new Date(t), now = new Date(), y = new Date(now); y.setDate(now.getDate() - 1); return d.toDateString() === now.toDateString() ? "Today" : d.toDateString() === y.toDateString() ? "Yesterday" : dayOf(t / 1000); };
+const mhTime = (when) => when.slice(11, 16);
+// The lines a link should land on: its words without the marks markdown takes away.
+const markProbe = (text) => (text || "").replace(/^- (\[\d{4}-\d{2}-\d{2}\] )?/, "").replace(/`|\*\*/g, "").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\s+/g, " ").trim().slice(0, 48);
+const markLine = (detail, path) => {
+  if (memMark && (memMark.file !== path || Date.now() - memMark.at > 4000)) memMark = null;  // a file opened twice as the page settles is marked both times
+  if (!memMark) return;
+  const probe = markProbe(memMark.text);
+  if (!probe) return;
+  const found = [...detail.querySelectorAll("li, p")].filter((el) => el.textContent.replace(/\s+/g, " ").includes(probe)).pop();
+  if (!found) return;
+  found.classList.add("mem-marked");
+  found.tabIndex = -1;
+  found.scrollIntoView({ block: "center", behavior: reduced() ? "auto" : "smooth" });
+  found.focus({ preventScroll: true });
+};
+function historyView(name, { search }) {
+  const base = `#/p/${P(name)}/memory`, opened = new Set(), diffs = new Map();
+  const list = h("div", { class: "mh-list" }), said = h("div", { class: "sr-only", role: "status" });
+  const el = h("div", { class: "mh", hidden: true }, said, list);
+  let data = null, asked = 0, shown = MH_FEW, sig = "";
+  const needle = () => { const q = search.value.trim().toLowerCase(); return q.length > 1 ? q : ""; };
+  const holds = (row, q) => !q || [row.file, row.who, row.agent, row.why, row.was, row.now, row.added, mhSaid(row)].some((part) => (part || "").toLowerCase().includes(q));
+  const diffOf = (got) => h("div", { class: "mh-diff", role: "group", "aria-label": "What changed" }, got.diff.map(([sign, text]) => sign === "@"
+    ? h("div", { class: "mh-hunk", textContent: text ? `line ${text}` : "" })
+    : h("div", { class: `mh-dl ${sign === "+" ? "a" : sign === "-" ? "d" : ""}` }, h("span", { class: "mh-sign", "aria-hidden": "true", textContent: sign === " " ? "" : sign === "-" ? "−" : "+" }), h("code", { dir: "auto" }, sign === "+" || sign === "-" ? h("span", { class: "sr-only", textContent: sign === "+" ? "added: " : "removed: " }) : null, text || " "))),
+    got.cut ? h("div", { class: "mh-hunk", textContent: "The rest is in the commit." }) : null);
+  // Asked first, and only the write itself says "Undoing…": the button reads as it is while the question is open
+  const undo = async (row, button) => {
+    const ok = await confirmStep({ title: "Undo this write?", body: `${mhSaid(row)}, by ${row.who}. Undo puts the line back as it was before. It is a new write, so it shows here too and can be undone in turn.`, yes: "Undo", no: "Keep it" });
+    if (!ok) { button.focus(); return; }
+    await once("Undoing…", () => undone(row), button)();
+  };
+  const undone = async (row) => {
+    await api(`/api/p/${P(name)}/undo`, { row: row.row });
+    toast(`Undone. The line is back in ${mhFile(row.file)}.`);
+    opened.clear();
+    diffs.clear();
+    await load();
+    const first = list.querySelector(".mem-row");
+    if (first) first.focus({ preventScroll: true });
+  };
+  const inside = async (row, box) => {
+    if (!diffs.has(row.row)) {
+      const settled = loadingIn(box, "Reading…");
+      try { diffs.set(row.row, await api(`/api/p/${P(name)}/change?row=${row.row}`)); } catch { settled(); fill(box, retryLine("That change didn't load.", () => inside(row, box))); return; }
+      settled();
+    }
+    const got = diffs.get(row.row);
+    const undoBtn = row.undo ? h("button", { type: "button", class: "btn", "data-key": `undo:${row.row}`, textContent: "Undo this write" }) : null;
+    if (undoBtn) undoBtn.onclick = () => undo(row, undoBtn);
+    fill(box, got.diff.length ? diffOf(got) : h("p", { class: "empty-line", textContent: "The log kept no text for this change." }),
+      h("div", { class: "mh-acts" }, undoBtn,
+        row.file.endsWith(".md") ? h("a", { class: "rv-link", href: `${base}/${row.file}`, textContent: `Open ${mhFile(row.file)}` }) : null,
+        h("span", { class: "mh-by" }, `${row.agent}${got.commit ? " · " : ""}`, got.commit ? h("code", { textContent: got.commit }) : null)));
+  };
+  const item = (row, q) => {
+    const key = String(row.row), box = h("div", { class: "mem-more mh-more", id: `mh-${key}` });
+    const paint = () => {
+      const open = opened.has(key);
+      btn.setAttribute("aria-expanded", open ? "true" : "false");
+      wrap.classList.toggle("open", open);
+      box.hidden = !open;
+      if (open && !box.childElementCount) inside(row, box);
+    };
+    const btn = h("button", { type: "button", class: "rv-row mem-row mh-row", "data-key": `change:${key}`, "aria-controls": box.id, onclick: () => { if (!opened.delete(key)) opened.add(key); paint(); } },
+      h("span", { class: "chev-s" }, svg(UI.chev)),
+      h("span", { class: "mem-said" }, h("span", { class: "mem-t", dir: "auto" }, plainWords(mhSaid(row), q)), row.why ? h("span", { class: "mem-why", dir: "auto", title: row.why }, plainWords(row.why, q)) : null),
+      h("span", { class: "mem-meta" }, h("span", { class: `mh-who ${row.agent === "human" ? "you" : ""}`, title: row.agent, textContent: row.who }), h("time", { dateTime: row.when, title: row.when.replace("T", " "), textContent: mhTime(row.when) })));
+    const wrap = h("div", { class: "mem-item" }, btn, box);
+    paint();
+    return wrap;
+  };
+  const draw = () => {
+    if (!data || el.hidden) return;  // drawn only while shown, so the lessons' rows are the only ones on the page otherwise
+    const q = needle(), rows = data.rows.filter((row) => holds(row, q)), few = q ? rows : rows.slice(0, shown);
+    const now = JSON.stringify([q, shown, data.rows.map((row) => [row.row, row.undo])]);
+    if (now === sig) return;
+    sig = now;
+    said.textContent = q ? (rows.length ? `${rows.length} ${rows.length === 1 ? "change" : "changes"}` : `No change says “${search.value.trim()}”`) : "";
+    if (!data.rows.length) { fill(list, emptyState("No changes yet", "Each time an agent, a dream or you write to this memory, the change shows here with who made it and why.")); return; }
+    const days = [];
+    few.forEach((row) => { const day = mhDay(row.when); if (!days.length || days[days.length - 1][0] !== day) days.push([day, []]); days[days.length - 1][1].push(row); });
+    fill(list, days.map(([day, rows_]) => h("section", { class: "rv-sec mem-sec mh-day", "aria-label": day }, h("header", {}, h("h2", { textContent: day })), rows_.map((row) => item(row, q)))),
+      q && !rows.length ? h("div", { class: "empty-line retry-line results-none" }, h("span", { textContent: `No change says “${search.value.trim()}”` }), h("button", { type: "button", class: "retry", textContent: "Clear search", onclick: () => { search.value = ""; draw(); search.focus(); } })) : null,
+      !q && rows.length > few.length ? h("button", { type: "button", class: "rv-link mem-all", "data-key": "mh-older", textContent: `Show older (${rows.length - few.length})`, onclick: () => { shown += MH_FEW; draw(); } }) : null,
+      !q && data.total > data.rows.length && rows.length <= few.length ? h("p", { class: "sec-note", textContent: `The ${data.total - data.rows.length} oldest are in the store's CHANGELOG.md.` }) : null);
+  };
+  const load = async () => {
+    const mine = ++asked, settled = data ? () => {} : loadingIn(list, "Loading…", () => mine === asked);
+    let got;
+    try { got = await api(`/api/p/${P(name)}/changes`); } catch { settled(); if (mine === asked && !data) fill(list, retryLine("History didn't load.", load)); return; }
+    settled();
+    if (mine !== asked) return;
+    data = got;
+    draw();
+    return got;
+  };
+  const show = (on) => { el.hidden = !on; if (on) draw(); else { fill(list); sig = ""; } };
+  return { el, draw, load, show, has: () => data ? data.total > 0 : null };
+}
+// The check: asked for, never run by itself. A short list, each finding a link to its line.
+function auditBox(name) {
+  const base = `#/p/${P(name)}/memory`, n = (x) => x.toLocaleString("en");
+  const box = h("div", { class: "mem-audit", id: "mem-audit", role: "region", "aria-label": "Memory check", hidden: true });
+  // Closed or hidden, the link that opens it says so; Escape inside it closes it and gives the keys back to that link
+  const opener = () => document.querySelector("[data-key=audit]");
+  const hide = (focus = true) => { box.hidden = true; const b = opener(); if (b) { b.setAttribute("aria-expanded", "false"); if (focus) b.focus(); } };
+  box.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); hide(); } });
+  const link = (one, words, label) => h("a", { class: "rv-link", href: `${base}/${one.file}`, title: one.text || one.file, "aria-label": label, onclick: () => { memMark = { file: one.file, text: one.text, at: Date.now() }; } }, words || `${fileWord(one.file)} line ${one.line}`);
+  const finding = (title, note, links, more) => h("li", { class: "ma-item" }, h("b", { textContent: title }), note ? h("span", { class: "ma-note", textContent: note }) : null,
+    links && links.length ? h("span", { class: "ma-links" }, links.flatMap((l, i) => i ? [", ", l] : [l]), more ? ` and ${more} more` : null) : null);
+  const draw = (a) => {
+    const s = a.start, over = s && s.wanted > s.limit;
+    const items = [
+      over ? finding("More loads at start than fits", `${n(s.wanted)} of ${n(s.limit)} characters`) : null,  // under the limit, the start line above already says it
+      a.pairs ? finding(`${a.pairs} ${a.pairs === 1 ? "pair of lines says" : "pairs of lines say"} nearly the same thing`, "", a.same.slice(0, 4).map(([x, y]) => h("span", { class: "nb" }, x.file === y.file
+        ? [link(x, `${fileWord(x.file)} lines ${x.line}`, `${fileWord(x.file)} line ${x.line}`), " and ", link(y, String(y.line), `${fileWord(y.file)} line ${y.line}`)]
+        : [link(x), " and ", link(y)])), Math.max(0, a.pairs - 4)) : null,
+      a.counts.missing ? finding(`${a.counts.missing} ${a.counts.missing === 1 ? "line names a missing file" : "lines name a missing file"}`, "", a.missing.slice(0, 5).map((x) => link(x, h("span", {}, `${fileWord(x.file)} line ${x.line}`, " (", h("code", { textContent: x.name }), ")"))), Math.max(0, a.counts.missing - 5)) : null,
+      a.counts.old ? finding(`${a.counts.old} ${a.counts.old === 1 ? "line is" : "lines are"} over ${a.days} days old with no write since`, "Kept unless a dream finds them wrong.", a.old.slice(0, 5).map((x) => link(x)), Math.max(0, a.counts.old - 5)) : null];
+    const clean = !a.pairs && !a.counts.missing && !a.counts.old && !over;
+    fill(box, h("div", { class: "ma-head" }, h("h3", { textContent: "Memory check" }), h("button", { type: "button", class: "icon", "data-key": "audit-close", title: "Close the check", "aria-label": "Close the check", onclick: () => hide() }, uiIcon("close"))),
+      h("ul", { class: "ma-list" }, items, clean ? h("li", { class: "ma-item ma-clean", textContent: `Nothing to tidy in ${a.lines} ${a.lines === 1 ? "line" : "lines"}: no repeats, no missing files, nothing old.` }) : null),
+      h("p", { class: "ma-foot", textContent: "Nothing is changed by the check. The next dream looks at the same things." }));
+  };
+  const run = async () => {
+    box.hidden = false;
+    const settled = loadingIn(box, "Checking…");
+    let got;
+    try { got = await api(`/api/p/${P(name)}/audit`); } catch (error) { settled(); fill(box, retryLine(error.known ? error.message : "The check didn't run.", run)); return; }
+    settled();
+    draw(got);
+    const head = box.querySelector("h3");
+    if (head) { head.tabIndex = -1; head.focus({ preventScroll: true }); }
+  };
+  return { box, run, hide };
+}
 function pageMemory(name, rest) {
   const drawTop = () => { const now = project(name); if (now && differs(top_, "memory", tabsKey(now))) projectTop(now, "memory", []); };
   drawTop();
   // Two ways to read one store: its lessons, which is the way in, and its files as they are, where yours are edited.
-  const inFiles = (at) => !!at && at !== "lessons" && !at.startsWith("lessons/"), kindIn = (at) => at && at.startsWith("lessons/") ? at.slice(8) : "";
-  let filed = inFiles(rest), listed = false, editNext = "";
-  page.update = () => { drawTop(); if (!filed) lessons.update(); };
+  // A third, with feature_memory_history: its history, the kit's log of writes (memory/changes; history/ is a folder of the store).
+  const logs = feature("memory_history"), inLog = (at) => logs && at === "changes";
+  if (!logs && rest === "changes") rest = "";  // an old link to History with the feature off opens Lessons, not a file called "changes"
+  const inFiles = (at) => !!at && at !== "lessons" && !at.startsWith("lessons/") && !inLog(at), kindIn = (at) => at && at.startsWith("lessons/") ? at.slice(8) : "";
+  let filed = inFiles(rest), logged = inLog(rest), listed = false, editNext = "", heard = 0;
+  page.update = () => {
+    drawTop();
+    if (!filed && !logged) lessons.update();
+    if (logs && Date.now() - heard > 10000) { heard = Date.now(); hist.load().then(paintWays); }  // a write meanwhile: the list grows in place, and History shows once there is one
+  };
   const root = h("div", { class: "rv-page memory" });
   view.append(root);
   const results = h("div");
@@ -7425,18 +7751,25 @@ function pageMemory(name, rest) {
     markNav();
   };
   const search = h("input", { class: "search", type: "search", "aria-label": "Search memory", autocomplete: "off",
-    oninput: () => { clearTimeout(wait); if (filed) wait = setTimeout(runSearch, 180); else lessons.draw(); },
-    onkeydown: (e) => { if (e.key === "Escape" && search.value) { e.preventDefault(); e.stopPropagation(); if (filed) clearSearch(); else { search.value = ""; lessons.draw(); } } } });
+    oninput: () => { clearTimeout(wait); if (filed) wait = setTimeout(runSearch, 180); else if (logged) hist.draw(); else lessons.draw(); },
+    onkeydown: (e) => { if (e.key === "Escape" && search.value) { e.preventDefault(); e.stopPropagation(); if (filed) clearSearch(); else { search.value = ""; if (logged) hist.draw(); else lessons.draw(); } } } });
   const write = (path) => { editNext = path; search.value = ""; go(`#/p/${P(name)}/memory/${path}`); };  // your own file, with its editor open
   const lessons = lessonsView(name, { search, write });
-  const ways = [["lessons", "Lessons", `#/p/${P(name)}/memory`], ["files", "Files", `#/p/${P(name)}/memory/ORG.md`]].map(([key, word, href]) => h("button", { type: "button", textContent: word, "data-key": `memory-${key}`, onclick: () => { if ((key === "files") !== filed) go(href); } }));
+  const hist = historyView(name, { search });
+  const modeOf = () => filed ? "files" : logged ? "changes" : "lessons";
+  const ways = [["lessons", "Lessons", `#/p/${P(name)}/memory`], ["files", "Files", `#/p/${P(name)}/memory/ORG.md`], ...(logs ? [["changes", "History", `#/p/${P(name)}/memory/changes`]] : [])]
+    .map(([key, word, href]) => h("button", { type: "button", textContent: word, "data-key": `memory-${key}`, onclick: () => { if (key !== modeOf()) go(href); } }));
+  // History is offered whenever the feature is on, so the bar never shifts as the log answers; an empty log says so in it.
+  const paintWays = () => {};
   const filesBox = h("div", { class: "mem-filed" }, listPicker(list, "File"), found, results, split);
   const turn = () => {
-    ways.forEach((b) => { const on = (b.dataset.key === "memory-files") === filed; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on ? "true" : "false"); });
-    lessons.el.hidden = filed; filesBox.hidden = !filed;
-    search.placeholder = filed ? "Search every file" : "Search what Claude remembers";
+    ways.forEach((b) => { const on = b.dataset.key === `memory-${modeOf()}`; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on ? "true" : "false"); });
+    paintWays();
+    lessons.el.hidden = filed || logged; filesBox.hidden = !filed; hist.show(logged);
+    search.placeholder = filed ? "Search every file" : logged ? "Search the history" : "Search what Claude remembers";
   };
-  root.append(h("div", { class: "mem-bar" }, search, h("div", { class: "seg", role: "group", "aria-label": "Show memory as" }, ways)), lessons.el, filesBox);
+  root.append(h("div", { class: "mem-bar" }, search, h("div", { class: "seg", role: "group", "aria-label": "Show memory as" }, ways)), lessons.el, filesBox, hist.el);
+  if (logs) { heard = Date.now(); hist.load().then(paintWays); }
   const open = async (path) => {
     const asked = ++openId;
     const settled = loadingIn(detail, "Loading…", () => asked === openId);
@@ -7463,8 +7796,8 @@ function pageMemory(name, rest) {
       fill(detail,
         h("div", { class: "doc-top" }, own ? h("h2", { class: "doc-title", dir: "auto", textContent: own.textContent }) : h("h2", { textContent: titleOf }), file.editable ? h("button", { class: "btn", textContent: "Edit", "data-key": "edit", onclick: edit }) : null),
         doc || h("p", { class: "empty-line", textContent: path === "steering" ? "Tell dreaming what to look for and what to ignore." : "Nothing here yet" }),
-        file.history.length ? h("section", { class: "history" }, h("h3", { textContent: "History" }), file.history.map((row) => h("div", { class: "h-row" },
-          h("time", { dateTime: row.when, textContent: `${dayOf(Date.parse(`${row.when.slice(0, 10)}T12:00:00`) / 1000)} ${row.when.slice(11, 16)}` }), h("span", { class: "who", textContent: row.agent }), h("span", { class: "why", dir: "auto" }, row.why, changeLine(row))))) : null);
+        file.history.length ? h("section", { class: "history" }, h("h3", { textContent: "Changes" }), file.history.map((row) => h("div", { class: "h-row" },
+          h("time", { dateTime: row.when, textContent: `${dayOf(Date.parse(`${row.when.slice(0, 10)}T12:00:00`) / 1000)} ${row.when.slice(11, 16)}` }), h("span", { class: "who", title: row.agent, textContent: row.who || row.agent }), h("span", { class: "why", dir: "auto" }, row.why, changeLine(row))))) : null);
     };
     const edit = () => {
       const area = h("textarea", { class: "edit", value: file.content, spellcheck: false, "aria-label": `Edit ${titleOf}`, onkeydown: (e) => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") { e.preventDefault(); saveNow(); } } });
@@ -7501,6 +7834,7 @@ function pageMemory(name, rest) {
       area.focus();
     };
     show_();
+    markLine(detail, path);
     if (editNext === path && file.editable) edit();
     editNext = "";
   };
@@ -7529,6 +7863,7 @@ function pageMemory(name, rest) {
   const enter = () => {
     turn();
     canEdit = false;
+    if (logged) { navKey = ""; hist.load(); drawStatus(); return; }
     if (!filed) { navKey = ""; lessons.show(kindIn(rest)); lessons.load(); drawStatus(); return; }
     if (!listed) loadFiles(); else { paintChips(); navKey = selected; markNav(); open(selected); }
     if (search.value.trim()) runSearch();
@@ -7536,16 +7871,17 @@ function pageMemory(name, rest) {
   enter();
   // Opening another file or kind only swaps what is read, so focus, the strips and the lists stay where they are.
   page.retarget = (next) => {
-    const was = filed;
+    const was = modeOf();
     page.dirty = null;
-    rest = next; filed = inFiles(next);
+    rest = next; filed = inFiles(next); logged = inLog(next);
     if (filed) selected = next;
-    if (was !== filed) {
+    if (was !== modeOf()) {
       if (!filed) { clearTimeout(wait); searchId++; fill(results); found.textContent = ""; split.style.display = ""; }  // what you searched for carries over
       view.scrollTop = 0;
       enter();
       return;
     }
+    if (logged) return;
     if (!filed) { navKey = ""; lessons.show(kindIn(next)); view.scrollTop = 0; return; }
     paintChips();
     navKey = selected;
@@ -7553,9 +7889,9 @@ function pageMemory(name, rest) {
     open(selected);
     if (document.activeElement === document.body || document.activeElement === view) focusFile();
   };
-  bind(() => [["j k", "move"], ["↵", "open"], ["/", "search"], ...(!filed ? [["e", "edit rules"]] : canEdit ? [["e", "edit"]] : []), ["esc", "project"]], {
+  bind(() => [["j k", "move"], ["↵", "open"], ["/", "search"], ...(logged ? [] : !filed ? [["e", "edit rules"]] : canEdit ? [["e", "edit"]] : []), ["esc", "project"]], {
     "/": () => search.focus(),
-    e: () => { if (!filed) { write("ORG.md"); return; } const area = detail.querySelector("textarea.edit"); if (area) { area.focus(); return; } const b = detail.querySelector("[data-key=edit]"); if (b) b.click(); },
+    e: () => { if (logged) return; if (!filed) { write("ORG.md"); return; } const area = detail.querySelector("textarea.edit"); if (area) { area.focus(); return; } const b = detail.querySelector("[data-key=edit]"); if (b) b.click(); },
   });
 }
 
@@ -9081,10 +9417,16 @@ const knownModel = (id) => MODELS.some((m) => m.id === id);
 const startPrefs = (name) => {
   const own = (project(name) || {}).start, legacy = saved.get(`prefs:${name}`, {}) || {};
   const firstModel = knownModel("opus") ? "opus" : (MODELS[0] || {}).id || "";
+  const chosen = presets().find((x) => x.default);  // the default preset wins over the last one used (never one that skips permissions)
+  if (chosen && chosen.mode !== "bypassPermissions") return { mode: chosen.mode, model: knownModel(chosen.model) ? chosen.model : firstModel, effort: chosen.effort || "", code: !!chosen.code, tree: !!chosen.worktree };
   if (own) return { mode: own.mode || "auto", model: knownModel(own.model) ? own.model : pref("default_model", "") || firstModel, effort: own.effort || "", code: !!own.code };
   const model = [pref("default_model", ""), legacy.model].find(knownModel) || firstModel;
   return { mode: pref("default_mode", "") || legacy.mode || "auto", model, effort: pref("default_effort", "") || legacy.effort || "", code: !!legacy.code };
 };
+// Launch presets (feature_presets): named sets of what New session offers, kept in Settings so every device has them.
+const PRESETS_MOST = 8;  // as hub_settings.py allows
+const presets = () => feature("presets") ? (pref("start_presets", []) || []) : [];
+const presetFacts = (x) => [modeName(x.mode) || x.mode, modelName(x.model) || x.model, x.effort ? `${x.effort === "xhigh" ? "Extra high" : x.effort[0].toUpperCase() + x.effort.slice(1)} effort` : "", x.worktree ? "own worktree" : "", x.code ? "Code Mode" : ""].filter(Boolean).join(" · ");
 const keepStart = (name, prefs) => {
   const choice = { mode: prefs.mode, model: prefs.model, effort: prefs.effort, code: !!prefs.code };
   saved.set(`prefs:${name}`, choice);
@@ -9108,7 +9450,7 @@ const settingGroups = () => {
 const SETTING_LEADS = {
   appearance: "How the hub looks on this and every other device.",
   notifications: "What tells you, and how. System notifications appear even when the hub isn't in front.",
-  sessions: "What a new session starts with. A project keeps the choice its last session started with, and that wins.",
+  sessions: () => `What a new session starts with. A project keeps the choice its last session started with, and that wins${feature("presets") ? ", unless one of your presets is the default" : ""}.`,
   terminal: "How a session's terminal looks and copies, and the lines it tells you about.",
   sidebar: "How the sidebar lists sessions and projects, and how many panes a split holds.",
   catcher: "The Dream Catcher works through what dreams left for you and finishes it, or recommends what to do with each.",
@@ -10045,7 +10387,7 @@ function pageSettings() {
 
   const row = (item) => {
     const id = `set-${item.name}`, s = said[item.name], many = (item.choices || []).length > 4 || item.kind === "model";
-    const wide = ["models", "projects", "worktree", "triggers", "font"].includes(item.kind) || many;
+    const wide = ["models", "projects", "worktree", "triggers", "font", "presets"].includes(item.kind) || many;
     const playable = (name) => name !== "off" && (!Array.isArray(window.hubSounds) || window.hubSounds.includes(name));
     const play = item.sound && typeof window.hubPlaySound === "function" ? h("button", { type: "button", class: "btn play", disabled: !playable(value(item.name)), "data-key": `${id}:play`, title: "Play this sound", onclick: () => window.hubPlaySound(value(item.name), value("sound_volume")) }, "Play") : null;
     return h("div", { class: `set-row ${wide ? "wide" : ""} ${item.kind === "switch" ? "inline" : ""} ${many ? "many" : ""}`, "data-setting": item.name },
@@ -10053,7 +10395,7 @@ function pageSettings() {
       h("div", { class: "set-control" }, control(item), play),
       h("span", { class: `set-said ${s ? "on" : ""} ${s && s.bad ? "bad" : ""}`, "data-said": item.name, role: s && s.bad ? "alert" : "status", textContent: s ? s.text : "" }));
   };
-  const schemaRows = (section) => settingsData.schema.filter((item) => item.section === section && !item.hidden).map(row);
+  const schemaRows = (section) => settingsData.schema.filter((item) => item.section === section && !item.hidden && (item.kind !== "presets" || feature("presets"))).map(row);
 
   const sections = {
     appearance: () => {
@@ -10071,7 +10413,12 @@ function pageSettings() {
         h("div", { class: "set-control" }, state === "none" ? null : h("button", { type: "button", class: "btn", "data-key": "notify-browser", textContent: state === "on" ? "Turn off here" : state === "denied" ? "How to allow" : "Turn on here", onclick: async () => { await toggleNotify(); draw(true); } }))),
         schemaRows("notifications")];
     },
-    sessions: () => [schemaRows("sessions"), h("div", { class: "set-row" }, h("div", { class: "set-label" }, h("span", { class: "set-name", textContent: "Projects' own choices" }),
+    sessions: () => [schemaRows("sessions").flatMap((el) => {
+      // A default preset decides what Mode, Model and Effort would: said under them, so they don't seem to do nothing.
+      const chosen = presets().find((x) => x.default && x.mode !== "bypassPermissions");
+      if (chosen && el.dataset.setting === "default_effort") el.append(h("p", { class: "set-note preset-rules", "data-key": "preset-rules" }, "Your default preset, ", h("b", { dir: "auto", textContent: chosen.name }), ", decides Mode, Model and Effort. These three apply again once no preset is the default."));
+      return [el];
+    }), h("div", { class: "set-row" }, h("div", { class: "set-label" }, h("span", { class: "set-name", textContent: "Projects' own choices" }),
       h("span", { class: "set-help", textContent: `${S.projects.filter((p) => p.start).length} of ${S.projects.length} projects keep the choice their last session started with.` })),
       h("div", { class: "set-control" }, h("button", { type: "button", class: "btn", "data-key": "forget-starts", disabled: !S.projects.some((p) => p.start), textContent: "Use these everywhere", onclick: guard(async () => {
         if (!(await confirmStep({ title: "Use these defaults in every project?", body: "Each project forgets the mode, model and effort its last session started with. Its next session starts from the defaults above.", yes: "Use everywhere", no: "Keep them" }))) return;
@@ -10159,7 +10506,7 @@ function pageSettings() {
     if (tab === "sync" && !list) syncPart.start(); else syncPart.stop();
     if (list) { fill(body); return; }
     const current = SETTING_PAGES().find((s) => s.id === tab);
-    fill(body, h("h2", { class: "set-title", textContent: current.title }), h("p", { class: "set-lead", textContent: SETTING_LEADS[tab] || "" }), h("div", { class: `set-rows set-${tab}` }, (sections[tab] || (() => schemaRows(tab)))()));
+    fill(body, h("h2", { class: "set-title", textContent: current.title }), h("p", { class: "set-lead", textContent: (typeof SETTING_LEADS[tab] === "function" ? SETTING_LEADS[tab]() : SETTING_LEADS[tab]) || "" }), h("div", { class: `set-rows set-${tab}` }, (sections[tab] || (() => schemaRows(tab)))()));
   };
   const follow = () => draw(false);
   window.addEventListener("hub:settings", follow);
@@ -11341,7 +11688,12 @@ window.addEventListener("keydown", (e) => {
     return;
   }
   // This listener runs first (capture). Esc inside something that closes itself on Esc is that thing's, not "go up a page".
-  if (key === "Escape" && e.target.closest && e.target.closest(".review, .peek-pop, .line-note-edit, .side-panel")) return;
+  if (key === "Escape" && e.target.closest && e.target.closest(".review, .peek-pop, .line-note-edit, .side-panel, .mem-audit, .pdiff")) return;
+  // What a prompt changed, open: Esc closes it wherever the focus fell (a click on its text drops it to the page), and the
+  // page's letters under it wait until it's gone.
+  const turnDiff = !(e.target.closest && e.target.closest(".xterm, dialog[open]")) && document.querySelector(".pdiff:not(.leaving)");
+  if (turnDiff && key === "Escape" && !isTyping(e.target)) { e.preventDefault(); turnDiff.pdiffClose(); return; }
+  if (turnDiff && !e.metaKey && !e.ctrlKey && !e.altKey && (turnDiff.contains(e.target) || e.target === document.body)) return;
   const crewDetail = key === "Escape" && !isTyping(e.target) && !document.querySelector(".crew-sheet") && document.querySelector(".crew-layer.with-detail:not([hidden])");
   if (crewDetail && crewDetail.crewClose) { e.preventDefault(); crewDetail.crewClose(); return; }  // a helper's detail closes before the page goes up
   const crewIn = key === "Escape" && !isTyping(e.target) && !document.querySelector(".crew-sheet") && e.target.closest && e.target.closest(".crew-layer:not([hidden])");
@@ -12351,6 +12703,45 @@ const chosenKeys = (e) => {
   next.focus(); next.click();
 };
 var SETTING_CONTROLS = {
+  // Launch presets: saved from New session, kept, renamed, reordered, made the default or deleted here.
+  presets: (item, { save, value }) => {
+    const name = item.name, list = value(name) || [], id = `set-${name}`;
+    if (!list.length) return h("p", { class: "presets-empty", textContent: "None yet. On New session, choose how it starts, then Save as preset." });
+    const put = async (next, focus) => { if (await save({ [name]: next }) && focus) { const el = document.querySelector(`[data-key="${CSS.escape(focus)}"]`); if (el && !el.disabled) el.focus(); } };
+    const move = (i, by) => {  // the keys stay on the arrow it was moved with, or on the other one once it reaches an end
+      const next = list.slice(), j = i + by; [next[i], next[j]] = [next[j], next[i]];
+      put(next, `preset-${(by < 0 ? j > 0 : j === next.length - 1) ? "up" : "down"}:${next[j].name}`);
+    };
+    // Deleting asks nothing: the toast's Undo puts it back where it was, as it was, for 6 s.
+    const remove = async (i) => {
+      const gone = list[i], near = list[i + 1] || list[i - 1];
+      if (!(await save({ [name]: list.filter((_, j) => j !== i) }))) return;
+      const el = document.querySelector(`[data-key="${CSS.escape(near ? `preset-delete:${near.name}` : `${id}-label`)}"]`);
+      if (el) el.focus();
+      toast(`Deleted the preset ${gone.name}`, false, { text: "Undo", run: async () => {
+        const now = value(name) || [];
+        if (now.some((y) => y.name === gone.name) || now.length >= PRESETS_MOST) return;
+        const back = now.slice(); back.splice(Math.min(i, back.length), 0, gone.default && now.some((y) => y.default) ? { ...gone, default: false } : gone);
+        if (await save({ [name]: back })) { const again = document.querySelector(`[data-key="${CSS.escape(`preset-name:${gone.name}`)}"]`); if (again) again.focus(); say(`The preset ${gone.name} is back`); }
+      } });
+    };
+    return h("ul", { class: "presets-list", "aria-labelledby": `${id}-label` }, list.map((x, i) => {
+      const skips = x.mode === "bypassPermissions";
+      const rename = h("input", { type: "text", class: "preset-rename", value: x.name, maxLength: 32, spellcheck: false, autocomplete: "off", dir: "auto", "aria-label": `Name of the preset ${x.name}`, "data-key": `preset-name:${x.name}`,
+        onchange: (e) => { const v = e.target.value.trim().replace(/\s+/g, " "); if (v && v !== x.name) put(list.map((y, j) => j === i ? { ...y, name: v } : y), `preset-name:${v}`); else e.target.value = x.name; },
+        onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); e.target.blur(); } if (e.key === "Escape") { e.stopPropagation(); e.target.value = x.name; } } });
+      return h("li", { class: `preset-row ${skips ? "skips" : ""}`, "data-preset": x.name },
+        h("div", { class: "preset-main" }, rename, h("span", { class: "preset-facts", textContent: presetFacts(x) })),
+        h("div", { class: "preset-acts" },
+          skips ? h("span", { class: "preset-never", textContent: "Never the default" })
+          : h("button", { type: "button", class: `btn preset-default ${x.default ? "on" : ""}`, "aria-pressed": x.default ? "true" : "false", "data-key": `preset-default:${x.name}`,
+            title: x.default ? "New sessions start with this, over the last one used. Click to stop." : "Start every new session with this, over the last one used",
+            textContent: x.default ? "Default" : "Make default", onclick: () => put(list.map((y, j) => ({ ...y, default: j === i ? !x.default : false })), `preset-default:${x.name}`) }),
+          h("button", { type: "button", class: "icon preset-up", title: `Move ${x.name} up`, "aria-label": `Move ${x.name} up`, "data-key": `preset-up:${x.name}`, disabled: i === 0, onclick: () => move(i, -1) }, uiIcon("chev")),
+          h("button", { type: "button", class: "icon preset-down", title: `Move ${x.name} down`, "aria-label": `Move ${x.name} down`, "data-key": `preset-down:${x.name}`, disabled: i === list.length - 1, onclick: () => move(i, 1) }, uiIcon("chev")),
+          h("button", { type: "button", class: "icon", title: `Delete ${x.name}`, "aria-label": `Delete ${x.name}`, "data-key": `preset-delete:${x.name}`, onclick: () => remove(i) }, uiIcon("close"))));
+    }));
+  },
   font: (item, { save, sayIn, value }) => {
     const name = item.name, now = value(name) || "", id = `set-${name}`, offered = TERM_FONTS.filter(([v]) => hasFont(v) || v === now), own = !TERM_FONTS.some(([v]) => v === now);
     const note = h("span", { class: "faint", role: "status" });

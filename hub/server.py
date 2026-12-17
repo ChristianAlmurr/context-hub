@@ -18,6 +18,7 @@ import hub_catcher as catcher
 import hub_codemap
 import hub_data as hub
 import hub_diff
+import hub_memhist as memhist
 import hub_overview
 import hub_preview as preview
 import hub_settings
@@ -239,6 +240,12 @@ def route(method, parts, query, body):
                 return hub.read_memory(name, one("path"))
             if what == "search":
                 return hub.search_memory(name, one("q"))
+            if what == "changes":  # the memory's history and audit (hub_memhist.py)
+                return memhist.history(name)
+            if what == "change":
+                return memhist.change(name, one("row"))
+            if what == "audit":
+                return memhist.audit(name)
             if what == "dreams":
                 return hub.dreams_of(name)
             if what == "dream":
@@ -274,6 +281,8 @@ def route(method, parts, query, body):
                 return hub.session_crew(parts[2])
             if parts[3] == "record":
                 return hub.session_record(parts[2], one("n"), one("have"))
+            if parts[3] == "turn":
+                return hub.session_turn(parts[2], one("n"))
             if parts[3] == "closing":
                 return hub.close_check(parts[2])
             if parts[3] == "deleting":
@@ -331,7 +340,7 @@ def route(method, parts, query, body):
                 return action(parts[2], body)
         if len(parts) >= 4 and parts[:2] == ["api", "p"]:
             name, what = parts[2], "/".join(parts[3:])
-            action = {"file": hub.write_memory, "dream/tick": hub.tick, "dream/fact": hub.fact_sign, "dream/done": hub.close_need, "dream/approve": hub.approve_need, "dream/reject": hub.reject_need, "dream/apply": hub.apply_dream, "dream/dismiss": hub.dismiss_dream, "dream/forget": hub.forget_item, "dream/release": hub.release_dream, "dream/yours": hub.yours_session, "dream/session": hub.waiting_session, "dream/withdraw": hub.withdraw_item, "schedule": hub.set_schedule, "profile": hub.set_profile, "start": hub.set_start, "commit-kit": hub.commit_kit, "map": hub.set_map, "map/retry": hub.retry_map}.get(what)
+            action = {"file": hub.write_memory, "dream/tick": hub.tick, "dream/fact": hub.fact_sign, "dream/done": hub.close_need, "dream/approve": hub.approve_need, "dream/reject": hub.reject_need, "dream/apply": hub.apply_dream, "dream/dismiss": hub.dismiss_dream, "dream/forget": hub.forget_item, "dream/release": hub.release_dream, "dream/yours": hub.yours_session, "dream/session": hub.waiting_session, "dream/withdraw": hub.withdraw_item, "schedule": hub.set_schedule, "profile": hub.set_profile, "start": hub.set_start, "commit-kit": hub.commit_kit, "map": hub.set_map, "map/retry": hub.retry_map, "undo": memhist.undo}.get(what)
             if action:
                 return action(name, body)
             action = {"worktrees/remove": hub_worktrees.route_remove, "worktrees/branch": hub_worktrees.route_branch, "worktrees/clean": hub_worktrees.route_clean}.get(what)

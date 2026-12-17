@@ -144,6 +144,12 @@ one that came and went while no page was open.
 **Mark unread** puts a finish you have read back in Finished. On Home or a sidebar row, `d` and `e` do the same. Every
 device sees the same marks. **Settings › Features › Mark done** turns it off.
 
+**See what each prompt changed.** In the chat, a prompt that made Claude edit files gets one quiet line in its bubble:
+how many files, and the lines added and removed ("2 files +7 −1"). Click it for the files and each edit's diff. It is read
+from the conversation, so it covers Claude's edits and its helpers'; when Claude also ran commands, the changes say
+so at their foot, since what a command changed can't be known. The timeline's card shows the same counts. Turn it off in
+Settings › Features.
+
 **Record a lesson.** When an agent hits a trap and finds the fix, the protocol in `CLAUDE.md` tells it to write one
 line, with its evidence:
 
@@ -158,6 +164,12 @@ MEMWRITE
 The write is committed in the store, logged in `CHANGELOG.md`, and the next session's index shows its title. If the file
 changed since the agent read it, the write is refused as `STALE` and the agent reads again: several agents can write at
 once without overwriting each other.
+
+**See what changed.** On the project's Memory page, **History** lists every write, newest first: what it did, who made
+it and why. Open one to see its diff. **Undo this write** asks once, then turns the write round through the same checked
+command, so it is one more write in the history; your principles show their history with no Undo. **Check this memory**,
+on the line that says what each session starts with, lists repeats, lines naming a file that is gone and lines nobody has
+written to in 180 days, each linked to its line. It changes nothing. Turn both off in Settings › Features.
 
 **The first dream.** Press **Dream now** on the project's Dreams page, or type `/dream` in a Claude session in the repo.
 The dream collects the sessions since the last one (slimmed, with anything that looks like a credential removed), has
@@ -264,6 +276,7 @@ The longer explanation is in [docs/how-it-works.md](how-it-works.md). The full r
 | What the Dream Catcher goes through | `"dream_catcher_stores": ["my-app"]` | every store |
 | Whether the Dream Catcher acts on its verdicts or only recommends | `"dream_catcher_auto": true` (the switch on its page wins once used) | only recommends |
 | The Dream Catcher's own store, and the model it runs on | `"dream_catcher_store"`, `"dream_catcher_model"` (`opus`, `fable`, `sonnet`, `haiku`) | `dream-catcher`, Claude's default |
+| Launch presets (named sets of mode, model, effort, worktree and Code Mode) | Save as preset on New session; rename, reorder, make default or delete in Settings > New sessions > Presets (kept as `"settings": {"start_presets": [...]}`) | none |
 | Models in the hub's picker | Settings > New sessions > Models (kept as `"settings": {"models": [...]}`) | Opus, Fable, Sonnet, Haiku (`MODELS` in `hub/ui/app.js` and `hub/hub_data.py`) |
 | Theme, notifications and sound, new-session defaults, the sidebar | the hub's Settings page (the Settings row at the foot of the sidebar), kept under `"settings"` in the same file | today's behaviour |
 | When a dream is due | the numbers at the top of `agent-memory-kit/scripts/dream_due.py` | see the tour |

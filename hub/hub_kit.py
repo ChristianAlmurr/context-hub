@@ -610,21 +610,22 @@ LOG_ROWS = """import json, sys
 sys.path.insert(0, sys.argv[1])
 import memwrite
 rows = []
-for line in (memwrite.LOG.read_text(errors="ignore").splitlines() if memwrite.LOG.exists() else []):
+for number, line in enumerate(memwrite.LOG.read_text(errors="ignore").split("\\n") if memwrite.LOG.exists() else [], 1):
     cells = [cell.strip() for cell in line.strip("|").split("|")]
-    if not (line.startswith("| ") and len(cells) == 6):
+    if not (line.startswith("| ") and len(cells) == 6) or cells[0] == "when":  # the table's own heading is no write
         continue
     try:
         found = memwrite.change(cells[4])
     except Exception:  # a cell from before the kit wrote changes this way: all of it is the reason
-        found = {"why": cells[4], "was": None, "now": None, "after": None}
-    rows.append({"when": cells[0], "file": cells[1], "agent": cells[2], "session": cells[3], **found})
+        found = {"why": cells[4], "was": None, "now": None, "after": None, "added": None, "retired": None}
+    rows.append({"row": number, "when": cells[0], "file": cells[1], "agent": cells[2], "session": cells[3], **found})
 print(json.dumps(rows))
 """
 
 
 def log_rows(store: Path) -> list:
-    """Every row of the store's CHANGELOG.md, oldest first: {"when", "file", "agent", "session", "why", "was", "now", "after"}.
+    """Every row of the store's CHANGELOG.md, oldest first: {"row", "when", "file", "agent", "session", "why", "was", "now", "after", "added", "retired"}.
+    `row` is the row's line number in the log, which the kit's undo names it by (memwrite.rows: the log only grows).
 
     The kit packs an edit's old and new line, or a removed line, into the row's reason; its own memwrite.change()
     takes that apart, so nothing here splits the text. `was` and `now` are the line before and after (`now` is
@@ -641,6 +642,115 @@ def log_rows(store: Path) -> list:
             return damaged(store / "CHANGELOG.md", error) or []
 
     return remembered(f"log:{store}", lambda: (stamp_of(store / "CHANGELOG.md"), stamp_of(KIT / "scripts" / "memwrite.py")), work)
+
+
+# ── a memory's audit and the undo of one write (hub_memhist.py) ──
+# The audit asks the kit's own rules: two lines say the same thing when build_index.same() says so (the rule that holds an
+# append as SIMILAR and folds lines under one title), a line names a missing file when check_stale.py says so (a dream's
+# verify step starts from that list), and a line is old when its date, or the last write that put it in the file, is
+# further back than the session archive keeps sessions (archive.KEEP_DAYS): the sessions that taught it are gone.
+AUDIT = """import collections, datetime, json, re, sys
+sys.path.insert(0, sys.argv[1])
+import archive, build_index as bi, check_stale, memwrite
+MEM = memwrite.MEM
+found = []
+for path in sorted((MEM / "project").glob("*.md")):
+    for number, row in enumerate(path.read_text(errors="ignore").splitlines(), 1):
+        line = bi.line_of(row, path.name)
+        if line:
+            found.append((f"project/{path.name}", number, line))
+found = found[:3000]
+usual = {file: bi.usual([line.text for f, _, line in found if f == file]) for file in {f for f, _, _ in found}}
+said = [bi.said(line.text, usual[file]) for file, _, line in found]
+apart = bi.apart(MEM)
+keys = [bi.key(line.text) for _, _, line in found]
+same = []
+for i in range(len(found)):
+    for j in range(i + 1, len(found)):
+        if keys[i] in apart or keys[j] in apart:
+            continue
+        if bi.same(said[i], said[j], across=found[i][0] != found[j][0]):
+            same.append([i, j])
+missing = []
+for hit in check_stale.candidates():
+    m = re.match(r"^- (project/[^:]+):(\\d+) names `(.+)`, which no repo has$", hit)
+    if m:
+        missing.append({"file": m[1], "line": int(m[2]), "name": m[3]})
+touched = collections.defaultdict(str)
+for number, row in enumerate(memwrite.LOG.read_text(errors="ignore").split("\\n") if memwrite.LOG.exists() else [], 1):
+    cells = [cell.strip() for cell in row.strip("|").split("|")]
+    if not (row.startswith("| ") and len(cells) == 6) or cells[0] == "when":
+        continue
+    try:
+        change = memwrite.change(cells[4])
+    except Exception:
+        continue
+    for text in (change.get("now"), change.get("added")):
+        entry = bi.line_of(text.split("\\n")[0]) if text else None
+        if entry:
+            touched[bi.key(entry.text)] = max(touched[bi.key(entry.text)], cells[0][:10])
+today = datetime.date.today()
+old = []
+for (file, number, line), key in zip(found, keys):
+    last = max(line.date, touched.get(key, ""))
+    try:
+        days = (today - datetime.date.fromisoformat(last)).days
+    except ValueError:
+        continue
+    if days > archive.KEEP_DAYS:
+        old.append({"file": file, "line": number, "date": last, "days": days})
+one = lambda i: {"file": found[i][0], "line": found[i][1], "text": found[i][2].text}
+print(json.dumps({"same": [[one(i), one(j)] for i, j in same[:50]], "pairs": len(same),
+                  "missing": [{**hit, "text": next((line.text for f, n, line in found if f == hit["file"] and n == hit["line"]), "")} for hit in missing[:50]],
+                  "old": [{**hit, "text": next(line.text for f, n, line in found if f == hit["file"] and n == hit["line"])} for hit in old[:50]],
+                  "counts": {"missing": len(missing), "old": len(old)}, "days": archive.KEEP_DAYS, "lines": len(found)}))
+"""
+
+
+def audit(store: Path) -> dict:
+    """The kit's checks of a store, read-only: {"same": [[line, line]], "pairs", "missing": [line + "name"], "old": [line + "date", "days"],
+    "counts", "days", "lines"}, each line {"file", "line", "text"}. Raises Refused with what the kit said when it can't."""
+    try:
+        result = run_kit(store, ["python3", "-c", AUDIT, str(KIT / "scripts")])
+    except Silent as quiet:
+        raise Refused(str(quiet))
+    try:
+        if result.returncode == 0:
+            return json.loads(result.stdout)
+    except ValueError:
+        pass
+    raise Refused(f"The kit couldn't check this memory: {said(result)[:300]}")
+
+
+# The person turns one write round from the hub: the kit's own undo (memwrite.undo), under the store's lock, as "human",
+# with every check a write has. memwrite.resolve() refuses ORG.md, history/ and another agent's scratchpad before anything is read.
+UNDO = """import json, sys
+sys.path.insert(0, sys.argv[1])
+import memwrite
+job = json.loads(sys.stdin.read())
+try:
+    path = memwrite.resolve(job["file"], "human")
+    done = memwrite.undo(path, int(job["row"]), "human", "hub", job["why"])
+    print(json.dumps({"result": "done", "commit": done.commit}))
+except memwrite.Refused as stop:
+    print(json.dumps({"result": "refused", "said": str(stop)}))
+    sys.exit(1)
+"""
+
+
+def undo(store: Path, file: str, row: int, why: str) -> dict:
+    """Undo the write one log row records, through the kit. Returns {"result": "done", "commit"}; raises Refused with the kit's words."""
+    try:
+        result = run_kit(store, ["python3", "-c", UNDO, str(KIT / "scripts")], feed=json.dumps({"file": file, "row": row, "why": why}))
+    except Silent as quiet:
+        raise Refused(str(quiet))
+    try:
+        found = json.loads(result.stdout.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        raise Refused(said(result))
+    if found.get("result") != "done":
+        raise Refused(re.sub(r"^[A-Z-]+(?: \(exit \d+\))?: ", "", found.get("said") or said(result)))
+    return found
 
 
 # ── what a session starts with ──

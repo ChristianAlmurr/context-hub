@@ -343,7 +343,7 @@ try:
     kinds = c.js("[...document.querySelectorAll('.mem-sec')].map(s => [s.querySelector('h2').textContent, s.querySelectorAll('.mem-row').length, (s.querySelector('.mem-all') || {}).textContent || ''])")
     check("Memory opens as lessons by kind, five of each with the rest one click away", kinds == [["Tell Claude what this project is", 0, ""], ["Decisions", 1, ""], ["Traps", 5, "Show all 9"], ["Other notes", 1, ""]] or kinds == [["Tell Claude what this project is", 0, ""], ["Decisions", 1, ""], ["Traps", 5, "Show all 10"]], kinds)
     check("rules still to write are offered as that, with no lesson made of the kit's placeholders", "<" not in c.js("document.querySelector('.mem-sec[data-kind=rule]').textContent") and c.js("!!document.querySelector('[data-key=\"write-ORG.md\"]')"))
-    start = c.js("document.querySelector('.mem-start').textContent")
+    start = c.js("(() => { const p = document.querySelector('.mem-start').cloneNode(true); p.querySelectorAll('.mem-check').forEach((b) => b.remove()); return p.textContent.trim(); })()")  # Check this memory follows the sentence (feature_memory_history)
     real = api("GET", f"/api/p/{NAME}/lessons")["start"]
     exact = c.js("document.querySelector('.mem-size').title")
     check("what a session starts with is the kit's own count", real and exact == f"{real['wanted']:,} of {real['limit']:,} characters" and real["wanted"] == real["used"], [exact, real])

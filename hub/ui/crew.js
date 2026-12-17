@@ -230,14 +230,18 @@
     const showTip = (b, p) => {
       fill(tip, h("small", { textContent: [`#${p.n}`, PROMPT[p.kind], clock(p.at)].filter(Boolean).join(" · ") }), h("span", { dir: "auto", textContent: short(p.text || PROMPT[p.kind], 220) }),
         p.steps || p.helpers ? h("small", { textContent: [p.steps ? countOf(p.steps, "step") : "", p.helpers ? `started ${countOf(p.helpers, "helper")}` : ""].filter(Boolean).join(" · ") }) : null,
+        made(p) ? h("small", { class: "crew-tip-made" }, `${countOf(p.changed.files, "file")} · `, someCounts(p.changed)) : null,
         b.classList.contains("tipping") ? h("small", { class: "crew-tip-go", textContent: "Tap again to go back to it" }) : null);
       tip.hidden = false;
       const r = b.getBoundingClientRect(), box = rail.getBoundingClientRect(), w = tip.offsetWidth;
       tip.style.left = `${Math.max(4, Math.min(box.width - w - 4, r.left - box.left + r.width / 2 - w / 2))}px`;
     };
     const hideTip = () => { tip.hidden = true; };
+    // What the prompt changed (feature_prompt_changes): one quiet line in its card, said in its name too; the prompt's own
+    // place in the chat opens the diff
+    const made = (p) => p.changed && p.changed.files && feature("prompt_changes");
     const points = shown.map((p) => h("button", { type: "button", class: `crew-point k-${p.kind} ${p.helpers ? "has" : ""}`, tabindex: "-1", "data-n": p.n,
-      "aria-label": `${PROMPT[p.kind] || "Prompt"} ${p.n}: ${short(p.text, 120)}${p.helpers ? `. Started ${countOf(p.helpers, "helper")}` : ""}. Go back to it`,
+      "aria-label": `${PROMPT[p.kind] || "Prompt"} ${p.n}: ${short(p.text, 120)}${p.helpers ? `. Started ${countOf(p.helpers, "helper")}` : ""}${made(p) ? `. Changed ${countOf(p.changed.files, "file")}` : ""}. Go back to it`,
       onpointerenter: (e) => { if (e.pointerType !== "touch") showTip(e.currentTarget, p); }, onpointerleave: (e) => { if (e.pointerType !== "touch") hideTip(); },
       onfocus: (e) => showTip(e.currentTarget, p), onblur: hideTip,
       // On touch there is no hover: the first tap shows the prompt's card, a second tap on it goes back to it
