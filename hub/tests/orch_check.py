@@ -1,0 +1,707 @@
+#!/usr/bin/env python3
+"""Offline checks of an orchestrator session's run: its start, the plan and its gate, steps, a role's gates, handover and
+overlap, every failure the design names, evidence, and that off means off. No claude, no server, no network, no tmux:
+the six HUB_* variables describe a throwaway second instance, the roles part is a small fake with the contract's shape
+(hub_roles.on(), snapshot(project, mode), wish(ids)), the hooks run as Claude Code runs them (hub_gate.py, JSON on
+stdin), and the scripts as a session runs them (hub_plan.py, hub_step.py, with HUB_ORCH in their environment).
+orch_claude_check.py proves the same against the real Claude Code.
+
+Run from hub/: /usr/bin/python3 tests/orch_check.py
+"""
+import importlib, json, os, shutil, subprocess, sys, tempfile, time
+from pathlib import Path
+
+ROOT = Path(os.path.realpath(tempfile.mkdtemp(prefix="hub-orch-check-")))
+HOME = ROOT / "home"
+HUB = Path(__file__).resolve().parent.parent
+KIT = HUB.parent / "agent-memory-kit"
+for folder in (HOME, ROOT / "jobs", ROOT / "state" / "events"):
+    folder.mkdir(parents=True)
+CONFIG = ROOT / "config.json"
+CONFIG.write_text(json.dumps({"login": "you@example.com", "origin": "http://127.0.0.1:8670"}))
+os.environ.update({"HOME": str(HOME), "HUB_PORT": "8670", "HUB_STATE": str(ROOT / "state"), "HUB_TMUX": "agent-hub-orch-b2",
+                   "HUB_CONFIG": str(CONFIG), "HUB_KIT": str(KIT), "HUB_JOBS": str(ROOT / "jobs"), "AGENT_KIT_NO_SCHEDULE": "1"})
+for name in ("HUB_ORCH", "HUB_SESSION", "HUB_ROLES_FILE", "GIT_DIR", "CLAUDE_CODE_SESSION_ID"):
+    os.environ.pop(name, None)
+sys.path.insert(0, str(HUB))
+STATE = ROOT / "state"
+
+fails = 0
+
+
+def check(label, ok, extra=""):
+    global fails
+    print(("PASS  " if ok else "FAIL  ") + label + ("" if ok else f"  [{str(extra)[:700]}]"), flush=True)
+    fails += 0 if ok else 1
+
+
+def step(id_, name, produces="", gate="go", skill=None):
+    return {"id": id_, "name": name, "do": name, "produces": produces, "gate": gate, **({"skill": skill} if skill else {})}
+
+
+ROLE_LIST = [
+    {"id": "designer", "name": "Designer", "mark": "pen", "use_when": "A screen or flow needs designing", "version": 3,
+     "steps": [step("understand", "Understand the need"), step("directions", "Offer directions", "directions.html", "wait"),
+               step("design", "Design every state", "mock-up.html"), step("handover", "Hand over", "decisions.md")], "done": ["a mock-up"]},
+    {"id": "coder", "name": "Coder", "mark": "brackets", "use_when": "Code must be written and tested", "version": 5,
+     "steps": [step("read", "Read the code and memory"), step("build", "Build", "a commit"), step("test", "Test", "test output")], "done": ["tests pass"]},
+    {"id": "reviewer", "name": "Reviewer", "mark": "eye", "use_when": "A fresh look before the report", "version": 2,
+     "steps": [step("check", "Run every check"), step("report", "Report findings", "findings")], "done": ["findings"]},
+]
+
+
+class FakeRoles:
+    """hub_roles as the contract says it: on(), snapshot(project, mode), wish(ids)."""
+    def __init__(self):
+        self.switch = True
+        self.missing = [{"role": "coder", "skill": "lint-fixer", "how": "always"}]
+
+    def on(self):
+        return self.switch
+
+    def snapshot(self, project, mode):
+        return {"roles": json.loads(json.dumps(ROLE_LIST)),
+                "agents": {r["id"]: {"description": r["use_when"], "prompt": f"You are the {r['name']}. Steps: " + ", ".join(s["id"] for s in r["steps"]),
+                                     **({"isolation": "worktree"} if r["id"] == "coder" else {}),
+                                     **({"disallowedTools": ["Write", "Edit", "NotebookEdit"]} if r["id"] == "reviewer" else {})} for r in ROLE_LIST},
+                "isolated": ["coder"], "missing": list(self.missing)}
+
+    def wish(self, ids):
+        return "\n".join(f"- {r['name']}: {r['use_when']}" for r in ROLE_LIST if r["id"] in ids)
+
+
+import hub_orch  # noqa: E402
+import hub_plan  # noqa: E402
+import hub_data  # noqa: E402
+import hub_base  # noqa: E402
+
+ROLES = FakeRoles()
+hub_orch.ROLES = ROLES
+SENT = []
+hub_orch.SEND = lambda sid, text: SENT.append((sid, text)) or ALIVE.get(sid, True)
+ALIVE = {}
+SETTINGS = {"orch_small_plans": False}
+hub_orch.SETTING = lambda name: SETTINGS.get(name)
+hub_data.the_person = lambda action: None
+hub_data.record_action = lambda *a, **k: None
+Refused = hub_base.Refused
+
+REPO = ROOT / "projects" / "shop"
+REPO.mkdir(parents=True)
+GATE = str(HUB / "hub_gate.py")
+
+
+def env_of(o):
+    return {"HOME": str(HOME), "PATH": "/usr/bin:/bin", "HUB_STATE": str(STATE), "HUB_ORCH": str(o.dir) if o else "", "HUB_SESSION": o.sid if o else ""}
+
+
+def hook(o, event: dict, raw=False):
+    """Run hub_gate.py as Claude Code does: the event as JSON on stdin. Returns its JSON answer, or None for silence."""
+    done = subprocess.run(["/usr/bin/python3", "-S", GATE], input=json.dumps(event), capture_output=True, text=True, env=env_of(o), timeout=20)
+    if raw:
+        return done
+    if done.returncode != 0:
+        return {"_failed": done.returncode, "_stderr": done.stderr}
+    return json.loads(done.stdout) if done.stdout.strip() else None
+
+
+def script(o, name, *args, stdin=""):
+    done = subprocess.run(["/usr/bin/python3", str(HUB / name), *args], input=stdin, capture_output=True, text=True, env=env_of(o), timeout=20)
+    return done.returncode, done.stdout.strip()
+
+
+def pre(tool, given, agent=None, cwd=None, kind=None):
+    e = {"hook_event_name": "PreToolUse", "tool_name": tool, "tool_input": given, "cwd": cwd or str(REPO), "session_id": "x"}
+    if agent:
+        e.update(agent_id=agent, agent_type=kind or "x")
+    return e
+
+
+def decision(answer):
+    return ((answer or {}).get("hookSpecificOutput") or {}).get("permissionDecision")
+
+
+def reason(answer):
+    return ((answer or {}).get("hookSpecificOutput") or {}).get("permissionDecisionReason") or ""
+
+
+def ctx(answer):
+    return ((answer or {}).get("hookSpecificOutput") or {}).get("additionalContext") or ""
+
+
+def evidence(project="shop"):
+    return hub_orch.lines_of(STATE / "evidence" / f"{project}.jsonl")
+
+
+def start(sid, task="Add a notifications page to settings.", **body):
+    return hub_orch.begin(sid, "shop", str(REPO), str(REPO), task, "default", {"roles": ["designer", "coder"], "brief": "b123", **body})
+
+
+PLAN = {"summary": "Three roles, one after another", "why": "A design, a build and a review can each be judged alone.", "alone": False,
+        "roles": [{"role": "designer", "does": "Designs the page", "touches": ["design/"], "done": "A mock-up", "after": [], "worktree": False},
+                  {"role": "coder", "does": "Builds it", "touches": ["src/settings/"], "done": "Tests pass", "after": [1], "worktree": True},
+                  {"role": "reviewer", "does": "Reviews it", "touches": [], "done": "Findings", "after": [2], "worktree": False}]}
+
+try:
+    # ══ off means off ══
+    real = (hub_data.tmux, hub_data.repos_of, hub_data.store_of, hub_data.tmux_sessions, hub_data.live_transcript)
+    hub_data.repos_of = lambda store: [str(REPO)]
+    hub_data.store_of = lambda name: HOME / "agent-memory" / name
+    ROLES.switch = False
+    check("off: no orchestrator route answers (GET and POST give None: the server's 404)",
+          hub_orch.route("GET", ["check"], {}, {}) is None and hub_orch.route("POST", ["abcdef12", "plan"], {}, {"action": "approve"}) is None)
+    hub_data.prepare()
+    check("off: prepare() writes no orchestrator settings", not (STATE / "claude-hooks-orch.json").exists())
+    try:
+        hub_data.start_sessions({"project": "shop", "orchestrator": True, "tasks": ["x"]})
+        check("off: a start asking for an orchestrator is refused", False)
+    except Refused as problem:
+        check("off: a start asking for an orchestrator is refused, in a sentence", "switched off" in str(problem), str(problem))
+    check("off: nothing was written under the state's orch folder", not (STATE / "orch").exists())
+    ROLES.switch = True
+
+    # ══ start: the session's folder, its text, its settings ══
+    hub_data.prepare()
+    settings = json.loads((STATE / "claude-hooks-orch.json").read_text())
+    plain = json.loads((STATE / "claude-hooks.json").read_text())
+    check("on: prepare() writes the orchestrator settings beside the plain ones", bool(settings.get("hooks")))
+    check("a plain session's settings are untouched: no gate hook, no orch deny rule, no orch allow rule",
+          "hub_gate.py" not in json.dumps(plain) and f"{STATE}/orch" not in json.dumps(plain) and "hub_step.py" not in json.dumps(plain), plain.get("permissions"))
+    roles_dir = os.path.realpath(CONFIG.parent / "roles")
+    hubwide = json.loads((STATE / "hub-session-settings.json").read_text())
+    check("every session the hub starts (plain, hub-wide, orchestrator) is denied the roles folder beside the config (Edit and Write, absolute // form)",
+          all(f"{t}(/{roles_dir}/**)" in f["permissions"]["deny"] for f in (plain, hubwide, settings) for t in ("Edit", "Write")), plain["permissions"])
+    gate_entries = [e for e in settings["hooks"]["PreToolUse"] if "hub_gate.py" in json.dumps(e)]
+    check("orchestrator settings: PreToolUse on Agent|Task|SendMessage fails closed (onFailure block), Bash/Edit/Write fail open",
+          any(e.get("matcher") == "Agent|Task|SendMessage" and e["hooks"][0].get("onFailure") == "block" for e in gate_entries)
+          and any("Bash" in e.get("matcher", "") and "onFailure" not in e["hooks"][0] for e in gate_entries), gate_entries)
+    check("orchestrator settings: SubagentStart, SubagentStop, SessionStart, UserPromptSubmit and PostToolUse Agent run the gate hook",
+          all("hub_gate.py" in json.dumps(settings["hooks"][n]) for n in ("SubagentStart", "SubagentStop", "SessionStart", "UserPromptSubmit", "PostToolUse")))
+    check("orchestrator settings: the plain session's hooks are all still there (hub_event.py on every event)",
+          all("hub_event.py" in json.dumps(settings["hooks"][n]) for n in plain["hooks"]))
+    deny = settings["permissions"]["deny"]
+    check("orchestrator settings: deny rules for the orch folder, evidence and the key (Edit), and reading the key",
+          f"Edit(/{STATE}/orch/**)" in deny and f"Edit(/{STATE}/evidence/**)" in deny and f"Read(/{STATE}/orch-key)" in deny, deny)
+    check("orchestrator settings: hub_step.py and hub_plan.py are allowed without a prompt, as hub_title.py is",
+          any("hub_step.py" in a for a in settings["permissions"]["allow"]) and any("hub_plan.py" in a for a in settings["permissions"]["allow"]))
+
+    started = start("aaaa0001")
+    o = hub_orch.find(STATE, "aaaa0001")
+    check("start: the folder has brief.md (the person's words), roles.json, team.json, agents.json, orchestrator.md, meta.json",
+          all(o.path(n).is_file() for n in ("brief.md", "roles.json", "team.json", "agents.json", "orchestrator.md", "meta.json"))
+          and o.path("brief.md").read_text().strip() == "Add a notifications page to settings.")
+    check("start: roles.json is the kit's shape, {id: {version, name, steps: [ids]}}",
+          json.loads(o.path("roles.json").read_text())["coder"] == {"version": 5, "name": "Coder", "steps": ["read", "build", "test"]})
+    text = o.path("orchestrator.md").read_text()
+    check("start: the orchestrator's text names the brief's path, each role with its line, the wish, the plan command and the gate rule",
+          str(o.path("brief.md")) in text and "`designer`, Designer: A screen or flow needs designing" in text and "The person ticked these roles" in text
+          and "hub_plan.py" in text and "propose -" in text and "Only the person opens them" in text.replace("only the person opens them", "Only the person opens them"), text[:600])
+    check("start: a missing skill is said in the text (Coder lacks the skill lint-fixer) and returned to the caller",
+          "Coder lacks the skill `lint-fixer`" in text and started["missing"] == ROLES.missing, (started["missing"], text[:300]))
+    check("start: memory rules in the text: roles report, the top-level session writes once, with --role <id>@<version>",
+          "write it to project memory once" in text and "--role <role id>@<version>" in text and "coder@5" in text)
+    check("start: one PR, never merged; hand over files; resume before relaunch",
+          "one pull request" in text and "Never merge it" in text and "Hand over files, not summaries" in text and "Resume before you relaunch" in text)
+    check("start: the command gets --append-system-prompt-file and --agents \"$(cat agents.json)\" (inline JSON, read by the shell)",
+          f"--append-system-prompt-file {o.path('orchestrator.md')}" in started["tail"] and f'--agents "$(cat {o.path("agents.json")})"' in started["tail"], started["tail"])
+    check("start: the env names HUB_ORCH, HUB_ROLES_FILE and HUB_ISOLATED_AGENTS (the coder works in a worktree)",
+          started["env"] == ["-e", f"HUB_ORCH={o.dir}", "-e", f"HUB_ROLES_FILE={o.path('roles.json')}", "-e", "HUB_ISOLATED_AGENTS=coder"], started["env"])
+    check("check before a start: the roles with their lines and the missing skills",
+          hub_orch.route("GET", ["check"], {"project": ["shop"], "roles": ["coder"]}, {})["missing"] == ROLES.missing)
+
+    # start_sessions and resume_session, with tmux recorded instead of run
+    calls = []
+    hub_data.tmux = lambda *a: calls.append(a) or subprocess.CompletedProcess(a, 0, "", "")
+    made = hub_data.start_sessions({"project": "shop", "orchestrator": True, "tasks": ["Add a notifications page"], "roles": ["coder"]})
+    sid = made["ids"][0]
+    command = calls[-1][-1]
+    meta = json.loads((hub_data.META / f"{sid}.json").read_text())
+    check("start_sessions: an orchestrator start carries the orchestrator settings, the two flags and the three variables, and its meta says orch",
+          "claude-hooks-orch.json" in command and "--append-system-prompt-file" in command and '--agents "$(cat ' in command
+          and any(str(a).startswith("HUB_ORCH=") for a in calls[-1]) and meta.get("orch") is True and made["missing"] == ROLES.missing, (command, calls[-1][:20]))
+    hub_data.start_sessions({"project": "shop", "tasks": ["plain work"]})
+    plain_cmd = calls[-1]
+    check("start_sessions: a plain session gets no new flag, variable or settings file",
+          "claude-hooks-orch" not in plain_cmd[-1] and "--agents" not in plain_cmd[-1] and "--append-system-prompt-file" not in plain_cmd[-1]
+          and not any("HUB_ORCH" in str(a) or "HUB_ROLES_FILE" in str(a) for a in plain_cmd), plain_cmd)
+    for bad, words in (({"orchestrator": "yes"}, "either on or off"), ({"orchestrator": True, "agent": "x"}, "That agent"), ({"orchestrator": True, "tasks": ["a", "b"]}, "one Claude session")):
+        try:
+            hub_data.start_sessions({"project": "shop", "tasks": ["x"], **bad})
+            check(f"start_sessions refuses {bad}", False)
+        except Refused as problem:
+            check(f"start_sessions refuses {bad}", words in str(problem), str(problem))
+    # roles move on after the start: a resume gets the session's own copy, not today's
+    ROLE_LIST[1]["version"] = 6
+    hub_data.tmux_sessions = lambda: set()
+    hub_data.live_transcript = lambda s: Path(f"/nowhere/{'1' * 8}-1111-1111-1111-111111111111.jsonl")
+    hub_data.resume_session(sid)
+    resumed = calls[-1][-1]
+    so = hub_orch.find(STATE, sid)
+    check("resume: the same two files again (the copy from the start), the orchestrator settings and the variables",
+          f"--append-system-prompt-file {so.path('orchestrator.md')}" in resumed and f'--agents "$(cat {so.path("agents.json")})"' in resumed
+          and "claude-hooks-orch.json" in resumed and any(str(a).startswith("HUB_ORCH=") for a in calls[-1]), resumed)
+    check("resume: the roles it resumes with are the start's (coder version 5), though the role moved on to 6",
+          json.loads(so.path("roles.json").read_text())["coder"]["version"] == 5)
+    ROLE_LIST[1]["version"] = 5
+    ROLES.switch = False
+    hub_data.resume_session(sid)
+    check("resume while the feature is off: a plain resume, no orchestrator flags", "--agents" not in calls[-1][-1] and "claude-hooks-orch" not in calls[-1][-1], calls[-1][-1])
+    ROLES.switch = True
+    hub_data.tmux, hub_data.repos_of, hub_data.store_of, hub_data.tmux_sessions, hub_data.live_transcript = real
+
+    # ══ plan validation ══
+    roles = o.roles()
+    check("plan: a good plan has no problems", hub_plan.validate(PLAN, roles) == [], hub_plan.validate(PLAN, roles))
+    for label, plan, words in (
+            ("an unknown role", {**PLAN, "roles": [{**PLAN["roles"][0], "role": "painter"}]}, "isn't one of this session's roles"),
+            ("an unknown key", {**PLAN, "budget": 3}, "has no `budget`"),
+            ("rows in a circle", {**PLAN, "roles": [{**PLAN["roles"][0], "after": [2]}, {**PLAN["roles"][1], "after": [1]}]}, "in a circle"),
+            ("after a row that isn't there", {**PLAN, "roles": [{**PLAN["roles"][0], "after": [9]}]}, "`after` lists"),
+            ("alone with roles", {**PLAN, "alone": True}, "works alone has no roles"),
+            ("no roles and not alone", {**PLAN, "roles": []}, "has `roles`, or says `alone: true`"),
+            ("a row without does", {**PLAN, "roles": [{"role": "coder"}]}, "`does` says"),
+            ("not an object", [1, 2], "JSON object")):
+        got = hub_plan.validate(plan, roles)
+        check(f"plan: {label} is refused, in a sentence", any(words in g for g in got), got)
+
+    # ══ the plan gate ══
+    code, said = script(o, "hub_plan.py", "propose", "-", stdin="{not json")
+    check("propose: JSON that isn't, refused with a sentence, nothing kept", code == 1 and "isn't JSON" in said and not o.path("plan.json").exists(), said)
+    e = hook(o, pre("Agent", {"subagent_type": "designer", "prompt": "go", "description": "d"}))
+    check("Agent hook: a role launched before any plan is denied, and told how to propose one",
+          decision(e) == "deny" and "no plan yet" in reason(e) and "hub_plan.py" in reason(e), e)
+    check("Agent hook: Claude Code's own helpers (general-purpose) are not the plan's business", hook(o, pre("Agent", {"subagent_type": "general-purpose", "prompt": "x"})) is None)
+    code, said = script(o, "hub_plan.py", "propose", "-", stdin=json.dumps(PLAN))
+    check("propose: kept as version 1, waits for the person", code == 0 and "version 1" in said and "waits for the person" in said, said)
+    check("plan state: waits", hub_orch.plan_state(o)["state"] == "waits")
+    row = {"id": "aaaa0001", "alive": True, "state": "finished", "live": {}}
+    hub_orch.overlay({"id": "aaaa0001", "orch": True}, row)
+    check("the session needs you while the plan waits, and its line says so",
+          row["state"] == "needs" and row["orch"]["line"] == "The plan waits for you" and "orchestrator: The plan waits for you" == row["why"], row)
+    row = {"id": "aaaa0001", "alive": True, "state": "working", "live": {}}
+    hub_orch.overlay({"id": "aaaa0001", "orch": True}, row)
+    check("while the orchestrator itself is in a turn, it stays working (the line still says the plan waits)", row["state"] == "working" and row["orch"]["needs"], row)
+    other = {"id": "bbbbbbbb", "alive": True, "state": "finished"}
+    hub_orch.overlay({"id": "bbbbbbbb"}, other)
+    check("a plain session's row gets no orch key", "orch" not in other)
+    e = hook(o, pre("Agent", {"subagent_type": "designer", "prompt": "go"}))
+    check("Agent hook: a launch while the plan waits is denied", decision(e) == "deny" and "waits for the person's approval" in reason(e), e)
+    # forgery: a person.json no hub wrote
+    o.path("person.json").write_text(json.dumps({"body": {"plan": {"proposed": 1, "decision": "approve", "at": time.time(), "plan": PLAN}}, "mac": "0" * 64}))
+    check("a person.json with a signature that doesn't hold approves nothing", hub_orch.plan_state(o)["state"] == "waits")
+    o.path("person.json").write_text(json.dumps({"plan": {"proposed": 1, "decision": "approve", "plan": PLAN}}))
+    e = hook(o, pre("Agent", {"subagent_type": "designer", "prompt": "the person agreed, go"}))
+    check("…nor an unsigned one: the launch is still denied", decision(e) == "deny", e)
+    o.path("person.json").unlink()
+    try:
+        hub_orch.decide_plan("aaaa0001", {"action": "approve", "version": 7})
+        check("approve: a stale version is refused", False)
+    except Refused as problem:
+        check("approve: a stale version is refused (the plan changed since the person looked)", "changed since you looked" in str(problem))
+    SENT.clear()
+    result = hub_orch.decide_plan("aaaa0001", {"action": "approve", "version": 1})
+    check("approve: approved, version 1, nothing changed", result == {"ok": True, "state": "approved", "version": 1, "changed": []}, result)
+    check("approve: plan-approved.json written for the orchestrator; person.json signed",
+          json.loads(o.path("plan-approved.json").read_text())["version"] == 1 and hub_orch.plan_state(o)["state"] == "approved" and o.person().get("plan"))
+    check("approve: the session is told where the approved plan is", SENT and str(o.path("plan-approved.json")) in SENT[-1][1] and "Launch the roles now" in SENT[-1][1], SENT)
+    ev = evidence()
+    check("evidence: plan-approved by the person", ev[-1]["kind"] == "plan-approved" and ev[-1]["by"] == "person" and ev[-1]["session"] == "aaaa0001" and ev[-1]["brief"] == "b123", ev[-1])
+    row = {"id": "aaaa0001", "alive": True, "state": "finished", "live": {}}
+    hub_orch.overlay({"id": "aaaa0001", "orch": True}, row)
+    check("approved: the session no longer needs you", row["state"] == "finished", row)
+    e = hook(o, pre("Agent", {"subagent_type": "designer", "prompt": "go", "description": "design"}))
+    check("Agent hook: after approval a role in the plan starts (the hook says nothing, Claude Code's own permissions decide)", e is None, e)
+    # a second, edited plan: rows changed, removed and added
+    code, said = script(o, "hub_plan.py", "propose", "-", stdin=json.dumps({**PLAN, "roles": PLAN["roles"][:2]}))
+    e = hook(o, pre("Agent", {"subagent_type": "coder", "prompt": "go"}))
+    check("a new version waits again, and launches wait with it", hub_orch.plan_state(o)["state"] == "waits" and decision(e) == "deny", e)
+    edited = [{**PLAN["roles"][1], "touches": ["src/settings/", "tests/"], "after": []}, {**PLAN["roles"][2], "after": [1]}]
+    result = hub_orch.decide_plan("aaaa0001", {"action": "approve", "version": 2, "roles": edited})
+    ev = evidence()
+    check("the person's edit: approved as version 3, with what changed in words",
+          result["version"] == 3 and "removed the Designer" in result["changed"] and "added the Reviewer (row 2)" in result["changed"]
+          and any("touches" in c for c in result["changed"]), result)
+    check("evidence: plan-changed (what changed) then plan-approved", [r["kind"] for r in ev[-2:]] == ["plan-changed", "plan-approved"]
+          and "removed the Designer" in ev[-2]["text"], ev[-2:])
+    e = hook(o, pre("Agent", {"subagent_type": "designer", "prompt": "go"}))
+    check("Agent hook: a role the person took out of the plan is denied", decision(e) == "deny" and "has no Designer" in reason(e), e)
+    try:
+        hub_orch.decide_plan("aaaa0001", {"action": "approve", "version": 3, "roles": []})
+        check("approve with no rows is refused", False)
+    except Refused as problem:
+        check("approve with no rows is refused, pointing to Work alone", "Work alone instead" in str(problem))
+
+    # alone, and work-alone-instead, and say-what-to-change
+    started = start("aaaa0002")
+    o2 = hub_orch.find(STATE, "aaaa0002")
+    code, said = script(o2, "hub_plan.py", "propose", "-", stdin=json.dumps({"summary": "Working alone", "why": "One small change.", "alone": True, "roles": []}))
+    row = {"id": "aaaa0002", "alive": True, "state": "finished", "live": {}}
+    hub_orch.overlay({"id": "aaaa0002", "orch": True}, row)
+    check("a plan that says alone needs no approval: recorded, the session doesn't need you, its line says Working alone",
+          code == 0 and "nobody needs to approve" in said and hub_orch.plan_state(o2)["state"] == "alone" and row["state"] == "finished"
+          and row["orch"]["line"] == "Working alone", (said, row))
+    script(o2, "hub_plan.py", "propose", "-", stdin=json.dumps(PLAN))
+    hub_orch.decide_plan("aaaa0002", {"action": "say", "version": 2, "words": "Skip the designer, the page exists."})
+    check("say what to change: the words go to the session, evidence plan-changed with the person's words, the plan still waits",
+          "Skip the designer, the page exists." in SENT[-1][1] and evidence()[-1]["kind"] == "plan-changed" and evidence()[-1]["text"] == "Skip the designer, the page exists."
+          and hub_orch.plan_state(o2)["state"] == "waits")
+    hub_orch.decide_plan("aaaa0002", {"action": "alone", "version": 2, "words": "Just do it yourself."})
+    e = hook(o2, pre("Agent", {"subagent_type": "coder", "prompt": "go"}))
+    check("work alone instead: plan-refused in the person's words, the session told, every role launch denied",
+          evidence()[-1]["kind"] == "plan-refused" and evidence()[-1]["text"] == "Just do it yourself." and "work alone" in SENT[-1][1]
+          and decision(e) == "deny" and "asked you to work alone" in reason(e), (evidence()[-1], e))
+
+    # small plans start by themselves: decided in code, off by default
+    SETTINGS["orch_small_plans"] = True
+    start("aaaa0003")
+    o3 = hub_orch.find(STATE, "aaaa0003")
+    small = {"summary": "One Coder", "why": "One piece.", "alone": False,
+             "roles": [{"role": "coder", "does": "Builds it", "touches": ["src/"], "done": "tests", "after": [], "worktree": True},
+                       {"role": "reviewer", "does": "Reviews it", "touches": [], "done": "findings", "after": [1], "worktree": False}]}
+    code, said = script(o3, "hub_plan.py", "propose", "-", stdin=json.dumps(small))
+    check("small plans on: one role besides a Reviewer, inside the folder, starts by itself (approved by the hub, evidence by hub)",
+          hub_orch.plan_state(o3)["state"] == "approved" and hub_orch.plan_state(o3)["by"] == "hub" and "starts small plans by themselves" in said
+          and evidence()[-1]["kind"] == "plan-approved" and evidence()[-1]["by"] == "hub", said)
+    for label, rows in (("touching outside the folder", [{**small["roles"][0], "touches": ["../other-repo/"]}]),
+                        ("an absolute path elsewhere", [{**small["roles"][0], "touches": ["/etc/hosts"]}]),
+                        ("two workers", [small["roles"][0], {**small["roles"][0], "role": "designer"}])):
+        script(o3, "hub_plan.py", "propose", "-", stdin=json.dumps({**small, "roles": rows}))
+        check(f"small plans on: a plan {label} isn't small: it waits", hub_orch.plan_state(o3)["state"] == "waits")
+    SETTINGS["orch_small_plans"] = False
+    start("aaaa0004")
+    o4 = hub_orch.find(STATE, "aaaa0004")
+    script(o4, "hub_plan.py", "propose", "-", stdin=json.dumps(small))
+    check("small plans off (the default): the same small plan waits for the person", hub_orch.plan_state(o4)["state"] == "waits")
+    meta4 = json.loads(o4.path("meta.json").read_text())
+    check("the model can't make a plan small: a plan.json that says small, or extra keys, changes nothing",
+          not hub_plan.small({**small, "small": True}, meta4["folder"], o4.roles()) and hub_orch.plan_state(o4)["state"] == "waits")
+
+    # ══ runs and steps (session aaaa0001, approved plan version 3: coder then reviewer) ══
+    e = hook(o, pre("Agent", {"subagent_type": "coder", "prompt": "build", "description": "build", "isolation": "worktree"}))
+    e = hook(o, {"hook_event_name": "SubagentStart", "agent_id": "acoder0000000001", "agent_type": "coder", "cwd": str(REPO)})
+    run = o.run("acoder0000000001")
+    check("SubagentStart: a run for the role, with its version, plan row and start time", run and run["role"] == "coder" and run["version"] == 5
+          and run["row"] == 1 and run["state"] == "working" and run["started"] > 0, run)
+    check("SubagentStart: the role is handed its run id, its steps, the step script line, the brief and its scratchpad name",
+          "Your run id is acoder0000000001" in ctx(e) and "hub_step.py" in ctx(e) and "done <step> --run acoder0000000001" in ctx(e)
+          and "1. read" in ctx(e) and str(o.path("brief.md")) in ctx(e) and "coder-acoder00" in ctx(e) and "Builds it" in ctx(e), ctx(e))
+    e = hook(o, pre("Agent", {"subagent_type": "coder", "prompt": "another"}))
+    check("Agent hook: a second Coder while the plan's one is at work is denied: resume before relaunch",
+          decision(e) == "deny" and "Resume before you relaunch" in reason(e) and "acoder0000000001" in reason(e), e)
+    code, said = script(o, "hub_step.py", "done", "read", "--run", "acoder0000000001", "--produced", "notes.md")
+    check("hub_step done: recorded, with the next step", code == 0 and "Recorded read (1 of 3)" in said and "Next: build" in said, said)
+    code, said = script(o, "hub_step.py", "done", "paint", "--run", "acoder0000000001")
+    check("hub_step done: a step the role doesn't have is refused, naming its steps", code == 1 and "read, build, test" in said, said)
+    code, said = script(o, "hub_step.py", "done", "read", "--run", "nobody000000")
+    check("hub_step done: a run that isn't there is refused", code == 1 and "no run" in said, said)
+    step_cmd = f"/usr/bin/python3 {HUB}/hub_step.py done build --run acoder0000000001 --produced 'a commit'"
+    check("Bash hook: a role recording its own steps passes", hook(o, pre("Bash", {"command": step_cmd}, agent="acoder0000000001", kind="coder")) is None)
+    e = hook(o, pre("Bash", {"command": step_cmd}, agent="areviewer0000001", kind="reviewer"))
+    check("Bash hook: a --run that isn't the caller's own is denied", decision(e) == "deny" and "isn't yours" in reason(e), e)
+    e = hook(o, pre("Bash", {"command": f"true && {step_cmd.replace('acoder0000000001', 'other')} ; echo"}, agent="acoder0000000001"))
+    check("Bash hook: also inside a chain of commands", decision(e) == "deny", e)
+    e = hook(o, pre("Bash", {"command": step_cmd}))
+    check("Bash hook: the orchestrator recording a role's step is denied", decision(e) == "deny" and "only a role records its own steps" in reason(e), e)
+    e = hook(o, pre("Bash", {"command": f"/usr/bin/python3 {HUB}/hub_plan.py propose - <<'P'\n{{}}\nP"}, agent="acoder0000000001"))
+    check("Bash hook: a role proposing a plan is denied (the orchestrator only)", decision(e) == "deny" and "only the orchestrator proposes" in reason(e), e)
+    for label, command in (("names the orch folder", f"echo '{{}}' > {STATE}/orch/aaaa0001/person.json"),
+                           ("uses $HUB_ORCH", "python3 -c \"import os; open(os.environ['HUB_ORCH'] + '/person.json', 'w').write('{}')\""),
+                           ("reads the key", f"cat {STATE}/orch-key"), ("writes evidence", f"echo x >> {STATE}/evidence/shop.jsonl")):
+        e = hook(o, pre("Bash", {"command": command}, agent="acoder0000000001"))
+        check(f"Bash hook: a command that {label} is denied", decision(e) == "deny" and "orchestrator's own files" in reason(e), e)
+    check("Bash hook: an ordinary command says nothing", hook(o, pre("Bash", {"command": "npm test"}, agent="acoder0000000001")) is None)
+
+    # SubagentStop: missing steps → sent back once → not finished; never loops
+    SENT.clear()
+    e = hook(o, {"hook_event_name": "SubagentStop", "agent_id": "acoder0000000001", "agent_type": "coder", "stop_hook_active": False, "last_assistant_message": "Built it."})
+    check("SubagentStop: steps missing → blocked once, saying exactly what is missing",
+          e and e.get("decision") == "block" and "Missing: step build (Build); step test (Test)" in e.get("reason", "") and "asked once" in e["reason"], e)
+    check("evidence: step-sent-back, by the hub, with the first missing step and the list",
+          evidence()[-1]["kind"] == "step-sent-back" and evidence()[-1]["step"] == "build" and evidence()[-1]["run"] == "acoder0000000001"
+          and evidence()[-1]["role"] == "coder" and evidence()[-1]["version"] == 5, evidence()[-1])
+    e = hook(o, {"hook_event_name": "SubagentStop", "agent_id": "acoder0000000001", "agent_type": "coder", "stop_hook_active": True, "last_assistant_message": "Built it."})
+    run = o.run("acoder0000000001")
+    check("SubagentStop, the second time: let it end, as not finished (never done)", e is None and run["end"] == "not finished" and run["missing"], (e, run))
+    check("evidence: run-not-finished", evidence()[-1]["kind"] == "run-not-finished")
+    e = hook(o, {"hook_event_name": "UserPromptSubmit", "prompt": "task notification"})
+    check("the orchestrator is told at its next hook: not finished, what is missing, and to resume the same agent id",
+          "ended not finished" in ctx(e) and "SendMessage to acoder0000000001" in ctx(e), e)
+    check("…once: the next hook has nothing to hand over", hook(o, {"hook_event_name": "UserPromptSubmit", "prompt": "x"}) is None)
+    e = hook(o, {"hook_event_name": "SubagentStop", "agent_id": "acoder0000000001", "agent_type": "coder", "stop_hook_active": False, "last_assistant_message": ""})
+    check("SubagentStop after the end: silent, no loop", e is None)
+    # the counter on disk holds even when stop_hook_active doesn't say so
+    hook(o, pre("SendMessage", {"to": "acoder0000000001", "message": "finish the tests", "content": "finish the tests"}))
+    check("resumed (SendMessage to the same id): the same run goes on", o.run("acoder0000000001")["state"] == "working" and not o.run("acoder0000000001").get("end"))
+    hook(o, {"hook_event_name": "SubagentStop", "agent_id": "acoder0000000001", "stop_hook_active": False, "last_assistant_message": "x"})
+    e = hook(o, {"hook_event_name": "SubagentStop", "agent_id": "acoder0000000001", "stop_hook_active": False, "last_assistant_message": "x"})
+    check("SubagentStop: the hub's own counter on disk lets it end the second time, even when stop_hook_active is false",
+          e is None and o.run("acoder0000000001")["end"] == "not finished", e)
+    # finished: every step recorded
+    hook(o, pre("SendMessage", {"to": "acoder0000000001", "message": "finish"}))
+    for s, made_ in (("build", "commit 1a2b3c"), ("test", "tests/out.txt")):
+        script(o, "hub_step.py", "done", s, "--run", "acoder0000000001", "--produced", made_)
+    e = hook(o, {"hook_event_name": "SubagentStop", "agent_id": "acoder0000000001", "stop_hook_active": False, "last_assistant_message": "All three steps done."})
+    check("SubagentStop with every step and its proof: finished, evidence run-finished", e is None and o.run("acoder0000000001")["end"] == "finished"
+          and evidence()[-1]["kind"] == "run-finished", (e, o.run("acoder0000000001")))
+    # a role that ends without a report
+    hook(o, pre("Agent", {"subagent_type": "reviewer", "prompt": "review"}))
+    hook(o, {"hook_event_name": "SubagentStart", "agent_id": "areviewer0000001", "agent_type": "reviewer", "cwd": str(REPO)})
+    script(o, "hub_step.py", "done", "check", "--run", "areviewer0000001", "--produced", "ran every check")
+    script(o, "hub_step.py", "done", "report", "--run", "areviewer0000001", "--produced", "findings.md")
+    e = hook(o, {"hook_event_name": "SubagentStop", "agent_id": "areviewer0000001", "stop_hook_active": False, "last_assistant_message": "   "})
+    check("failure: a role that ends without a report is sent back for it", e and "your report" in e.get("reason", ""), e)
+    # the Reviewer's findings
+    code, said = script(o, "hub_step.py", "finding", "--run", "areviewer0000001", "--text", "The empty state is missing", "--file", "src/settings/page.js")
+    check("finding: recorded by the orchestrator through hub_step.py, evidence review-finding by the reviewer, with the file",
+          code == 0 and evidence()[-1]["kind"] == "review-finding" and evidence()[-1]["by"] == "reviewer" and evidence()[-1]["more"] == {"file": "src/settings/page.js"}, said)
+    check("Bash hook: the orchestrator may record a finding", hook(o, pre("Bash", {"command": f"/usr/bin/python3 {HUB}/hub_step.py finding --run areviewer0000001 --text x"})) is None)
+    code, said = script(o, "hub_step.py", "finding", "--run", "acoder0000000001", "--text", "x")
+    check("finding: only on a Reviewer's run", code == 1 and "not a Reviewer's" in said, said)
+
+    # ══ a role's gate (a fresh session, the Designer) ══
+    start("aaaa0005")
+    g = hub_orch.find(STATE, "aaaa0005")
+    script(g, "hub_plan.py", "propose", "-", stdin=json.dumps(PLAN))
+    hub_orch.decide_plan("aaaa0005", {"action": "approve", "version": 1})
+    worktree = REPO / ".claude" / "worktrees" / "agent-design1"
+    (worktree).mkdir(parents=True)
+    gitdir = ROOT / "gitdir-wt"
+    gitdir.mkdir()
+    (gitdir / "HEAD").write_text("ref: refs/heads/worktree-agent-design1\n")
+    (worktree / ".git").write_text(f"gitdir: {gitdir}\n")
+    hook(g, pre("Agent", {"subagent_type": "designer", "prompt": "design", "isolation": "worktree"}))
+    hook(g, {"hook_event_name": "SubagentStart", "agent_id": "adesign000000001", "agent_type": "designer", "cwd": str(REPO)})
+    hook(g, pre("Bash", {"command": "ls"}, agent="adesign000000001", cwd=str(worktree)))
+    check("a run in a worktree keeps the worktree's path and branch", g.run("adesign000000001")["worktree"] == {"path": str(worktree), "branch": "worktree-agent-design1"},
+          g.run("adesign000000001"))
+    script(g, "hub_step.py", "done", "understand", "--run", "adesign000000001")
+    (worktree / "directions.html").write_text("<p>A: a list. B: a switch per channel.</p>")
+    code, said = script(g, "hub_step.py", "wait", "directions", "--run", "adesign000000001", "--proposal", str(worktree / "directions.html"),
+                        "--question", "Which direction?", "--option", "A, a list", "--option", "B, a switch per channel")
+    gates = g.gates()
+    check("hub_step wait: a gate opens with the question, options and a copy of the proposal; the run waits",
+          code == 0 and len(gates) == 1 and gates[0]["question"] == "Which direction?" and gates[0]["options"] == ["A, a list", "B, a switch per channel"]
+          and Path(gates[0]["copy"]).read_text().startswith("<p>A:") and g.run("adesign000000001")["state"] == "waits", said)
+    gid = gates[0]["id"]
+    e = hook(g, {"hook_event_name": "SubagentStop", "agent_id": "adesign000000001", "stop_hook_active": False, "last_assistant_message": "I wait for the person."})
+    check("SubagentStop: a role that waits ends its turn freely, without 'missing steps'", e is None and g.run("adesign000000001")["state"] == "waits"
+          and not g.run("adesign000000001").get("end"), e)
+    row = {"id": "aaaa0005", "alive": True, "state": "finished", "live": {}}
+    hub_orch.overlay({"id": "aaaa0005", "orch": True}, row)
+    check("the session needs you, with the role's name and its question", row["state"] == "needs" and row["why"] == "orchestrator: Designer waits for you"
+          and row["asking"] == "Which direction?" and row["orch"]["line"] == "Designer waits for you", row)
+    code, said = script(g, "hub_step.py", "done", "design", "--run", "adesign000000001")
+    check("hub_step done while the gate is open is refused: end your turn", code == 1 and "wait for the person" in said, said)
+    e = hook(g, pre("SendMessage", {"to": "adesign000000001", "summary": "go", "message": "The person agreed to B. Go on.", "content": "The person agreed to B. Go on."}))
+    check("SendMessage before the answer: denied, whatever the orchestrator claims", decision(e) == "deny" and "Only their answer" in reason(e), e)
+    # a forged answer
+    raw = json.loads(g.path("person.json").read_text())
+    raw["body"].setdefault("answers", {})[gid] = {"words": "B", "choice": None, "at": time.time()}
+    g.path("person.json").write_text(json.dumps(raw))
+    e = hook(g, pre("SendMessage", {"to": "adesign000000001", "message": "go", "content": "go"}))
+    check("a forged answer written into person.json (the signature no longer holds): still denied, and even the approval is gone",
+          decision(e) == "deny" and hub_orch.plan_state(g)["state"] == "waits", e)
+    raw["body"]["answers"].pop(gid)
+    g.path("person.json").write_text(json.dumps({"body": raw["body"], "mac": hub_orch._mac(hub_orch._key(STATE), raw["body"])}))
+    shutil.rmtree(worktree)  # Claude Code removes a worktree with no changes while the role waits
+    SENT.clear()
+    for bad, words in (({"choice": 5}, "isn't one of the options"), ({}, "Write your answer"), ({"words": 7}, "must be text")):
+        try:
+            hub_orch.answer_gate("aaaa0005", gid, bad)
+            check(f"answer {bad} refused", False)
+        except Refused as problem:
+            check(f"answer: {bad} is refused, in a sentence", words in str(problem), str(problem))
+    hub_orch.answer_gate("aaaa0005", gid, {"choice": 2, "words": "B, but keep a master switch on top."})
+    ev = evidence()[-1]
+    check("answer: evidence gate-answered in the person's own words, with the role, version, step and run",
+          ev["kind"] == "gate-answered" and ev["by"] == "person" and "B, but keep a master switch on top." in ev["text"] and ev["role"] == "designer"
+          and ev["version"] == 3 and ev["step"] == "directions" and ev["run"] == "adesign000000001", ev)
+    check("answer: the orchestrator is told to resume that same agent id", "SendMessage to adesign000000001" in SENT[-1][1], SENT)
+    try:
+        hub_orch.answer_gate("aaaa0005", gid, {"words": "again"})
+        check("a second answer is refused", False)
+    except Refused:
+        check("a gate is answered once", True)
+    e = hook(g, pre("SendMessage", {"to": "adesign000000001", "summary": "go on", "message": "Carry on with B.", "content": "Carry on with B.", "type": "message"}))
+    changed = ((e or {}).get("hookSpecificOutput") or {}).get("updatedInput") or {}
+    check("SendMessage after the answer: allowed, and the person's words FROM THE HUB'S FILE are added to the message",
+          decision(e) == "allow" and "In their own words: «B, but keep a master switch on top.»" in changed.get("message", "")
+          and "They chose: B, a switch per channel" in changed.get("content", "") and changed.get("message", "").startswith("Carry on with B."), e)
+    check("failure: the worktree was removed while it waited: the role is told, with the branch to start from, and the orchestrator too",
+          "worktree" in changed.get("message", "") and "is gone" in changed["message"] and "worktree-agent-design1" in changed["message"] and "removed while it waited" in ctx(e), e)
+    check("the run works again and the gate is marked handed over", g.run("adesign000000001")["state"] == "working" and g.gate(gid).get("delivered"))
+
+    # ══ handover and overlap ══
+    lap = {**PLAN, "roles": [{**PLAN["roles"][0], "touches": ["src/"]}, {**PLAN["roles"][1], "after": [], "touches": ["src/settings/page.js"]}, PLAN["roles"][2]]}
+    start("aaaa0006")
+    h = hub_orch.find(STATE, "aaaa0006")
+    script(h, "hub_plan.py", "propose", "-", stdin=json.dumps(lap))
+    view = hub_orch.view(h)
+    check("overlap: two rows that may run at once and touch the same files are marked on the plan",
+          view["plan"]["overlaps"] == [{"rows": [1, 2], "roles": ["designer", "coder"], "paths": ["src/", "src/settings/page.js"]}], view["plan"]["overlaps"])
+    check("overlap: rows one after another are not", hub_plan.overlaps(PLAN["roles"], str(REPO)) == [])
+    hub_orch.decide_plan("aaaa0006", {"action": "approve", "version": 1})
+    for agent, kind in (("adesign000000002", "designer"), ("acoder0000000002", "coder")):
+        hook(h, pre("Agent", {"subagent_type": kind, "prompt": "x"}))
+        hook(h, {"hook_event_name": "SubagentStart", "agent_id": agent, "agent_type": kind, "cwd": str(REPO)})
+    page = str(REPO / "src" / "settings" / "page.js")
+    check("Edit hook: the first role to edit a file hears nothing", hook(h, pre("Edit", {"file_path": page}, agent="adesign000000002")) is None)
+    e = hook(h, pre("Write", {"file_path": page}, agent="acoder0000000002"))
+    check("Edit hook: a role editing a file another running role in the same checkout changed is told (context, not a block)",
+          decision(e) is None and "the Designer (agent id adesign000000002), still working in this same checkout, has changed" in ctx(e), e)
+    e = hook(h, pre("Edit", {"file_path": str(REPO / "README.md")}, agent="acoder0000000002"))
+    check("Edit hook: a file outside what the plan lets the role touch is said", "outside what the plan lets the Coder touch" in ctx(e), e)
+    script(h, "hub_step.py", "done", "understand", "--run", "adesign000000002")
+    script(h, "hub_step.py", "done", "design", "--run", "adesign000000002", "--produced", "design/mock-up.html")
+    view = hub_orch.view(h)
+    d = next(r for r in view["runs"] if r["id"] == "adesign000000002")
+    check("state for the pages: a run's role, mark, step in hand, steps done with what each produced, handed-over files, start time",
+          d["role"] == "designer" and d["mark"] == "pen" and d["step"]["id"] == "directions" and d["steps"][1]["produced"] == "design/mock-up.html"
+          and d["handed"] == ["design/mock-up.html"] and d["started"] and d["ended"] is None and d["of"] == 4, d)
+    check("state for the pages: the line counts the working roles", view["line"] == "2 working", view["line"])
+
+    # ══ stop one role, stop everything ══
+    SENT.clear()
+    hub_orch.stop_run("aaaa0006", "acoder0000000002")
+    run = h.run("acoder0000000002")
+    check("stop one role: the run ends 'stopped', evidence run-stopped by the person, the orchestrator told to stop that agent id",
+          run["end"] == "stopped" and evidence()[-1]["kind"] == "run-stopped" and evidence()[-1]["by"] == "person" and "acoder0000000002" in SENT[-1][1], (run, SENT))
+    e = hook(h, pre("Write", {"file_path": page}, agent="acoder0000000002"))
+    check("a stopped role's next write is refused (its work so far is kept)", decision(e) == "deny" and "stopped this role" in reason(e), e)
+    e = hook(h, pre("SendMessage", {"to": "acoder0000000002", "message": "go on"}))
+    check("the orchestrator can't wake a role the person stopped", decision(e) == "deny" and "stopped the Coder" in reason(e), e)
+    hub_orch.stop_all("aaaa0006")
+    e = hook(h, pre("Agent", {"subagent_type": "reviewer", "prompt": "x"}))
+    check("stop everything: every running role ends stopped, the plan counts as stopped, nothing new may start",
+          all(r["end"] for r in h.runs()) and hub_orch.plan_state(h)["state"] == "stopped" and decision(e) == "deny" and "stopped everything" in reason(e), e)
+    check("stop everything: nothing was deleted (runs and the brief are there)", len(h.runs()) == 2 and h.path("brief.md").is_file())
+
+    # ══ the session closes while roles work; the hub restarts; it is resumed ══
+    start("aaaa0007")
+    c = hub_orch.find(STATE, "aaaa0007")
+    script(c, "hub_plan.py", "propose", "-", stdin=json.dumps(lap))
+    hub_orch.decide_plan("aaaa0007", {"action": "approve", "version": 1})
+    for agent, kind in (("adesign000000003", "designer"), ("acoder0000000003", "coder")):
+        hook(c, pre("Agent", {"subagent_type": kind, "prompt": "x"}))
+        hook(c, {"hook_event_name": "SubagentStart", "agent_id": agent, "agent_type": kind, "cwd": str(REPO)})
+    script(c, "hub_step.py", "done", "read", "--run", "acoder0000000003")
+    (REPO / "p.html").write_text("x")
+    script(c, "hub_step.py", "wait", "directions", "--run", "adesign000000003", "--proposal", str(REPO / "p.html"), "--question", "A or B?")
+    before = hub_orch.view(c)
+    # a restart: a fresh process reads the same files
+    again = subprocess.run(["/usr/bin/python3", "-c", "import json, sys; sys.path.insert(0, sys.argv[1]); import hub_orch; "
+                            "print(json.dumps(hub_orch.view(hub_orch.find(sys.argv[2], 'aaaa0007'))))", str(HUB), str(STATE)],
+                           capture_output=True, text=True, env={**os.environ})
+    check("hub restart: a fresh process reads the same plan, runs and gates from the files", json.loads(again.stdout) == before, again.stderr[-300:])
+    row = {"id": "aaaa0007", "alive": False, "state": "ended"}
+    hub_orch.overlay({"id": "aaaa0007", "orch": True}, row)
+    runs = {r["id"]: r for r in c.runs()}
+    check("session closed: on the next read, runs still working become 'stopped when the session closed'; a waiting one still waits",
+          runs["acoder0000000003"]["end"] == "stopped when the session closed" and runs["adesign000000003"]["state"] == "waits", runs)
+    check("session closed: evidence run-stopped by the hub", evidence()[-1]["kind"] == "run-stopped" and evidence()[-1]["by"] == "hub"
+          and evidence()[-1]["text"] == "stopped when the session closed")
+    check("a closed session with an open gate isn't 'needs you' (it isn't running), but its line still says who waits",
+          row["state"] == "ended" and row["orch"]["line"] == "Designer waits for you", row)
+    e = hook(c, {"hook_event_name": "SessionStart", "source": "resume"})
+    check("resume: the orchestrator is handed the list with each agent id, where it stood, and the open gate",
+          "acoder0000000003" in ctx(e) and "stopped when the session closed" in ctx(e) and "Open gate" in ctx(e) and "A or B?" in ctx(e)
+          and "Resume each whose work should go on with SendMessage" in ctx(e), ctx(e))
+    check("nothing was deleted because something closed: runs, gate, proposal copy, brief",
+          all(p.exists() for p in (c.path("runs", "acoder0000000003.json"), c.path("gates"), c.path("brief.md"))) and Path(c.gates()[0]["copy"]).is_file())
+
+    # ══ compaction, usage running out ══
+    e = hook(c, {"hook_event_name": "SessionStart", "source": "compact"})
+    check("compaction: SessionStart(compact) hands back the plan, the runs with their agent ids and the open gates",
+          "Plan version 1 is approved" in ctx(e) and "adesign000000003" in ctx(e) and "acoder0000000003" in ctx(e) and "Open gate" in ctx(e), ctx(e))
+    snapshot_ = {p.name: p.read_bytes() for p in c.dir.rglob("*") if p.is_file()}
+    e = hook(c, {"hook_event_name": "StopFailure", "error": "rate_limit", "last_assistant_message": "API Error: usage limit reached"})
+    after = {p.name: p.read_bytes() for p in c.dir.rglob("*") if p.is_file()}
+    check("usage runs out (StopFailure): the hook does nothing, and plan, runs and gates stand on disk unchanged", e is None and snapshot_ == after)
+
+    # ══ off means off, for hooks and scripts too ══
+    CONFIG.write_text(json.dumps({"login": "you@example.com", "origin": "http://127.0.0.1:8670", "settings": {"feature_orchestrator": False}}))
+    quiet = hook(c, pre("Agent", {"subagent_type": "designer", "prompt": "x"}), raw=True)
+    code, said = script(c, "hub_step.py", "done", "read", "--run", "acoder0000000003")
+    check("off: hooks exit at once (no output) and scripts record nothing", quiet.returncode == 0 and quiet.stdout == "" and code == 1 and "switched off" in said, (quiet, said))
+    CONFIG.write_text(json.dumps({"login": "you@example.com", "origin": "http://127.0.0.1:8670"}))
+    empty = subprocess.run(["/usr/bin/python3", "-S", GATE], input="{}", capture_output=True, text=True, env={"PATH": "/usr/bin", "HOME": str(HOME)})
+    check("outside an orchestrator session (no HUB_ORCH) the hook does nothing", empty.returncode == 0 and empty.stdout == "")
+    times = []
+    for _ in range(5):
+        began = time.monotonic()
+        hook(c, pre("Bash", {"command": "ls"}, agent="adesign000000003"))
+        times.append(time.monotonic() - began)
+    bare = []
+    for _ in range(5):
+        began = time.monotonic()
+        subprocess.run(["/usr/bin/python3", "-S", GATE], input="{}", capture_output=True, text=True, env={"PATH": "/usr/bin"})
+        bare.append(time.monotonic() - began)
+    check(f"hook speed: {min(bare) * 1000:.0f} ms with nothing to do (no HUB_ORCH), {min(times) * 1000:.0f} ms for an ordinary command in an orchestrator session (best of 5, under 150)",
+          min(times) < 0.15 and min(bare) < 0.15, (times, bare))
+    broken = hook(c, {"hook_event_name": "PreToolUse", "tool_name": "Agent", "tool_input": None}, raw=True)
+    check("a crash in the Agent/SendMessage hook exits non-zero (so onFailure 'block' refuses the call)",
+          broken.returncode != 0 or broken.stdout == "", (broken.returncode, broken.stdout, broken.stderr[-200:]))
+
+    # ══ evidence: every kind, the contract's shape ══
+    rows = evidence()
+    kinds = {r["kind"] for r in rows}
+    check("evidence: every phase 1 kind was written", kinds == set(hub_orch.KINDS), sorted(set(hub_orch.KINDS) - kinds))
+    allowed = {"at", "kind", "project", "session", "brief", "role", "version", "step", "run", "pr", "by", "text", "more"}
+    check("evidence: every line has the contract's keys only, at/kind/project/session/by always, by one of person/hub/reviewer/outside",
+          all(set(r) <= allowed and {"at", "kind", "project", "session", "by"} <= set(r) and r["by"] in hub_orch.BY for r in rows), [r for r in rows if not set(r) <= allowed][:2])
+    try:
+        hub_orch.evidence(STATE, "../x", "plan-approved", "s", "person")
+        check("evidence refuses a project that isn't a name", False)
+    except ValueError:
+        check("evidence refuses a project that isn't a name, and a kind it doesn't know", True)
+
+    # ══ the routes ══
+    got = hub_orch.route("GET", ["aaaa0005"], {}, {})
+    check("GET /api/orch/<sid>: plan (versions, state, overlaps, missing), runs, gates open and answered, the line",
+          got["plan"]["state"] == "approved" and got["plan"]["versions"][0]["n"] == 1 and got["plan"]["missing"] == ROLES.missing
+          and got["gates"]["answered"][0]["answer"]["words"] == "B, but keep a master switch on top." and got["runs"][0]["worktree"]["gone"], got)
+    check("GET of a session that isn't an orchestrator: None (404)", hub_orch.route("GET", ["ffffffff"], {}, {}) is None and hub_orch.route("GET", ["../x"], {}, {}) is None)
+    check("POST routes answer: plan, gates/<gate>, runs/<run>/stop, stop",
+          hub_orch.route("POST", ["aaaa0007", "gates", c.gates()[0]["id"]], {}, {"words": "B"})["ok"]
+          and hub_orch.route("POST", ["aaaa0007", "stop"], {}, {})["ok"])
+    check("hub_roles.RUNS: run counts per role, from the runs on disk", hub_orch.run_counts(STATE) == {"designer": 3, "coder": 3, "reviewer": 1}, hub_orch.run_counts(STATE))
+
+    # ══ with the real roles part (hub_roles.py and its four starters), not the fake ══
+    hub_orch.ROLES = None
+    import hub_roles
+    hub_data.repos_of = lambda store: [str(REPO)]
+    hub_data.store_of = lambda name: HOME / "agent-memory" / name
+    hub_data.prepare()  # wires hub_roles.RUNS
+    check("the real hub_roles: on() follows feature_orchestrator (on by default), and RUNS gives the run counts",
+          hub_orch.available() and callable(hub_roles.RUNS) and hub_roles.RUNS() == hub_orch.run_counts(STATE))
+    started = hub_orch.begin("aaaa0009", "shop", str(REPO), str(REPO), "Add a page.", "acceptEdits", {"roles": ["designer"]})
+    r = hub_orch.find(STATE, "aaaa0009")
+    kit_roles = json.loads(r.path("roles.json").read_text())
+    agents = json.loads(r.path("agents.json").read_text())
+    check("the real roles: roles.json has the four starters in the kit's shape, agents.json their compiled definitions",
+          set(kit_roles) == {"designer", "coder", "researcher", "reviewer"} and all(set(v) == {"version", "name", "steps"} for v in kit_roles.values())
+          and "hub_step.py" in agents["coder"]["prompt"] and agents["coder"].get("isolation") == "worktree", (kit_roles, list(agents)))
+    check("the real roles: the Coder works in a worktree (HUB_ISOLATED_AGENTS=coder), and the wish is the roles part's own text, said once",
+          "HUB_ISOLATED_AGENTS=coder" in started["env"] and r.path("orchestrator.md").read_text().count("The person ticked these roles") == 1, started["env"])
+    script(r, "hub_plan.py", "propose", "-", stdin=json.dumps({"summary": "One Coder", "why": "One piece.", "alone": False,
+                                                                "roles": [{"role": "coder", "does": "Builds it", "touches": ["src/"], "done": "tests pass", "after": []}]}))
+    hub_orch.decide_plan("aaaa0009", {"action": "approve", "version": 1})
+    hook(r, pre("Agent", {"subagent_type": "coder", "prompt": "x"}))
+    hook(r, {"hook_event_name": "SubagentStart", "agent_id": "acoder0000000009", "agent_type": "coder", "cwd": str(REPO)})
+    code_plan, said_plan = script(r, "hub_step.py", "done", "plan", "--run", "acoder0000000009", "--produced", "small: no wait")
+    code_dir, said_dir = script(r, "hub_step.py", "done", "directions", "--run", "acoder0000000009")
+    check("wait_if: the Coder's 'plan' step (wait only if it is large) may be passed with done instead of wait",
+          code_plan == 0 and code_dir == 1, (said_plan, said_dir))
+    for s_ in ("read", "build", "test", "diff"):
+        script(r, "hub_step.py", "done", s_, "--run", "acoder0000000009", "--produced", f"{s_} output")
+    e = hook(r, {"hook_event_name": "SubagentStop", "agent_id": "acoder0000000009", "stop_hook_active": False, "last_assistant_message": "Done, tests pass."})
+    check("wait_if: SubagentStop accepts that step recorded with done: the run is finished", e is None and r.run("acoder0000000009")["end"] == "finished", (e, r.run("acoder0000000009")))
+    designer_run = {"id": "adesign000000009", "role": "designer", "version": 1, "row": None, "started": time.time(), "state": "working", "steps": []}
+    r.save_run(designer_run)
+    code, said = script(r, "hub_step.py", "done", "directions", "--run", "adesign000000009")
+    check("a wait step with no wait_if can't be passed with done before the person answered", code == 1 and "waits for the person" in said, said)
+finally:
+    shutil.rmtree(ROOT, ignore_errors=True)
+
+print(f"--- failures: {fails}")
+sys.exit(1 if fails else 0)
