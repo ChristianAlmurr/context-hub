@@ -474,7 +474,7 @@ body.rail .side-end { align-items: stretch; }
    only control with a ring. */
 .head-row, .head-now { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .head-row { min-height: 28px; }
-.head-now { min-height: 24px; padding-right: 4px; }
+.head-now { min-height: 28px; padding-right: 4px; }
 .head-row > .strip-fill { flex: 1 1 0; }
 .pane-top .name { font-size: calc(15 * var(--tp)); font-weight: 600; }
 .pane-top.solo { padding-block: 8px; }
@@ -482,7 +482,7 @@ body.rail .side-end { align-items: stretch; }
 .pane-top[data-now=needs], .panes.multi .pane:not(.active) .pane-top[data-now=needs] { background: linear-gradient(var(--del-wash), var(--del-wash)), var(--panel); }
 .pane-top[data-now=error], .panes.multi .pane:not(.active) .pane-top[data-now=error] { background: linear-gradient(var(--del-wash), var(--del-wash)), var(--panel); }
 /* In a split, a pane you aren't in shows its controls when you point at it or reach it with the keyboard; the title has the room till then. */
-@media (hover: hover) and (pointer: fine) { .panes.multi .pane:not(.active) .pane-top:not(:hover, :focus-within) .head-row > :is(.view-seg, .pane-split, .pane-fill, .head-rule, .pane-more, [data-key=close]) { display: none; } }
+@media (hover: hover) and (pointer: fine) { .panes.multi .pane:not(.active) .pane-top:not(:hover, :focus-within) :is(.head-row, .head-now) > :is(.view-seg, .pane-split, .pane-fill, .head-rule, .pane-more, [data-key=close]) { display: none; } }
 /* what acts on the session, then, after the rule, what acts on its place in the window */
 .head-rule { width: 1px; height: 16px; flex: none; background: var(--line2); }
 .head-row > .icon + .icon { margin-inline-start: -8px; }
@@ -528,7 +528,7 @@ body.rail .side-end { align-items: stretch; }
 .pane .connect, .pane .ask, .keys button { background: var(--sweep) no-repeat left / 0 100%; transition: background-size .15s var(--out), color .1s, transform .15s var(--out); }
 @media (hover: hover) and (pointer: fine) { .pane .connect:hover, .pane .ask:hover, .keys button:hover { background-size: 100% 100%; color: var(--ground); } }
 /* Actions go last, and never disappear: below this width they live in the ⋯ menu. */
-@container pane (max-width: 640px) { .pane-top .folder { display: none; } }
+@container pane (max-width: 900px) { .pane-top .folder { display: none; } }
 @container pane (max-width: 560px) { .pane-top .pill, .pane-top .connect { display: none; } }
 @container pane (max-width: 240px) { .pane-top .mark, .pane-top a.icon { display: none; } }
 .term { flex: 1; min-height: 0; overflow: clip; position: relative; touch-action: none; }
@@ -3269,6 +3269,13 @@ dialog.pick-sheet[open] { display: flex; flex-direction: column; }
   #top .pane-top { flex-direction: row; justify-content: flex-end; }
   #top .pane-top .head-row, #top .pane-top .head-now { display: contents; }
   #top .pane-top :is(.head-row, .head-now) > :not(.view-seg, .pane-more, .connect-word) { display: none; }
+  #top .pane-top :is(.head-row, .head-now) > .pane-more { order: 3; }  /* the phone's bar: the crew, the views, then the menu */
+  #top .pane-top :is(.head-row, .head-now) > .crew-strip { order: 1; }
+  #top .pane-top :is(.head-row, .head-now) > .view-seg { order: 2; }
+  #top .pane-top :is(.head-row, .head-now) > .crew-strip { position: relative; display: inline-flex; margin-inline-end: 4px; height: 30px; padding: 0 10px; }  /* what Claude runs beside itself, short: a count and the loop's ring */
+  #top .pane-top :is(.head-row, .head-now) > .crew-strip::after { content: ""; position: absolute; inset: -7px -2px; }  /* a 44px place to tap */
+  #top .pane-top :is(.head-row, .head-now) > .crew-strip :is([data-crew-until], .crew-word, .crew-chip.goal) { display: none; }
+  #top .pane-top :is(.head-row, .head-now) > .crew-strip > .crew-count ~ * { display: none; }  /* the phone's bar keeps the title's room: the count alone (its edge still turns rose on a failure), the rest in the sheet */
   .top-state .proj-pill { height: 18px; max-width: 45%; }
   #top .pane-top .view-seg { box-shadow: none; gap: 0; }
   #top .pane-top .view-seg button { position: relative; width: 44px; height: 44px; padding: 0; display: inline-flex; align-items: center; justify-content: center; background: none; box-shadow: none; color: var(--faint); }
@@ -4507,3 +4514,295 @@ body.rail .rail-item.tipped { background: var(--raise); color: var(--ink); }
 .swatch.on-tint { background: var(--sw); box-shadow: inset 0 0 0 1px var(--line2); }
 @media (max-width: 760px), (pointer: coarse) and (max-height: 500px) { .font-list, .scheme-list { grid-template-columns: repeat(2, minmax(0, 1fr)); } .font-list button { min-height: 44px; } .term-sample { height: 172px; } .swatch.on-tint { width: 44px; height: 44px; } }
 .set-terminal .set-row, .set-terminal .set-control button, .set-terminal input { scroll-margin-top: 240px; }  /* clear of the sample when focus moves up */
+
+/* ── What Claude runs beside itself (crew.js): the strip in a pane's head, its sheet, the Crew layer (tiles or map) and
+   the timeline of your prompts. Square boxes and hairlines like the rest of the hub; jade is work going on, rose is
+   trouble, periwinkle is done. The tiles read their own room (container crewmain), so a pane in a split of four, or a
+   layer with its detail open, gets the small plan; the layer (container crew) decides where the detail goes. ── */
+.head-now > .crew-strip { margin-inline-start: auto; }
+.head-now > .pane-strip { min-width: 12ch; }  /* the status line keeps a few words beside the strip */
+.crew-strip { flex: none; display: inline-flex; align-items: center; gap: 8px; height: 22px; padding: 0 9px 0 8px; border-radius: 11px; background: var(--field); color: var(--soft); font-size: calc(12 * var(--tp)); white-space: nowrap; box-shadow: inset 0 0 0 1px var(--line); transition: background-color .15s var(--out), box-shadow .15s var(--out); }
+@media (hover: hover) { .crew-strip:hover { background: var(--raise); box-shadow: inset 0 0 0 1px var(--line2); color: var(--ink); } }
+.crew-strip:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 1px; }
+.crew-strip.trouble { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--trouble) 55%, transparent); }
+.crew-strip.on { background: var(--accent-wash); box-shadow: inset 0 0 0 1px var(--accent-ink); color: var(--ink); }
+.crew-strip b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+.crew-count, .crew-chip { display: inline-flex; align-items: center; gap: 4px; font-variant-numeric: tabular-nums; }
+.crew-count svg, .crew-chip svg { width: 12px; height: 12px; }
+.crew-count svg { color: var(--go); }
+.crew-chip.fail b { color: var(--trouble); }
+.crew-chip .dot { flex: none; }
+.crew-ring { --left: 1; width: 12px; height: 12px; flex: none; border-radius: 50%; background: conic-gradient(var(--done) calc(var(--left) * 360deg), var(--press) 0); -webkit-mask: radial-gradient(circle, transparent 3.2px, #000 3.6px); mask: radial-gradient(circle, transparent 3.2px, #000 3.6px); }
+@container pane (max-width: 560px) { .crew-strip .crew-chip.goal { display: none; } }  /* the sheet keeps the goal */
+
+.crew-sheet { position: fixed; z-index: 60; display: flex; flex-direction: column; background: var(--raise); box-shadow: 0 0 0 1px var(--line2), 0 12px 32px var(--shadow); overflow: hidden; animation: crew-in .16s var(--out); }
+.crew-sheet:focus { outline: none; }
+.crew-sheet.bottom { left: 0; right: 0; bottom: 0; top: auto; width: auto; max-height: 75dvh; padding-bottom: env(safe-area-inset-bottom); animation: sheet-in .2s var(--out); }
+.crew-sheet-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 4px 0 14px; }
+.crew-sheet.bottom .crew-sheet-head .icon { width: 44px; height: 44px; }
+.crew-sheet-head h2 { margin: 0; font-size: calc(13 * var(--tp)); font-weight: 600; color: var(--ink); }
+.crew-sheet-body { overflow-y: auto; overscroll-behavior: contain; padding: 0 6px 6px; display: flex; flex-direction: column; gap: 4px; }
+.crew-sheet section { display: flex; flex-direction: column; }
+.crew-sheet h3, .crew-sec h3 { margin: 6px 8px 4px; font-size: calc(11 * var(--tp)); font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--faint); }
+.crew-sheet h3.go, .crew-sec h3.go { color: var(--go); }
+.crew-line { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 40px; padding: 6px 8px; text-align: left; color: var(--ink); }
+.crew-line > svg { width: 14px; height: 14px; flex: none; color: var(--accent-ink); }
+.crew-line-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.crew-line-main b { font-weight: 600; font-size: calc(13 * var(--tp)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.crew-line-main small { color: var(--faint); font-size: calc(12 * var(--tp)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+button.crew-line:focus-visible { background: var(--accent); color: var(--on-accent); }
+button.crew-line:focus-visible small { color: var(--on-accent); }
+@media (hover: hover) { button.crew-line:hover { background: var(--press); } }
+.crew-time { flex: none; color: var(--faint); font: calc(12 * var(--tp)) var(--mono); font-variant-numeric: tabular-nums; }
+.crew-sheet-acts { position: sticky; bottom: -6px; display: flex; gap: 6px; padding: 8px 2px 2px; background: var(--raise); box-shadow: 0 -1px 0 var(--line); }
+.crew-sheet-acts .btn { flex: 1; justify-content: center; }
+.crew-sheet-acts svg { width: 14px; height: 14px; }
+
+/* the prompt marks: a square for a prompt, a diamond for an answer, a bar for a command, rings for what wasn't you */
+.crew-pt { display: block; width: 8px; height: 8px; flex: none; background: var(--accent-ink); }
+.k-command > .crew-pt, .crew-pt.k-command { width: 4px; height: 12px; background: var(--ink); }
+.k-answer > .crew-pt, .crew-pt.k-answer { transform: rotate(45deg); width: 7px; height: 7px; background: var(--done); }
+.k-interrupt > .crew-pt, .crew-pt.k-interrupt { background: var(--trouble); }
+.k-shell > .crew-pt, .crew-pt.k-shell { background: var(--soft); }
+.k-auto > .crew-pt, .k-peer > .crew-pt, .crew-pt.k-auto, .crew-pt.k-peer { background: none; box-shadow: inset 0 0 0 1.5px var(--faint); border-radius: 50%; }
+.k-compact > .crew-pt { width: 2px; height: 14px; background: var(--line2); }
+
+.pane-body:has(> .crew-layer) { position: relative; }
+.crew-layer { position: absolute; inset: 0; z-index: 4; display: flex; flex-direction: column; background: var(--ground); color: var(--ink); container: crew / inline-size; animation: crew-in .18s var(--out); }
+.crew-layer[hidden] { display: none; }
+.crew-layer:focus { outline: none; }
+.pane.crewing > .keys, .pane.crewing .read-toggle { display: none; }
+.crew-top { position: relative; z-index: 5; flex: none; display: flex; align-items: center; gap: 10px; padding-right: 12px; border-bottom: 1px solid var(--line); background: var(--panel); }
+.crew-rail-box { flex: 1; min-width: 0; }
+.crew-modes { flex: none; }
+.crew-modes button { display: inline-flex; align-items: center; gap: 6px; }
+.crew-modes svg { width: 13px; height: 13px; }
+.crew-split { flex: 1; min-height: 0; display: flex; }
+.crew-main { flex: 1; min-width: 0; overflow: auto; overscroll-behavior: contain; padding: 14px; container: crewmain / inline-size; }
+.crew-side { display: none; }
+.crew-layer.with-detail .crew-side { display: block; flex: none; width: min(380px, 42%); overflow-y: auto; border-left: 1px solid var(--line); background: var(--panel); }
+
+.crew-rail { position: relative; display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 0 0 0 14px; }
+.crew-rail.empty { color: var(--faint); font-size: calc(12 * var(--tp)); }
+.crew-rail-label { flex: none; color: var(--faint); font-size: calc(12 * var(--tp)); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.crew-rail-track { flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: thin; padding: 0 14px 0 2px; }
+.crew-points { position: relative; display: flex; align-items: center; gap: 2px; min-height: 44px; width: max-content; }
+.crew-points::before { content: ""; position: absolute; left: 6px; right: 6px; top: 50%; height: 1px; background: var(--line2); }
+.crew-point { position: relative; display: inline-flex; flex-direction: column; align-items: center; justify-content: center; width: 24px; height: 40px; }
+.crew-point .crew-pt { position: relative; transition: transform .14s var(--out); }
+.crew-point.has .crew-pt { box-shadow: 0 0 0 3px var(--ground), 0 0 0 4px var(--line2); }
+.crew-pt-n { position: absolute; bottom: 0; font: calc(10 * var(--tp)) var(--mono); color: var(--faint); font-variant-numeric: tabular-nums; }
+@media (hover: hover) { .crew-point:hover .crew-pt { transform: scale(1.35); } .crew-point.k-answer:hover .crew-pt { transform: rotate(45deg) scale(1.35); } }
+.crew-point:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: -2px; }
+.crew-point.tipping { background: var(--accent-wash); }
+.crew-tip { position: absolute; z-index: 6; top: calc(100% - 2px); left: 0; display: flex; width: max-content; max-width: min(320px, 80cqw); padding: 8px 10px; flex-direction: column; gap: 4px; text-align: left; background: var(--raise); box-shadow: 0 0 0 1px var(--line2), 0 8px 20px var(--shadow); color: var(--ink); font-size: calc(12 * var(--tp)); line-height: 1.45; white-space: normal; pointer-events: none; }
+.crew-tip[hidden] { display: none; }
+.crew-tip small { color: var(--faint); }
+.crew-tip .crew-tip-go { color: var(--accent-ink); }
+
+.crew-board { display: flex; flex-direction: column; gap: 18px; max-width: 1600px; }
+.crew-grid { display: grid; grid-template-columns: repeat(var(--cols, 4), minmax(0, 1fr)); gap: 10px; }
+.crew-grid.top { --cols: 4; }
+.crew-grid.tight { gap: 8px; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }
+.crew-tile { position: relative; display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 12px; background: var(--panel); box-shadow: inset 0 0 0 1px var(--line); text-align: left; transition: box-shadow .15s var(--out), background-color .15s var(--out); }
+@media (hover: hover) { .crew-tile:has(.crew-open):hover { box-shadow: inset 0 0 0 1px var(--line2); background: var(--field); } }
+.crew-tile:has(.crew-open:focus-visible) { outline: 2px solid var(--accent-ink); outline-offset: -2px; }
+.crew-tile.picked { box-shadow: inset 0 0 0 2px var(--accent-ink); }
+.crew-tile.s-running { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--go) 45%, transparent), inset 3px 0 0 var(--go); }
+.crew-tile.s-failed { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--trouble) 45%, transparent), inset 3px 0 0 var(--trouble); }
+.crew-tile.s-running.picked, .crew-tile.s-failed.picked { box-shadow: inset 0 0 0 2px var(--accent-ink); }
+.crew-tile header { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.crew-tile header > svg, .map-node-top > svg { width: 14px; height: 14px; flex: none; color: var(--done); }
+.crew-tile header b, .crew-open { flex: 1 1 auto; min-width: 0; font-size: calc(13 * var(--tp)); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* the tile's one button, its title, reaching over the whole tile; the prompt chip sits above it */
+.crew-open { padding: 0; text-align: left; color: var(--ink); }
+.crew-open b { font-weight: 600; }
+.crew-open::after { content: ""; position: absolute; inset: 0; }
+.crew-open:focus-visible { outline: none; }
+.crew-tile footer, .crew-tile .crew-from { position: relative; z-index: 1; }
+.crew-kind, .crew-meta { flex: none; color: var(--faint); font-size: calc(12 * var(--tp)); }
+.crew-meta.mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.crew-now { margin: 0; color: var(--soft); font-size: calc(13 * var(--tp)); line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.crew-now.strong { color: var(--ink); font-weight: 600; -webkit-line-clamp: 3; }
+.crew-big { margin: 2px 0; font-size: calc(19 * var(--tp)); line-height: 1.3; font-weight: 600; letter-spacing: -.005em; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.crew-quote { margin: 0; color: var(--faint); font-size: calc(12 * var(--tp)); line-height: 1.45; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.crew-tile footer { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: auto; color: var(--faint); font-size: calc(12 * var(--tp)); font-variant-numeric: tabular-nums; }
+.crew-tile .trace { justify-content: flex-start; height: 14px; }
+.crew-tile .trace i { height: 10px; }
+.crew-tile .trace i.k-err { height: 14px; }
+.crew-tile.lead { grid-column: span 2; background: var(--field); }
+.crew-tile.small { padding: 10px; gap: 6px; }
+.crew-bar { display: block; height: 3px; background: var(--line2); overflow: hidden; }
+.crew-bar.running { background: linear-gradient(90deg, transparent, var(--go), transparent) 0 0 / 40% 100% no-repeat, var(--line); animation: crew-sweep 1.6s linear infinite; }
+.crew-bar.done { background: var(--done); }
+.crew-bar.failed { background: var(--trouble); }
+.crew-from { flex: none; display: inline-flex; align-items: center; min-height: 24px; padding: 0 7px; color: var(--accent-ink); font: calc(12 * var(--tp)) var(--mono); box-shadow: inset 0 0 0 1px var(--line2); border-radius: 12px; }
+@media (hover: hover) { .crew-from:hover { background: var(--accent-wash); color: var(--ink); } }
+.crew-from:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 1px; }
+.crew-dial { display: flex; align-items: center; gap: 12px; }
+.crew-dial .crew-ring { width: 44px; height: 44px; -webkit-mask: radial-gradient(circle, transparent 15px, #000 16px); mask: radial-gradient(circle, transparent 15px, #000 16px); }
+.crew-dial > span { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.crew-dial b { font-size: calc(20 * var(--tp)); font-weight: 700; font-variant-numeric: tabular-nums; }
+.crew-dial small { color: var(--faint); font-size: calc(12 * var(--tp)); }
+.crew-ticks, .crew-checks { display: flex; gap: 3px; flex-wrap: wrap; }
+.crew-ticks i { width: 6px; height: 6px; background: var(--done); }
+.crew-checks i { width: 14px; height: 4px; background: var(--mark); }
+.crew-sec { display: flex; flex-direction: column; gap: 10px; }
+.crew-sec h3 { margin: 0; }
+.crew-more { align-self: flex-start; }
+.crew-alone { max-width: 52ch; }
+
+.crew-flow { display: flex; flex-direction: column; gap: 12px; padding: 12px; box-shadow: inset 0 0 0 1px var(--line2); background: color-mix(in srgb, var(--panel) 70%, transparent); }
+.crew-flow.s-running { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--go) 50%, transparent); }
+.crew-flow > header { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.crew-flow > header > svg { width: 15px; height: 15px; color: var(--accent-ink); }
+.crew-flow > header b { font-weight: 700; font-size: calc(14 * var(--tp)); }
+.crew-phase-bar { display: flex; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.crew-phase-bar li { flex: 1; min-width: 0; display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 6px 10px; background: var(--field); font-size: calc(12 * var(--tp)); color: var(--faint); }
+.crew-phase-bar li span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+.crew-phase-bar li.run { background: color-mix(in srgb, var(--go) 16%, var(--field)); color: var(--ink); box-shadow: inset 0 -2px 0 var(--go); }
+.crew-phase-bar li.done { color: var(--soft); box-shadow: inset 0 -2px 0 var(--done); }
+.crew-phase-bar small { font-variant-numeric: tabular-nums; }
+.crew-phases-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+.crew-phase h4 { margin: 0 0 6px; font-size: calc(12 * var(--tp)); color: var(--faint); font-weight: 600; }
+
+.crew-detail { display: flex; flex-direction: column; gap: 12px; padding: 14px; }
+.crew-detail > header { display: flex; align-items: center; gap: 8px; }
+.crew-detail > header h2 { flex: 1; min-width: 0; margin: 0; font-size: calc(15 * var(--tp)); font-weight: 700; overflow-wrap: anywhere; }
+.crew-detail .crew-meta { margin: 0; }
+.crew-detail > p { margin: 0; display: flex; align-items: center; gap: 6px; }
+.crew-block h4 { margin: 0 0 6px; font-size: calc(11 * var(--tp)); letter-spacing: .06em; text-transform: uppercase; color: var(--faint); font-weight: 600; }
+.crew-block p { margin: 0; color: var(--soft); line-height: 1.5; overflow-wrap: anywhere; }
+.crew-asked { white-space: pre-wrap; max-height: 40vh; overflow-y: auto; font-size: calc(13 * var(--tp)); }
+
+/* the map: the lead and its loop and goal on the left; each prompt with what it started; a workflow's phases in a row */
+.crew-map { --wired: 1; position: relative; display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 28px; align-items: start; min-width: max-content; }
+.map-wires { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; }
+.map-wires path { fill: none; stroke: var(--mark); stroke-width: 1.5; }
+.map-wires path.go { stroke: var(--go); }
+.map-lead-col { position: sticky; top: 0; display: flex; flex-direction: column; gap: 10px; }
+.map-lead, .map-side { display: flex; align-items: center; gap: 10px; padding: 10px 12px; background: var(--panel); box-shadow: inset 0 0 0 1px var(--line2); }
+.map-lead { background: var(--field); min-height: 64px; }
+.map-lead.s-running { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--go) 55%, transparent), inset 3px 0 0 var(--go); }
+.map-lead > span, .map-side > span { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.map-lead small, .map-side small { color: var(--soft); font-size: calc(12 * var(--tp)); overflow-wrap: anywhere; }
+.map-side > svg { width: 14px; height: 14px; color: var(--accent-ink); flex: none; }
+.map-rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 18px; }
+.map-row { display: grid; grid-template-columns: 220px max-content; gap: 56px; align-items: start; }
+.map-prompt { display: flex; flex-direction: column; gap: 3px; padding: 8px 10px; text-align: left; background: var(--panel); box-shadow: inset 2px 0 0 var(--accent-ink), inset 0 0 0 1px var(--line); font-size: calc(13 * var(--tp)); color: var(--ink); line-height: 1.35; }
+.map-prompt.none { box-shadow: inset 0 0 0 1px var(--line); }
+.map-prompt small { color: var(--faint); font-size: calc(11 * var(--tp)); font-family: var(--mono); }
+.map-prompt span { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+@media (hover: hover) { button.map-prompt:hover { background: var(--field); } }
+.map-prompt:focus-visible, .map-node:focus-visible, .map-flow-head:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 1px; }
+.map-kids { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.map-node { display: flex; flex-direction: column; gap: 2px; width: 240px; padding: 8px 10px; text-align: left; background: var(--panel); box-shadow: inset 0 0 0 1px var(--line); color: var(--ink); }
+.map-node.small { width: 180px; padding: 6px 8px; }
+.map-node.s-running { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--go) 55%, transparent), inset 3px 0 0 var(--go); }
+.map-node.s-failed { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--trouble) 55%, transparent), inset 3px 0 0 var(--trouble); }
+.map-node.picked, .map-flow-head.picked { box-shadow: inset 0 0 0 2px var(--accent-ink); }
+.map-node-top { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.map-node b { font-size: calc(13 * var(--tp)); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.map-node small { color: var(--faint); font-size: calc(12 * var(--tp)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@media (hover: hover) { .map-node:hover, .map-flow-head:hover { background: var(--field); } }
+.map-flow { display: flex; flex-direction: column; gap: 10px; padding: 10px; box-shadow: inset 0 0 0 1px var(--line2); background: color-mix(in srgb, var(--panel) 60%, transparent); }
+.map-flow.s-running { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--go) 55%, transparent); }
+.map-flow-head { display: flex; align-items: center; gap: 8px; padding: 6px 8px; text-align: left; color: var(--ink); }
+.map-flow-head b { font-weight: 700; }
+.map-flow-head small { color: var(--faint); font-size: calc(12 * var(--tp)); }
+.map-phases { display: flex; gap: 28px; align-items: flex-start; }
+.map-phase { position: relative; display: flex; flex-direction: column; gap: 6px; }
+.map-phase h4 { margin: 0; font-size: calc(11 * var(--tp)); letter-spacing: .06em; text-transform: uppercase; color: var(--faint); font-weight: 600; }
+.map-phase-arrow { position: absolute; right: -22px; top: 30px; width: 16px; height: 1px; background: var(--mark); }
+.map-phase-arrow::after { content: ""; position: absolute; right: -1px; top: -3px; border: 3.5px solid transparent; border-left: 5px solid var(--mark); border-right: 0; }
+
+/* back to the crew, after going to a prompt from it: at the top of the conversation, for a while */
+.crew-back { position: absolute; z-index: 5; top: 10px; left: 50%; transform: translateX(-50%); background: var(--raise); box-shadow: inset 0 0 0 1px var(--line2), 0 6px 18px var(--shadow); animation: crew-in .18s var(--out); }
+.crew-back svg { width: 14px; height: 14px; color: var(--accent-ink); }
+.pane-body:has(> .crew-back) { position: relative; }
+
+/* a prompt found from the timeline: marked for a moment where it sits in the conversation */
+.turn.crew-found { animation: crew-found 2.2s var(--out); }
+@keyframes crew-found { 0%, 35% { background: var(--accent-wash); box-shadow: inset 3px 0 0 var(--accent-ink); } 100% { background: transparent; } }
+@keyframes crew-in { from { opacity: 0; transform: translateY(4px); } }
+@keyframes crew-sweep { from { background-position: -40% 0, 0 0; } to { background-position: 140% 0, 0 0; } }
+
+/* sizes, by the tiles' own room: a whole screen, a half, a quarter or smaller, and a phone */
+@container crewmain (min-width: 1100px) { .crew-grid { --cols: 5; } .crew-grid.top { --cols: 4; } }
+@container crewmain (max-width: 1099px) { .crew-grid { --cols: 3; } .crew-grid.top { --cols: 4; } }
+@container crewmain (max-width: 719px) { .crew-grid, .crew-grid.top { --cols: 2; } .crew-big { font-size: calc(17 * var(--tp)); } }
+@container crewmain (max-width: 419px) { .crew-grid, .crew-grid.top { --cols: 1; } .crew-tile.lead { grid-column: auto; } .crew-phase-bar { flex-direction: column; } }
+/* below the large size the map is a list: each prompt, and under it, indented, what it started */
+@container crewmain (max-width: 719px) {
+  .crew-map { --wired: 0; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: 14px; }
+  .map-lead-col { position: static; flex-direction: row; flex-wrap: wrap; }
+  .map-lead { flex: 1 1 100%; order: -1; }
+  .map-side { flex: 1 1 140px; }
+  .map-row { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .map-kids { padding-left: 14px; box-shadow: inset 1px 0 0 var(--line2); }
+  .map-node, .map-node.small { width: 100%; }
+  .map-kids, .map-flow, .map-phases { align-items: stretch; }
+  .map-flow, .map-phase { width: 100%; }
+  .map-phases { flex-direction: column; gap: 10px; }
+  .map-phase-arrow { display: none; }
+}
+/* where the detail goes, by the layer's room: beside the tiles, then narrower, then over them */
+@container crew (max-width: 719px) { .crew-layer.with-detail .crew-side { width: min(320px, 50%); } .crew-main { padding: 12px; } }
+@container crew (max-width: 419px) {
+  .crew-main { padding: 10px; }
+  .crew-rail-label { display: none; }
+  .crew-rail { padding-left: 6px; }
+  .crew-top { padding-right: 6px; }
+  .crew-modes .crew-mode-word { display: none; }
+  .crew-layer.with-detail .crew-main { display: none; }
+  .crew-layer.with-detail .crew-side { width: 100%; border-left: 0; }
+}
+@media (pointer: coarse) { .crew-tile, .crew-line, .map-node, .map-prompt, .crew-sheet-acts .btn, .crew-modes button { min-height: 44px; } .crew-point { width: 32px; height: 44px; } .crew-from { min-height: 32px; } }
+
+.crew-fold .crew-fold-loop { margin-inline-start: 4px; color: var(--done); font: calc(11 * var(--tp)) var(--mono); font-variant-numeric: tabular-nums; }
+a.crew-what { color: inherit; text-decoration: none; }
+@media (hover: hover) { a.crew-what:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 2px; } }
+.crew-row.c-loop .crew-mark { background: none; box-shadow: inset 0 0 0 1.5px var(--done); border-radius: 50%; }
+
+/* reduced motion: nothing moves, and a found prompt is marked, still, for the same moment */
+@media (prefers-reduced-motion: reduce) {
+  .crew-layer, .crew-sheet, .crew-back { animation: none; }
+  .crew-bar.running { animation: none; background: var(--go); }
+  .crew-point .crew-pt, .crew-strip, .crew-tile { transition: none; }
+  .turn.crew-found { animation: none; background: var(--accent-wash); box-shadow: inset 3px 0 0 var(--accent-ink); }
+}
+
+/* ── The pane head, two rows by what they are about. The first: this session and this pane (its state, title, project
+   and folder, then ⋯ and the pane's own buttons). The second: what happens in it and how to see it (the status, then
+   the crew and Chat | Terminal | Crew at its end, over the body they change). As the pane narrows each part gives way
+   in a set order, so nothing is squeezed or cut: the folder, the tabs' words, the status's target, the project (to
+   the second row), the split buttons (to ⋯), the turn's time, and last the view switch itself (to ⋯). ── */
+.head-now > .view-seg { flex: none; }
+.head-now > .crew-strip + .view-seg, .head-now > .pane-strip + .view-seg { margin-inline-start: 4px; }
+.head-row > .folder { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+@container pane (max-width: 899px) { .crew-strip .crew-word { display: none; } }  /* icons and numbers; the words are in its name and tooltip */
+.view-seg button > span { transition: none; }
+@container pane (max-width: 760px) {
+  .head-now > .view-seg button { padding-inline: 8px; }
+  .head-now > .view-seg button::before { content: none; }
+  .head-now > .view-seg button > svg { display: block; }
+  .head-now > .view-seg button > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .pane-strip .strip-act kbd { display: none; }
+}
+@container pane (max-width: 560px) {
+  .pane-strip .strip-target { display: none; }
+  .crew-strip [data-crew-until] { display: none; }
+}
+/* The project stays with the title in the first row at every width (the second row holds the status and the views
+   now): it gives up its width first, then its name, keeping its mark and its link. */
+@container pane (max-width: 560px) {
+  .head-row > .proj-pill { display: inline-flex; max-width: 34%; }
+  .head-now > .proj-pill.low { display: none; }
+}
+@container pane (max-width: 360px) { .head-row > .proj-pill { padding-inline: 4px; } .head-row > .proj-pill > .t { display: none; } }
+@container pane (max-width: 300px) { .head-row > .proj-pill { display: none; } .head-now > .proj-pill.low { display: inline-flex; } }  /* too narrow for both: the second row, nearly empty by now, takes it */
+@container pane (max-width: 420px) {
+  .pane-strip .strip-time { display: none; }
+  .crew-strip > :not(:first-child) { display: none; }
+  .crew-strip { padding-inline: 7px; }
+}

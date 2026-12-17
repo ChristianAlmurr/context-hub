@@ -556,7 +556,9 @@ same ones; whether a folder is open is kept per browser (`foldersShut` in localS
   panel placed beside the session can take the other one.
 - **Subagents** (`feature_subagents`). A live session that started subagents has a line under its row, `3 subagents,
   1 running`, open while one runs: a row each with what it was asked and Running, Done, Failed or Stopped. It reads
-  `agents.list` in `/api/state` (`counts` in `hub_agents.py`: the latest six, running first), so it costs nothing more.
+  `agents.list` in `/api/state` (`counts` in `hub_agents.py`: the latest six, running first), so it costs nothing more. With
+  Crew on, the line also counts a workflow, background commands and monitors, and shows the loop's countdown (see What
+  Claude runs beside itself).
 - **Jump numbers** (`feature_jump_numbers`). Hold ⌥, or press the prefix, and each pane of a split shows the number that
   picks it (⌥1–6, the prefix then 1–6), and so does its row in the sidebar; `body[data-jump-keys]` is `alt` or
   `prefix` meanwhile. Go to numbers its first nine sessions, and ⌥1–9 opens one. ⌘1–9 is left alone.
@@ -1095,15 +1097,22 @@ under that, while agents run, their list: "⏺ main" and a row each, which is no
 above it; `tests/screens/` holds captures from 2.1.330, and of questions from 2.1.346 (`ask-*.ansi`), which writes their
 steps after "Ask" ("Ask  Layout ✔   Parts   Submit"), without boxes, and its key hints in lower case. Both are read.
 
-**A pane's head.** Two rows. The first says what the session is for: its title and its project as a pill, with Chat |
-Terminal and `⋯` for the session, then, after a rule, what moves the pane: add or arrange, fill the split (or show every
-pane again), and close. The second, the strip, says what it does now: the orb, what it's doing to which file,
-the turn's time and `esc` Stop (sends Esc). It says Needs you with the question, Asks you with the question a finished
-turn ends on, Error with its sentence and Clear, and Done (Idle once you've seen it) with the last thing Claude said and
+**A pane's head.** Two rows, each about one thing. The first is the session and the pane: its title, its project as a
+pill and its folder, then `⋯` for the session and, after a rule, what moves the pane: add or arrange, fill the split (or
+show every pane again), and close. The second, the strip, is what happens in it and how to see it: the orb, what it's
+doing to which file, the turn's time and `esc` Stop (sends Esc), then the crew's pill and Chat | Terminal | Crew at its
+end, just above the body they switch. It says Needs you with the question, Asks you with the question a finished turn
+ends on, Error with its sentence and Clear, and Done (Idle once you've seen it) with the last thing Claude said and
 **Review N files**, the uncommitted changes in its folder. It keeps its height, so the terminal never resizes as turns
 start and end, and the dot stands down while it shows. Mode, model, the scratch terminal, Rename and the phone are in
-`⋯`. In a split only the pane you're in, or point at, shows its controls. Below 560px the pill leads the second row and
-splitting moves into `⋯`; below 420px so does filling, and the chat's message box takes the whole width with its buttons under it; below 360px so does Chat | Terminal. A session on its own, with the tabs hidden, has no bar above its head.
+`⋯`. In a split only the pane you're in, or point at, shows its controls.
+
+As a pane narrows, parts give way in a set order instead of squeezing the title: below 900px the folder and the crew
+pill's words; below 760px the tabs' words (their icons stay, with their names for screen readers) and Stop's `esc`;
+below 560px what Claude is doing to which file, the loop's countdown and the goal, the project's width, and splitting
+(into `⋯`); below 420px filling, the turn's time and all of the crew pill but its count, and the chat's message box
+takes the whole width with its buttons under it; below 360px the project's name (its mark stays) and the tabs (into
+`⋯`); below 300px the project moves to the second row. A session on its own, with the tabs hidden, has no bar above its head.
 
 **Answering from the head.** In Terminal view at a desk, what Claude asks lies over the top of the terminal with up to
 five choices as buttons; **More…** opens the whole panel (descriptions, several questions, your own words). It lies over
@@ -1169,6 +1178,84 @@ would move the caret) and `{"row": i}` (an unnumbered row, then Enter). What it 
 no longer shows that choice. The dialog in `/peek` keeps `question` and `options[].n/.label`, and adds `kind`
 (question, review, permission, plan, choice, menu), `steps`/`step`, `multi`, `options[].description/.checked/
 .text/.value/.apart/.row`, `text_option`, `next`, `rows`, `cursor`, `review`, `warning` and `detail`.
+
+## What Claude runs beside itself
+
+A session rarely works alone. Claude starts subagents, runs a workflow of many agents in phases, leaves commands and
+monitors running in the background, paces itself in a loop (`/loop`, ScheduleWakeup), sets timers (CronCreate), and
+works toward a goal that a hook checks (`/goal`). The hub reads all of it from the transcript, and shows it in four
+places. Settings › Features › **Crew, Map and your prompt timeline** (`feature_crew`) turns them all off.
+
+**What it reads** (`hub_agents.py`, from Claude Code's own transcript, its `subagents/` folder and a workflow's
+`subagents/workflows/<run>/journal.jsonl`):
+
+- **Your prompts, in order.** Each is one of: a prompt you typed, a slash command, an answer to a question, an
+  interrupt, a shell line (`!`), a message from another session, a prompt Claude sent itself (a loop's wake-up or a
+  timer), or the summary that marks a compaction. A prompt with a picture says so.
+- **Helpers**, each tied to the prompt that started it: subagents (Agent, in the background or not), workflows (their
+  name and phases from the script's `meta`, their agents and phase from the journal), background commands, monitors and
+  timers. A helper is working, done, failed or stopped. Task-ended notices (`<task-notification>`) end it, and a session
+  that has ended stops what was still marked as running.
+- **The loop**: each wake-up, its reason and the next one. **The goal**: its text and each check the Stop hook made.
+
+`counts` puts a small summary in `/api/state` (`agents.busy`, `flow`, `loop`, `goal`, `failed`), under 2.5 KB per
+session. `GET /api/sessions/<id>/crew` (`crew`) returns the whole picture for one session: the lead, every prompt,
+every helper with its agents, the loop, the goal and messages to agents. A page asks for it every 2.5 s, and only while
+something shows it.
+
+**The strip.** Once a session has helpers, a loop, a goal or a recent failure, a pill sits in its head's second row,
+just before the tabs:
+
+- the number of helpers working (a workflow counts once; a timer waiting for its hour is on repeat, not working);
+- the number that failed in the last hour, with the error's X, which also turns the pill's edge rose;
+- the loop's ring, emptying from its last sleep toward the next wake-up, with its countdown;
+- the goal's checks.
+
+The status line beside it keeps at least a few words. The pill gives way with the head: its words below 900 px, the
+countdown and the goal below 560, all but the count below 420 (the sheet keeps them all). On a phone the pill sits in the top bar, short (the working count alone, so the title keeps its room; the failed
+count or the ring when nothing works), with a 44 px place to
+tap, and it is marked on while the crew shows.
+
+The pill opens a sheet: working now, on repeat (the loop, timers and the goal), your latest prompts, and done, with
+Crew and Map buttons below and a Close button at the top. Its counts are the pill's. A line opens that helper in the
+crew, and a prompt takes you back to it. Esc, Close, a click outside or tabbing out closes it, and the keys go back
+to the pill. On a phone it comes up from the bottom. While it is open its updates keep the focus where it was.
+
+**Crew.** One more tab beside Chat | Terminal (← → Home End go round the three), once a session has a prompt. Inside,
+**Tiles | Map** switches between two ways of seeing the same crew. It is a layer over the pane's body (`.crew-layer`),
+so the terminal and the chat stay as they were beneath it and come back at once. Which way a pane showed it is kept per
+session (`crewBy`) and comes back after a reload; the tab opens the way you last used. Esc in it goes back to the
+conversation, with the keys on its tab (an open detail closes first). On a phone, and in a pane 360 px wide or less, it
+opens from the sheet and the ⋯ menu instead of a tab.
+
+- **The timeline** runs along the top. It has one point per prompt, shaped by kind: a square for a prompt, a bar for a
+  command, a diamond for an answer, rose for an interrupt, a ring for what wasn't you, a hairline for a compaction. A
+  ring and "+N" mark a prompt that started N helpers. Hover or focus shows the prompt's card (one card, outside the
+  scrolling line, so nothing clips it); on touch the first tap shows it and a second goes back. A click takes you back
+  to the prompt in the chat, scrolled into view and marked for a moment (still, with reduced motion), and a **Back to
+  the crew** button at the top of the chat returns you to the crew as you left it, for 20 s. A prompt older than what
+  the chat has loaded loads earlier turns first; one older than the record says so. Redrawn, the line stays where you
+  scrolled it unless it was at its newest end.
+- **Tiles**: Claude itself (what it is doing, or its last words when idle, its model and last steps), the loop with its
+  ring, the goal with its checks, and timers (on repeat, with the loop's icon), then working now (each running workflow
+  as a group with a phase bar and its agents under their phase, then the other helpers) and done (folded after 8, or 3
+  when small). A tile's title is its one button, stretched over the tile, so the `#n` chip of the prompt that started
+  it is a control of its own. It opens the detail: now, what it reported, what it was asked. The detail sits beside the
+  tiles, or over them when small (its Close takes the keys), and Esc closes it.
+- **Map** lists your prompts with what each started beside it. A workflow's phases run left to right, and the loop and
+  the goal sit beside Claude. Where the tiles have 720 px or more it draws lines from each prompt to its helpers (an
+  image behind the boxes; the order carries the meaning). Below that it is an indented list, Claude first.
+
+The tiles size themselves by their own room (`.crew-main` is the container): xl from 1100 px, l from 720, m from 420, s
+below, so an open detail beside them never crams them. One pane gets five columns, half a screen three, a quarter one
+or two, a phone one. The layer's own width decides where the detail goes. Every redraw keeps the focused control (found
+again by its `data-id`, `data-n` or `data-key`) and draws only when the data changed, so nothing replays an entry
+animation. A helper that finishes or fails is said once through the polite live region; the countdowns never are. The
+crew's countdowns tick from their own attributes (`data-crew-until`, `data-crew-since`, `data-crew-ring`), apart from
+the hub's turn clock.
+
+**Not open.** A sidebar row's subagent line (`feature_subagents`) also counts a workflow, background commands and
+monitors, and shows the loop's countdown. Its rows link to the session's Crew view, or its Map for a workflow.
 
 ## What a session shares
 
@@ -1513,7 +1600,7 @@ rotation, junk keyrings, bundles with links or executables).
 and checks every kind of choice above. `tests/detect_check.py` is offline: from the same screens it checks how a state
 is decided, that a finished reply quoting "trust this folder", "Enter to confirm" or "esc to interrupt" reads as done,
 and how a finish is held. `tests/restart_check.py` (why, asks, `asks_as_needs`, `alive_at`, a restart and Resume all,
-with real sessions) and `tests/detect_browser_check.py <folder>` (the same in the page, desk and phone) need the app. `tests/chat_check.py` is offline: questions in the record and options at the end of a reply. `tests/chat_browser_check.py <folder>` drives the chat at a desk and on a phone over made-up sessions (a tmux pane showing a captured screen), with no Claude. `tests/questions_check.py` answers them for real from the page, at a desk and
+with real sessions) and `tests/detect_browser_check.py <folder>` (the same in the page, desk and phone) need the app. `tests/chat_check.py` is offline: questions in the record and options at the end of a reply. `tests/crew_check.py <folder>` covers What Claude runs beside itself over a made-up transcript with one of everything (`tests/crew_fixture.py`): the reader and its counts, then the strip, the sheet, Crew, Map, the timeline and going back to a prompt, in one pane, two, four and on a phone, light, reduced motion, and switched off (no Claude). `tests/chat_browser_check.py <folder>` drives the chat at a desk and on a phone over made-up sessions (a tmux pane showing a captured screen), with no Claude. `tests/questions_check.py` answers them for real from the page, at a desk and
 on a phone, in headless Chrome. `tests/newproject_check.py [folder]` covers New project: names and ids, a folder already there, a
 failed create taken back, Cancel and Esc, folders that don't load, the choice of folder and its search, what you may write, the list that becomes the progress, a save that fails, the first session offered, and the phone, through the API and in headless Chrome (no Claude session). `tests/codemap_check.py [--real]` covers the code map with a stand-in for Graphify: off, missing, a scan, a failed scan, a refresh, and that no file of the repo changes, `.git` included; `--real` scans once more with the Graphify installed in that instance. `tests/guards_check.py`, `tests/media_check.py` and `tests/catcher_check.py` are offline: no server, no Claude session (`/usr/bin/python3 tests/guards_check.py`, with the
 six variables of a second instance set). `media_check.py` feeds made-up transcript lines for every way a picture, video,

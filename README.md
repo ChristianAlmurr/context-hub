@@ -49,6 +49,9 @@ The proposal shows one change at a time: the old words and the new, why, how oft
 
 ![A dream's proposal](docs/screenshots/dreams.png)
 
+### What Claude Runs Beside Itself
+Each session's header shows the subagents, workflows, background commands, loops, timers and goal Claude has running, and turns rose when one fails. The Crew tab shows them as live tiles, or as a map of which prompt started what. Every prompt you sent is a point on a timeline you can click to go back to it. It fits one pane, two, four or a phone. See [hub/README.md](hub/README.md#what-claude-runs-beside-itself).
+
 ### The Dream Catcher
 One session, on call from the sidebar, goes through every project's open proposals, what dreams said needs you and inbox proposals. It reads each project's memory and code, checks each item, and writes a verdict with a one-line reason. The hub carries the verdicts out (or, until you turn that on, only recommends them) and lists what it left for you, project by project. Your principles, Steering, deletions, decisions, credentials and money always stay yours. See [hub/README.md](hub/README.md#the-dream-catcher).
 

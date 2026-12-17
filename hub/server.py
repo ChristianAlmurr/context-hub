@@ -270,6 +270,8 @@ def route(method, parts, query, body):
                 return preview.file_info(parts[2], one("path"))
             if parts[3] == "agents":
                 return hub.session_agents(parts[2])
+            if parts[3] == "crew":
+                return hub.session_crew(parts[2])
             if parts[3] == "record":
                 return hub.session_record(parts[2], one("n"), one("have"))
             if parts[3] == "closing":
