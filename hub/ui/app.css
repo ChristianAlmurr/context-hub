@@ -4251,6 +4251,49 @@ s.dr-word { font-weight: inherit; text-decoration: line-through; background: col
 .mem-sec .empty-state + .empty-state, .mem-item + .empty-state { box-shadow: inset 0 1px 0 var(--line); }
 .mem-fresh { position: sticky; bottom: 16px; display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 16px; padding: 12px 16px; }
 .memory .split { margin-top: 24px; gap: 40px; }
+/* History (feature_memory_history): the kit's log of writes, a day at a time; a row opens to its diff and, where the kit can, Undo. */
+.mh { margin-top: 24px; max-width: 920px; }
+.mh-day + .mh-day { margin-top: 24px; }
+.mh-who { font: calc(12 * var(--tp)) var(--mono); color: var(--faint); max-width: 16ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mh-who.you { color: var(--accent-ink); }
+.mh-row .mem-meta { gap: 12px; }
+.mh-row time { font-variant-numeric: tabular-nums; }
+.mh-diff { display: grid; margin: 0 0 12px; font: calc(12 * var(--tp))/calc(20 * var(--tp)) var(--mono); background: var(--field); box-shadow: inset 0 0 0 1px var(--line); overflow-x: auto; }
+.mem-item.open .mh-diff { background: var(--ground); }
+.mh-dl { display: grid; grid-template-columns: 24px minmax(0, 1fr); }
+.mh-dl code { padding: 0 12px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--soft); font: inherit; }
+.mh-dl.a { background: var(--add-wash); }
+.mh-dl.d { background: var(--del-wash); }
+.mh-dl.a code, .mh-dl.d code { color: var(--ink); }
+.mh-sign { text-align: center; color: var(--faint); user-select: none; }
+.mh-dl.a .mh-sign { color: var(--go); }
+.mh-dl.d .mh-sign { color: var(--trouble); }
+.mh-hunk { padding: 2px 12px 2px 24px; color: var(--mark); }
+.mh-hunk:empty { display: none; }
+.mh-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.mh-acts .rv-link { display: inline-flex; align-items: center; min-height: 32px; }
+.mh-by { margin-inline-start: auto; color: var(--faint); font-size: calc(12 * var(--tp)); overflow-wrap: anywhere; }
+.mh-by code { font-size: inherit; }
+/* The check: asked for from the start line, a short list under it, each finding a link to its line. */
+.mem-check { display: inline; padding: 0; color: var(--accent-ink); font: inherit; text-decoration: underline; text-decoration-color: var(--line2); text-underline-offset: 3px; }
+@media (hover: hover) { .mem-check:hover { text-decoration-color: currentColor; } }
+.mem-audit { margin-top: 16px; padding: 12px 16px 16px; background: var(--field); box-shadow: inset 0 0 0 1px var(--line); animation: mem-in .16s var(--out); }
+.ma-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.ma-head h3 { margin: 0; font-size: calc(14 * var(--tp)); font-weight: 600; }
+.ma-head h3:focus { outline: none; }
+.ma-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 10px; }
+.ma-item { display: flex; flex-direction: column; gap: 2px; font-size: calc(14 * var(--tp)); line-height: calc(20 * var(--tp)); min-width: 0; }
+.ma-item b { font-weight: 500; }
+.ma-note, .ma-links { color: var(--soft); font-size: calc(13 * var(--tp)); overflow-wrap: anywhere; }
+.ma-links .nb { white-space: normal; }
+.ma-links code { font-size: .92em; }
+.ma-clean { color: var(--soft); }
+.ma-foot { margin: 12px 0 0; color: var(--faint); font-size: calc(12 * var(--tp)); }
+.mem-marked { background: var(--accent-wash); box-shadow: -8px 0 0 var(--accent-wash), 8px 0 0 var(--accent-wash); animation: mark-in .6s var(--out); }
+.mem-marked:focus { outline: none; }
+@keyframes mark-in { from { background: transparent; box-shadow: none; } }
+@media (prefers-reduced-motion: reduce) { .mem-audit, .mem-marked { animation: none; } }
+:root[data-motion-set=on] .mem-audit, :root[data-motion-set=on] .mem-marked { animation: none; }
 @media (prefers-reduced-motion: reduce) { .mem-more { animation: none; } }
 :root[data-motion-set=on] .mem-more { animation: none; }
 @container rv (max-width: 720px) {
@@ -4274,6 +4317,9 @@ s.dr-word { font-weight: inherit; text-decoration: line-through; background: col
 }
 @media (max-width: 760px), (pointer: coarse) and (max-height: 500px) {
   .mem-bar .search, .mem-bar .seg button, .mem-all, .mem-files, .mem-sec > header .retry { min-height: 44px; }
+  .mem-check { display: inline-flex; align-items: center; min-height: 44px; }
+  .ma-head .icon { width: 44px; height: 44px; margin-inline-end: -12px; }
+  .mh-acts .rv-link, .mh-acts .btn { min-height: 44px; }
   .mem-row { min-height: 52px; }
   .mem-why { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 }

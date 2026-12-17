@@ -161,6 +161,8 @@ SCHEMA = [
        help="Claude titles each session in a few words and changes it when the scope does. A session you rename keeps your name."),
     _s("feature_subagents", "features", "Subagents in the sidebar", "switch", True, help="A session's subagents, nested under its row with their state."),
     _s("feature_crew", "features", "Crew, Map and your prompt timeline", "switch", True, help="Each session shows what Claude runs beside itself: helpers, workflows, loops, background commands and the goal, with every prompt you sent on a timeline you can go back to."),
+    _s("feature_memory_history", "features", "Memory history and check", "switch", True,
+       help="A project's Memory gets a History of every write, with who made it, why and the diff, and Undo where the kit can. Check this memory finds repeats, missing files and old lines; it changes nothing."),
     # ── end of features ──
 
     _s("dream_catcher_auto", "catcher", "Act on its verdicts", "switch", False, kept="catcher",
