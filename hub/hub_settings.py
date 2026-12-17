@@ -113,6 +113,11 @@ SCHEMA = [
 
     # Features: each newer part of the hub can be turned off here, and the hub then works as it did before it.
     # One block per feature group, so each can grow without touching the others.
+    # ── working with a team (hub_roles.py, hub_orch.py): a trial, on until it is proven or turned off ──
+    _s("feature_orchestrator", "features", "Orchestrator and roles", "switch", True, trial=True, group="team",
+       help="A session can plan a small team of roles and show you the plan first. Off: sessions start as today, and Settings › Roles is hidden. Your roles are kept."),
+    _s("orch_small_plans", "features", "Small plans start by themselves", "switch", False, group="team", parent="feature_orchestrator",
+       help="A plan with one role besides a Reviewer, working only in the session's folder, starts without asking. Larger plans always ask."),
     # ── tabs ──
     _s("feature_tabs", "features", "Session tabs", "switch", True, help="Open sessions as tabs along the top, like a browser."),
     _s("tabs_hide_single", "features", "Hide the tab bar with one tab", "switch", True, help="It comes back when you open a second session."),
@@ -637,6 +642,14 @@ def _parts() -> list:
                      ("The job is there but not loaded." if plist.exists() else "No launchd job: the hub stops when you log out."),
                      "fix": "" if ok else (f"launchctl bootstrap gui/$(id -u) {pasteable(plist)}" if plist.exists() else "Run install.sh and say yes to the launchd job.")})
     rows.append(_worktree_row(claude_version))
+    # ── roles ── a role changed outside the hub, or naming a skill that isn't installed (none while all is well, or the feature is off)
+    try:
+        import hub_roles
+        row = hub_roles.health_row()
+    except Exception:  # Health still lists the rest
+        row = None
+    if row:
+        rows.append(row)
     # ── browser ── whether the person's devices can reach the preview listener (none while the browser and preview are off)
     try:
         import hub_browser

@@ -1477,6 +1477,85 @@ reads the same file to know whether one is due.
 
 Home shows a small checklist the first time the hub finds no settings, until you dismiss it.
 
+## Roles
+
+A role is a way of working that an orchestrator can hand part of a job to: what it cares about, its steps in order
+(each with what it must produce, and after it a gate: carry on, check a list, or wait for you), what done means, the
+skills it brings, and its model, effort and tools. One set serves the whole hub; a project can have its own version of
+one. `hub_roles.py` keeps them and answers `/api/roles`; Settings › Features › **Orchestrator and roles** (a trial, on)
+switches it. Off, every `/api/roles` address answers 404 and nothing is read, seeded or written; your roles are kept.
+
+**Where they live.** Beside the instance's `config.json`, so a second instance has its own:
+`roles/<id>/role.json` (the role now), `roles/<id>/versions/<n>.json` (every version whole, with when, why and where it
+came from: you, a reset, a copy, a proposal, or the hub's seed), `roles/<id>/projects/<project>.json` (a project's own
+version: only the parts that differ), and `roles/removed/<id>~<ms>/` (a deleted role with its history, which Undo
+brings back). The first use seeds the four starters in `hub/roles/` (Designer, Coder, Researcher, Reviewer), as
+drafts; a starter you delete stays deleted until you press Add the starters.
+
+**Every write is yours, and makes a version.** Saving the page's gathered edits, reset, going back, duplicate, delete,
+undo, a project's own version, and copying an agent file each ask `the_person` and are written to
+`person-actions.jsonl`. A save carries the version it was made on and is refused when the role has moved on since.
+Reset and going back make a new version, so nothing is lost. `role.json` is always written as the same bytes as its
+latest version; when they differ, something outside the hub changed it. That is said on the role, in the list and in
+Health (a cross), and never put right quietly: Keep makes the change a new version, Go back a version replaces it.
+Until then a save is refused, and sessions start with the latest version the hub wrote, not the changed file. This
+detects; it doesn't prevent: a program running as you can write these files, as it can any file of yours (see
+Access). Sessions the hub starts should be refused the folder by deny rules.
+
+**Checked on every write**, each refusal one sentence naming the part: the id (a slug, not a name the hub, Claude Code or
+an agent file already has), text sizes, step ids (unique), gates (`go`, `check` with its list, `wait` with an optional
+condition such as "the plan is large"), skills (never both Always and May use), model, effort, tools, and the size
+limit: the role's own text (what it cares about, its steps and done means, without skills or the hub's lines) may be
+at most its `limit`, 8,000 characters by default. A role that may use skills needs the Skill tool: when its tools are
+listed without it, the hub adds it and says so.
+
+**Skills.** `skills()` is the one inventory, which Brief's playbook reads too: yours (`~/.claude/skills`), a project's
+(`.claude/skills` in its repos) and plugins' (`~/.claude/plugins/installed_plugins.json`, each plugin's
+`skills/<name>/SKILL.md` in its install folder under `plugins/cache`, named `plugin:skill`; one installed for a project
+only counts in that project). Each with where it is from, its description and its words ("about 1,900 words"). A skill
+is read by its name from the inventory, never by a path. A skill a role names that isn't installed is never silent:
+it is in the list, on the role, in what it receives, in the session's snapshot (`missing`), and a note in Health.
+
+**Agent files** in `~/.claude/agents` and a project's `.claude/agents` are listed as they are and never written. Copy
+one into a role: its text becomes what the role cares about, with one step, as a draft.
+
+**Compiled for a session.** `snapshot(project, mode)` gives the run (`hub_orch.py`) each role as Claude Code's agent
+definition for `--agents`: its "use it when" line as the description, and a text with its steps in order, what each
+must produce, how to record it (`hub_step.py done … --run {run}`; the run's start hook hands over the run id), how to
+stop at a "wait" step (`hub_step.py wait … --proposal <file>`, then end the turn and say nothing is decided), the list a
+"check" step goes through, done means, the skills it may use, and how to hand over (files, not summaries). Tools are
+cut to the session's mode (in plan mode nothing that writes); a role with no write tools is refused Write, Edit and
+NotebookEdit outright, because Claude Code ignores a helper's own permission mode in auto, accept-edits and bypass.
+Only a role marked so (the Coder) works in a worktree of its own. Claude Code's own `memory` field is never set.
+`wish(ids)` gives the "use it when" lines of the roles ticked in Brief.
+
+**What it receives** (`GET /api/roles/<id>/receives?project=<p>`) is the exact text a role starts with there, in
+parts: the role's compiled text, each Always skill whole, the principles and memory the kit's `SubagentStart` hook
+prints for that project (its own `scripts/memory_context.py`, run the way the hook runs it; or "this project has no
+memory kit"), Claude Code's own system prompt (named, not shown: the hub doesn't change it), and the task (written by
+the orchestrator at launch).
+
+| Method | Path | Body | Answer |
+|---|---|---|---|
+| GET | `/api/roles` | | every role, the agent files, what was deleted lately |
+| GET | `/api/roles/<id>?project=` | | the role, history, each project's differences, room, missing skills, a change made outside |
+| PUT | `/api/roles/<id>` | `{base, role, why}` | one new version |
+| POST | `/api/roles` | `{role}` | a new role |
+| POST | `/api/roles/<id>/duplicate` | `{id?, name?}` | a draft copy |
+| POST | `/api/roles/<id>/delete`, `/restore` | | kept in `removed/`; brought back |
+| POST | `/api/roles/<id>/reset` | `{base}` | the starter, as a new version |
+| POST | `/api/roles/<id>/back` | `{version, base}` | that version's content, as a new version |
+| POST | `/api/roles/<id>/keep` | | a change made outside, kept as a new version |
+| POST | `/api/roles/<id>/project`, `/project/clear` | `{project, role?, why?}` | a project's own version, and what differs |
+| POST | `/api/roles/starters` | | the starters that aren't there |
+| POST | `/api/roles/copy` | `{path, id?, name?}` | an agent file copied into a role |
+| GET | `/api/roles/skills?project=`, `/skills/read?name=` | | the inventory; one skill's text |
+| GET | `/api/roles/agents?project=`, `/agents/read?path=` | | the agent files; one's text |
+| GET | `/api/roles/<id>/receives?project=&mode=`, `/compiled?project=&mode=` | | what it receives; its agent definition |
+
+`tests/roles_check.py` checks all of it offline, with a home folder, projects, skills, a plugin and agent files of its
+own (`/usr/bin/python3 tests/roles_check.py`; it sets the six variables of a throwaway second instance itself).
+
 ## Sync between devices
 
 Sync keeps memory stores the same on each of your Macs. It goes through a place none of them trusts: a private GitHub

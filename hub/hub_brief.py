@@ -186,17 +186,10 @@ def _about_skill(folder: Path) -> str:
 
 
 def own_skills(repos=()) -> list:
-    """The person's own skills and the project's, with what each says it is for."""
-    found = {}
-    for where, base in [("yours", HOME / ".claude" / "skills"), *[("project", Path(r) / ".claude" / "skills") for r in repos]]:
-        try:
-            folders = sorted(p for p in base.iterdir() if (p / "SKILL.md").is_file())
-        except OSError:
-            continue
-        for folder in folders[:200]:
-            if re.match(r"^[\w-]{1,64}$", folder.name):
-                found[folder.name] = {"name": folder.name, "what": _about_skill(folder), "where": where}
-    return sorted(found.values(), key=lambda s: s["name"])
+    """The person's own skills, the project's and plugins' (named plugin:skill), with what each says it is for. One
+    inventory for the hub: hub_roles.skills(), which Settings › Roles reads too."""
+    import hub_roles  # here: hub_roles reads the hub's data, which this module is imported beside
+    return [{"name": s["name"], "what": s["about"], "where": s["from"]} for s in hub_roles.skills(repos=list(repos), home_dir=HOME)]
 
 
 def used() -> dict:
