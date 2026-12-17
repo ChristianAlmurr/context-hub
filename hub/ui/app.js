@@ -956,7 +956,7 @@ const drawSide = () => {
   // What is listed, and in what order, rebuilds the list; what a listed session is doing is patched in place (patchSide).
   const key = JSON.stringify([location.hash, hub.ready, hub.down, sideEdit, settingsProblems(), order, !!window.hubOrb, S.projects.map((p) => [p.name, p.display, p.icon, openReview(p), p.dreaming, p.needs]),
     S.sessions.map((s) => [s.id, s.title, s.project, s.alive, s.pinned, gone(s) ? s.state : ""]), order === "attention" ? attentionOrder().map((s) => [s.id, attentionKind(s)]) : order === "rail" ? [homeNeeds(), S.projects.map((p) => attention(p.name))] : null,
-    expanded(), iconStamp, S.groups, saved.get("foldersShut", {}), catcherShown(), sidebarExtrasKey(), saved.get("termsOpen", {}), S.sessions.map((s) => s.kind === "shell" && shownState(s) === "shell" && s.created), Math.floor(Date.now() / 300000), saved.get("hub.tabs", []), [...workNow()], saved.get("quietShut", false)]);
+    expanded(), iconStamp, S.groups, saved.get("foldersShut", {}), catcherShown(), sidebarExtrasKey(), saved.get("termsOpen", {}), S.sessions.map((s) => s.kind === "shell" && shownState(s) === "shell" && s.created), Math.floor(Date.now() / 300000), saved.get("hub.tabs", []), [...workNow()], saved.get("quietShut", false), S.sessions.filter(isHandled).map((s) => s.id), saved.get("handledOpen", {})]);
   const live = sideNow();
   if (key === sideKey) { if (live !== sideLive) { sideLive = live; patchSide(); keepTip(); } return; }
   sideKey = key; sideLive = live;
@@ -1091,6 +1091,12 @@ const pinnedBand = (r) => {
   return list.length ? h("section", { class: "side-band band-pinned", "aria-label": `Pinned, ${list.length}` },
     h("div", { class: "side-title band-title", "aria-hidden": "true" }, h("span", { textContent: "Pinned" })), list.map((s) => sideRow(s, r, true))) : null;
 };
+// The Handled fold: sessions marked done, one quiet row that opens to them (per project, or the attention order's band).
+const handledFold = (key, list, open, rowOf) => list.length ? [
+  h("button", { class: "side-fold handled-fold", type: "button", "aria-expanded": open ? "true" : "false", "data-key": `handled:${key}`,
+    onclick: () => { saved.set("handledOpen", { ...saved.get("handledOpen", {}), [key]: !open }); sideKey = ""; drawSide(); const again = sideList.querySelector(`[data-key="handled:${CSS.escape(key)}"]`); if (again) again.focus({ preventScroll: true }); } },
+    h("span", { class: `slot chev ${open ? "open" : ""}`, "aria-hidden": "true" }, svg(UI.chev)), h("span", { textContent: "Handled" }), h("span", { class: "fold-n", textContent: list.length })),
+  open ? h("div", { class: "side-past side-handled" }, list.map(rowOf)) : null] : null;
 function drawTree(r) {
   // bare: only the session rows, no project row above them (hub-wide sessions under Home when there is no home project).
   // Lists call projectNode, which takes the project alone: map() passes an index second, and a truthy one read as bare
@@ -1108,7 +1114,10 @@ function drawTree(r) {
     const idleTerm = (s) => s.kind === "shell" && shownState(s) === "shell" && Date.now() / 1000 - (s.created || 0) > IDLE_TERMINAL && !tabbed.includes(s.id)
       && !(s.agents && s.agents.list && s.agents.list.length) && !(r.name === "session" && r.ids.includes(s.id)) && sideEdit.id !== s.id;
     const terms = all.filter(idleTerm).length >= 2 ? all.filter(idleTerm) : [];
-    const live = all.filter((s) => !terms.includes(s));
+    // Sessions marked done fold into "Handled", unless on screen or being renamed: they keep running out of the way.
+    const handled = all.filter((s) => !terms.includes(s) && isHandled(s) && !(r.name === "session" && r.ids.includes(s.id)) && sideEdit.id !== s.id);
+    const handledOpen = !!saved.get("handledOpen", {})[p.name];
+    const live = all.filter((s) => !terms.includes(s) && !handled.includes(s));
     const termsOpen = !!saved.get("termsOpen", {})[p.name];
     const past = sessions.filter(gone).sort((a, b) => (b.closedAt || b.created) - (a.closedAt || a.created));
     const pastOpen = !!saved.get("closedOpen", {})[p.name] || (r.name === "session" && past.some((s) => r.ids.includes(s.id))) || past.some((s) => sideEdit.id === s.id);
@@ -1131,6 +1140,7 @@ function drawTree(r) {
         projectActs(p, menu),
         sessions.length ? h("button", { class: `chev ${open ? "open" : ""}`, "aria-label": `${open ? "Collapse" : "Expand"} ${p.display}`, "data-label": open ? "Collapse" : "Expand", "aria-expanded": open ? "true" : "false", "data-key": `chev:${p.name}`, onclick: toggle }, svg(UI.chev)) : null),
       open && sessions.length ? h("div", { class: "side-sessions" }, live.map(sessionRow),
+        handledFold(p.name, handled, handledOpen, sessionRow),
         terms.length ? h("button", { class: "side-fold terms-fold", type: "button", "aria-expanded": termsOpen ? "true" : "false", "data-key": `terms:${p.name}`,
           onclick: () => { saved.set("termsOpen", { ...saved.get("termsOpen", {}), [p.name]: !termsOpen }); sideKey = ""; drawSide(); const again = sideList.querySelector(`[data-key="terms:${CSS.escape(p.name)}"]`); if (again) again.focus({ preventScroll: true }); } },
           h("span", { class: `slot chev ${termsOpen ? "open" : ""}`, "aria-hidden": "true" }, svg(UI.chev)), h("span", { textContent: "Terminals" }), h("span", { class: "fold-n", textContent: terms.length })) : null,
@@ -1414,6 +1424,7 @@ const startEdit = (s, kind) => {
 const pinSession = guard(async (s, on = !s.pinned) => { await api(`/api/sessions/${s.id}/pin`, { on }); toast(on ? "Pinned to the top" : "Unpinned"); await tick(); });
 const pinItem = (s) => ({ name: s.pinned ? "Unpin" : "Pin to the top", icon: "pin", run: () => pinSession(s) });
 const sessionMenu = (anchor, s) => popover(anchor, [
+  ...markItems(s),
   pinItem(s),
   s.alive && !phone.matches ? { name: "Open beside…", icon: "split", run: () => pickBeside(s) } : null,
   { name: "Rename", run: () => anchor.closest("#side") ? startEdit(s, "rename") : renameSession(s) },
@@ -1862,7 +1873,7 @@ const render = () => {
 // A click spanning a poll must land on the button it started on, so nothing is redrawn mid-press.
 let pressing = false, pressedAt = 0, owed = false;
 const held = () => pressing && Date.now() - pressedAt < 5000;
-const settle = guard(async () => { carryNames(); carryReads(); readWatched(); noticeNeeds(); noticeChanges(); noticeClosed(); noticeCatcher(); noticeTriggers(); render(); });
+const settle = guard(async () => { carryNames(); carryReads(); readWatched(); releaseDones(); noticeNeeds(); noticeChanges(); noticeClosed(); noticeCatcher(); noticeTriggers(); render(); });
 const letGo = () => { pressing = false; if (owed) { owed = false; setTimeout(settle, 60); } };
 window.addEventListener("pointerdown", () => { pressing = true; pressedAt = Date.now(); }, true);
 ["pointerup", "pointercancel"].forEach((name) => window.addEventListener(name, letGo, true));
@@ -1887,6 +1898,7 @@ const tick = async () => {
 const takeState = async (state) => {
   if (state.at && S.at && state.at < S.at && state.version === S.version) return;
   if (!state.reads && S.reads) state.reads = S.reads;  // read marks this answer doesn't carry stay as they were, so nothing blinks unread
+  if (!state.dones && S.dones) state.dones = S.dones;  // and so do done marks
   S = state;
   applyAsks(S.sessions);
   hub.ready = true;
@@ -2025,25 +2037,91 @@ const carryReads = () => {
   if (Object.keys(marks).length) sendReads(marks);
 };
 const sessionIds = (url) => { const m = (url || "").match(/#\/s\/([^/?~]+)/); return m ? decodeURIComponent(m[1]).split(",") : []; };
-// Opening a session reads it; so does leaving it, for a turn that finished while you watched.
+// Opening a session reads it; so does leaving it, for a turn that finished while you watched. One you marked unread
+// while it was on screen stays unread as you leave, and is read again only when you come back to it.
+const keptUnread = new Map();  // id -> the read mark it had when you marked it unread here
+const heldUnread = (s) => keptUnread.get(s.id) === readMark(s);
 window.addEventListener("hashchange", (e) => {
-  const ids = [...sessionIds(e.oldURL), ...sessionIds(e.newURL)].filter((id) => { const s = session(id); return s && isDone(s); });
+  const was = sessionIds(e.oldURL), now = sessionIds(e.newURL);
+  now.filter((id) => !was.includes(id)).forEach((id) => keptUnread.delete(id));  // a fresh visit reads it after all
+  const ids = [...was, ...now].filter((id) => { const s = session(id); return s && isDone(s) && !heldUnread(s); });
+  was.filter((id) => !now.includes(id)).forEach((id) => keptUnread.delete(id));
   if (ids.length) setRead(ids, true);
 });
+// Mark unread: a finished session you have read goes back to Finished, as if you had never opened it.
+const canUnread = (s) => !!s && isDone(s) && isRead(s) && !isHandled(s);
+const markUnread = (s) => {
+  if (!s) return;
+  const on = route().name === "session" && route().ids.includes(s.id);
+  if (on) keptUnread.set(s.id, readMark(s));
+  setRead([s.id], false);
+  toast("Marked unread");
+  render();
+};
+
+// ── Mark done (feature_mark_done): the session keeps running but folds out of the way, into Handled, until it next
+// needs you. The mark is kept on the server (POST /api/dones, `dones` in /api/state), so every device agrees. A question,
+// a permission prompt or an error always brings it back, and once one has, the mark is let go, so answering it doesn't
+// fold it away again. A session that needs you now can't be marked done: the mark must never hide a question. ──
+const markDoneOn = () => feature("mark_done");
+const donesMine = new Map();  // id -> the mark (or null) this page set and the server hasn't shown back yet
+const doneMarkOf = (s) => !s ? undefined : donesMine.has(s.id) ? (donesMine.get(s.id) === null ? undefined : donesMine.get(s.id)) : (S.dones || {})[s.id];
+// Whether it asks something of you now: a permission, an error, or a question in a finish you haven't read.
+const wantsYou = (s) => s.state === "error" || (s.state === "needs" && !s.asks) || (asksYou(s) && !isRead(s));
+const isHandled = (s) => markDoneOn() && !!s && !gone(s) && doneMarkOf(s) !== undefined && !wantsYou(s);
+const canMarkDone = (s) => markDoneOn() && !!s && !gone(s) && !wantsYou(s);
+const sendDones = (marks) => api("/api/dones", { marks }).then((answer) => {
+  if (answer && answer.dones) S.dones = answer.dones;
+  Object.entries(marks).forEach(([id, mark]) => { if (donesMine.get(id) === mark) donesMine.delete(id); });
+}, () => { /* kept here; the next mark tries again */ });
+const setDone = (ids, on) => {
+  const marks = {};
+  ids.forEach((id) => { const s = session(id); if (!s || isHandled(s) === on || (on && !canMarkDone(s))) return; marks[id] = on ? "done" : null; donesMine.set(id, marks[id]); });
+  if (!Object.keys(marks).length) return;
+  if (on) setRead(ids.filter((id) => { const s = session(id); return s && isDone(s); }), true);  // what it said is dealt with too
+  sendDones(marks);
+  sideKey = "";
+};
+const toggleDone = (s) => {
+  if (!s || !markDoneOn()) return;
+  const on = !isHandled(s);
+  if (on && !canMarkDone(s)) { toast("It needs you first"); return; }
+  setDone([s.id], on);
+  toast(on ? "Marked done. It comes back when it needs you" : "Back with the others");
+  render();
+};
+// A session that came back (it asks something new, or failed) lets its mark go, on whichever device sees it first.
+const releaseDones = () => {
+  if (!markDoneOn()) return;
+  const marks = {};
+  Object.keys(S.dones || {}).forEach((id) => {
+    const s = session(id);
+    if (s && !donesMine.has(id) && wantsYou(s)) { marks[id] = null; donesMine.set(id, null); }
+  });
+  if (Object.keys(marks).length) { sendDones(marks); sideKey = ""; }
+};
+// The two marks as menu items, for the row's menu and the pane's ⋯.
+UI.unread = '<circle cx="8" cy="8" r="3" fill="currentColor" stroke="none"/>';
+const markItems = (s) => [
+  canUnread(s) ? { name: "Mark unread", icon: "unread", keys: "e", say: "As if you never opened it", run: () => markUnread(s) } : null,
+  isHandled(s) ? { name: "Not done", icon: "history", keys: "d", say: "Back with the others", run: () => toggleDone(s) }
+    : canMarkDone(s) ? { name: "Mark done", icon: "check", keys: "d", say: "Keeps running. Back when it needs you", run: () => toggleDone(s) } : null,
+].filter(Boolean);
 // ── Attention: what each session asks of you, in one word, and the order that puts what needs you first ──
 // needs: it waits on you (or stopped with an error). done: a turn finished and you haven't read it. working. idle: the
 // rest that is still open. A turn that ends on a question is done, and says it asks you, unless asks_as_needs is on.
 const asksYou = (s) => !!s.asks && (s.state === "finished" || s.state === "needs");
 const attentionKind = (s) => {
   if (!s || gone(s)) return null;
+  if (isHandled(s)) return "handled";
   if (asksYou(s)) return pref("asks_as_needs", false) ? "needs" : isRead(s) ? "idle" : "done";
   if (s.state === "needs" || s.state === "error") return "needs";
   if (s.state === "finished") return isRead(s) ? "idle" : "done";
   if (s.state === "working" || s.state === "closing") return "working";
   return "idle";
 };
-const ATTENTION_BANDS = [["needs", "Needs you"], ["done", "Finished"], ["working", "Working"], ["idle", "Idle"]];
-const ATTENTION_RANK = { needs: 0, done: 1, working: 2, idle: 3 };
+const ATTENTION_BANDS = [["needs", "Needs you"], ["done", "Finished"], ["working", "Working"], ["idle", "Idle"], ["handled", "Handled"]];
+const ATTENTION_RANK = { needs: 0, done: 1, working: 2, idle: 3, handled: 4 };
 // When each session came into the band it is in. A first sight takes the last time its hooks spoke; after that the
 // time this page saw it change, so a working row keeps its place while its tools come and go.
 const attentionSince = new Map();
@@ -2063,7 +2141,7 @@ function attentionOrder(sessions = S.sessions) {
     .map((x) => x.s);
 }
 const attentionCounts = (sessions = S.sessions) => {
-  const counts = { needs: 0, done: 0, working: 0, idle: 0 };
+  const counts = { needs: 0, done: 0, working: 0, idle: 0, handled: 0 };
   sessions.forEach((s) => { const kind = attentionKind(s); if (kind) counts[kind]++; });
   return counts;
 };
@@ -2354,6 +2432,7 @@ const patchSide = () => {
     row.classList.toggle("needs-you", kind === "needs");
     row.classList.toggle("done-unread", kind === "done");
     row.classList.toggle("done-read", s.state === "finished" && kind !== "done" && kind !== "needs");
+    row.classList.toggle("handled", kind === "handled");
     const lines = nav.querySelector(":scope > .lines");
     if (lines && lines.dataset.sig !== linesSig(s, withProject)) {
       const next = sideLines(s, withProject);
@@ -2440,7 +2519,8 @@ function drawByAttention(r) {
     screenBox,
     pinnedBand(r),
     sideSection("Open", {}, sideOrderToggle()),
-    bands.length ? bands.map(([kind, word, list]) => h("section", { class: `side-band band-${kind}`, "aria-label": `${word}, ${list.length}` },
+    bands.length ? bands.map(([kind, word, list]) => kind === "handled" ? h("section", { class: "side-band band-handled", "aria-label": `${word}, ${list.length}` }, handledFold("@all", list, !!saved.get("handledOpen", {})["@all"] || list.some((s) => r.name === "session" && r.ids.includes(s.id)), row))
+      : h("section", { class: `side-band band-${kind}`, "aria-label": `${word}, ${list.length}` },
       h("div", { class: "side-title band-title", "aria-hidden": "true" }, h("span", { textContent: word }), h("span", { class: "fold-n", textContent: list.length })), list.map(row)))
       : hub.ready ? h("div", { class: "side-none", textContent: "No sessions open" }) : null,
     sideSection("Projects", {}, newProjectAct()),
@@ -2455,7 +2535,7 @@ window.addEventListener("hub:settings", () => { sideKey = ""; alerts.key = ""; i
 const readWatched = () => {
   const r = route();
   if (r.name !== "session" || document.visibilityState !== "visible" || (!phone.matches && !document.hasFocus())) return;
-  const ids = r.ids.filter((id) => { const s = session(id); return s && isDone(s) && !isRead(s); });
+  const ids = r.ids.filter((id) => { const s = session(id); return s && isDone(s) && !isRead(s) && !heldUnread(s); });
   if (ids.length) setRead(ids, true);
 };
 document.addEventListener("visibilitychange", () => { if (hub.ready) { readWatched(); render(); } });
@@ -2517,7 +2597,7 @@ const noticeChanges = () => {
     const kind = noticeKind(s);
     if (!kind) {
       notices.held.delete(s.id);
-      if (attentionKind(s) !== "idle") notices.said.delete(s.id);  // a new turn may be told again; reading one may not
+      if (!["idle", "handled"].includes(attentionKind(s))) notices.said.delete(s.id);  // a new turn may be told again; reading or marking done may not
       return;
     }
     const mark = noticeMark(s, kind);
@@ -3133,7 +3213,7 @@ function pageNow() {
   const firstRun = h("div", { class: "hm-first", hidden: true }, h("p", { textContent: "A project keeps its sessions together with what Claude learned in them. Start with a folder you already work in, or a new one." }), h("a", { class: "btn primary", href: "#/new", textContent: "Create a project" }));
   const foot = h("p", { class: "hm-foot" });
   const row_ = rowKeeper(), place_ = rowKeeper(), kept = new Set();  // kept: read here, so they stay where they were until you leave
-  let data = homeFacts, oneDay = null, wasAsked = 0, failed = false, readOpen = false, allWork = false, allDone = false, storyMost = 8, compose = null, at = "", order = null, left = false;
+  let data = homeFacts, oneDay = null, wasAsked = 0, failed = false, readOpen = false, handledOpen = false, allWork = false, allDone = false, storyMost = 8, compose = null, at = "", order = null, left = false;
   let rows = { needs: [], working: [], done: [] };
   const draw = calmly(() => drawNow());
   const needs = needsList({ redraw: (now) => draw(now) });
@@ -3169,9 +3249,10 @@ function pageNow() {
   const byKey = (key) => () => { if (!needs.inside()) jump(key); };  // in the sheet a number is a choice, and the sheet takes it
   const toggleRead = (row) => { if (!row || !row.onRead) return; kept.add(row.sid); setRead([row.sid], !row.read); toast(row.read ? "Marked unread" : "Marked read"); draw(true); };
   page.ownSpace = true;
-  bind(() => needs.inside() ? askHints(needs) : [["1 2 3", "needs you, working, finished"], ["j k", "move"], ["↵", "open"], ["space", "answer or peek"], ["e", "read"], ["i", "prompt"], ["n", "new session"]], {
+  bind(() => needs.inside() ? askHints(needs) : [["1 2 3", "needs you, working, finished"], ["j k", "move"], ["↵", "open"], ["space", "answer or peek"], ["e", "read"], ...(markDoneOn() ? [["d", "done"]] : []), ["i", "prompt"], ["n", "new session"]], {
     n: () => newSession(), N: () => go("#/new"), i: () => compose && compose.focus(), tab: jump, 1: byKey("needs"), 2: byKey("working"), 3: byKey("done"),
     e: () => toggleRead(rows.done.find((r) => r.nav === navKey)),
+    d: () => { const s = session(navKey); if (s && !needs.inside()) { kept.add(s.id); toggleDone(s); draw(true); } },
     " ": () => { if (!needs.space() && session(navKey)) peekSession(navKey); },
     Escape: () => needs.inside() ? needs.out() : goUp(),
   });
@@ -3179,9 +3260,10 @@ function pageNow() {
 
   const gather = () => {
     rows.needs = [...needRowsOf(S.sessions), ...S.projects.flatMap((p) => dreamRows(p, false)).map((row) => ({ ...row, state: "needs" }))];
-    rows.working = [...S.sessions.filter((s) => s.state === "working" || s.state === "closing").sort((a, b) => b.created - a.created).map((s) => ({ ...rowOf(s), p: ownerOf(s) })),
+    rows.handled = S.sessions.filter(isHandled).map((s) => ({ ...rowOf(s), p: ownerOf(s), read: true })).sort((a, b) => (b.at || 0) - (a.at || 0));
+    rows.working = [...S.sessions.filter((s) => (s.state === "working" || s.state === "closing") && !isHandled(s)).sort((a, b) => b.created - a.created).map((s) => ({ ...rowOf(s), p: ownerOf(s) })),
       ...S.projects.filter((p) => p.dreaming).map((p) => ({ nav: `d:${p.name}`, href: `#/p/${P(p.name)}/dreams`, state: "dreaming", title: "Dreaming", line: p.batch ? `Reading ${countOf(p.batch, "session")}` : "Reading the latest sessions", p }))];
-    rows.done = S.sessions.filter((s) => isDone(s) && attentionKind(s) !== "needs").map((s) => { const row = { ...rowOf(s), p: ownerOf(s), read: isRead(s) }; row.onRead = () => toggleRead(row); return row; }).sort((a, b) => (b.at || 0) - (a.at || 0));
+    rows.done = S.sessions.filter((s) => isDone(s) && !["needs", "handled"].includes(attentionKind(s))).map((s) => { const row = { ...rowOf(s), p: ownerOf(s), read: isRead(s) }; row.onRead = () => toggleRead(row); return row; }).sort((a, b) => (b.at || 0) - (a.at || 0));
   };
   const lineOf = () => {
     const n = homeNeeds(), going = rows.working.length, over = rows.done.filter((r) => !r.read).length, lost = lostNow().length;
@@ -3273,7 +3355,8 @@ function pageNow() {
     work.set(capped(rows.working, allWork, 8, "work-more", () => { allWork = true; draw(true); }), { n: rows.working.length });
     const unread = rows.done.filter((r) => !r.read || kept.has(r.sid)), read = rows.done.filter((r) => r.read && !kept.has(r.sid));
     done.set([...capped(unread, allDone, phone.matches ? 5 : 8, "done-more", () => { allDone = true; draw(true); }),
-      read.length ? row_("read", [read.length, readOpen], () => foldButton("done-read", `${read.length} you have read`, readOpen, () => { readOpen = !readOpen; draw(true); })) : null, ...(readOpen ? read.map(keepRow) : [])], { n: rows.done.filter((r) => !r.read).length });
+      read.length ? row_("read", [read.length, readOpen], () => foldButton("done-read", `${read.length} you have read`, readOpen, () => { readOpen = !readOpen; draw(true); })) : null, ...(readOpen ? read.map(keepRow) : []),
+      rows.handled.length ? row_("handled", [rows.handled.length, handledOpen], () => foldButton("handled", `${rows.handled.length} handled`, handledOpen, () => { handledOpen = !handledOpen; draw(true); })) : null, ...(handledOpen ? rows.handled.map(keepRow) : [])], { n: rows.done.filter((r) => !r.read).length });
     const acts = data ? [...data.activity, ...closedStory(S.sessions.filter((s) => !isDone(s)))].sort((a, b) => b.at - a.at) : [];
     if (oneDay && !project(oneDay.name)) oneDay = null;
     if (oneDay) { if (differs(told.body, oneDay, data && data.projects[oneDay.name], dayWord(Date.now() / 1000), iconStamp)) told.set(dayStory()); }
@@ -3396,8 +3479,8 @@ function pageHome(name) {
     needs.draw(needRows);
     needsPart.set(needs.el.childElementCount ? [needs.el] : [], { n: needsCount(name) });
     placeNeeds();
-    const busy = live.filter((s) => s.state === "working" || s.state === "closing").sort((a, b) => b.created - a.created);
-    const over = live.filter((s) => s.state === "finished" && (!isRead(s) || kept.has(s.id))), rest = live.filter((s) => !busy.includes(s) && !over.includes(s)).sort((a, b) => b.created - a.created);
+    const busy = live.filter((s) => (s.state === "working" || s.state === "closing") && !isHandled(s)).sort((a, b) => b.created - a.created);
+    const over = live.filter((s) => s.state === "finished" && !isHandled(s) && (!isRead(s) || kept.has(s.id))), rest = live.filter((s) => !busy.includes(s) && !over.includes(s)).sort((a, b) => b.created - a.created);
     const ended = sessions.filter(gone).sort((a, b) => (b.closedAt || b.created) - (a.closedAt || a.created)), endedWord = ended.every((s) => s.state === "ended") ? "ended" : "closed";
     const keepRow = (row) => row_(row.nav, calmFacts(row), () => calmRow(row));
     doneRows = over.map((s) => { const row = { ...projectRow_(s), read: isRead(s) }; row.onRead = () => toggleRead(row); return row; });
@@ -6425,6 +6508,7 @@ function pageSession(startLayout) {
       ].filter(Boolean) : []),
       phoneLink && !phone.matches ? { name: "Open on phone", icon: "phone", run: () => window.open(s.phone, "_blank", "noopener") } : null,
       { group: "Session" },
+      ...markItems(s),
       phone.matches ? null : { name: "Rename", icon: "edit", run: () => renameSession(s) },
       s.kind === "claude" && s.named && feature("auto_title") ? { name: "Let Claude keep the title current", icon: "sync", say: "It changes when the scope of the work does", run: guard(async () => { await api(`/api/sessions/${s.id}/keep-title`, { on: true }); await tick(); toast("The title follows the work from your next message"); }) } : null,
       closable ? { name: "Close session", icon: "stop", say: "End Claude and keep the conversation", run: () => closeSession(s) } : null,
@@ -6510,10 +6594,10 @@ function pageSession(startLayout) {
   const stripFacts = (s, entry) => {
     const a = s.activity, working = s.state === "working";
     const tool = working && a && /using|searching/.test(s.orb || ""), behind = working && s.orb === "background";
-    const word = working ? (tool ? DOING[a.tool] || a.tool : ORB_WORDS[s.orb] || "Working") : s.state === "error" ? "Error" : s.state === "needs" ? "Needs you" : s.state === "finished" ? (s.asks ? "Asks you" : isRead(s) || !s.said ? "Idle" : "Done") : DOT_WORDS[shownState(s)] || "";
+    const word = working ? (tool ? DOING[a.tool] || a.tool : ORB_WORDS[s.orb] || "Working") : s.state === "error" ? "Error" : s.state === "needs" ? "Needs you" : s.state === "finished" ? (isHandled(s) ? "Handled" : s.asks ? "Asks you" : isRead(s) || !s.said ? "Idle" : "Done") : DOT_WORDS[shownState(s)] || "";
     const retry = s.retry && s.orb === "retrying" ? `${s.retry.said || "API error"}${s.retry.attempt ? ` · try ${s.retry.attempt}${s.retry.of ? ` of ${s.retry.of}` : ""}` : ""}` : "";
     // In a chat the question is drawn below, with its choices: the strip names the state and leaves the words to it.
-    const detail = working ? (tool ? (/^(Read|Edit|Write|MultiEdit|NotebookEdit)$/.test(a.tool) ? String(a.target || "").split("/").pop() : a.target) : behind && a ? [a.tool, a.target].filter(Boolean).join(" ") : retry) : s.state === "error" ? s.error : (s.state === "needs" || asksYou(s)) && !entry.chat ? s.asking || "" : word === "Done" || word === "Idle" ? s.said || "" : "";
+    const detail = working ? (tool ? (/^(Read|Edit|Write|MultiEdit|NotebookEdit)$/.test(a.tool) ? String(a.target || "").split("/").pop() : a.target) : behind && a ? [a.tool, a.target].filter(Boolean).join(" ") : retry) : s.state === "error" ? s.error : (s.state === "needs" || asksYou(s)) && !entry.chat ? s.asking || "" : word === "Done" || word === "Idle" || word === "Handled" ? s.said || "" : "";
     return { word, detail, tool, working };
   };
   const drawStrip = (entry) => {
@@ -6522,7 +6606,7 @@ function pageSession(startLayout) {
     if (!entry.strip || !s) return;
     const live = s.kind === "claude" && s.alive && s.state !== "closing";
     entry.strip.hidden = !live;
-    entry.head.dataset.now = !live ? "" : s.state === "needs" || asksYou(s) ? "needs" : s.state === "error" ? "error" : s.state === "finished" && s.said && !isRead(s) ? "done" : "";
+    entry.head.dataset.now = !live || isHandled(s) ? "" : s.state === "needs" || asksYou(s) ? "needs" : s.state === "error" ? "error" : s.state === "finished" && s.said && !isRead(s) ? "done" : "";
     drawAskOver(entry, live ? s : null);
     if (!live) return;
     const { word, detail, tool, working } = stripFacts(s, entry);
@@ -10116,6 +10200,7 @@ const sessionActions = (s) => {
     shown ? null : { text: "Open", keys: "↵", run: () => go(`#/s/${s.id}`) },
     r.name === "session" && !shown && s.alive && r.ids.length < MAX_PANES ? { text: "Open beside", keys: "⌘ click", run: () => goLayout(layoutAdd(r.layout, s.id)) } : null,
     { text: "Peek", keys: "space", run: () => peekSession(s.id) },
+    ...markItems(s).map((item) => ({ text: item.name, run: item.run })),
     { text: s.pinned ? "Unpin" : "Pin to the top", run: () => pinSession(s) },
     { text: "Rename", run: () => editInSide(s, "rename") },
     s.phone && s.alive ? { text: "Copy the phone link", run: guard(async () => { await navigator.clipboard.writeText(s.phone); toast("Copied"); }) } : null,
@@ -10133,7 +10218,7 @@ UI.board = '<rect x="2" y="2.5" width="5" height="5"/><rect x="9" y="2.5" width=
 // The order sessions ask for you in: what needs you, what finished and you haven't read, what is at work, the rest;
 // the newest change first in each. Kept in this one place so it and the sidebar's attention order can become one.
 // One ranking with the sidebar's (attentionKind): a closed session ranks last.
-const attentionRank = (s) => { const kind = attentionKind(s); return kind ? ATTENTION_RANK[kind] : 4; };
+const attentionRank = (s) => { const kind = attentionKind(s); return kind ? ATTENTION_RANK[kind] : 5; };
 const changedAt = (s) => { const kind = attentionKind(s); return kind ? sinceOf(s, kind) : s.closedAt || s.created || 0; };
 const byAttention = (list) => [...list].sort((a, b) => attentionRank(a) - attentionRank(b) || changedAt(b) - changedAt(a));
 // The sidebar's order, live sessions only: the hub's own, then each folder's projects, then the projects in none.
@@ -10417,7 +10502,7 @@ function openPalette() {
 // ── Every key, in one sheet docked at the left: the app stays usable beside it ──
 const KEYS = [
   ["Anywhere", [["⌘K", "Go to a session, or act on the one in hand"], ["/", "Go to a session, project or board"], ["?", "Show or hide this sheet"], ["⌘B", "Fold or unfold the sidebar"], ["g h", "Home"], ["g d", "Dreams of this project"], ["g m", "Memory of this project"], ["g n", "New session"], ["g a", "All sessions"], ["g s", "Go to the sidebar"], ["g ,", "Settings"], ["⌘,", "Settings"], ["esc", "Leave a field, then go up a level"]]],
-  ["Lists and the sidebar", [["j k", "Move down and up"], ["↵", "Open"], ["space", "Peek at a session"], ["n", "In a peek: the next session that asks"], ["⌘ click", "Open a session beside this one"]]],
+  ["Lists and the sidebar", [["j k", "Move down and up"], ["↵", "Open"], ["space", "Peek at a session"], ["e", "Mark a finished session read or unread"], ["d", "Mark a session done, or bring it back"], ["n", "In a peek: the next session that asks"], ["⌘ click", "Open a session beside this one"]]],
   ["Session", [["↵", "Back to the terminal"], ["1–4", "Choose a pane"], ["⌥1–4", "Choose a pane while typing"], ["z", "Zoom a pane, or show the whole split"], ["p", "Show or hide the panel"], ["s", "Split"], ["esc", "Restore a zoomed pane, then go up"]]],
   ["Project", [["i", "Go to the prompt"], ["n", "New session"], ["N", "New project, from Home"], ["m d", "Memory, Dreams"], [",", "Project settings"], ["⌘↩", "Start a session"]]],
   ["Memory and Dreams", [["e", "Edit a memory file"], ["y n", "In a proposal: yes or no to the change in front of you"], ["x a r", "Tick, apply, dream now"]]],
@@ -11192,6 +11277,19 @@ window.addEventListener("keydown", (e) => {
   if (inSide && (key === "ArrowDown" || key === "ArrowUp")) { e.preventDefault(); moveSide(key === "ArrowDown" ? 1 : -1); return; }
   if (key === " " && inSide && e.target.closest("[data-sid]") && e.target.matches("a.nav")) { e.preventDefault(); peekSession(e.target.closest("[data-sid]").dataset.sid); return; }
   if (key === " " && inSide && e.target.matches("[data-screen]")) { e.preventDefault(); peekSession(e.target.dataset.screen); return; }
+  // On a session's row in the sidebar, e marks it read or unread and d marks it done, as on Home.
+  const rowSid = inSide && (key === "e" || key === "d") && e.target.closest("[data-sid]") ? e.target.closest("[data-sid]").dataset.sid : "";
+  if (rowSid && session(rowSid)) {
+    e.preventDefault();
+    const s = session(rowSid);
+    if (key === "d") {
+      const group = e.target.closest("[data-project]"), where = group && group.dataset.project;
+      toggleDone(s);
+      requestAnimationFrame(() => { const back = sideList.querySelector(`[data-key="s:${CSS.escape(s.id)}"]`) || (where && sideList.querySelector(`[data-project="${CSS.escape(where)}"] .handled-fold`)) || sideList.querySelector(".handled-fold"); if (back) back.focus({ preventScroll: true }); });
+    } else if (canUnread(s)) markUnread(s);
+    else if (isDone(s) && !isRead(s)) { setRead([s.id], true); toast("Marked read"); render(); }
+    return;
+  }
   // Letters work wherever the keyboard isn't typing. On a control, Enter, Space and arrows stay that control's own.
   const control = e.target.closest && e.target.closest("a[href], button, summary, label, input, [role=button], [role=radio], [role=menuitem], [role=separator]");
   if (control && (key === "Enter" || key === " " || key.startsWith("Arrow"))) return;
@@ -12060,7 +12158,7 @@ function pageSessions() {
     fill(chips, chipRow);
     if (chipRow) chipRow.scrollLeft = scrolled;
     const count = (n) => h("span", { class: "n", textContent: String(n) });
-    const homeOrder = [["needs", "Needs you"], ["working", "Working"], ["done", "Finished"], ["idle", "Also open"]];
+    const homeOrder = [["needs", "Needs you"], ["working", "Working"], ["done", "Finished"], ["idle", "Also open"], ["handled", "Handled"]];
     const names = [...new Set([...groups().flatMap((f) => S.projects.filter((p) => groupOf(p.name) === f.id)), ...S.projects].map((p) => p.name))];
     const sections = by === "project"
       ? names.map((name) => [project(name), byAttention(open.filter((s) => ownerName(s) === name)).sort((a, b) => !!b.pinned - !!a.pinned)]).filter(([, some]) => some.length).map(([p, some]) => {

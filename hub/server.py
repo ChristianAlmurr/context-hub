@@ -193,7 +193,7 @@ def route(method, parts, query, body):
         return browser.route(method, parts[2:], query)
     if method == "GET":
         if parts == ["api", "state"]:
-            return {**cached_state(one("bg") == "1"), "reads": hub.reads_of(), "triggers": hub_terminal.hits()}  # read marks are one small file, so a mark made a moment ago shows at once
+            return {**cached_state(one("bg") == "1"), "reads": hub.reads_of(), "dones": hub.dones_of(), "triggers": hub_terminal.hits()}  # read and done marks are one small file, so a mark made a moment ago shows at once
         if parts == ["api", "folders"]:
             return hub.folders()
         if parts == ["api", "projects", "progress"]:  # how far the create that runs now has got
@@ -307,6 +307,8 @@ def route(method, parts, query, body):
             return hub.dismiss_lost(body)
         if parts == ["api", "reads"]:
             return hub.set_reads(body)
+        if parts == ["api", "dones"]:
+            return hub.set_dones(body)
         if parts == ["api", "boards"]:
             return hub.set_boards(body)
         if len(parts) == 3 and parts[:2] == ["api", "catcher"]:
@@ -621,7 +623,7 @@ async def handle(reader, writer):
                 return await respond(writer, "400 Bad Request", {"error": "Bad request."})
         try:
             result = await asyncio.get_event_loop().run_in_executor(None, route, method, parts, query, body)
-            if method != "GET" and parts not in (["api", "reads"], ["api", "terminal", "test"]):  # a read mark isn't in the cached state: it is read fresh each poll; trying a pattern changes nothing
+            if method != "GET" and parts not in (["api", "reads"], ["api", "dones"], ["api", "terminal", "test"]):  # a read or done mark isn't in the cached state: it is read fresh each poll; trying a pattern changes nothing
                 global _state_cache, _writes
                 _writes += 1
                 _state_cache = (0.0, None)  # the next poll must show what this write changed

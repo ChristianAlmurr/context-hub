@@ -126,6 +126,11 @@ Terminal, shows each helper as a live tile, or, switched to **Map**, what each o
 sent is a point on a timeline along the top; click one to go back to it in the chat. Both views fit the pane: one, two
 or four panes, or a phone.
 
+**Mark done, mark unread.** A session's `⋯` menu (in the sidebar or its pane) has **Mark done**: it keeps running,
+but folds into **Handled** and stays quiet until it needs you again; a question or an error always brings it back.
+**Mark unread** puts a finish you have read back in Finished. On Home or a sidebar row, `d` and `e` do the same. Every
+device sees the same marks. **Settings › Features › Mark done** turns it off.
+
 **Record a lesson.** When an agent hits a trap and finds the fix, the protocol in `CLAUDE.md` tells it to write one
 line, with its evidence:
 

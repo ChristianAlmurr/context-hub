@@ -3461,26 +3461,27 @@ def set_groups(body: dict):
 
 
 # ── Read marks: a finished turn is unread until you open it, on the phone or at the desk ──
+# Done marks (feature_mark_done): a session you marked done keeps running but folds out of the way until it next needs
+# you. The page keys a done mark to what the session was asking when you marked it, so a new question brings it back.
 READ_MARK_MAX = 200
+DONES = STATE / "dones.json"
 
 
-def reads_of() -> dict:
-    """Session id to the mark of the turn last read in it. The page keys a mark to what the session last said, so the
-    next turn that finishes is unread again."""
+def _marks_of(path: Path) -> dict:
     try:
-        data = json.loads(READS.read_text())
+        data = json.loads(path.read_text())
     except (OSError, ValueError):
         return {}
     return {sid: mark for sid, mark in data.items() if isinstance(sid, str) and SESSION_ID.match(sid) and isinstance(mark, str)} if isinstance(data, dict) else {}
 
 
-def set_reads(body: dict):
-    """Mark sessions read (a mark) or unread (null). Marks of sessions that are gone are let go."""
+def _set_marks(path: Path, body: dict) -> dict:
+    """Set marks (a string) or take them away (null). Marks of sessions that are gone are let go."""
     marks = (body or {}).get("marks")
     if not isinstance(marks, dict) or not marks or len(marks) > 500:
         raise Refused("Say which sessions to mark.")
     with write_lock:
-        data = reads_of()
+        data = _marks_of(path)
         for sid, mark in marks.items():
             if not isinstance(sid, str) or not SESSION_ID.match(sid):
                 raise Refused("That isn't a session.")
@@ -3489,12 +3490,33 @@ def set_reads(body: dict):
             elif isinstance(mark, str):
                 data[sid] = mark[:READ_MARK_MAX]
             else:
-                raise Refused("That isn't a read mark.")
+                raise Refused("That isn't a mark.")
         data = {sid: mark for sid, mark in data.items() if (META / f"{sid}.json").exists()}
-        spare = READS.with_suffix(".tmp")
+        spare = path.with_suffix(".tmp")
         spare.write_text(json.dumps(data))
-        os.replace(spare, READS)
-    return {"ok": True, "reads": data}
+        os.replace(spare, path)
+    return data
+
+
+def reads_of() -> dict:
+    """Session id to the mark of the turn last read in it. The page keys a mark to what the session last said, so the
+    next turn that finishes is unread again."""
+    return _marks_of(READS)
+
+
+def set_reads(body: dict):
+    """Mark sessions read (a mark) or unread (null)."""
+    return {"ok": True, "reads": _set_marks(READS, body)}
+
+
+def dones_of() -> dict:
+    """Session id to what it was asking when it was marked done ("" when nothing)."""
+    return _marks_of(DONES)
+
+
+def set_dones(body: dict):
+    """Mark sessions done (a mark) or bring them back (null)."""
+    return {"ok": True, "dones": _set_marks(DONES, body)}
 
 
 # ── boards: a split you named, to open again from any browser. Only the layout is kept, never what runs in it. ──

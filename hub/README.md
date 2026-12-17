@@ -128,6 +128,18 @@ open its session or press `e` (**Mark read**, and again to mark it unread). Read
 clears it at the desk. A mark is keyed to what the session last said, so its next finished turn is unread again. Marks
 a browser kept before (`hub.read` in `localStorage`) move to the server once.
 
+**Mark unread and Mark done** (`feature_mark_done` switches off Mark done). A session's row menu, its pane's `⋯` and Go
+to's actions hold both; on Home and on a session's row in the sidebar `e` marks read or unread and `d` marks done.
+**Mark unread** puts a finish you have read back in Finished; marked while its pane is on screen, it stays unread as you
+leave, and is read again only when you come back. **Mark done** leaves the session running and folds it out of the way:
+into a **Handled** fold under its project in the sidebar (a folded band of its own when the sidebar is sorted by what
+needs you), a "handled" fold under Home's Finished, the idle list of its project's Overview and the last section of
+Sessions. A handled session tells nothing when it finishes, and its pane says "Handled". A permission prompt, an error or
+a question in a finish you haven't read always brings it back, and the first page to see that lets the mark go, so
+answering doesn't fold it away again. A session that needs you now can't be marked done, so the mark never hides a
+question. Done marks are kept like read marks (`dones.json`, `POST /api/dones`, `dones` in `/api/state` and the stream),
+so every device agrees. A phone uses the `⋯` sheet: the hub has no row swipes.
+
 **A project's Overview** starts with what needs you there, if anything does, then the start box (with a first session to
 start, when there is code and none has run), its sessions and its story by day. At the side are the
 facts, each with its one action: setup, code, memory, dreams, agents, worktrees, the code map and the tools used.

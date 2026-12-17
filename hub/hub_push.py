@@ -119,7 +119,7 @@ def _whole() -> dict:
     """Everything, projects too. Slow at times (a store's git, a dream job), so it runs beside the sessions loop."""
     _here.on = True
     try:
-        return {**hub.state(), "catcher": catcher.summary(), "reads": hub.reads_of(), "triggers": hub_terminal.hits()}
+        return {**hub.state(), "catcher": catcher.summary(), "reads": hub.reads_of(), "dones": hub.dones_of(), "triggers": hub_terminal.hits()}
     finally:
         _here.on = False
 
@@ -129,7 +129,7 @@ def _sessions():
     base, gen = _base, _base_gen
     _here.on = True
     try:
-        return {**base, "sessions": hub.sessions_state(), "catcher": catcher.summary(), "reads": hub.reads_of(), "triggers": hub_terminal.hits(), "at": time.time()}, gen
+        return {**base, "sessions": hub.sessions_state(), "catcher": catcher.summary(), "reads": hub.reads_of(), "dones": hub.dones_of(), "triggers": hub_terminal.hits(), "at": time.time()}, gen
     finally:
         _here.on = False
 
