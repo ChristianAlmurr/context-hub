@@ -3275,6 +3275,7 @@ dialog.pick-sheet[open] { display: flex; flex-direction: column; }
   #top .pane-top :is(.head-row, .head-now) > .crew-strip { position: relative; display: inline-flex; margin-inline-end: 4px; height: 30px; padding: 0 10px; }  /* what Claude runs beside itself, short: a count and the loop's ring */
   #top .pane-top :is(.head-row, .head-now) > .crew-strip::after { content: ""; position: absolute; inset: -7px -2px; }  /* a 44px place to tap */
   #top .pane-top :is(.head-row, .head-now) > .crew-strip :is([data-crew-until], .crew-word, .crew-chip.goal) { display: none; }
+  #top .pane-top :is(.head-row, .head-now) > .crew-strip > .crew-count ~ * { display: none; }  /* the phone's bar keeps the title's room: the count alone (its edge still turns rose on a failure), the rest in the sheet */
   .top-state .proj-pill { height: 18px; max-width: 45%; }
   #top .pane-top .view-seg { box-shadow: none; gap: 0; }
   #top .pane-top .view-seg button { position: relative; width: 44px; height: 44px; padding: 0; display: inline-flex; align-items: center; justify-content: center; background: none; box-shadow: none; color: var(--faint); }

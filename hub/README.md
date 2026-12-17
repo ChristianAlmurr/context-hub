@@ -1212,7 +1212,8 @@ just before the tabs:
 - the goal's checks.
 
 The status line beside it keeps at least a few words. The pill gives way with the head: its words below 900 px, the
-countdown and the goal below 560, all but the count below 420 (the sheet keeps them all). On a phone the pill sits in the top bar, short (the counts and the ring), with a 44 px place to
+countdown and the goal below 560, all but the count below 420 (the sheet keeps them all). On a phone the pill sits in the top bar, short (the working count alone, so the title keeps its room; the failed
+count or the ring when nothing works), with a 44 px place to
 tap, and it is marked on while the crew shows.
 
 The pill opens a sheet: working now, on repeat (the loop, timers and the goal), your latest prompts, and done, with
