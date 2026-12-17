@@ -377,6 +377,11 @@ Each of these was wrong in a PNG and is fixed in the mock-up and the spec.
 113. **Run as: no "already made from this file" variant** (the hub doesn't record it), and the preview prints the
      role's file as `…/<session id>/role.md` (written at the start).
 
+114. **The 500 ms limit is checked on the page's animation timeline; a wall-clock check may allow 600.** The
+     timings stay (they add to 460). Why: on a loaded machine headless Chrome draws 7 to 16 frames a second and a
+     wall clock overshoots by a frame or two without anything being longer; timed by the designer on the three
+     paths of "the team appears": 378, 415 and 390 ms, first start to last end.
+
 ### Open, with the default taken
 
 - Does the merge (moment 4) read at 460 ms? Three beats, timed but never watched at speed; if not, drop a beat or allow it 600 ms. Default: 460 ms.
