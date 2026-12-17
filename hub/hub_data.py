@@ -756,7 +756,6 @@ def lessons_of(name: str) -> dict:
     lines = [one for path in sorted((store / "project").glob("*.md")) for one in lessons_in(path.read_text(errors="ignore"), f"project/{path.name}")]
     others = [p for p in memory_files(name) if p["path"].startswith(("inbox/", "agents/"))]
     return {"rules": rules, "written": {"org": bool(org.strip()), "steering": bool(steer.strip())}, "lessons": lines, "notes": len(others), "folder": bool(repos),
-            "changes": len(kit.log_rows(store)),  # writes the store's log holds: its History is offered once there is one
             "start": {key: start[key] for key in ("limit", "wanted", "used", "titles")} if start else None}
 
 
