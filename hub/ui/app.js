@@ -3539,6 +3539,12 @@ function composer({ name, full, splitWith, pick, unpicked = false }) {
   const keep = () => keepStart(name, prefs);
   const p = project(name);
   let agents = [], shell = false, touched = false, isolate = false, skipHint = false, repo = p.repos[0], startError = "";
+  if (prefs.tree) { touched = true; isolate = true; }  // the default preset asks for a worktree (off, the usual rule stands)
+  // Launch presets (feature_presets): naming one is a field that stays the same element, so a repaint keeps its focus.
+  let naming = false, nameError = "", justSaved = "";
+  const nameInput = h("input", { type: "text", class: "preset-name-in", maxLength: 32, spellcheck: false, autocomplete: "off", placeholder: "Name it, such as Quick fix", "aria-label": "Name for these choices", "data-key": "preset-name",
+    onkeydown: (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); e.stopPropagation(); savePreset(); } if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); naming = false; nameError = ""; paint(); focusKey("preset-save"); } },
+    oninput: () => { if (nameError) { nameError = ""; const bad = choose.querySelector(".preset-error"); if (bad) bad.remove(); } } });
   // What you've typed stays with the project until it's started. The dock shows the first task and holds on to the rest.
   const draftKey = `draft:${unpicked ? "" : name}`, later = [];
   let offered = "";  // the last idea placed in the box: replacing it loses nothing you typed
@@ -3597,6 +3603,48 @@ function composer({ name, full, splitWith, pick, unpicked = false }) {
     group[(index + (["ArrowRight", "ArrowDown"].includes(e.key) ? 1 : place - 1)) % place].click();
     choose.querySelectorAll("[role=radiogroup]")[where].querySelector("[aria-checked=true]").focus();
   };
+  const focusKey = (key) => { const el = choose.querySelector(`[data-key="${CSS.escape(key)}"]`); if (el) el.focus(); };
+  const presetsHere = () => full && !p.hub && !shell ? presets() : [];
+  const presetOn = (x) => x.mode === prefs.mode && x.model === prefs.model && (x.effort || "") === (prefs.effort || "") && !!x.code === codeMode() && !!x.worktree === wantsTree();
+  const usePreset = (x) => {
+    prefs.mode = x.mode; if (knownModel(x.model)) prefs.model = x.model; prefs.effort = x.effort || ""; prefs.code = !!x.code;
+    touched = true; isolate = !!x.worktree; justSaved = "";
+    keep(); paint(); focusKey(`preset:${x.name}`);
+  };
+  const savePreset = async () => {
+    const title = nameInput.value.trim().replace(/\s+/g, " ");
+    if (!title) { nameInput.focus(); return; }
+    const fresh = { name: title, mode: prefs.mode, model: prefs.model, effort: prefs.effort || "", worktree: wantsTree(), code: codeMode(), default: false };
+    try { await saveSettings({ start_presets: [...(pref("start_presets", []) || []), fresh] }); }
+    catch (error) { nameError = error.known ? error.message : NO_ANSWER; paint(); nameInput.focus(); return; }
+    naming = false; nameError = ""; justSaved = title; nameInput.value = "";
+    paint(); focusKey(`preset:${title}`); say(`Saved as a preset: ${title}`);
+  };
+  const presetRow = () => {
+    const list = presetsHere();
+    if (!list.length) return null;
+    return h("div", { class: "choice presets" }, h("h2", { id: "presets-h", textContent: "Presets" }),
+      h("div", { class: "preset-chips", role: "group", "aria-labelledby": "presets-h" }, list.map((x) => {
+        const on = presetOn(x), skips = x.mode === "bypassPermissions";
+        return h("button", { type: "button", class: `preset-chip ${on ? "on" : ""} ${skips ? "skips" : ""} ${x.name === justSaved ? "new" : ""}`, "aria-pressed": on ? "true" : "false", "data-key": `preset:${x.name}`,
+          title: `${x.name}: ${skips ? "skips permissions · " : ""}${presetFacts(x)}`, onclick: () => { if (!presetOn(x)) usePreset(x); } },
+          h("span", { class: "preset-label", dir: "auto", textContent: x.name }), h("span", { class: "sr-only", textContent: `${skips ? ", skips permissions" : ""}: ${presetFacts(x)}` }));
+      })));
+  };
+  const presetSave = () => {
+    if (!full || p.hub || shell || !feature("presets")) return null;
+    if (naming) return h("div", { class: "preset-save" }, nameInput,
+      h("button", { type: "button", class: "btn", "data-key": "preset-keep", textContent: "Save", onclick: () => savePreset() }),
+      h("button", { type: "button", class: "quiet", textContent: "Cancel", onclick: () => { naming = false; nameError = ""; paint(); focusKey("preset-save"); } }),
+      nameError ? h("span", { class: "preset-error", role: "alert", textContent: nameError }) : prefs.mode === "bypassPermissions" ? h("span", { class: "preset-warn", textContent: "It skips permissions, so it can't be the default." }) : null);
+    if (presets().some(presetOn)) return null;  // these choices are a preset already: its chip is on
+    return h("button", { type: "button", class: "quiet", "data-key": "preset-save", title: "Keep these choices under a name, to pick next time", onclick: () => { naming = true; nameError = ""; paint(); nameInput.focus(); } }, uiIcon("plus"), "Save as preset");
+  };
+  // A preset saved or changed on another device shows here too; a name being typed is left alone.
+  const presetsSeen = () => JSON.stringify(presets());
+  let presetsWas = presetsSeen();
+  const presetsMoved = () => { if (!el.isConnected) { window.removeEventListener("hub:settings", presetsMoved); return; } const now = presetsSeen(); if (now !== presetsWas && !naming) { presetsWas = now; paint(); } };
+  if (full) window.addEventListener("hub:settings", presetsMoved);
   const tile = (item, on, run) => h("button", { type: "button", class: `tile ${on ? "on" : ""}`, role: "radio", "aria-checked": on ? "true" : "false", tabIndex: on ? 0 : -1, onclick: run, onkeydown: radioKeys }, h("b", { textContent: item.name }), h("span", { textContent: item.say }));
   function paint() {
     const flags = [p.hub ? "--dangerously-skip-permissions" : `--permission-mode ${prefs.mode}`, `--model ${prefs.model}`, prefs.effort ? `--effort ${prefs.effort}` : null, prefs.agent ? `--agent ${prefs.agent}` : null].filter(Boolean).join(" ");
@@ -3626,6 +3674,7 @@ function composer({ name, full, splitWith, pick, unpicked = false }) {
         p.hub || boxes.length >= 8 ? null : h("div", { class: "more-agents" },
           boxes.length < 8 ? h("button", { type: "button", class: "quiet", "data-key": "add-agent", onclick: () => addAgent() }, uiIcon("plus"), "Add another agent") : null,
           boxes.length < 8 && S.projects.length > 1 ? h("button", { type: "button", class: "quiet", "aria-haspopup": "menu", "data-key": "add-elsewhere", onclick: (e) => projectsMenu(e.currentTarget, "", (to) => addAgent(to)) }, uiIcon("folderPlus"), "Add one in another project") : null),
+        presetRow(),
         p.hub ? null : h("div", { class: "choice" }, h("h2", { textContent: "Mode" }), h("div", { class: "tiles modes", role: "radiogroup", "aria-label": "Mode" }, MODES.map((m) => tile(m, prefs.mode === m.id, () => { prefs.mode = m.id; keep(); paint(); })))),
         h("div", { class: "choice" }, h("h2", { textContent: "Model" }), h("div", { class: "tiles", role: "radiogroup", "aria-label": "Model" }, MODELS.map((m) => tile(m, prefs.model === m.id, () => { prefs.model = m.id; keep(); paint(); })))),
         h("div", { class: "choice row" },
@@ -3634,7 +3683,8 @@ function composer({ name, full, splitWith, pick, unpicked = false }) {
           p.repos.length > 1 ? h("div", {}, h("h2", { textContent: "Folder" }), folderPill()) : null),
         p.hub ? null : h("div", { class: "choice extras" },
           h("label", { class: "check" }, h("input", { type: "checkbox", checked: wantsTree(), onchange: (e) => { touched = true; isolate = e.target.checked; paint(); } }), h("span", { textContent: boxes.length > 1 ? "Give each agent its own worktree" : "Give it its own worktree" })),
-          h("label", { class: "check", title: "Experimental. Claude writes code that calls its tools. No phone link." }, h("input", { type: "checkbox", checked: codeMode(), onchange: (e) => { prefs.code = e.target.checked; keep(); paint(); } }), h("span", { textContent: "Code Mode" }))),
+          h("label", { class: "check", title: "Experimental. Claude writes code that calls its tools. No phone link." }, h("input", { type: "checkbox", checked: codeMode(), onchange: (e) => { prefs.code = e.target.checked; keep(); paint(); } }), h("span", { textContent: "Code Mode" })),
+          presetSave()),
       ],
       p.hub ? null : h("div", { class: "choice extras end" }, h("button", { type: "button", class: "quiet", textContent: shell ? "Start a Claude session instead" : "Open a plain terminal instead", onclick: () => { shell = !shell; prompts.parentNode.style.display = shell ? "none" : ""; paint(); if (!shell) boxes[0].focus(); } })));
   }
@@ -3688,7 +3738,7 @@ function composer({ name, full, splitWith, pick, unpicked = false }) {
   if (full && carried) {
     if (carried.texts) saved.set(draftKey, [...carried.texts, ...(saved.get(draftKey, null) || [])]);
     if (carried.agent && carried.from === name) prefs.agent = carried.agent;
-    isolate = !!carried.isolate; touched = !!carried.touched;
+    if (carried.touched) { isolate = !!carried.isolate; touched = true; }
     carried = null;
   }
   (saved.get(draftKey, null) || []).forEach((text, i) => {
@@ -9172,10 +9222,15 @@ const knownModel = (id) => MODELS.some((m) => m.id === id);
 const startPrefs = (name) => {
   const own = (project(name) || {}).start, legacy = saved.get(`prefs:${name}`, {}) || {};
   const firstModel = knownModel("opus") ? "opus" : (MODELS[0] || {}).id || "";
+  const chosen = presets().find((x) => x.default);  // the default preset wins over the last one used (never one that skips permissions)
+  if (chosen && chosen.mode !== "bypassPermissions") return { mode: chosen.mode, model: knownModel(chosen.model) ? chosen.model : firstModel, effort: chosen.effort || "", code: !!chosen.code, tree: !!chosen.worktree };
   if (own) return { mode: own.mode || "auto", model: knownModel(own.model) ? own.model : pref("default_model", "") || firstModel, effort: own.effort || "", code: !!own.code };
   const model = [pref("default_model", ""), legacy.model].find(knownModel) || firstModel;
   return { mode: pref("default_mode", "") || legacy.mode || "auto", model, effort: pref("default_effort", "") || legacy.effort || "", code: !!legacy.code };
 };
+// Launch presets (feature_presets): named sets of what New session offers, kept in Settings so every device has them.
+const presets = () => feature("presets") ? (pref("start_presets", []) || []) : [];
+const presetFacts = (x) => [modeName(x.mode) || x.mode, modelName(x.model) || x.model, x.effort ? `${x.effort === "xhigh" ? "Extra high" : x.effort[0].toUpperCase() + x.effort.slice(1)} effort` : "", x.worktree ? "own worktree" : "", x.code ? "Code Mode" : ""].filter(Boolean).join(" · ");
 const keepStart = (name, prefs) => {
   const choice = { mode: prefs.mode, model: prefs.model, effort: prefs.effort, code: !!prefs.code };
   saved.set(`prefs:${name}`, choice);
@@ -9199,7 +9254,7 @@ const settingGroups = () => {
 const SETTING_LEADS = {
   appearance: "How the hub looks on this and every other device.",
   notifications: "What tells you, and how. System notifications appear even when the hub isn't in front.",
-  sessions: "What a new session starts with. A project keeps the choice its last session started with, and that wins.",
+  sessions: "What a new session starts with. A project keeps the choice its last session started with, and that wins, unless one of your presets is the default.",
   terminal: "How a session's terminal looks and copies, and the lines it tells you about.",
   sidebar: "How the sidebar lists sessions and projects, and how many panes a split holds.",
   catcher: "The Dream Catcher works through what dreams left for you and finishes it, or recommends what to do with each.",
@@ -10136,7 +10191,7 @@ function pageSettings() {
 
   const row = (item) => {
     const id = `set-${item.name}`, s = said[item.name], many = (item.choices || []).length > 4 || item.kind === "model";
-    const wide = ["models", "projects", "worktree", "triggers", "font"].includes(item.kind) || many;
+    const wide = ["models", "projects", "worktree", "triggers", "font", "presets"].includes(item.kind) || many;
     const playable = (name) => name !== "off" && (!Array.isArray(window.hubSounds) || window.hubSounds.includes(name));
     const play = item.sound && typeof window.hubPlaySound === "function" ? h("button", { type: "button", class: "btn play", disabled: !playable(value(item.name)), "data-key": `${id}:play`, title: "Play this sound", onclick: () => window.hubPlaySound(value(item.name), value("sound_volume")) }, "Play") : null;
     return h("div", { class: `set-row ${wide ? "wide" : ""} ${item.kind === "switch" ? "inline" : ""} ${many ? "many" : ""}`, "data-setting": item.name },
@@ -10144,7 +10199,7 @@ function pageSettings() {
       h("div", { class: "set-control" }, control(item), play),
       h("span", { class: `set-said ${s ? "on" : ""} ${s && s.bad ? "bad" : ""}`, "data-said": item.name, role: s && s.bad ? "alert" : "status", textContent: s ? s.text : "" }));
   };
-  const schemaRows = (section) => settingsData.schema.filter((item) => item.section === section && !item.hidden).map(row);
+  const schemaRows = (section) => settingsData.schema.filter((item) => item.section === section && !item.hidden && (item.kind !== "presets" || feature("presets"))).map(row);
 
   const sections = {
     appearance: () => {
@@ -12430,6 +12485,32 @@ const chosenKeys = (e) => {
   next.focus(); next.click();
 };
 var SETTING_CONTROLS = {
+  // Launch presets: saved from New session, kept, renamed, reordered, made the default or deleted here.
+  presets: (item, { save, value }) => {
+    const name = item.name, list = value(name) || [], id = `set-${name}`;
+    if (!list.length) return h("p", { class: "presets-empty", textContent: "None yet. On New session, choose how it starts, then Save as preset." });
+    const put = async (next, focus) => { if (await save({ [name]: next }) && focus) { const el = document.querySelector(`[data-key="${CSS.escape(focus)}"]`); if (el && !el.disabled) el.focus(); } };
+    const move = (i, by) => {  // the keys stay on the arrow it was moved with, or on the other one once it reaches an end
+      const next = list.slice(), j = i + by; [next[i], next[j]] = [next[j], next[i]];
+      put(next, `preset-${(by < 0 ? j > 0 : j === next.length - 1) ? "up" : "down"}:${next[j].name}`);
+    };
+    return h("ul", { class: "presets-list", "aria-labelledby": `${id}-label` }, list.map((x, i) => {
+      const skips = x.mode === "bypassPermissions";
+      const rename = h("input", { type: "text", class: "preset-rename", value: x.name, maxLength: 32, spellcheck: false, autocomplete: "off", dir: "auto", "aria-label": `Name of the preset ${x.name}`, "data-key": `preset-name:${x.name}`,
+        onchange: (e) => { const v = e.target.value.trim().replace(/\s+/g, " "); if (v && v !== x.name) put(list.map((y, j) => j === i ? { ...y, name: v } : y), `preset-name:${v}`); else e.target.value = x.name; },
+        onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); e.target.blur(); } if (e.key === "Escape") { e.stopPropagation(); e.target.value = x.name; } } });
+      return h("li", { class: `preset-row ${skips ? "skips" : ""}`, "data-preset": x.name },
+        h("div", { class: "preset-main" }, rename, h("span", { class: "preset-facts", textContent: `${skips ? "Skips permissions · " : ""}${presetFacts(x)}` })),
+        h("div", { class: "preset-acts" },
+          skips ? h("span", { class: "preset-never", textContent: "Never the default" })
+          : h("button", { type: "button", class: `btn preset-default ${x.default ? "on" : ""}`, "aria-pressed": x.default ? "true" : "false", "data-key": `preset-default:${x.name}`,
+            title: x.default ? "New sessions start with this, over the last one used. Click to stop." : "Start every new session with this, over the last one used",
+            textContent: x.default ? "Default" : "Make default", onclick: () => put(list.map((y, j) => ({ ...y, default: j === i ? !x.default : false })), `preset-default:${x.name}`) }),
+          h("button", { type: "button", class: "icon preset-up", title: `Move ${x.name} up`, "aria-label": `Move ${x.name} up`, "data-key": `preset-up:${x.name}`, disabled: i === 0, onclick: () => move(i, -1) }, uiIcon("chev")),
+          h("button", { type: "button", class: "icon preset-down", title: `Move ${x.name} down`, "aria-label": `Move ${x.name} down`, "data-key": `preset-down:${x.name}`, disabled: i === list.length - 1, onclick: () => move(i, 1) }, uiIcon("chev")),
+          h("button", { type: "button", class: "icon", title: `Delete ${x.name}`, "aria-label": `Delete ${x.name}`, "data-key": `preset-delete:${x.name}`, onclick: () => { const near = list[i + 1] || list[i - 1]; put(list.filter((_, j) => j !== i), near ? `preset-delete:${near.name}` : ""); say(`Deleted the preset ${x.name}`); } }, uiIcon("close"))));
+    }));
+  },
   font: (item, { save, sayIn, value }) => {
     const name = item.name, now = value(name) || "", id = `set-${name}`, offered = TERM_FONTS.filter(([v]) => hasFont(v) || v === now), own = !TERM_FONTS.some(([v]) => v === now);
     const note = h("span", { class: "faint", role: "status" });
