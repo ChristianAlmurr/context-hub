@@ -138,31 +138,45 @@ A new store starts on the hourly scheduler, with the alert, a generated index an
 
 ### Agents in git worktrees
 A helper Claude Code starts in a worktree of its own (`isolation: "worktree"` on the Agent tool, or an agent with
-`isolation: worktree` in its frontmatter) and a session started with `claude --worktree` both get the memory, and start
-from your commit:
+`isolation: worktree` in its file under `.claude/agents`, at any depth) and a session started with `claude --worktree`
+both get the memory, and start from your commit:
 
 - The kit's settings name `memory` in `worktree.symlinkDirectories`, so Claude Code links it into every worktree it makes.
   Claude Code turns git hooks off for those worktrees, so the `post-checkout` hook doesn't run there.
-- `worktree.baseRef` is `"head"`, so a helper starts from the commit you are on, not from the remote's default branch.
-  The default is the remote's branch. A helper started from it doesn't have your branch's work, and may not have the
-  kit's scripts.
-- When you launch such a helper, a hook (`worktree_context.py`) tells your session which commit it starts from, and how
-  many changed and untracked files it won't see. It names the first few and never a name that looks like a secret's.
-  It says nothing when your tree is clean, and nothing in a repo listed as `no_vcs` in Context Hub's config.
+- `worktree.baseRef` is `"head"` (in any case), so a helper starts from the commit you are on, not from the remote's
+  default branch. The default is the remote's branch. A helper started from it doesn't have your branch's work, and may
+  not have the kit's scripts.
+- When you launch such a helper, a hook (`worktree_context.py`) passes on what your uncommitted work it won't see: how
+  many changed and untracked files, the first few by name, never a name that looks like a secret's and never contents.
+  - The helper gets it at the end of its own prompt, before it starts ("Not in your checkout: … Ask for what you need.").
+    Claude Code 2.1.351 honours the hook's change to the Agent call's input; in auto mode the hook leaves the prompt as
+    it is, because Claude Code may deny a call whose input a hook changed.
+  - Your session gets it as added context, with the commit the helper starts from. Claude Code hands that over with the
+    Agent call's result, so for a helper in the foreground you read it when the helper is done.
+  - The commit it names is what the settings files it read say (local, project, user), and no more: settings given at
+    start (`--settings`) and managed settings can't be read by a hook. A Context Hub session is marked
+    (`HUB_WORKTREE_BASE=head`), so there it names your commit. Roles given with `--agents` have no file to read: Context
+    Hub names the isolated ones in `HUB_ISOLATED_AGENTS`.
+  - It says nothing when your tree is clean, and nothing in a repo listed as `no_vcs` in Context Hub's config.
 
 Install and sync write both keys, and keep a repo's own: other directories are added to, and a `baseRef` the repo set
-is left alone (`amk status` says what that means). Context Hub's sessions carry both keys in their `--settings`, which
-win over the repo's file, so there a helper starts from the session's commit whatever the repo chose. A worktree made with `git worktree add` (Context Hub's way) is linked
-by the `post-checkout` hook, and `link-worktrees.sh` links worktrees that already exist. Every link points at the same
-store and the same lock, so the hash check still protects them.
+is left alone (`amk status` says so as a note, not a problem). Context Hub's sessions carry both keys in their
+`--settings`, which win over the repo's file, so there a helper starts from the session's commit whatever the repo
+chose. A worktree made with `git worktree add` (Context Hub's way) is linked by the `post-checkout` hook, and
+`link-worktrees.sh` links worktrees that already exist. Every link points at the same store and the same lock, so the
+hash check still protects them.
 
 Where it can't work, or works only in part:
 
 - **The kit not committed:** the worktree is made from a commit with no `scripts/`. A helper still gets `memory/` and
   the memory at start, because Claude Code reads the settings and `CLAUDE.md` from the main checkout. Its start note
   sends it to the main checkout's `memwrite.py`, which writes the same store. An allow rule for that path in the
-  machine's local settings lets it run without asking; any other unlisted command still needs approval. A `claude --worktree` session there gets `memory/` and nothing else of the kit, because it reads the
-  worktree's own settings. Commit the kit to give it the rest.
+  machine's local settings lets it run without asking, spelled as the note spells it (quoted with `shlex.quote`, so a
+  path with a space or an apostrophe matches too); any other unlisted command still needs approval.
+  A `claude --worktree` session there gets `memory/` and nothing else of the kit, because it reads the worktree's own
+  settings: no protocol, no index, no scripts, and **no guard hook**. In the kit's tests Claude Code itself refused a
+  shell append to memory and the Write tool there (2.1.351, also with `--permission-mode bypassPermissions`), but
+  nothing of the kit's stands in the way. Commit the kit first.
 - **jj:** in a colocated repo the helper's worktree is a git worktree at git's `HEAD`, which is jj's `@-`. What is in `@`
   is missing, and the hook names it. In a repo with no `.git`, Claude Code makes no worktree and the helper doesn't start.
   The kit doesn't install there either. A `WorktreeCreate` hook could make one, but it replaces Claude Code's git
@@ -171,7 +185,12 @@ Where it can't work, or works only in part:
 - **A worktree on a branch from before the kit reached it** has the link but not the scripts, as above.
 
 `amk status` lists a repo whose settings lack either key, and a worktree with no link, with the sync that puts it right.
-`python3 scripts/worktree_context.py check` gives the same for every store, reading files and running no git.
+Some states only a person can put right, and the sync leaves them alone: settings that aren't JSON (the sync stops with
+one line until they are), a `worktree`, `symlinkDirectories` or `baseRef` of the wrong type, and a worktree whose
+`memory` is a folder of its own, a link elsewhere or a link to nothing. Each gets a sentence of its own saying what to do,
+and the sync names the worktrees it left. `python3 scripts/worktree_context.py check` gives the same for every store,
+reading files and running no git. `tests/test-worktrees.py` records the Claude Code version it last passed with in
+`tests/worktrees-proven.json`, and Context Hub's Health shows it.
 
 ### Changing the kit
 The kit is a git repo. Each repo keeps its own copy, so after a change run `sh agent-memory-kit/sync-kit.sh` and commit the result in each repo. It keeps each repo's Steering block and settings.

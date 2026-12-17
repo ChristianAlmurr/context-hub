@@ -513,6 +513,11 @@ def detail(r: dict) -> str:
         notes = repo["own_notes"]
         row("repo", repo["path"] + ("" if repo["exists"] else " (no longer exists)") + f" · tied by {repo['linked']}"
             + (f" · Claude's own notes {'on' if notes['on'] else 'off'}, {notes['notes']} kept" if notes else ""))
+        try:  # what is so by the repo's own choice (its worktree.baseRef): said under the repo, never counted as a problem
+            for said in worktree_context.notes(Path(repo["path"]), Path(r["path"]), KIT):
+                row("note", said)
+        except (OSError, ValueError):
+            pass
     if not r["repos"]:
         row("repo", "none")
     if r["state"]["status"] == "refused":
