@@ -928,6 +928,11 @@ dialog #toast.sticky { margin-top: 16px; }
 .qrow.sel .q-act { background: linear-gradient(to right, transparent, var(--raise) 16px); }
 .qrow.sel .q-act, .qrow:focus-within .q-act { visibility: visible; }
 @media (hover: hover) { .qrow:hover .q-act { visibility: visible; } .q-act:hover { color: var(--ink); } }
+/* No hover on a touch screen: Mark read has its own place at the row's end, a full tap high, and the words end before it. */
+@media (hover: none) {
+  .qrow:has(> .q-act) { grid-template-columns: 16px minmax(0, 1fr) auto auto; column-gap: 8px; padding-inline-end: 0; }
+  .qrow > .q-act { position: static; translate: none; visibility: visible; min-height: 44px; padding: 0 8px; background: none; }
+}
 .qrow.read .q-t { color: var(--soft); }
 .qrow.read .q-line { color: var(--faint); }
 .qrow.read .row-orb, .qrow.read .row-orb > .orb { color: var(--faint); }  /* a done turn you have read loses its lit top's colour */
@@ -999,6 +1004,7 @@ dialog #toast.sticky { margin-top: 16px; }
 .check.folder { margin-top: 0; min-height: 28px; }
 @media (max-width: 760px), (pointer: coarse) and (max-height: 500px) {
   .q-p { display: none; }
+  .inbox-panel .hm-whose + .hm-dot { display: none; }  /* the dot parts a project's name from the words: no name, no dot */
   .need-row { column-gap: 16px; }
   .need-row > p { grid-column: 1 / -1; }
   .need-row > .need-sub { grid-row: 2; }
@@ -3113,6 +3119,11 @@ dialog.tour.centred .tour-pop { left: 50%; top: 50%; transform: translate(-50%, 
 .side-row.two > .crew-fold { position: absolute; right: 0; bottom: 2px; height: 20px; background: inherit; }
 .side-row.two:has(> .crew-fold) .sub { padding-inline-end: 34px; }
 .side-row.two:has(> .crew-fold .crew-fold-loop) .sub { padding-inline-end: 84px; }  /* a loop's clock makes the count wider: the line still ends, with an ellipsis, before it */
+/* A phone's drawer is narrow: the count alone, so the row keeps its words. */
+@media (max-width: 760px), (pointer: coarse) and (max-height: 500px) {
+  .side-row .crew-fold .crew-fold-loop { display: none; }
+  .side-row.two:has(> .crew-fold .crew-fold-loop) .sub { padding-inline-end: 34px; }
+}
 /* It never moves: the row's own buttons, when a pointer brings them, come in on the line above it. */
 .side-row.two:has(> .crew-fold) > .hover-add { height: 20px; margin-top: 2px; }
 .qrow .q-line .mark { width: 12px !important; height: 12px !important; }
@@ -4365,6 +4376,10 @@ body[dir=rtl] .side-sessions { box-shadow: inset -1px 0 0 var(--line); }
   .side-row.two > .row-acts { inset-block-end: auto; height: 26px; }
   .side-row:not(.two):has(> .crew-fold) > .row-acts { inset-inline-end: 38px; }  /* clear of the subagents' count, which is pressed too */
   .side-row:is(:hover, :focus-within, .menu-open) > .row-acts { opacity: 1; pointer-events: auto; }
+  /* Its name ends, with an ellipsis, before them: no sliver of a letter shows through their fade. */
+  .side-row:is(:hover, :focus-within, .menu-open):has(> .row-acts > :nth-child(1 of :not([hidden]))) > .nav .label { padding-inline-end: 40px; }
+  .side-row:is(:hover, :focus-within, .menu-open):has(> .row-acts > :nth-child(2 of :not([hidden]))) > .nav .label { padding-inline-end: 64px; }
+  .side-row:is(:hover, :focus-within, .menu-open):has(> .row-acts > :nth-child(3 of :not([hidden]))) > .nav .label { padding-inline-end: 88px; }
   .side-row:focus-within:not(.on, :hover) { background: var(--field); }
   /* The mark turns into the chevron that folds what hangs from it. */
   .side-row.project > .chev { position: absolute; inset-inline-start: 3px; top: calc(50% - 12px); opacity: 0; }
@@ -4852,11 +4867,4 @@ a.crew-what { color: inherit; text-decoration: none; }
 .inbox-done[hidden] { display: none; }
 .inbox-empty { margin: 0; padding: 14px 16px 18px; color: var(--soft); font-size: calc(14 * var(--tp)); }
 .inbox-empty[hidden] { display: none; }
-.inbox-panel.sheet { left: 0; right: 0; top: auto; width: auto; max-height: 80dvh; box-shadow: 0 -1px 0 var(--line2), 0 -12px 32px var(--shadow); }
-.inbox-panel.sheet .inbox-head .icon { width: 44px; height: 44px; }
-.inbox-panel.sheet .inbox-acts .rv-link { min-height: 44px; display: inline-flex; align-items: center; padding-inline: 10px; }
-.inbox-panel.sheet .inbox-chips button { height: 44px; padding-inline: 14px; }
-.inbox-panel.sheet .inbox-list { padding-bottom: 12px; }
-.inbox-panel.sheet .q-act { min-height: 44px; visibility: visible; }  /* no hover on a phone: Mark read is always there, a full tap high */
-.inbox-panel.sheet .hm-ask-head .q-t { padding-block: 12px; margin-block: -12px; }  /* the title link takes a 44px tap without moving a thing */
 #phone-bar .pb-badge.calm { background: var(--done); }

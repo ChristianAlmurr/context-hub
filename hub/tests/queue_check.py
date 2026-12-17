@@ -309,9 +309,9 @@ try:
         const r = await f(u, o); if (!/\\/api\\/(state|home)$/.test(url)) return r;
         const s = await r.json(); if (url.endsWith('/state')) { const p = s.projects.find((x) => x.name === '%s'); p.needs = window.dreamt.length; p.asks = window.dreamt; } else { const now = new Date(); s.projects['%s'] = { days: [...Array(11).fill(0), 2, 0, 1], until: now.toLocaleDateString('sv-SE'), last: now / 1000 }; }
         return json(s); }; return tick(); })()""" % (project, project)); time.sleep(0.6)
-    counts = lambda: [c.js("document.querySelector('.rv-line').textContent"), c.js("(document.querySelector('#side [data-key=home] .count') || {}).textContent || String(hubInbox.counts().all - hubInbox.counts().finished)"), tally()]
+    counts = lambda: [c.js("document.querySelector('.rv-line').textContent"), c.js("(document.querySelector('#side [data-key=home] .count') || {}).textContent || String(hubInbox.counts().badge)"), tally()]
     go("#/sessions"); go("#/")
-    check("Home's line and the inbox (Home's row, with it off) count sessions and dream questions as one; the status bar counts sessions, and says so", counts() == ["6 things need you", "6", "4 sessions need you"], counts())
+    check("Home's line, the inbox's bell (Home's row, with it off) and the status line count sessions and dream questions as one, and say so", counts() == ["6 things need you", "6", "6 things need you"], counts())
     go(f"#/p/{project}")
     both = c.js("[document.querySelector('.ptab[data-key=\"tab:home\"] b').textContent, document.querySelector('.needs-here .n').textContent]")
     check("the project's tab and its Needs you say the same number", both == ["6", "6"], both)

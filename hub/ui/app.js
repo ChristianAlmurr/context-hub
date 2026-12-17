@@ -480,11 +480,13 @@ const status_ = document.getElementById("status");
 const bind = (hints, actions = {}) => { pageHints = hints; pageKeys = actions; drawStatus(); };
 const inTerminal = () => !!(document.activeElement && document.activeElement.closest && document.activeElement.closest(".xterm"));
 function drawStatus() {
-  const { needs, working } = attentionCounts();  // the sessions' own numbers, the same as the browser tab's and Sessions'
+  const { needs: asking, working } = attentionCounts();  // the sessions' own numbers, the same as the browser tab's and Sessions'
+  // With the inbox, the status line says the bell's number (Home's heading's): a dream's question counts too.
+  const needs = inboxOn() ? homeNeeds() : asking, things = needs !== asking;
   const hints = chording() ? [["g", "then"], ["h", "home"], ...(inboxOn() ? [["i", "inbox"]] : []), ["d", "dreams"], ["m", "memory"], ["n", "new session"], ["a", "all sessions"], ["s", "sidebar"], [",", "settings"]] : prefix.armed ? prefixHints() : typeof pageHints === "function" ? pageHints() : pageHints;
   fill(status_, hints.map(([keys, word]) => h("span", {}, h("kbd", { textContent: keys }), word)), inTerminal() || prefix.armed ? null : [hints.some(([keys]) => keys === "/") ? null : h("span", {}, h("kbd", { textContent: "/" }), "go to"), h("span", {}, h("kbd", { textContent: "?" }), "keys")],
     h("span", { class: "tally" }, working ? h("button", { type: "button", class: "work", "data-key": "tally-work", title: "Show what is working", textContent: `${working} working`, onclick: () => homeTab("working") }) : null,
-      needs ? h("button", { type: "button", class: "need", "data-key": "tally-need", title: "Next session that needs you", textContent: `${countOf(needs, "session")} ${needs === 1 ? "needs" : "need"} you`, onclick: () => nextForYou() }) : null));
+      needs ? h("button", { type: "button", class: "need", "data-key": "tally-need", title: "Next session that needs you", textContent: `${countOf(needs, things ? "thing" : "session")} ${needs === 1 ? "needs" : "need"} you`, onclick: () => nextForYou() }) : null));
 }
 const navItems = () => [...view.querySelectorAll("[data-nav]")].filter((el) => el.offsetParent);
 const markNav = () => view.querySelectorAll("[data-nav]").forEach((el) => el.classList.toggle("sel", el.dataset.nav === navKey && !!el.offsetParent));
@@ -2727,21 +2729,22 @@ const drawPhoneBar = () => {
   document.body.classList.toggle("has-phone-bar", show);
   phoneBar.hidden = !show;
   if (!show) { drawn.delete(phoneBar); return; }
-  // With the inbox on, its tab takes Home's place (Home leads the drawer) and carries the one count; Sessions' goes.
-  const inbox = inboxOn() && window.hubInbox, c = inbox ? hubInbox.counts() : null, opened = inbox && hubInbox.isOpen();
-  const r = route(), n = inbox ? c.all : homeNeeds();
-  const at = opened ? "inbox" : r.name === "now" ? "home" : r.name === "sessions" ? "sessions" : r.name === "project" && r.tab === "new" ? "start" : r.name === "brief" ? "brief" : r.name === "project" || r.name === "new" ? "projects" : "";
+  // With the inbox on, Home (which is the inbox on a phone) carries its one count: what needs you in rose, else what
+  // finished unread in the calm colour. Sessions' count goes, so the bar has one number.
+  const inbox = inboxOn() && window.hubInbox, c = inbox ? hubInbox.counts() : null;
+  const r = route(), n = inbox ? c.badge : homeNeeds();
+  const at = r.name === "now" ? "home" : r.name === "sessions" ? "sessions" : r.name === "project" && r.tab === "new" ? "start" : r.name === "brief" ? "brief" : r.name === "project" || r.name === "new" ? "projects" : "";
   const hot = inbox ? 0 : S.sessions.filter((s) => attentionKind(s) === "needs").length;
   if (!differs(phoneBar, at, n, hot, sideOpen(), !!inbox, c && c.loud)) return;
+  const homeSaid = inbox && n ? `, ${hubInbox.labelOf(c).replace(/^Inbox, /, "")}` : "";
   const slot_ = (key, word, icon, attrs, badge, said) => h(attrs.href ? "a" : "button", { ...attrs, type: attrs.href ? undefined : "button", class: `pb-item ${at === key ? "on" : ""}`, "data-key": `pb:${key}`, "aria-current": at === key && attrs.href ? "page" : undefined },
-    h("span", { class: "pb-icon" }, uiIcon(icon), badge ? h("span", { class: `pb-badge ${key === "inbox" && !c.loud ? "calm" : ""}`, textContent: badge > 99 ? "99+" : String(badge) }) : null), h("span", { class: "pb-word", textContent: word }),
+    h("span", { class: "pb-icon" }, uiIcon(icon), badge ? h("span", { class: `pb-badge ${key === "home" && c && !c.loud ? "calm" : ""}`, textContent: badge > 99 ? "99+" : String(badge) }) : null), h("span", { class: "pb-word", textContent: word }),
     badge ? h("span", { class: "sr-only", textContent: said || `, ${badge} ${badge === 1 ? "needs" : "need"} you` }) : null);
   fill(phoneBar,
-    inbox ? slot_("inbox", "Inbox", "bell", { "aria-haspopup": "dialog", "aria-expanded": opened ? "true" : "false", onclick: (e) => { if (sideOpen()) setSide(false); hubInbox.toggle(e.currentTarget); } }, n, `, ${hubInbox.labelOf(c).replace(/^Inbox, /, "")}`)
-      : slot_("home", "Home", "home", { href: "#/" }, n),
+    slot_("home", "Home", "home", { href: "#/" }, n, homeSaid),
     slot_("sessions", "Sessions", "sessions", { href: "#/sessions" }, hot),
     slot_("start", "New", "plus", { onclick: () => newSession() }),
-    slot_("projects", "Projects", "folder", { "aria-haspopup": "true", "aria-expanded": sideOpen() ? "true" : "false", onclick: () => { if (window.hubInbox) hubInbox.close(false); setSide(!sideOpen()); drawPhoneBar(); } }),
+    slot_("projects", "Projects", "folder", { "aria-haspopup": "true", "aria-expanded": sideOpen() ? "true" : "false", onclick: () => { setSide(!sideOpen()); drawPhoneBar(); } }),
     slot_("brief", "Brief", "brief", { href: "#/brief" }));
 };
 document.addEventListener("focusin", (e) => { if (phone.matches && isTyping(e.target)) document.body.classList.add("typing"); });
@@ -10459,7 +10462,7 @@ function openPalette() {
     { text: "New project", run: () => go("#/new") },
     { text: "Keyboard shortcuts", keys: "?", run: openKeys },
     { text: "Take the tour", run: takeTour },
-    ...(feature("notice_tools") ? [{ text: "Recent notices", icon: "history", run: openNoticeLog }] : []),
+    ...(feature("notice_tools") ? [{ text: "Recent notices", icon: "history", run: recentNotices }] : []),
     ...settingsPalette(),
     ...(window.hubBrowser ? window.hubBrowser.palette(held) : []),
   ];
@@ -12266,6 +12269,8 @@ function logNotice(banner) {
     go: sid ? `#/s/${sid}` : banner.kind === "catcher" ? "#/catcher" : "" };
   saved.set("hub.noticeLog", [entry, ...saved.get("hub.noticeLog", [])].slice(0, 50));
 }
+// With the inbox on, Recent is its Finished (Home's, on a phone): one history of what finished, not a second one here.
+function recentNotices(from) { if (inboxOn() && window.hubInbox) hubInbox.recent(from && from.nodeType ? from : null); else openNoticeLog(); }
 function openNoticeLog() {
   if (document.querySelector("dialog.notice-log")) return;
   const dialog = h("dialog", { class: "notice-log", "aria-label": "Recent notices" });
@@ -12387,7 +12392,7 @@ toastEl.addEventListener("pointerenter", () => { if (feature("notice_tools") && 
 toastEl.addEventListener("pointerleave", () => { if (feature("notice_tools") && !toastEl.classList.contains("sticky") && toastEl.classList.contains("show")) { clearTimeout(toast.timer); toast.timer = setTimeout(hideToast, 2000); } });
 // Clear all and the history, over the notices once two are up.
 const clearAll = h("button", { type: "button", class: "chip", "data-key": "notice-clear", textContent: "Clear all", onclick: () => { noticeBox.querySelectorAll(".notice").forEach(dropNotice); } });
-const noticeTools = h("div", { class: "notice-tools-bar" }, h("button", { type: "button", class: "chip", "data-key": "notice-history", textContent: "Recent", title: "The last 50 notices on this device", onclick: openNoticeLog }), clearAll);
+const noticeTools = h("div", { class: "notice-tools-bar" }, h("button", { type: "button", class: "chip", "data-key": "notice-history", textContent: "Recent", title: "What told you something lately", onclick: (e) => recentNotices(e.currentTarget) }), clearAll);
 const syncNoticeTools = () => {
   const up = noticeBox.querySelectorAll(".notice:not(.leaving)").length, want = feature("notice_tools") && up >= 1;
   clearAll.hidden = up < 2;

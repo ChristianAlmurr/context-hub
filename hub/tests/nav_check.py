@@ -238,7 +238,7 @@ try:
     home_n = c.js("(document.querySelector('#side [data-key=home] .count') || {}).textContent")
     bell_n = c.js("(document.querySelector('#side .inbox-bell .inbox-n') || {}).textContent")
     tab_n = c.js("parseInt(document.querySelector('.home .rv-line').textContent) + ''")
-    check("Home's row has no count: the bell counts what Home's first line says, and the finished work too", home_n is None and bell_n and int(bell_n) >= int(tab_n) and c.js("hubInbox.counts().all - hubInbox.counts().finished") == int(tab_n), [home_n, bell_n, tab_n])
+    check("Home's row has no count: the bell says what Home's first line says", home_n is None and bell_n and (int(bell_n) == int(tab_n) if int(tab_n) else c.js("!document.querySelector('.inbox-bell .inbox-n.loud')")), [home_n, bell_n, tab_n])
     c.shot("01-desk-home")
     c.js("document.querySelector('#side [data-key=side-order]').click()"); time.sleep(0.8)
     check("sorted by what needs you, the toggle heads the Open section", c.js("document.querySelector('#side [data-key=side-order]').closest('.side-title').firstChild.textContent") == "Open"
@@ -299,9 +299,10 @@ try:
     c.call("Emulation.setDeviceMetricsOverride", width=390, height=844, deviceScaleFactor=2, mobile=True)
     c.open("#/", panes=0); time.sleep(0.6)
     bar = c.js("[...document.querySelectorAll('#phone-bar .pb-item')].map(e => e.dataset.key)")
-    check("off a session the phone has a bottom bar: Inbox (in Home's place, Home leads the drawer), Sessions, New, Projects, Brief", bar == ["pb:inbox", "pb:sessions", "pb:start", "pb:projects", "pb:brief"], bar)
-    same = "(() => { const b = document.querySelector('[data-key=\"pb:inbox\"] .pb-badge'), t = document.querySelector('.home .rv-line'); return !!b && !!t && b.textContent === String(hubInbox.counts().all) && Number(b.textContent) >= parseInt(t.textContent) && b.textContent !== '0'; })()"
-    check("its Inbox carries the one count: what needs you, as Home's line says, and what finished unread", bool(waited(lambda: c.js(same), 10)))
+    check("off a session the phone has a bottom bar: Home, Sessions, New, Projects, Brief", bar == ["pb:home", "pb:sessions", "pb:start", "pb:projects", "pb:brief"], bar)
+    same = "(() => { const b = document.querySelector('[data-key=\"pb:home\"] .pb-badge'), t = document.querySelector('.home .rv-line'); return !!b && !!t && b.textContent === String(hubInbox.counts().badge) && (!parseInt(t.textContent) || b.textContent === String(parseInt(t.textContent))) && b.textContent !== '0'; })()"
+    check("its Home carries the one count, as Home's line says, and is the page you're on", bool(waited(lambda: c.js(same), 10))
+          and c.js("document.querySelector('[data-key=\"pb:home\"]').getAttribute('aria-current')") == "page")
     check("it sits at the foot, inside the screen", abs(c.js("document.querySelector('#phone-bar').getBoundingClientRect().bottom") - 844) < 2)
     check("no counts on the menu off a session: the bar carries them", not c.js("!!document.querySelector('#top .menu-hot')") and c.js("document.querySelector('#top .menu-btn').getAttribute('aria-label')") == "Menu")
     c.shot("04-phone-home")

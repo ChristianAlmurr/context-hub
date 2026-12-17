@@ -127,11 +127,11 @@ Terminal, shows each helper as a live tile, or, switched to **Map**, what each o
 sent is a point on a timeline along the top; click one to go back to it in the chat. Both views fit the pane: one, two
 or four panes, or a phone.
 
-**One inbox for what waits on you.** The bell at the top of the sidebar counts what asks you, what stopped with an
-error and every finished turn you haven't read: rose while something needs you, calm blue when only finished work
-waits, no number when nothing does. Click it (or press `g i`) to answer a question in place, read a finish or open its
-session, and **Mark all read** when you've seen enough. On a phone it is the first tab of the bottom bar. Home still
-leads with the same list. **Settings › Features › Inbox** turns it off.
+**One inbox for what waits on you.** The bell at the top of the sidebar counts what needs you (questions, permissions,
+errors) in rose; when nothing does, it counts the finished turns you haven't read, in calm blue. Home leads with the
+same list, so on Home the bell takes you to its first item; anywhere else, click it (or press `g i`) to answer a
+question in place, read a finish or open its session, and **Mark all read** when you've seen enough. On a phone, Home
+is the inbox and its tab carries the count. **Settings › Features › Inbox** turns it off.
 
 **Mark done, mark unread.** A session's `⋯` menu (in the sidebar or its pane) has **Mark done**: it keeps running,
 but folds into **Done** and stays quiet until it needs you again; a question or an error always brings it back, even

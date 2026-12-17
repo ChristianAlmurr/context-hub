@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
 """One inbox for everything that waits on you, end to end, in headless Chrome (ui/inbox.js).
 
-- A bell on the sidebar's top row carries the sidebar's one count: rose while something needs you or failed,
-  periwinkle when only finished work waits, no number when nothing does. Home's row has no count, and the foot card
-  stays away: the bell says it.
-- It opens a panel over the sidebar: All, Needs you, Finished, Errors (only the kinds that have something, only when
-  two or more do), Home's own rows (a question answered in place by Home's sheet, a finish with Mark read), Mark all
-  read. Opening a finish goes to its session, which reads it. Empty, it says so in one line.
-- Home leads with the same list, in the same order. Esc closes and gives the focus back; Tab stays in it; g i opens it.
-- In the rail the bell is a rail item. On a phone the bottom bar's Inbox (in Home's place) opens it as a sheet.
-- Settings › Features › Inbox off: no bell, and Home's count and the phone's Home tab come back.
+- A bell on the sidebar's top row carries the sidebar's one count: what needs you (questions, permissions, errors) in
+  rose, and only when nothing does, the finished work unread in the calm colour. The bell, Home's heading and the status
+  line say one number. Home's row has no count, and the foot card stays away: the bell says it.
+- On Home the bell opens no panel: Home is the inbox's home, and the bell takes the focus to its first waiting row. Off
+  Home (or with g i) it opens a modal panel over the sidebar: Home's own rows (a question answered in place by Home's
+  sheet, a finish with Mark read), Mark all read, and the filters All, Needs you, Finished only once the list is long.
+  Opening a finish goes to its session, which reads it. Empty, it says so in one line. Notices' Recent opens it on Finished.
+- Home leads with the same list, in the same order. Esc closes and gives the focus back; Tab stays in it.
+- In the rail the bell is a rail item, and the panel opens beside the rail, level with it. A phone has no bell and no
+  Inbox tab: the bottom bar's Home carries the one count, and Home's finished rows keep Mark read in a place of its own.
+- Settings › Features › Inbox off: no bell, and Home's count comes back.
 - No overflow or cut text at a desk, in two and four panes, at 600 px and on a phone; 44 px targets on a phone; the
   light theme; reduced motion; no script errors.
 
@@ -256,11 +258,12 @@ try:
     quiet_alert(NAME)
     put({"feature_inbox": True, "feature_mark_done": True, "notify_done": "off", "notify_needs": "off", "sidebar_order": "project"})
     ids = []
-    for word in ("Asks to push the release", "Deploy to staging", "Changelog by month", "Search index speed-up", "Builds the docs site"):
+    for word in ("Asks to push the release", "Deploy to staging", "Changelog by month", "Search index speed-up", "Builds the docs site", "Extra one", "Extra two", "Extra three"):
         sid = api("POST", "/api/sessions", {"project": NAME, "tasks": [], "isolate": False, "kind": "shell"})["ids"][0]
         api("POST", f"/api/sessions/{sid}/rename", {"title": word})
         ids.append(sid)
-    ASK, ERR, FIN1, FIN2, WORK = ids
+    ASK, ERR, FIN1, FIN2, WORK = ids[:5]
+    EXTRA = ids[5:]
     api("POST", "/api/reads", {"marks": {sid: None for sid in ids}})
     waited(chrome_up, 15)
     STATES = {ASK: {"state": "needs", "asking": "Allow Bash: git push origin release?"}, ERR: {"state": "error", "error": "The API stopped this turn: 529 Overloaded."},
@@ -277,25 +280,34 @@ try:
     pages.append(desk)
     lay(desk)
     check("the page loads inbox.js", desk.js("!!window.hubInbox"))
+    tally = lambda c: c.js("(() => { const t = document.querySelector('#status [data-key=tally-need]'); return t ? parseInt(t.textContent) : 0; })()")
+    heading = lambda c: c.js("(() => { const t = document.querySelector('.home .rv-line'); return t ? parseInt(t.textContent) || 0 : null; })()")
 
-    # ── The bell ──
+    # ── The bell: what needs you, in rose; the finished work only when nothing needs you ──
     check("a bell sits on the sidebar's top row", waited(lambda: desk.js(f"!!document.querySelector('{BELL}')"), 6))
-    check("its number counts what needs you, what failed and what finished unread, rose", waited(lambda: badge(desk) == ["4", True], 6), badge(desk))
+    check("its number is what needs you (a question and an error), rose, not the finished work too", waited(lambda: badge(desk) == ["2", True], 6), badge(desk))
+    check("the bell, Home's heading and the status line say one number", waited(lambda: heading(desk) == 2 and tally(desk) == 2, 6), [badge(desk), heading(desk), tally(desk)])
     label = desk.js(f"document.querySelector('{BELL}').getAttribute('aria-label')")
-    check("its name says it all", label and "1 needs you" in label and "1 error" in label and "2 finished" in label, label)
+    check("its name says it all, an error counted with what needs you", label == "Inbox, 2 need you, 2 finished", label)
     check("Home's row has no count of its own: the sidebar has one number", desk.js("!document.querySelector('#side [data-key=\"home\"] .count')"))
     desk.js("document.querySelector('.side-list').scrollTop = 9999"); time.sleep(0.5)
     check("and no card at the foot, even with the row out of sight", desk.js("!document.querySelector('#alerts .alert')"))
     desk.js("document.querySelector('.side-list').scrollTop = 0")
     desk.shot("desk-bell")
 
-    # ── The panel ──
+    # ── On Home, the bell doesn't cover Home: it takes you to Home's first waiting row ──
     desk.click(BELL)
-    check("the bell opens the inbox", waited(lambda: opened(desk), 4))
-    check("as a dialog named Inbox, the bell says it is open", desk.js("(() => { const p = document.querySelector('.inbox-panel'); return p.getAttribute('role') === 'dialog' && document.getElementById(p.getAttribute('aria-labelledby')).textContent === 'Inbox'; })()")
+    time.sleep(0.4)
+    check("on Home the bell opens no panel", not opened(desk))
+    check("it takes the focus to Home's first waiting row", desk.js("!!(document.activeElement && document.activeElement.closest('#view .hm-main .hm-needs > [data-nav]'))"), desk.js("document.activeElement.outerHTML.slice(0, 80)"))
+
+    # ── The panel (g i on Home still opens it, as anywhere) ──
+    desk.js("hubInbox.open()")
+    check("asked for, the inbox opens", waited(lambda: opened(desk), 4))
+    check("as a modal dialog named Inbox, the bell says it is open", desk.js("(() => { const p = document.querySelector('.inbox-panel'); return p.getAttribute('role') === 'dialog' && p.getAttribute('aria-modal') === 'true' && document.getElementById(p.getAttribute('aria-labelledby')).textContent === 'Inbox'; })()")
           and desk.js(f"document.querySelector('{BELL}').getAttribute('aria-expanded')") == "true")
     check("over the sidebar, inside the window", desk.js(INSIDE) and desk.js("document.querySelector('.inbox-panel').getBoundingClientRect().left < document.querySelector('#side').getBoundingClientRect().right"))
-    check("filters for each kind there is, with counts", chips(desk) == ["All 4", "Needs you 1", "Finished 2", "Errors 1"], chips(desk))
+    check("a short list has no filters", chips(desk) == [], chips(desk))
     check("what needs you is Home's own list, its first one open to answer in place", waited(lambda: desk.js(f"!!document.querySelector('.inbox-panel .hm-needs .hm-ask[data-sid=\"{ASK}\"], .inbox-panel .hm-needs .hm-ask[data-sid=\"{ERR}\"]')"), 6))
     check("the error is in it", desk.js(f"!!document.querySelector('.inbox-panel [data-nav=\"{ERR}\"]')"))
     check("finished work unread is in it, newest first, each with Mark read", navs(desk, ".inbox-panel .inbox-done [data-nav]") in ([FIN1, FIN2], [FIN2, FIN1]) and desk.js("[...document.querySelectorAll('.inbox-panel .inbox-done .q-act')].every((b) => b.textContent === 'Mark read')"), navs(desk, ".inbox-panel .inbox-done [data-nav]"))
@@ -303,33 +315,42 @@ try:
     check("Mark all read is offered", desk.js("!!document.querySelector('.inbox-panel [data-key=\"inbox-read-all\"]')"))
     check("nothing in it is wide or cut", not overflow(desk, PANEL), overflow(desk, PANEL))
     desk.shot("desk-inbox")
-    # Home leads with the same list, in the same order
     home = navs(desk, "#view .hm-needs:not(.inbox-done) > [data-nav]")
     inbox = navs(desk, ".inbox-panel .hm-needs:not(.inbox-done) > [data-nav]")
     check("Home leads with the same list, in the same order", home and home == inbox, [home, inbox])
 
-    # ── Filters ──
-    desk.click('.inbox-panel [data-key="inbox-f:errors"]')
-    check("Errors shows the error alone", waited(lambda: navs(desk, ".inbox-panel .hm-needs:not(.inbox-done) > [data-nav]") == [ERR] and not navs(desk, ".inbox-panel .inbox-done [data-nav]"), 4), navs(desk, ".inbox-panel [data-nav]"))
+    # ── Filters: All, Needs you (errors with it), Finished; only once the list is long ──
+    lay(desk, {x: {"state": "finished", "said": f"Extra finish {i}."} for i, x in enumerate(EXTRA)})
+    check("seven rows or more: the filters show, an error counted under Needs you", waited(lambda: chips(desk) == ["All 7", "Needs you 2", "Finished 5"], 6), chips(desk))
+    check("the bell still says what needs you, not the finished work", badge(desk) == ["2", True], badge(desk))
+    desk.click('.inbox-panel [data-key="inbox-f:needs"]')
+    check("Needs you shows the question and the error, no finished work", waited(lambda: sorted(navs(desk, ".inbox-panel .hm-needs:not(.inbox-done) > [data-nav]")) == sorted([ASK, ERR]) and not navs(desk, ".inbox-panel .inbox-done [data-nav]"), 4), navs(desk, ".inbox-panel [data-nav]"))
     desk.click('.inbox-panel [data-key="inbox-f:finished"]')
-    check("Finished shows the finished work alone", waited(lambda: not navs(desk, ".inbox-panel .hm-needs:not(.inbox-done) > [data-nav]") and len(navs(desk, ".inbox-panel .inbox-done [data-nav]")) == 2, 4))
+    check("Finished shows the finished work alone", waited(lambda: not navs(desk, ".inbox-panel .hm-needs:not(.inbox-done) > [data-nav]") and len(navs(desk, ".inbox-panel .inbox-done [data-nav]")) == 5, 4))
     check("the filter in use says so", desk.js("document.querySelector('.inbox-panel [data-key=\"inbox-f:finished\"]').getAttribute('aria-pressed')") == "true")
     desk.click('.inbox-panel [data-key="inbox-f:all"]')
+    desk.shot("desk-filters")
+    lay(desk)
+    check("short again, the filters go", waited(lambda: chips(desk) == [], 4), chips(desk))
 
     # ── Mark read, Mark all read ──
     desk.click(f'.inbox-panel .inbox-done [data-nav="{FIN2}"] .q-act')
     check("Mark read reads it, on the server", waited(lambda: state_part("reads").get(FIN2), 5))
-    check("and it leaves the inbox, the count goes down", waited(lambda: not desk.js(f"!!document.querySelector('.inbox-panel [data-nav=\"{FIN2}\"]')") and badge(desk) == ["3", True], 4), badge(desk))
+    check("and it leaves the inbox; the bell keeps what needs you, its name one finished fewer", waited(lambda: not desk.js(f"!!document.querySelector('.inbox-panel [data-nav=\"{FIN2}\"]')") and badge(desk) == ["2", True] and "1 finished" in desk.js(f"document.querySelector('{BELL}').getAttribute('aria-label')"), 4), badge(desk))
     api("POST", "/api/reads", {"marks": {FIN2: None}}); desk.poll(2)
-    check("marked unread elsewhere, it is back", waited(lambda: badge(desk) == ["4", True], 5), badge(desk))
+    check("marked unread elsewhere, it is back", waited(lambda: desk.js(f"!!document.querySelector('.inbox-panel [data-nav=\"{FIN2}\"]')"), 5))
     desk.click('.inbox-panel [data-key="inbox-read-all"]')
     check("Mark all read reads every finish", waited(lambda: state_part("reads").get(FIN1) and state_part("reads").get(FIN2), 5))
-    check("and the Finished filter and Mark all read go", waited(lambda: chips(desk) == ["All 2", "Needs you 1", "Errors 1"] and desk.js("!document.querySelector('.inbox-panel [data-key=\"inbox-read-all\"]')"), 4), chips(desk))
-
-    # ── Esc, focus, Tab ──
+    check("and Mark all read goes", waited(lambda: desk.js("!document.querySelector('.inbox-panel [data-key=\"inbox-read-all\"]') && !document.querySelector('.inbox-panel .inbox-done [data-nav]')"), 4))
     desk.key("Escape")
     check("Esc closes it", waited(lambda: not opened(desk), 3))
-    check("and gives the focus back to the bell", desk.js("document.activeElement && document.activeElement.matches('.inbox-bell')"))
+
+    # ── Off Home the bell opens it; Esc, focus, Tab ──
+    desk.js("location.hash = '#/sessions'"); time.sleep(0.8)
+    desk.click(BELL)
+    check("off Home the bell opens the inbox", waited(lambda: opened(desk), 4))
+    desk.key("Escape")
+    check("Esc closes it and gives the focus back to the bell", waited(lambda: not opened(desk), 3) and desk.js("document.activeElement && document.activeElement.matches('.inbox-bell')"))
     desk.key("Enter")
     check("Enter on the bell opens it again", waited(lambda: opened(desk), 3))
     for _ in range(14):
@@ -340,8 +361,9 @@ try:
     # ── Only finished work waits: calm; opening one reads it ──
     api("POST", "/api/reads", {"marks": {FIN1: None}})
     lay(desk, {ASK: {"state": "working"}, ERR: {"state": "working"}})
-    check("with only finished work waiting, the number is calm (no rose)", waited(lambda: badge(desk) == ["1", False], 6), badge(desk))
-    check("one kind only: no filters", (desk.click(BELL) or True) and waited(lambda: opened(desk), 3) and chips(desk) == [], chips(desk))
+    check("with nothing needing you, the bell shows the finished count, calm (no rose)", waited(lambda: badge(desk) == ["1", False], 6), badge(desk))
+    desk.click(BELL)
+    check("it opens", waited(lambda: opened(desk), 3))
     desk.click(f'.inbox-panel .inbox-done [data-nav="{FIN1}"] .q-main')
     check("opening a finish goes to its session and closes the inbox", waited(lambda: desk.js(f"location.hash.includes('{FIN1}') && !document.querySelector('.inbox-panel')"), 6), desk.js("location.hash"))
     check("visiting it reads it", waited(lambda: state_part("reads").get(FIN1), 6))
@@ -350,10 +372,17 @@ try:
     check("empty, it says so in one friendly line", waited(lambda: desk.js("(() => { const e = document.querySelector('.inbox-panel .inbox-empty'); return e && !e.hidden && e.textContent; })()") == "Nothing waits on you.", 4))
     desk.shot("desk-empty")
     desk.key("Escape")
+
+    # ── Notices' Recent is the inbox's Finished ──
+    desk.js("location.hash = '#/sessions'"); time.sleep(0.6)  # off the finished session, which would read it again
+    api("POST", "/api/reads", {"marks": {FIN1: None, FIN2: None}})
+    lay(desk)
+    desk.js("recentNotices()")
+    check("Recent opens the inbox on Finished: one history of what finished", waited(lambda: opened(desk) and desk.js("(document.querySelector('.inbox-panel [data-key=\"inbox-f:finished\"]') || {}).ariaPressed") == "true" and not navs(desk, ".inbox-panel .hm-needs:not(.inbox-done) > [data-nav]") and len(navs(desk, ".inbox-panel .inbox-done [data-nav]")) == 2, 5), chips(desk))
+    desk.key("Escape")
     desk.js("location.hash = '#/'"); time.sleep(0.6)
 
     # ── g i, and Go to ──
-    lay(desk)
     desk.js("document.activeElement.blur()")
     desk.key("g"); desk.key("i")
     check("g i opens the inbox", waited(lambda: opened(desk), 3))
@@ -376,39 +405,42 @@ try:
     rail = desk.js("(() => { const b = document.querySelector('#side .inbox-bell.rail-item'); return b && { n: (b.querySelector('.inbox-n') || {}).textContent, home: !!document.querySelector('#side [data-key=\"home\"] .rail-count') }; })()")
     check("in the rail the bell is a rail item with its number, and Home has no mark of its own", rail and rail["n"] and not rail["home"], rail)
     desk.click("#side .inbox-bell.rail-item")
-    check("and opens the inbox inside the window", waited(lambda: desk.js(INSIDE), 3))
+    beside = "(() => { const p = document.querySelector('.inbox-panel'), b = document.querySelector('#side .inbox-bell.rail-item'); if (!p || !b) return null; const r = p.getBoundingClientRect(), s = b.getBoundingClientRect(); return r.left >= document.querySelector('#side').getBoundingClientRect().right && Math.abs(r.top - s.top) <= 1; })()"
+    check("and opens beside the rail, level with its bell, which stays in sight", waited(lambda: desk.js(INSIDE) and desk.js(beside), 3), desk.js(beside))
     desk.shot("rail-inbox")
     desk.key("Escape")
     desk.js("setRail(false)")
     desk.js("location.hash = '#/'"); time.sleep(0.6)
     check("no script errors at a desk", not desk.errors, desk.errors[:3])
 
-    # ── A phone, and a narrow window ──
-    api("POST", "/api/reads", {"marks": {FIN1: None, FIN2: None}})
+    # ── A phone, and a narrow window: Home is the inbox, its tab carries the one count ──
+    api("POST", "/api/reads", {"marks": {FIN1: None, FIN2: None}})  # the four panes read them
     for (w, hgt) in ((390, 844), (600, 900)):
         phone = page_of(w, hgt, w < 500)
         pages.append(phone)
         lay(phone)
         bar = phone.js("[...document.querySelectorAll('#phone-bar .pb-item')].map((e) => e.dataset.key)")
-        check(f"{w}: the bottom bar leads with Inbox, in Home's place", bar[:2] == ["pb:inbox", "pb:sessions"] and "pb:home" not in bar, bar)
-        nums = phone.js("[...document.querySelectorAll('#phone-bar .pb-badge')].map((b) => [b.closest('.pb-item').dataset.key, b.textContent])")
-        check(f"{w}: one count, on Inbox", nums == [["pb:inbox", "4"]], nums)
-        phone.click('#phone-bar [data-key="pb:inbox"]')
-        check(f"{w}: it opens the inbox as a sheet on the bottom bar", waited(lambda: phone.js("(() => { const p = document.querySelector('.inbox-panel.sheet'), b = document.querySelector('#phone-bar'); return !!p && Math.abs(p.getBoundingClientRect().bottom - b.getBoundingClientRect().top) <= 1; })()"), 4))
-        check(f"{w}: the Inbox tab says it is open", phone.js("document.querySelector('[data-key=\"pb:inbox\"]').getAttribute('aria-expanded')") == "true")
-        time.sleep(0.6)
-        check(f"{w}: nothing in it is wide or cut, and the page doesn't scroll sideways", not overflow(phone, PANEL) and phone.js("document.documentElement.scrollWidth <= innerWidth"), overflow(phone, PANEL))
-        # A row's title is a link inside the row, and the whole row takes the tap: the row is the target.
-        small = small_targets(phone, ".inbox-panel :is(button, a[href]):not(.qrow .q-t), .inbox-panel .qrow")
-        check(f"{w}: every target in it takes a 44 px touch", not small, small)
-        phone.shot(f"phone-{w}-inbox")
-        phone.click('#phone-bar [data-key="pb:inbox"]')
-        check(f"{w}: the tab closes it again", waited(lambda: not opened(phone), 3))
+        check(f"{w}: the bottom bar leads with Home, and has no Inbox tab", bar[:2] == ["pb:home", "pb:sessions"] and "pb:inbox" not in bar, bar)
+        nums = phone.js("[...document.querySelectorAll('#phone-bar .pb-badge')].map((b) => [b.closest('.pb-item').dataset.key, b.textContent, b.classList.contains('calm')])")
+        check(f"{w}: one count, on Home: what needs you, rose", nums == [["pb:home", "2", False]], nums)
+        check(f"{w}: no bell on a phone", phone.js("!document.querySelector('.inbox-bell')"))
+        phone.js("location.hash = '#/sessions'"); time.sleep(0.5)
+        phone.js("hubInbox.open()")
+        check(f"{w}: asking for the inbox goes to Home, with no panel over it", waited(lambda: phone.js("location.hash") in ("#/", "") and not opened(phone), 4), phone.js("location.hash"))
+        if w < 500:  # a touch screen: no hover to bring Mark read, so it has a place of its own (a narrow window with a mouse shows it on hover)
+            rows = waited(lambda: phone.js("document.querySelectorAll('.hm-done .qrow .q-act').length"), 6)
+            check(f"{w}: Home's finished rows each have Mark read in sight", rows == 2 and phone.js("[...document.querySelectorAll('.hm-done .qrow .q-act')].every((b) => getComputedStyle(b).visibility === 'visible')"), rows)
+            over = phone.js("[...document.querySelectorAll('.hm-done .qrow')].filter((r) => r.querySelector('.q-act')).map((r) => { const a = r.querySelector('.q-act').getBoundingClientRect(), m = r.querySelector('.q-main').getBoundingClientRect(), t = r.querySelector('.q-meta').getBoundingClientRect(); return a.left < m.right - 0.5 || (t.width && a.left < t.right - 0.5); }).filter(Boolean).length")
+            check(f"{w}: Mark read has its own place: no words lie under it", over == 0, over)
+        check(f"{w}: nothing on Home is wide or cut, and the page doesn't scroll sideways", not overflow(phone, ".hm-main *") and phone.js("document.documentElement.scrollWidth <= innerWidth"), overflow(phone, ".hm-main *"))
+        small = small_targets(phone, ".hm-done .q-act, #phone-bar .pb-item" if w < 500 else "#phone-bar .pb-item")
+        check(f"{w}: Mark read and the bar's tabs take a 44 px touch", not small, small)
+        phone.shot(f"phone-{w}-home")
         check(f"{w}: no script errors", not phone.errors, phone.errors[:3])
 
     # ── Light theme, reduced motion ──
     put({"theme": "light"})
-    light = page_of(1440, 900, False, light=True, reduce=True)
+    light = page_of(1440, 900, False, light=True, reduce=True, hash_="#/sessions")
     pages.append(light)
     lay(light)
     check("the light theme is on", waited(lambda: light.js("document.documentElement.dataset.theme === 'light'"), 5))
@@ -428,7 +460,7 @@ try:
     check("and Home's row counts what needs you again", waited(lambda: desk.js("!!document.querySelector('#side [data-key=\"home\"] .count')"), 5))
     phone.settle(); time.sleep(0.6)
     bar = phone.js("[...document.querySelectorAll('#phone-bar .pb-item')].map((e) => e.dataset.key)")
-    check("and the phone's Home tab is back", bar and bar[0] == "pb:home" and "pb:inbox" not in bar, bar)
+    check("and the phone's Home tab stays first", bar and bar[0] == "pb:home" and "pb:inbox" not in bar, bar)
     put({"feature_inbox": True})
     desk.settle()
     check("on again, the bell is back", waited(lambda: desk.js("!!document.querySelector('.inbox-bell')"), 5))

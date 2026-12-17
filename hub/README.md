@@ -506,18 +506,22 @@ Between those changes a poll updates rows in place, so a working session's line 
 and hover, focus and scroll stay put.
 
 **The inbox** (`feature_inbox`, on by default; `ui/inbox.js`). One place for everything that waits on you: what asks
-or stopped with an error, what dreams left for you, and every finished turn you haven't read. A bell on the sidebar's
-top row carries the sidebar's one number: rose while something needs you or failed, the accent's calm blue when only
-finished work waits, and no number at all when nothing does (the bell stays, faint). It names what it counts ("Inbox: 1
-needs you, 1 error, 2 finished"). The bell, `g i` or Go to's **Inbox** opens a panel over the sidebar, inside the window
-at any width and pane count; in the rail the bell is the rail's first item. Filters (All, Needs you, Finished, Errors)
-show only when there are two kinds or more, each with its count. What needs you is Home's own list, `needsList()`, so it
-is answered in place the same way, in the same order (`waitingRows()` feeds both); a finished row has **Mark read**,
-**Mark all read** is in the head, and opening one goes to its session (in its pane if one shows it), which reads it.
-Empty, it says "Nothing waits on you." Esc closes it and gives the focus back; Tab stays inside. On a phone the inbox is
-the first tab of the bottom bar, in Home's place (Home leads the drawer), with the one count, and opens as a sheet on
-the bar. With the inbox on, Home's row in the sidebar has no count of its own, Sessions' tab on a phone has none, and
-the card at the foot is gone at a desk: the bell, always at the top, says it. `tests/inbox_check.py` checks it all.
+or stopped with an error, what dreams left for you, and every finished turn you haven't read. Home is its home and
+leads with the same list. A bell on the sidebar's top row carries the sidebar's one number: what needs you (questions,
+permissions, errors, dream questions) in rose; only when nothing does, the finished work unread in the accent's calm
+blue; no number when nothing waits (the bell stays, faint). The bell, Home's heading and the status line say one
+number. It names what it counts ("Inbox, 2 need you, 1 finished"). On Home the bell opens nothing over Home: it takes
+the focus to Home's first waiting row. Elsewhere the bell, and anywhere `g i` or Go to's **Inbox**, opens a modal panel
+over the sidebar, inside the window at any width and pane count; from the rail (where the bell is the rail's first item)
+it opens beside the rail, level with the bell. Filters (All, Needs you with the errors in it, Finished) show only once
+the list has seven rows or more. What needs you is Home's own list, `needsList()`, so it is answered in place the same
+way, in the same order (`waitingRows()` feeds both); a finished row has **Mark read**, **Mark all read** is in the head,
+and opening one goes to its session (in its pane if one shows it), which reads it. Empty, it says "Nothing waits on
+you." Esc closes it and gives the focus back; Tab stays inside. Notices' **Recent** opens it on Finished, so there is
+one history of what finished. A phone has no bell and no panel: Home is the inbox there (answered in place, with Mark
+read in a place of its own on each finished row, and Mark all read), and the bottom bar's Home carries the one count.
+With the inbox on, Home's row in the sidebar has no count of its own, Sessions' tab on a phone has none, and the card at
+the foot is gone at a desk: the bell, always at the top, says it. `tests/inbox_check.py` checks it all.
 
 **The card at the foot** (with the inbox off). A session that needs you has its row. Only while that row is out of sight
 (scrolled away, or in a folded project) does a card stand over the foot of the list: one at a time, with **+n** for the
@@ -554,7 +558,7 @@ was due before that, the hub says so once.
 is doing, Chat | Terminal and ⋯. The name opens the other open sessions, and from there Go to; ⋯ is a sheet from the
 bottom with the mode, the model, files and links, pin, rename, the project, and opening another beside. `drawPhoneTop` moves the
 pane's head into the top bar, and back into the pane when the screen becomes a desk's. Every other page has a bottom bar:
-Inbox (with its one count; Home with Home's count when the inbox is off), Sessions, New, Projects (the drawer, with Settings at its foot) and Brief, and Go to at its top. Menus are sheets from
+Home (with the inbox's one count, or Home's own when the inbox is off), Sessions, New, Projects (the drawer, with Settings at its foot) and Brief, and Go to at its top. Menus are sheets from
 the bottom, and notices come in under the top bar, clear of the buttons under your thumb.
 
 ## Folders of projects
