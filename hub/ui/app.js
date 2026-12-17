@@ -11378,11 +11378,12 @@ window.addEventListener("keydown", (e) => {
 
 // On a phone: a count in the top bar (setTop puts it there, drawTabs keeps it current), opening a sheet of the tabs.
 const tabsButtonWords = () => { const needs = tabs.list.filter((t) => tabSessions(t).some((s) => attentionKind(s) === "needs")).length; return [tabs.list.length, needs]; };
-// The phone's tabs: a stack glyph and the plain count, never a keycap; a 6px rose mark when one needs you.
+// The phone's tabs: a stack glyph and the plain count, never a keycap; a 6px rose mark when one needs you, unless the
+// inbox is on: then Home's tab carries the one badge of what needs you.
 UI.tabs = '<rect x="2.5" y="5.5" width="9" height="8" rx="1"/><path d="M5 3h8.5v8"/>';
 function tabsTopButton() {
   if (!hub.ready || !tabsWanted() || !phone.matches) return null;
-  const [n, needs] = tabsButtonWords();
+  const [n, all] = tabsButtonWords(), needs = inboxOn() ? 0 : all;
   return h("button", { type: "button", class: "icon tabs-count", title: "Tabs", "aria-label": `${n} tabs${needs ? `, ${needs} need you` : ""}`, "aria-haspopup": "dialog", onclick: openTabsSheet },
     uiIcon("tabs"), h("span", { class: "tabs-n", textContent: n > 99 ? "99+" : String(n) }), needs ? h("i", { class: "tabs-hot", "aria-hidden": "true" }) : null);
 }
