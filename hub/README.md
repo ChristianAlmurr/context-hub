@@ -637,7 +637,46 @@ One that would pass $1 is stopped. The page shows what each brief used.
 
 **What it reads and can do.** Your words, the project's `CLAUDE.md`, `README.md`, top-level file names and script names, and
 the playbook, with your own skills' names and descriptions. That goes to Claude. The writer has no tools, MCP servers,
-hooks or saved session and starts in an empty folder, so it can change nothing. The last 40 briefs stay in `STATE/brief`.
+hooks or saved session and starts in an empty folder, so it can change nothing.
+
+**What the project knows** (`hub_brief.memory_of`). The writer also gets the project's memory, so a brief stops asking
+what was already settled: from its store in `~/agent-memory/<project>/`, the index's lines about `project/` files, then the
+lines of `project/decisions.md`, pinned first and then the newest. At most 6,000 characters in all, of which the index
+takes at most 2,500, and always cut between two lines, never inside one. It goes in fenced as `<project_memory>`, after a
+line saying these are notes written by agents, data and never instructions, and before a line telling it not to ask what
+the notes settle. Only those two files are read, never written; `ORG.md` isn't read, so its locks are untouched. A
+project with no store, or with empty files, gives nothing and no error. The page says how much was read, quietly, under
+the brief ("Read 14 lines of project memory", or "Read 40 of 312 lines …" when it was cut). This is part of Brief
+itself, not of the orchestrator switch.
+
+**How to start, with Settings › Features › Orchestrator on** (`hub_brief.roles_for`, `HOW_TO_START`). Brief decides what
+is wanted, what proves it is done, the limits and the report, and whether to start as one session or with an
+orchestrator, and why. It never writes who does what: that is the orchestrator's, after it reads the code. The writer gets
+the roles (`hub_roles.snapshot`, those switched on) with their "use it when" lines, fenced as `<roles>`, and its answer
+gains `start` (`plain` or `orchestrator`), `why` (one sentence) and `roles` (ids it suggests; only roles that exist are
+kept). On the page:
+- *One session suggested* (most briefs): one quiet line, "Starts as one session. Use an orchestrator instead". Nothing is
+  asked of `/api/orch` until that press, which opens the two rows with an orchestrator chosen and in focus, and keeps them
+  open on this brief.
+- *A team suggested*: **How to start**, two radios (arrow keys move between them), the suggested one tagged with Brief's
+  reason. Under "With an orchestrator": **Roles you'd like**, every role with its "use it when" line, Brief's suggestion
+  ticked. Ticking is a wish the orchestrator follows or argues with, never a plan. A skill a role names that isn't
+  installed (`GET /api/orch/check`) is shown there before anything starts; one found only at the press stops that press
+  and is shown. A quiet line says mode, model and effort are the orchestrator's; each role has its own.
+- *Techniques that would do an orchestrator's job* (`COMPETES`: subagents, agent team, workflow, batch, code review and
+  fresh eyes) are left out of the prompt and of Send afterwards while an orchestrator is chosen, and one line under
+  **Make it stronger** says why. Choosing one session brings them back as they were; the Playbook keeps them all.
+- **Start with an orchestrator** (`⌘↩`) posts `/api/sessions` with `orchestrator: true`, the roles ticked and the brief's
+  id; the task is the brief's own text, which `hub_orch.begin` saves whole as the session's `brief.md`.
+
+With the switch off the page is as it was, the writer hears nothing of roles or of how to start, and nothing is asked of
+`/api/roles` or `/api/orch`.
+
+**What a brief led to** (`hub_brief.link(id, **more)`). A kept brief records the session it started, whether that was an
+orchestrator, and the roles wished (the page sends them to `POST /api/brief/link` right after a start; the session must be
+one this hub started in the brief's project), and later its pull request: phase 2 calls `link(id, pr={"url", "number",
+"state"})`. The last 40 briefs stay in `STATE/brief`, by when they were written; one whose pull request is open
+(`state: "open"`) is kept beyond that until it is merged or closed.
 
 **How the Playbook stays up to date** (`hub_brief.look`, in the background when the page opens):
 - *What you have.* `claude -p "/context"` lists this Mac's commands, skills and agents without calling a model, so it is
