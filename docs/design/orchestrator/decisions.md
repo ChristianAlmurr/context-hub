@@ -310,6 +310,13 @@ Each of these was wrong in a PNG and is fixed in the mock-up and the spec.
 95. **"Left out with an orchestrator" doesn't promise a Reviewer**: "It plans its own helpers and its own review."
     Why: the orchestrator often works alone, and then no Reviewer checks anything.
 
+96. **Try it in phase 1 is a normal session that runs as the role**, started from a small sheet (project, task,
+    the skills that project lacks, a note when changes wait). No scratch folder, no trail in the sheet, no stop
+    button there: nothing backs them, and the owner asked only that it "starts it on a small job". The sheet says
+    it works in the project's own folder. (Replaces my larger Try it.)
+97. **Try it offers the worktree New session offers**, by the same rule. Why: it is the one true way the hub has to
+    keep a try out of the project's folder.
+
 ### Open, with the default taken
 
 - Does the merge (moment 4) read at 460 ms? Three beats, timed but never watched at speed; if not, drop a beat or allow it 600 ms. Default: 460 ms.

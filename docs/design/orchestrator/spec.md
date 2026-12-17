@@ -565,12 +565,23 @@ this**. A version made from a proposal shows its old/new rows under it; any othe
 
 **Try it** (`t`) [36]
 
-A `.sheet.center` 640 wide: "Give it one small task and watch it go through its steps. It works in a scratch folder,
-changes nothing in a project, and its result doesn't count in 'How it is doing'." · a `textarea` · "It may read"
-(`select`: "Nothing: a scratch folder", then each project "read only") · Cancel · **Start the try**. Running: "Running
-as version 3, with your changes that aren't in use yet." and the role's `.or-trail` live; a step that waits says "It
-will stop here and wait for you, as in a real run" and then shows the gate, answerable. Foot: Leave it running · Stop
-it. Stopped: "Stopped. Its scratch folder was removed."
+A `.sheet.center` 640 wide (a bottom sheet on a phone), "Try the Designer". It starts a normal session that runs as
+the role and opens it; phase 1 has nothing behind a scratch folder, a live trail in the sheet or a stop button, so
+none of them is drawn.
+
+- "Give it one small task. It starts as a session of its own in the project you pick, working with you as the
+  Designer: where a step waits for you, it stops and asks you there. It works in the project's own folder, as any
+  session does."
+- With changes waiting, `.or-note`: "It runs as version 3. Your changes that aren't in use yet aren't in it."
+- `select` "In the project" · directly under it, one `.or-warn` for each skill the role names that the chosen project
+  lacks ("It names the skill `repo-tests`, which atlas-notes doesn't have. It would start without it.") · `textarea`
+  "The task" ("One small task, as you would give it to a person").
+- "In a worktree of its own" (a checkbox, set as New session sets it, shown only where New session shows it): "The
+  project's folder isn't touched."
+- Foot: "The session opens when it starts." · Cancel · primary **Start it**. An empty task says "Give it a task first."
+  and puts focus in the box.
+- Focus opens in the task at a desk and on the close button on a phone; Tab stays inside; Esc closes and focus returns
+  to Try it.
 
 **States of the page**
 
