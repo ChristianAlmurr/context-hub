@@ -25,7 +25,7 @@ Also here: every skill installed on this Mac (the person's, a project's and plug
 too, the agent files Claude Code already has (read only, never written), and what a role receives at its start.
 Text read from skills and agent files is data: shown and counted, never run, and capped in size.
 """
-import json, os, re, shlex, shutil, subprocess, threading, time
+import hashlib, hmac, json, os, re, shlex, shutil, subprocess, sys, threading, time
 from pathlib import Path
 
 import hub_base as base
@@ -131,11 +131,16 @@ def _log(action: str, what: str, by: str = ""):
         log.write(json.dumps(row) + "\n")
 
 
-def _versions(folder: Path) -> list:
+def _numbers(folder: Path) -> list:
+    """The version numbers kept in a folder of versions (<n>.json)."""
     try:
-        return sorted(int(p.stem) for p in (folder / "versions").glob("*.json") if p.stem.isdigit() and not p.stem.startswith("0"))
+        return sorted(int(p.stem) for p in folder.glob("*.json") if p.stem.isdigit() and not p.stem.startswith("0"))
     except OSError:
         return []
+
+
+def _versions(folder: Path) -> list:
+    return _numbers(folder / "versions")
 
 
 def ids() -> list:
@@ -147,27 +152,173 @@ def ids() -> list:
         return []
 
 
-def _state(rid: str) -> dict:
-    """What is on disk for one role: its latest version (the hub's own), role.json as it is, and whether they differ."""
-    folder = root() / rid
-    numbers = _versions(folder)
-    latest, why = (_load(folder / "versions" / f"{numbers[-1]}.json") if numbers else (None, "it has no versions"))
+# ── the hub's own record of every version it wrote ──
+# A version file is the hub's only when the ledger in the state folder holds its MAC, made with a key kept beside it
+# that sessions are denied (hub_data.prepare's deny rules). Anything else in the roles folder, however it looks, was
+# changed outside the hub. A program running as you can read the key and sign a file of its own, or remove the key and
+# the ledger together: this catches ordinary outside edits, a session's or a person's by hand, and doesn't prevent
+# those two.
+def _key_path() -> Path:
+    return base.STATE / "roles-key"
+
+
+def _ledger_path() -> Path:
+    return base.STATE / "roles-ledger.json"
+
+
+def _key(make: bool = False) -> bytes:
     try:
-        current_bytes = (folder / "role.json").read_bytes()
+        return _key_path().read_bytes()
+    except OSError:
+        if not make:
+            return b""
+    _key_path().parent.mkdir(parents=True, exist_ok=True)
+    try:
+        fd = os.open(_key_path(), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "wb") as f:
+            f.write(os.urandom(32).hex().encode())
+    except FileExistsError:
+        pass
+    return _key_path().read_bytes()
+
+
+def _ledger() -> dict:
+    found, _ = _load(_ledger_path())
+    return {k: v for k, v in (found or {}).items() if isinstance(k, str) and isinstance(v, str)}
+
+
+def _mac(key: bytes, rel: str, data: bytes) -> str:
+    """A version's MAC names its place too, so a version the hub wrote can't be copied into another role's history."""
+    return hmac.new(key, rel.encode() + b"\0" + data, hashlib.sha256).hexdigest()
+
+
+def _trusted(rel: str, data: bytes, key: bytes, ledger: dict) -> bool:
+    want = ledger.get(rel)
+    return bool(key) and isinstance(want, str) and hmac.compare_digest(want, _mac(key, rel, data))
+
+
+def _sign(signed: dict):
+    """Record versions the hub just wrote: {place under roles/: bytes}."""
+    with _lock:
+        key, ledger = _key(make=True), _ledger()
+        ledger.update({rel: _mac(key, rel, data) for rel, data in signed.items()})
+        _write(_ledger_path(), (json.dumps(ledger, indent=1, sort_keys=True) + "\n").encode())
+
+
+def _resign(old: str, new: str):
+    """A role's folder moved (deleted, brought back): what the hub wrote stays the hub's at its new place, and only that."""
+    with _lock:
+        key, ledger = _key(), _ledger()
+        moved = {}
+        for rel in [r for r in ledger if r.startswith(old)]:
+            mac = ledger.pop(rel)
+            try:
+                data = (root() / (new + rel[len(old):])).read_bytes()
+            except OSError:
+                continue
+            if key and hmac.compare_digest(mac, _mac(key, rel, data)):
+                moved[new + rel[len(old):]] = _mac(key, new + rel[len(old):], data)
+        ledger.update(moved)
+        _write(_ledger_path(), (json.dumps(ledger, indent=1, sort_keys=True) + "\n").encode())
+
+
+def _forget(prefix: str):
+    """A new role takes an id: nothing recorded under that id before counts for it."""
+    with _lock:
+        ledger = _ledger()
+        if any(r.startswith(prefix) for r in ledger):
+            _write(_ledger_path(), (json.dumps({k: v for k, v in ledger.items() if not k.startswith(prefix)}, indent=1, sort_keys=True) + "\n").encode())
+
+
+def _start_ledger():
+    """The first time this hub keeps the record, the versions already on disk are taken as the hub's, once, and that is
+    written down. Never again: with the record gone later, nothing on disk is taken as the hub's."""
+    if _key_path().exists() or _ledger_path().exists():
+        return
+    started = False
+    try:
+        started = any('"action": "role-ledger"' in line for line in hub.ACTIONS.read_text().splitlines())
+    except OSError:
+        pass
+    _key(make=True)
+    found = {}
+    if not started and root().is_dir():
+        for path in sorted(root().rglob("*.json")):
+            rel = str(path.relative_to(root()))
+            if re.match(r"^(removed/[^/]+/)?[^/]+/(versions/\d+|projects/[^/]+/\d+)\.json$", rel):
+                found[rel] = path.read_bytes()
+    _sign(found)
+    _log("role-ledger", "The hub keeps its own record of the role versions it writes" + (f"; {len(found)} versions already here were taken as its own" if found else "")
+         + ("" if not started else "; it was kept before and is gone, so nothing on disk is taken as the hub's"), by="hub")
+
+
+def _track(current: Path, folder: Path, rel: str, absent_ok=None) -> dict:
+    """One file and its versions: the latest version the hub wrote, the file as it is, and what was changed outside the
+    hub. `absent_ok(latest)` says when a missing current file is as the hub left it."""
+    numbers = _numbers(folder)
+    key, ledger = _key(), _ledger()
+    trusted, hub_n, hub_bytes = {}, 0, None
+    for n in numbers:
+        try:
+            data = (folder / f"{n}.json").read_bytes()
+        except OSError:
+            trusted[n] = False
+            continue
+        trusted[n] = _trusted(f"{rel}/{n}.json", data, key, ledger)
+        if trusted[n]:
+            hub_n, hub_bytes = n, data
+    latest, why = (None, "")
+    if hub_bytes is not None:
+        try:
+            latest = json.loads(hub_bytes)
+            latest = latest if isinstance(latest, dict) else None
+        except ValueError:
+            latest = None
+        why = "" if latest is not None else "the last version the hub wrote can't be read"
+    try:
+        current_bytes = current.read_bytes()
     except OSError:
         current_bytes = None
-    latest_bytes = (folder / "versions" / f"{numbers[-1]}.json").read_bytes() if numbers and latest is not None else None
-    current, bad = _load(folder / "role.json")
+    current, bad = _load(current)
+    if current_bytes is not None and current is None and not bad:
+        bad = "it can't be read"
     outside = ""
-    if current_bytes is None and numbers:
-        outside = "Its role.json is gone."
-    elif not numbers and current_bytes is not None:
-        outside = "It has no history: it was made outside the hub."
-    elif latest_bytes is not None and current_bytes != latest_bytes:
-        outside = "This role's file was changed outside the hub." + (f" It can't be used: {bad}." if bad else " What you see is the file as it is now.")
-    return {"id": rid, "version": numbers[-1] if numbers else 0, "latest": latest, "current": current,
-            "broken": "" if latest is not None or current is not None else (why or bad or "it can't be read"),
-            "outside": outside, "shown": current if current is not None else latest}
+    if any(not ok for n, ok in trusted.items() if n > hub_n):
+        outside = f"version {max(n for n, ok in trusted.items() if not ok and n > hub_n)} wasn't written by the hub"
+    elif hub_bytes is None and (numbers or current_bytes is not None):
+        outside = "none of its versions was written by the hub"
+    elif current_bytes is None and not (absent_ok and absent_ok(latest)):
+        outside = "its file is gone"
+    elif current_bytes is not None and current_bytes != hub_bytes:
+        outside = "its file isn't the last version the hub wrote"
+    return {"numbers": numbers, "trusted": trusted, "version": hub_n, "next": (numbers or [0])[-1] + 1, "latest": latest, "why": why,
+            "current": current, "current_bytes": current_bytes, "bad": bad, "outside": outside}
+
+
+def _state(rid: str) -> dict:
+    """What is on disk for one role: the latest version the hub wrote, role.json as it is, and whether anything of it
+    was changed outside the hub."""
+    folder = root() / rid
+    t = _track(folder / "role.json", folder / "versions", f"{rid}/versions", absent_ok=lambda latest: latest is None and not _versions(folder))
+    outside = ""
+    if t["outside"]:
+        outside = (f"This role's file was changed outside the hub ({t['outside']})."
+                   + (f" It can't be used: {t['bad']}." if t["bad"] else " What you see is the file as it is now." if t["current"] is not None else ""))
+    return {"id": rid, "version": t["version"], "next": t["next"], "latest": t["latest"], "current": t["current"], "trusted": t["trusted"],
+            "broken": "" if t["latest"] is not None or t["current"] is not None else (t["why"] or t["bad"] or "it can't be read"),
+            "outside": outside, "shown": t["current"] if t["current"] is not None else t["latest"]}
+
+
+def _usable(held: dict) -> tuple:
+    """(the role a session may run by: the last version the hub wrote, checked again as it is read; or None, why not)."""
+    role = held["latest"]
+    if role is None:
+        return None, ("None of its versions was written by the hub, so it is left out." if held["outside"] else f"It can't be read: {held['broken'] or 'it has no versions'}.")
+    try:
+        checked, _ = check({k: role[k] for k in EDITABLE if k in role}, rid=held["id"])
+    except Refused as error:
+        return None, f"Its version {held['version']} breaks a rule ({error}), so it is left out."
+    return {**checked, **{k: role[k] for k in META if k in role}}, ""
 
 
 def _seeds() -> dict:
@@ -180,8 +331,10 @@ def _seeds() -> dict:
 
 
 def _ensure():
-    """The first use of roles on this hub seeds the four starters. Once only: a starter you delete stays deleted."""
+    """The hub's record of what it wrote, started once; and the first use of roles on this hub seeds the four
+    starters. Once only: a starter you delete stays deleted."""
     with _lock:
+        _start_ledger()
         folder = root()
         mark = folder / ".seeded"
         if mark.exists():
@@ -191,6 +344,7 @@ def _ensure():
         for rid, raw in _seeds().items():
             if not (folder / rid).exists():
                 role, _ = check(raw, rid=rid)
+                _forget(f"{rid}/")
                 _commit(rid, role, "Came with the hub", "seed")
                 added.append(rid)
         _write(mark, (json.dumps({"at": int(time.time()), "seeded": added}) + "\n").encode())
@@ -199,7 +353,7 @@ def _ensure():
 
 
 def _commit(rid: str, content: dict, why: str, source: str) -> dict:
-    """One new version: written whole as versions/<n>.json, then role.json as the same bytes."""
+    """One new version: written whole as versions/<n>.json and recorded as the hub's, then role.json as the same bytes."""
     with _lock:
         folder = root() / rid
         n = (_versions(folder) or [0])[-1] + 1
@@ -207,6 +361,7 @@ def _commit(rid: str, content: dict, why: str, source: str) -> dict:
                 "why": (why or "")[:200], "source": source}
         data = _dump(role)
         _write(folder / "versions" / f"{n}.json", data)
+        _sign({f"{rid}/versions/{n}.json": data})
         _write(folder / "role.json", data)
         return role
 
@@ -483,24 +638,31 @@ def missing(role: dict, installed: set) -> list:
 
 
 def snapshot(project: str = None, mode: str = "manual") -> dict:
-    """The roles as a session starts with them: each as its latest version holds it (the hub's own file, never one
-    changed outside it), with the project's differences, compiled for --agents. A role turned off is left out. Roles
-    changed outside the hub are named in "outside", and named skills that aren't installed in "missing"."""
+    """The roles as a session starts with them: each as the last version the hub wrote holds it (never a file changed
+    outside it), checked again as it is read, with the project's own version over it when that is the hub's and keeps
+    the rules, compiled for --agents. Roles changed outside the hub are named in "outside", named skills that aren't
+    installed in "missing", and every role or project version left out, for any reason, in "dropped":
+    [{role, what: "role" | "project", project?, why}]. With "project" the role is in the team, as it is everywhere."""
     mode = _mode(mode)
+    out = {"roles": [], "agents": {}, "isolated": [], "missing": [], "outside": [], "dropped": []}
     if not on():
-        return {"roles": [], "agents": {}, "isolated": [], "missing": [], "outside": []}
+        return out
     _ensure()
     installed = {s["name"] for s in skills(project, every=not project)}
-    out = {"roles": [], "agents": {}, "isolated": [], "missing": [], "outside": []}
     for rid in ids():
         held = _state(rid)
-        role = held["latest"]
+        role, why = _usable(held)
         if role is None:
+            out["dropped"].append({"role": rid, "what": "role", "why": why})
             continue
         if held["outside"]:
             out["outside"].append(rid)
-        role = with_project(role, project) if project else role
+        if project:
+            role, problem = _project_view(role, project)
+            if problem:
+                out["dropped"].append({"role": rid, "what": "project", "project": project, "why": problem})
         if role.get("off"):
+            out["dropped"].append({"role": rid, "what": "role", "why": "It is turned off."})
             continue
         out["roles"].append(role)
         out["agents"][rid] = agent_of(role, mode, installed)
@@ -514,37 +676,104 @@ def wish(role_ids) -> str:
     """The roles the person ticked in Brief, with their "use it when" lines, for the orchestrator's text."""
     lines = []
     for rid in role_ids or []:
-        role = _state(rid)["latest"] if isinstance(rid, str) and ID.match(rid) else None
+        role = _usable(_state(rid))[0] if isinstance(rid, str) and ID.match(rid) and rid in ids() else None
         lines.append(f"- {role['name']} ({rid}): use it when {role['use_when'][0].lower() + role['use_when'][1:]}" if role else f"- {rid}: there's no role by that name now.")
     if not lines:
         return ""
     return "The person ticked these roles for this job. It is a wish, not a plan: follow it, or say why not.\n" + "\n".join(lines)
 
 
-# ── a project's own version ──
+# ── a project's own version: only the parts that differ, with versions of its own ──
+PROJECT_PARTS = [k for k in EDITABLE if k not in ("id", "draft")]
+
+
 def _project_path(rid: str, project: str) -> Path:
     if not isinstance(project, str) or not PROJECT.match(project):
         raise Malformed("Say which project, by its name.")
     return root() / rid / "projects" / f"{project}.json"
 
 
+def _project_state(rid: str, project: str) -> dict:
+    """projects/<project>.json is the parts as they apply now, the same bytes as the last version the hub wrote in
+    projects/<project>/<n>.json; none while the last version cleared them."""
+    current = _project_path(rid, project)
+    return _track(current, current.parent / project, f"{rid}/projects/{project}",
+                  absent_ok=lambda latest: isinstance(latest, dict) and not latest.get("parts"))
+
+
+def _parts_of(held: dict):
+    """The parts of a project's version, or None for a shape the hub doesn't write."""
+    parts = (held or {}).get("parts")
+    return parts if isinstance(parts, dict) and all(k in PROJECT_PARTS for k in parts) else None
+
+
+def _project_view(role: dict, project: str) -> tuple:
+    """(the role as it runs in one project, what was wrong with the project's version or ""). The project's parts are
+    taken only from the last version the hub wrote, and only when the role with them keeps every rule; otherwise the
+    role is as it is everywhere, and the reason is said."""
+    held = _project_state(role["id"], project)
+    if not held["numbers"] and held["current_bytes"] is None:
+        return role, ""
+    problem = f"{project}'s own version was changed outside the hub ({held['outside']})" if held["outside"] else ""
+    if held["latest"] is None:
+        return role, (problem or f"{project}'s own version can't be read") + ", so it is left out."
+    parts = _parts_of(held["latest"])
+    if parts is None:
+        return role, f"{project}'s own version can't be read, so it is left out."
+    if not parts:
+        return role, (problem + ", so it is left out.") if problem else ""
+    try:
+        checked, _ = check({**{k: role[k] for k in EDITABLE if k in role}, **parts}, rid=role["id"])
+    except Refused as error:
+        return role, f"{project}'s own version breaks a rule ({error}), so it is left out."
+    return {**checked, **{k: role[k] for k in META if k in role}}, (problem + "; the last version the hub wrote is used.") if problem else ""
+
+
 def project_parts(rid: str, project: str) -> dict:
-    found, _ = _load(_project_path(rid, project))
-    parts = (found or {}).get("parts")
-    return {k: v for k, v in parts.items() if k in EDITABLE and k != "id"} if isinstance(parts, dict) else {}
+    """The parts a project's own version changes, as a session gets them: {} when it has none, or when it is left out."""
+    held = _state(rid)
+    role, _ = _usable(held)
+    if role is None:
+        return {}
+    here, problem = _project_view(role, project)
+    return {k: here[k] for k in PROJECT_PARTS if here.get(k) != role.get(k)}
 
 
 def with_project(role: dict, project: str) -> dict:
-    """The role as it runs in one project: the project's parts over it."""
-    parts = project_parts(role["id"], project)
-    return {**role, **parts} if parts else role
+    """The role as it runs in one project."""
+    return _project_view(role, project)[0]
 
 
 def own_versions(rid: str) -> list:
+    """The projects that have their own version of a role, or had one changed outside the hub."""
+    names = set()
     try:
-        return sorted(p.stem for p in (root() / rid / "projects").glob("*.json") if PROJECT.match(p.stem))
+        for p in (root() / rid / "projects").iterdir():
+            name = p.stem if p.suffix == ".json" else p.name if p.is_dir() else ""
+            if PROJECT.match(name):
+                names.add(name)
     except OSError:
         return []
+    out = []
+    for name in sorted(names):
+        held = _project_state(rid, name)
+        if held["outside"] or _parts_of(held["latest"]):
+            out.append(name)
+    return out
+
+
+def project_history(rid: str, project: str) -> list:
+    held = _project_state(rid, project)
+    folder = _project_path(rid, project).parent / project
+    rows = []
+    for n in held["numbers"]:
+        found, why = _load(folder / f"{n}.json")
+        parts = _parts_of(found)
+        mine = held["trusted"].get(n)
+        rows.append({"version": n, "changed": (found or {}).get("changed"), "why": str((found or {}).get("why", ""))[:200],
+                     "from": said_source(str((found or {}).get("source", ""))) if mine else "Changed outside the hub", "outside": not mine,
+                     "parts": [LABELS[k] for k in parts] if parts else [], "cleared": parts == {}, "in_use": n == held["version"], **({"broken": why or "it can't be read"} if parts is None else {})})
+    return list(reversed(rows))
 
 
 def differences(was: dict, now: dict) -> list:
@@ -804,13 +1033,17 @@ def _summary(rid: str, installed: set, runs: dict = None) -> dict:
     held = _state(rid)
     role = held["shown"]
     if role is None:
-        return {"id": rid, "broken": f"{rid} couldn't be read: {held['broken']}. Its last good version is in its history.", "version": held["version"]}
-    steps = role.get("steps") or []
-    row = {"id": rid, "name": role.get("name", rid), "mark": role.get("mark", rid), "use_when": role.get("use_when", ""),
-           "draft": bool(role.get("draft")), "off": bool(role.get("off")), "version": held["version"],
-           "steps": len(steps), "gates": [s.get("gate", "go") for s in steps], "waits": sum(1 for s in steps if s.get("gate") == "wait"),
-           "missing": missing(role, installed) if isinstance(role.get("skills"), dict) else [], "outside": held["outside"],
-           "projects": own_versions(rid), "starter": (SEEDS / f"{rid}.json").exists()}
+        return {"id": rid, "broken": f"{rid} couldn't be read: {held['broken']}. Its last good version is in its history.", "version": held["version"], "outside": held["outside"]}
+    try:
+        steps = [s for s in role.get("steps") or [] if isinstance(s, dict)]
+        row = {"id": rid, "name": str(role.get("name", rid)), "mark": str(role.get("mark", rid)), "use_when": str(role.get("use_when", "")),
+               "draft": role.get("draft") is True, "off": role.get("off") is True, "version": held["version"],
+               "steps": len(steps), "gates": [s.get("gate", "go") for s in steps], "waits": sum(1 for s in steps if s.get("gate") == "wait"),
+               "missing": [], "outside": held["outside"], "projects": own_versions(rid), "starter": (SEEDS / f"{rid}.json").exists()}
+        usable, _ = _usable(held)
+        row["missing"] = missing(usable, installed) if usable else []
+    except (AttributeError, TypeError, KeyError) as error:  # a role.json changed outside the hub into a shape the hub doesn't write
+        return {"id": rid, "broken": f"{rid} couldn't be read ({type(error).__name__}). Its last good version is in its history.", "version": held["version"], "outside": held["outside"]}
     if held["outside"] and held["current"] is None and held["latest"] is not None:
         row["broken"] = held["outside"]
     if runs is not None and callable(RUNS):
@@ -847,50 +1080,62 @@ def _role_or_refuse(rid: str) -> dict:
 
 
 def history(rid: str) -> list:
+    """Every version, newest first. One the hub didn't write says so."""
     folder = root() / rid
+    held = _state(rid)
     rows, before = [], None
-    numbers = _versions(folder)
-    for n in numbers:
+    for n in _versions(folder):
         role, why = _load(folder / "versions" / f"{n}.json")
+        mine = held["trusted"].get(n, False)
         if role is None:
-            rows.append({"version": n, "broken": why})
+            rows.append({"version": n, "broken": why, "outside": not mine, "from": "Changed outside the hub" if not mine else "", "in_use": n == held["version"]})
             continue
-        changes = [d["label"] for d in differences(before, role)] if before else []
-        rows.append({"version": n, "changed": role.get("changed"), "why": role.get("why", ""), "source": role.get("source", ""),
-                     "from": said_source(str(role.get("source", ""))), "changes": changes, "in_use": n == numbers[-1]})
+        try:
+            changes = [d["label"] for d in differences(before, role)] if before else []
+        except (AttributeError, TypeError, KeyError):
+            changes = ["A shape the hub doesn't write"]
+        rows.append({"version": n, "changed": role.get("changed"), "why": str(role.get("why", ""))[:200], "source": str(role.get("source", "")),
+                     "from": said_source(str(role.get("source", ""))) if mine else "Changed outside the hub", "outside": not mine,
+                     "changes": changes, "in_use": n == held["version"]})
         before = role
     return list(reversed(rows))
 
 
 def one(rid: str, project: str = None) -> dict:
-    """GET /api/roles/<id>: the role, its history, each project's differences, its room, its missing skills, and
-    whether its file was changed outside the hub."""
+    """GET /api/roles/<id>: the role, its history, each project's own version (what differs, its history, and what was
+    wrong with it), its room, its missing skills, and whether anything of it was changed outside the hub."""
     held = _role_or_refuse(rid)
     role = held["shown"]
     out = {"id": rid, "version": held["version"], "role": role, "history": history(rid), "outside": held["outside"],
            "broken": held["broken"], "starter": (SEEDS / f"{rid}.json").exists()}
     if role is None:
         return out
+    usable, why = _usable(held)
+    if usable is None:
+        out["unusable"] = why
     installed = {s["name"] for s in skills(project, every=not project)}
     try:
         used = size(role)
     except (KeyError, TypeError, AttributeError):
         used = None
-    limit = role.get("limit", LIMIT)
+    limit = role.get("limit", LIMIT) if base.whole(role.get("limit", LIMIT)) else LIMIT
     out["size"] = {"used": used, "limit": limit, "text": f"{used:,} of {limit:,} characters" if used is not None else "",
                    "nearly_full": used is not None and used > limit * 0.9}
-    out["missing"] = missing(role, installed) if isinstance(role.get("skills"), dict) else []
+    out["missing"] = missing(usable, installed) if usable else []
     out["projects"] = {}
     for p in own_versions(rid):
-        found, _ = _load(_project_path(rid, p))
-        parts = project_parts(rid, p)
-        out["projects"][p] = {"differences": differences(role, {**role, **parts}), "base": (found or {}).get("base"),
-                              "changed": (found or {}).get("changed"), "why": (found or {}).get("why", "")}
-    if project:
-        here = with_project(role, project)
+        ph = _project_state(rid, p)
+        here, problem = _project_view(usable, p) if usable else (None, "")
+        out["projects"][p] = {"differences": differences(usable, here) if usable else [], "version": ph["version"],
+                              "outside": ph["outside"] and f"{p}'s own version was changed outside the hub ({ph['outside']}).", "problem": problem,
+                              "base": (ph["latest"] or {}).get("base"), "changed": (ph["latest"] or {}).get("changed"),
+                              "why": str((ph["latest"] or {}).get("why", "")), "history": project_history(rid, p)}
+    if project and usable:
+        here, problem = _project_view(usable, project)
         out["project"] = project
         out["here"] = here
-        out["differs"] = differences(role, here)
+        out["differs"] = differences(usable, here)
+        out["project_problem"] = problem
     if callable(RUNS):
         count = _runs().get(rid, 0)
         out["runs"] = count if base.whole(count) else 0
@@ -917,6 +1162,16 @@ def _why(body: dict) -> str:
     return " ".join(why.split())[:200]
 
 
+def _opt(body: dict, key: str, label: str):
+    """An optional text field of a request: None when it isn't given, refused when it isn't text."""
+    value = body.get(key) if isinstance(body, dict) else None
+    if value is None or value == "":
+        return None
+    if not isinstance(value, str):
+        raise Malformed(f"{label} must be text.", field=key)
+    return value
+
+
 def _answer(rid: str, said: str, notes=(), **more) -> dict:
     return {**one(rid), "said": said, "notes": list(notes), **more}
 
@@ -928,9 +1183,11 @@ def save(rid: str, body: dict) -> dict:
         held = _role_or_refuse(rid)
         _base_of(body, held)
         role, notes = check(body.get("role"), rid=rid)
-        if not differences(held["latest"], role):
+        why = _why(body)
+        if not [d for d in differences(held["latest"], role) if d["part"] != "draft"]:
             return _answer(rid, "Nothing changed.", notes)
-        made = _commit(rid, role, _why(body), "you")
+        role["draft"] = False  # a change the person made: it is theirs now, no longer the starter's draft. A reset brings it back.
+        made = _commit(rid, role, why, "you")
         _log("role-save", f"{rid} version {made['version']}" + (f": {made['why']}" if made["why"] else ""))
     return _answer(rid, f"{role['name']}: a new version is in use. New sessions get it; running ones keep theirs.", notes)
 
@@ -945,7 +1202,9 @@ def create(body: dict) -> dict:
         if (root() / rid).exists():
             raise Refused(f"There's a role called {rid} already. Choose another id.", field="id")
         _clash(rid)
-        _commit(rid, role, _why(body) or "Made", "you")
+        why = _why(body) or "Made"
+        _forget(f"{rid}/")
+        _commit(rid, role, why, "you")
         _log("role-create", rid)
     return _answer(rid, f"{role['name']} is made. An orchestrator can pick it now.", notes)
 
@@ -966,13 +1225,14 @@ def duplicate(rid: str, body: dict) -> dict:
         held = _role_or_refuse(rid)
         if held["latest"] is None:
             raise Refused(held["broken"] or "It can't be read.")
-        new = (body or {}).get("id") or _free_id(f"{rid}-copy")
-        name = (body or {}).get("name") or f"{held['latest']['name']} copy"
+        new = _opt(body, "id", "Its id") or _free_id(f"{rid}-copy")
+        name = _opt(body, "name", "Its name") or f"{held['latest']['name']} copy"
         role, notes = check({**{k: held["latest"][k] for k in EDITABLE if k in held["latest"]}, "id": new, "name": name[:40], "draft": True,
                              "mark": held["latest"].get("mark", rid)})
         if (root() / role["id"]).exists():
             raise Refused(f"There's a role called {role['id']} already. Choose another id.", field="id")
         _clash(role["id"])
+        _forget(f"{role['id']}/")
         _commit(role["id"], role, f"A copy of {held['latest']['name']}", f"copy:roles/{rid}/versions/{held['version']}.json")
         _log("role-duplicate", f"{rid} version {held['version']} as {role['id']}")
     return _answer(role["id"], f"{role['name']} is a copy of {held['latest']['name']}, as a draft.", notes)
@@ -986,6 +1246,7 @@ def delete(rid: str, body: dict = None) -> dict:
         kept = root() / "removed" / f"{rid}~{int(time.time() * 1000)}"
         kept.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         os.rename(root() / rid, kept)
+        _resign(f"{rid}/", f"removed/{kept.name}/")
         _log("role-delete", f"{rid} at version {held['version']}")
     name = (held["shown"] or {}).get("name", rid)
     return {"deleted": rid, "said": f"{name} is deleted. It is kept with its history, so Undo brings it back. Sessions already running keep it.",
@@ -1008,6 +1269,7 @@ def restore(rid: str, body: dict = None) -> dict:
         if (root() / rid).exists():
             raise Refused(f"There's a role called {rid} again, so the deleted one can't come back under that id. Rename or delete the new one first.")
         os.rename(kept[-1], root() / rid)
+        _resign(f"removed/{kept[-1].name}/", f"{rid}/")
         _log("role-restore", rid)
     return _answer(rid, "It is back, with its history.")
 
@@ -1061,44 +1323,93 @@ def keep(rid: str, body: dict = None) -> dict:
     return _answer(rid, f"Kept as version {made['version']}.", notes)
 
 
-def set_project(rid: str, body: dict) -> dict:
-    """POST /api/roles/<id>/project: a project's own version, kept as only the parts that differ. The same as
-    everywhere means no own version."""
-    hub.the_person("change a role")
-    project = body.get("project") if isinstance(body, dict) else None
+def _project_commit(rid: str, project: str, parts: dict, held: dict, why: str, source: str) -> int:
+    """One new version of a project's own version, recorded as the hub's; the current file is its bytes, or gone when
+    the version clears every part."""
     with _lock:
-        held = _role_or_refuse(rid)
         path = _project_path(rid, project)
-        hub.store_of(project)
-        if held["latest"] is None:
-            raise Refused(held["broken"] or "It can't be read.")
-        if held["outside"]:
-            raise Refused(held["outside"] + " Keep it as a new version, or go back to a version, first.", reason="outside")
-        role, notes = check(body.get("role"), rid=rid)
-        parts = {k: role[k] for k in EDITABLE[1:] if role[k] != held["latest"].get(k)}
-        if not parts:
+        n = _project_state(rid, project)["next"]
+        data = (json.dumps({"project": project, "version": n, "base": held["version"], "changed": int(time.time()), "why": why[:200], "source": source,
+                            "parts": parts}, indent=2, ensure_ascii=False) + "\n").encode()
+        _write(path.parent / project / f"{n}.json", data)
+        _sign({f"{rid}/projects/{project}/{n}.json": data})
+        if parts:
+            _write(path, data)
+        else:
             path.unlink(missing_ok=True)
-            _log("role-project", f"{rid} in {project}: as everywhere")
-            return _answer(rid, f"In {project} it is the same as everywhere.", notes, differs=[])
-        _write(path, (json.dumps({"project": project, "base": held["version"], "changed": int(time.time()), "why": _why(body), "parts": parts},
-                                 indent=2, ensure_ascii=False) + "\n").encode())
-        _log("role-project", f"{rid} in {project}: " + ", ".join(LABELS[k] for k in parts))
-    differs = differences(held["latest"], {**held["latest"], **parts})
+        _log("role-project", f"{rid} in {project}, version {n}: " + (", ".join(LABELS[k] for k in parts) if parts else "as everywhere"))
+        return n
+
+
+def _project_start(rid: str, body: dict) -> tuple:
+    """The person's request about a project's own version: (project, the role's state, the project's state), refused on
+    a role that can't be used, a project that doesn't exist, or a change made on an older version."""
+    project = body.get("project") if isinstance(body, dict) else None
+    held = _role_or_refuse(rid)
+    _project_path(rid, project)
+    hub.store_of(project)
+    if _usable(held)[0] is None:
+        raise Refused(_usable(held)[1])
+    ph = _project_state(rid, project)
+    if "base" in body and (not base.whole(body["base"]) or body["base"] != ph["version"]):
+        raise Refused(f"{project}'s own version changed since you opened it: it is at version {ph['version']} now. Open it again.", reason="stale", version=ph["version"])
+    return project, held, ph
+
+
+def _project_said(rid: str, project: str, role: dict, parts: dict, notes=()) -> dict:
+    differs = differences(role, {**role, **parts})
+    if not differs:
+        return _answer(rid, f"In {project} it is the same as everywhere.", notes, differs=[])
     return _answer(rid, f"In {project} this role differs in {len(differs)} place{'s' if len(differs) != 1 else ''}. Everywhere else it is as before.", notes, differs=differs)
 
 
-def clear_project(rid: str, body: dict) -> dict:
-    """POST /api/roles/<id>/project/clear: the project uses the role as it is everywhere."""
+def set_project(rid: str, body: dict) -> dict:
+    """POST /api/roles/<id>/project: a project's own version, kept as only the parts that differ, as a new version of
+    it. The same as everywhere clears it, as a version too."""
     hub.the_person("change a role")
-    project = body.get("project") if isinstance(body, dict) else None
     with _lock:
-        _role_or_refuse(rid)
-        path = _project_path(rid, project)
-        if not path.exists():
+        project, held, ph = _project_start(rid, body)
+        role, _ = _usable(held)
+        if held["outside"]:
+            raise Refused(held["outside"] + " Keep it as a new version, or go back to a version, first.", reason="outside")
+        mine, notes = check(body.get("role"), rid=rid)
+        why = _why(body)
+        parts = {k: mine[k] for k in PROJECT_PARTS if mine[k] != role.get(k)}
+        if not parts and not _parts_of(ph["latest"]) and ph["current_bytes"] is None:
+            return _project_said(rid, project, role, {}, notes)
+        _project_commit(rid, project, parts, held, why, "you")
+    return _project_said(rid, project, role, parts, notes)
+
+
+def clear_project(rid: str, body: dict) -> dict:
+    """POST /api/roles/<id>/project/clear: the project uses the role as it is everywhere, as a new version of its own
+    version, so it can be undone."""
+    hub.the_person("change a role")
+    with _lock:
+        project, held, ph = _project_start(rid, body)
+        if not _parts_of(ph["latest"]) and ph["current_bytes"] is None:
             raise Refused(f"{project} has no own version of this role.")
-        path.unlink()
-        _log("role-project", f"{rid} in {project}: own version taken out")
+        _project_commit(rid, project, {}, held, "Cleared", "you")
     return _answer(rid, f"In {project} it is the same as everywhere now.", differs=[])
+
+
+def project_back(rid: str, body: dict) -> dict:
+    """POST /api/roles/<id>/project/back: a project's own version as it was at version n, as a new version."""
+    hub.the_person("change a role")
+    with _lock:
+        project, held, ph = _project_start(rid, body)
+        n = body.get("version")
+        if not base.whole(n):
+            raise Malformed("Say which version to go back to.")
+        old, why = _load(_project_path(rid, project).parent / project / f"{n}.json")
+        parts = _parts_of(old)
+        if parts is None:
+            raise Refused(f"There's no version {n} of {project}'s own version" + (f": {why}." if why else "."))
+        role, _ = _usable(held)
+        if parts:
+            check({**{k: role[k] for k in EDITABLE if k in role}, **parts}, rid=rid)
+        _project_commit(rid, project, parts, held, f"Back to version {n}", "you")
+    return _project_said(rid, project, role, parts)
 
 
 def starters(body: dict = None) -> dict:
@@ -1109,6 +1420,7 @@ def starters(body: dict = None) -> dict:
         for rid, raw in _seeds().items():
             if not (root() / rid).exists():
                 role, _ = check(raw, rid=rid)
+                _forget(f"{rid}/")
                 _commit(rid, role, "Came with the hub", "seed")
                 added.append(rid)
         if added:
@@ -1123,11 +1435,11 @@ def copy_agent(body: dict) -> dict:
     row = agent_text(path)
     fields, text = _frontmatter(row["text"])
     with _lock:
-        rid = body.get("id") or _free_id(re.sub(r"[^a-z0-9-]+", "-", row["name"].lower()).strip("-") + "-role")
+        rid = _opt(body, "id", "Its id") or _free_id(re.sub(r"[^a-z0-9-]+", "-", row["name"].lower()).strip("-") + "-role")
         instructions = text.strip()
         own_limit = max(LIMIT, min(20000, len(instructions) + 1500))
         model = row["model"] if row["model"] and row["model"] != "inherit" and MODEL.match(row["model"]) else ""
-        raw = {"id": rid, "name": (body.get("name") or row["name"].replace("-", " ").capitalize())[:40], "mark": "plain", "draft": True,
+        raw = {"id": rid, "name": (_opt(body, "name", "Its name") or row["name"].replace("-", " ").capitalize())[:40], "mark": "plain", "draft": True,
                "use_when": row["description"][:300] or f"As the agent file {row['name']} says.", "instructions": instructions[:6000],
                "steps": [{"id": "work", "name": "Do the work", "do": "Follow what it cares about, above.", "produces": "what the instructions ask for", "gate": "go"}],
                "done": ["What the instructions ask for, with how you checked it"],
@@ -1141,6 +1453,7 @@ def copy_agent(body: dict) -> dict:
             notes.append(f"Its text was cut to 6,000 characters: the file has {len(instructions):,}.")
         if own_limit > LIMIT:
             notes.append(f"Its limit is {own_limit:,} characters, to hold the file's text.")
+        _forget(f"{role['id']}/")
         _commit(role["id"], role, f"Copied from {row['shown']}", f"copy:{row['shown']}")
         _log("role-copy", f"{row['shown']} as {role['id']}")
     return _answer(role["id"], f"{row['name']} is a role now, as a draft with one step. The file is as it was.", notes)
@@ -1157,11 +1470,16 @@ def _memory(project: str, rid: str) -> dict:
     if script is None:
         return {**part, "text": None, "about": "This project has no memory kit, so a role starts there with no principles and no memory."}
     repo = str(script.parent.parent)
-    env = {k: v for k, v in base.ENV.items() if not k.startswith(("CLAUDE", "AGENT_MEMORY", "HUB_"))}
+    # The kit's own script, in the project's own checkout, and nothing else: a file inside the repo (a link out of it
+    # is refused), started by the hub's own interpreter, never one found on PATH, with no PYTHON* variables and no user site.
+    real = os.path.realpath(script)
+    if not real.startswith(os.path.realpath(repo) + os.sep) or not os.path.isfile(real):
+        return {**part, "text": None, "about": "The kit's start script in this project isn't a file inside it, so it isn't run."}
+    env = {k: v for k, v in base.ENV.items() if not k.startswith(("CLAUDE", "AGENT_MEMORY", "HUB_", "PYTHON"))}
     env.update(CLAUDE_PROJECT_DIR=repo, GIT_OPTIONAL_LOCKS="0")
     event = {"hook_event_name": "SubagentStart", "agent_type": rid, "cwd": repo, "session_id": "what-it-receives"}
     try:
-        done = subprocess.run(["python3", str(script)], input=json.dumps(event), cwd=repo, env=env, capture_output=True, text=True, timeout=15)
+        done = subprocess.run([sys.executable, "-E", "-s", real], input=json.dumps(event), cwd=repo, env=env, capture_output=True, text=True, timeout=15)
     except (OSError, subprocess.TimeoutExpired) as error:
         return {**part, "text": None, "about": f"The kit's start script didn't answer ({type(error).__name__}), so this can't be shown."}
     if done.returncode != 0:
@@ -1179,9 +1497,10 @@ def receives(rid: str, project: str = None, mode: str = "manual") -> dict:
     """GET /api/roles/<id>/receives: the exact text this role gets at its start, in labelled parts. Nothing is hidden;
     Claude Code's own system prompt is named, not shown, since the hub doesn't change it."""
     held = _role_or_refuse(rid)
-    if held["latest"] is None:
-        raise Refused(held["broken"] or "It can't be read.")
-    role = with_project(held["latest"], project) if project else held["latest"]
+    role, why = _usable(held)
+    if role is None:
+        raise Refused(why)
+    role, problem = _project_view(role, project) if project else (role, "")
     found = {s["name"]: s for s in skills(project, every=not project)}
     agent = agent_of(role, mode, set(found))
     prompt = agent["prompt"]
@@ -1200,7 +1519,8 @@ def receives(rid: str, project: str = None, mode: str = "manual") -> dict:
     total = sum(i.get("words", 0) for i in items)
     parts = [
         {"key": "role", "label": "The role", "text": prompt, "chars": len(prompt), "words": len(prompt.split()),
-         "about": f"Version {held['version']}" + (f", with {project}'s own parts" if project and project_parts(rid, project) else "") + ": what it cares about, its steps and gates, done means, and how to record a step."},
+         "about": f"Version {held['version']}" + (f", with {project}'s own parts" if project and not problem and project_parts(rid, project) else "") + ": what it cares about, its steps and gates, done means, and how to record a step."
+         + (f" {problem}" if problem else "") + (f" {held['outside']} This is the last version the hub wrote." if held["outside"] else "")},
         {"key": "skills", "label": "Skills read at its start", "items": items, "words": total,
          "about": "Read whole at every start." if items else "No skill is read at its start. Only the role's own text is."},
         _memory(project, rid),
@@ -1209,13 +1529,13 @@ def receives(rid: str, project: str = None, mode: str = "manual") -> dict:
          "about": "Not part of the role. The orchestrator writes it at launch: the brief, word for word, as a file, and this role's row of the approved plan."},
     ]
     return {"id": rid, "version": held["version"], "project": project or "", "mode": _mode(mode), "parts": parts,
-            "agent": {k: v for k, v in agent.items() if k != "prompt"}, "missing": missing(role, set(found))}
+            "agent": {k: v for k, v in agent.items() if k != "prompt"}, "missing": missing(role, set(found)), "outside": held["outside"], "project_problem": problem}
 
 
 # ── Health ──
 def health_row():
-    """Settings › Health: a row only when something is wrong. A role's file changed outside the hub is a cross; a
-    skill a role names that isn't installed is a note."""
+    """Settings › Health: a row only when something is wrong. A role, or a project's own version of one, changed outside
+    the hub or unusable is a cross; a skill a role names that isn't installed is a note."""
     try:
         if not on() or not root().is_dir():
             return None
@@ -1223,23 +1543,26 @@ def health_row():
         installed = {s["name"] for s in skills(every=True)}
         for rid in ids():
             held = _state(rid)
-            role = held["shown"]
-            name = (role or {}).get("name", rid)
-            if held["broken"]:
+            role, why = _usable(held)
+            name = (role or (held["shown"] if isinstance(held["shown"], dict) else {}) or {}).get("name", rid)
+            if role is None:
                 broken.append(name)
             elif held["outside"]:
                 outside.append(name)
-            if role and isinstance(role.get("skills"), dict) and not role.get("off"):
+            for p in own_versions(rid) if role else []:
+                if _project_view(role, p)[1]:
+                    outside.append(f"{name} in {p}")
+            if role and not role.get("off"):
                 lacking += [f"{name} ({m['skill']})" for m in missing(role, installed)]
     except Exception:
         return {"name": "Roles", "ok": None, "text": "Couldn't check the roles.", "fix": ""}
     if outside or broken:
         said = []
         if outside:
-            said.append(f"{', '.join(outside)}: changed outside the hub.")
+            said.append(f"{', '.join(outside)}: changed outside the hub, or can't be used.")
         if broken:
-            said.append(f"{', '.join(broken)}: can't be read.")
-        return {"name": "Roles", "ok": False, "text": " ".join(said) + " Settings › Roles shows each, with Keep and Go back.", "fix": ""}
+            said.append(f"{', '.join(broken)}: no version the hub wrote can be used.")
+        return {"name": "Roles", "ok": False, "text": " ".join(said) + " Settings › Roles shows each, with Keep and Go back. Sessions get the last version the hub wrote.", "fix": ""}
     if lacking:
         return {"name": "Roles", "ok": None, "text": f"A skill a role names isn't installed: {', '.join(lacking[:3])}" + (f" and {len(lacking) - 3} more" if len(lacking) > 3 else "")
                 + ". The role would start without it.", "fix": ""}
@@ -1293,6 +1616,8 @@ def route(method, parts, query, body):
                 return act(parts[0], body)
         if len(parts) == 3 and parts[1:] == ["project", "clear"]:
             return clear_project(parts[0], body)
+        if len(parts) == 3 and parts[1:] == ["project", "back"]:
+            return project_back(parts[0], body)
     if method == "PUT" and len(parts) == 1:
         return save(parts[0], body)
     raise NotHere("Not found")

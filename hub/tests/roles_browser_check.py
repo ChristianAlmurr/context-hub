@@ -187,7 +187,7 @@ status, made = call("POST", "/api/roles/designer/duplicate", {"id": ROLE, "name"
 check("the check's own copy of the Designer is made", status == 200 and made.get("id") == ROLE, made)
 
 profile = tempfile.mkdtemp(prefix="hub-chrome.")
-chrome = subprocess.Popen([CHROME, "--headless=new", "--disable-gpu", f"--user-data-dir={profile}", f"--remote-debugging-port={CDP_PORT}", "--window-size=1440,900", "about:blank"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+chrome = subprocess.Popen([CHROME, "--headless=new", "--disable-gpu", "--use-mock-keychain", f"--user-data-dir={profile}", f"--remote-debugging-port={CDP_PORT}", "--window-size=1440,900", "about:blank"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 try:
     for _ in range(60):
         try:

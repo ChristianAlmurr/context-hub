@@ -1531,19 +1531,33 @@ switches it. Off, every `/api/roles` address answers 404 and nothing is read, se
 **Where they live.** Beside the instance's `config.json`, so a second instance has its own:
 `roles/<id>/role.json` (the role now), `roles/<id>/versions/<n>.json` (every version whole, with when, why and where it
 came from: you, a reset, a copy, a proposal, or the hub's seed), `roles/<id>/projects/<project>.json` (a project's own
-version: only the parts that differ), and `roles/removed/<id>~<ms>/` (a deleted role with its history, which Undo
-brings back). The first use seeds the four starters in `hub/roles/` (Designer, Coder, Researcher, Reviewer), as
-drafts; a starter you delete stays deleted until you press Add the starters.
+version: only the parts that differ) with its own versions in `roles/<id>/projects/<project>/<n>.json`, and
+`roles/removed/<id>~<ms>/` (a deleted role with its history, which Undo brings back). The first use seeds the four
+starters in `hub/roles/` (Designer, Coder, Researcher, Reviewer), as drafts. A role stays a draft until you save a
+change to it; a reset to the starter makes it one again. A starter you delete stays deleted until you press Add the
+starters.
 
-**Every write is yours, and makes a version.** Saving the page's gathered edits, reset, going back, duplicate, delete,
-undo, a project's own version, and copying an agent file each ask `the_person` and are written to
-`person-actions.jsonl`. A save carries the version it was made on and is refused when the role has moved on since.
-Reset and going back make a new version, so nothing is lost. `role.json` is always written as the same bytes as its
-latest version; when they differ, something outside the hub changed it. That is said on the role, in the list and in
-Health (a cross), and never put right quietly: Keep makes the change a new version, Go back a version replaces it.
-Until then a save is refused, and sessions start with the latest version the hub wrote, not the changed file. This
-detects; it doesn't prevent: a program running as you can write these files, as it can any file of yours (see
-Access). Sessions the hub starts should be refused the folder by deny rules.
+**Every write is yours.** Saving the page's gathered edits, reset, going back, duplicate, delete, undo, setting,
+clearing or going back on a project's own version, and copying an agent file each ask `the_person` and are written to
+`person-actions.jsonl`. Every change to a role or to a project's own version makes a new version of it (clearing a
+project's version too), so each can be undone; delete keeps the whole folder. A save carries the version it was made
+on and is refused when the role has moved on since (a project's version may carry its own `base` too).
+
+**What the hub wrote, and what it didn't.** Each version the hub writes is recorded in `<state>/roles-ledger.json`
+with an HMAC made with `<state>/roles-key` (made once, mode 600), over the file's bytes and its place. A version file
+that isn't recorded, or whose bytes or place differ, wasn't written by the hub, however it looks; so is a `role.json`
+or `projects/<project>.json` that isn't the last version the hub wrote. Either is "changed outside the hub": said on the
+role (`outside`, and its version in History as "Changed outside the hub"), on a project's own version
+(`projects.<p>.outside`), in the list, in Health (a cross), and in a session's snapshot. It is never put right quietly:
+Keep makes the change a new version, Go back a version replaces it, and until then a save is refused. A session always
+starts with the last version the hub wrote, checked again by every rule as it is read; a project's own version that
+was changed outside the hub, can't be read or breaks a rule is left out and the role runs as it is everywhere. Every
+role or project version a snapshot leaves out, for any reason (none the hub wrote, a rule broken, turned off), is in
+its `dropped` list with why. The first time a hub keeps the record, the versions already on disk are taken as its own,
+once, and that is written to `person-actions.jsonl`; if the key and the record are later removed together, nothing on
+disk is taken as the hub's until you keep or go back. Sessions the hub starts should be refused the roles folder, the
+key and the record by deny rules. What this can't do: a program running as you can read the key and record a file of
+its own as the hub's, and that is detected by nothing; this catches ordinary edits made outside the hub, not that.
 
 **Checked on every write**, each refusal one sentence naming the part: the id (a slug, not a name the hub, Claude Code or
 an agent file already has), text sizes, step ids (unique), gates (`go`, `check` with its list, `wait` with an optional
@@ -1570,12 +1584,15 @@ stop at a "wait" step (`hub_step.py wait … --proposal <file>`, then end the tu
 cut to the session's mode (in plan mode nothing that writes); a role with no write tools is refused Write, Edit and
 NotebookEdit outright, because Claude Code ignores a helper's own permission mode in auto, accept-edits and bypass.
 Only a role marked so (the Coder) works in a worktree of its own. Claude Code's own `memory` field is never set.
+Besides `roles`, `agents`, `isolated` and `missing`, a snapshot has `outside` (roles changed outside the hub) and
+`dropped` (`[{role, what: "role" | "project", project?, why}]`: a role left out of the team, or a project's version
+left out while the role stays).
 `wish(ids)` gives the "use it when" lines of the roles ticked in Brief.
 
 **What it receives** (`GET /api/roles/<id>/receives?project=<p>`) is the exact text a role starts with there, in
 parts: the role's compiled text, each Always skill whole, the principles and memory the kit's `SubagentStart` hook
-prints for that project (its own `scripts/memory_context.py`, run the way the hook runs it; or "this project has no
-memory kit"), Claude Code's own system prompt (named, not shown: the hub doesn't change it), and the task (written by
+prints for that project (its own `scripts/memory_context.py`, a file inside the project's checkout, run with the hub's
+own interpreter rather than one found on PATH, as the hook would run it; or "this project has no memory kit"), Claude Code's own system prompt (named, not shown: the hub doesn't change it), and the task (written by
 the orchestrator at launch).
 
 | Method | Path | Body | Answer |
@@ -1589,7 +1606,7 @@ the orchestrator at launch).
 | POST | `/api/roles/<id>/reset` | `{base}` | the starter, as a new version |
 | POST | `/api/roles/<id>/back` | `{version, base}` | that version's content, as a new version |
 | POST | `/api/roles/<id>/keep` | | a change made outside, kept as a new version |
-| POST | `/api/roles/<id>/project`, `/project/clear` | `{project, role?, why?}` | a project's own version, and what differs |
+| POST | `/api/roles/<id>/project`, `/project/clear`, `/project/back` | `{project, role?, why?, base?, version?}` | a new version of a project's own version, and what differs |
 | POST | `/api/roles/starters` | | the starters that aren't there |
 | POST | `/api/roles/copy` | `{path, id?, name?}` | an agent file copied into a role |
 | GET | `/api/roles/skills?project=`, `/skills/read?name=` | | the inventory; one skill's text |

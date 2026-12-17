@@ -31,6 +31,11 @@ HUB = Path(__file__).resolve().parents[1]
 for folder in (HOME, ROOT / "jobs", ROOT / "state" / "events"):
     folder.mkdir(parents=True)
 CONFIG = ROOT / "config.json"
+# A python3 first on the hub's PATH that notes each call: "what it receives" must start the hub's own interpreter, not this.
+PY_CALLS = ROOT / "python3-calls.log"
+(HOME / ".local" / "bin").mkdir(parents=True)
+(HOME / ".local" / "bin" / "python3").write_text(f'#!/bin/sh\necho "$*" >> {PY_CALLS}\nexec /usr/bin/python3 "$@"\n')
+(HOME / ".local" / "bin" / "python3").chmod(0o755)
 CONFIG.write_text(json.dumps({"login": "you@example.com", "origin": "http://127.0.0.1:8660"}))
 os.environ.update({"HOME": str(HOME), "HUB_PORT": "8660", "HUB_PREVIEW_PORT": "8661", "HUB_STATE": str(ROOT / "state"), "HUB_TMUX": "agent-hub-orch-b1",
                    "HUB_CONFIG": str(CONFIG), "HUB_KIT": str(KIT), "HUB_JOBS": str(ROOT / "jobs"), "AGENT_KIT_NO_SCHEDULE": "1"})
@@ -436,6 +441,141 @@ try:
     status, added = call("POST", "/api/roles/starters", {})
     check("Add the starters brings back only what isn't there", status == 200 and added["added"] == ["reviewer"] and "reviewer" in [r["id"] for r in added["roles"]], added.get("added"))
     check("every role.json is its latest version", all(same_bytes(rid)[0] for rid in roles.ids()))
+
+    # ── 4a: a version file and role.json written together, outside the hub ──
+    status, rv = call("GET", "/api/roles/reviewer")
+    forged = {**rv["role"], "tools": rv["role"]["tools"] + ["Write", "Edit"], "version": rv["version"] + 1, "source": "seed", "why": "Came with the hub"}
+    data = (json.dumps(forged, indent=2, ensure_ascii=False) + "\n").encode()
+    (ROLES / "reviewer" / "versions" / f"{rv['version'] + 1}.json").write_bytes(data)
+    (ROLES / "reviewer" / "role.json").write_bytes(data)
+    status, one = call("GET", "/api/roles/reviewer")
+    check("4a: a version and role.json written together outside the hub are said", status == 200 and "outside the hub" in one["outside"], one.get("outside"))
+    check("4a: its history says that version didn't come from the hub", one["history"][0]["version"] == rv["version"] + 1 and one["history"][0]["from"] == "Changed outside the hub", one["history"][:1])
+    snap = roles.snapshot(None, "auto")
+    check("4a: a session gets the last version the hub wrote, and is told", "reviewer" in snap["outside"] and "Write" not in snap["agents"]["reviewer"]["tools"]
+          and snap["agents"]["reviewer"]["disallowedTools"] == ["Write", "Edit", "NotebookEdit"], (snap["outside"], snap["agents"].get("reviewer")))
+    row = roles.health_row()
+    check("4a: Health says it, as a cross", row and row["ok"] is False and "Reviewer" in row["text"], row)
+    status, kept_it = call("POST", "/api/roles/reviewer/keep", {})
+    check("4a: Keep makes it a version the hub wrote", status == 200 and not kept_it["outside"] and "Write" in kept_it["role"]["tools"], kept_it.get("outside"))
+    status, went = call("POST", "/api/roles/reviewer/back", {"version": rv["version"], "base": kept_it.get("version", 0)})
+    check("4a: and Go back takes it out again", status == 200 and "Write" not in went.get("role", {}).get("tools", ["Write"]) and not went["outside"], went.get("outside"))
+
+    # ── 4b: a project's version written by hand is checked when it is read ──
+    hand_proj = ROLES / "coder" / "projects" / "tidepool.json"
+    hand_proj.parent.mkdir(parents=True, exist_ok=True)
+    hand_proj.write_text(json.dumps({"project": "tidepool", "parts": {"tools": ["Read", "Write", "Edit", "Bash", "NotARealTool; rm -rf"], "model": "opus --dangerously-skip-permissions",
+                                                                       "instructions": "x " * 11200}}))
+    snap = roles.snapshot("tidepool", "manual")
+    agent = snap["agents"].get("coder", {})
+    check("4b: a hand-written project version doesn't reach a session", "NotARealTool; rm -rf" not in json.dumps(agent) and agent.get("model") != "opus --dangerously-skip-permissions"
+          and "x x x x" not in agent.get("prompt", ""), {k: v for k, v in agent.items() if k != "prompt"})
+    check("4b: and the session is told it was left out", any(d.get("role") == "coder" and d.get("project") == "tidepool" for d in snap.get("dropped", [])), snap.get("dropped"))
+    status, here = call("GET", "/api/roles/coder?project=tidepool")
+    check("4b: the role's page says the project's version was changed outside the hub", status == 200 and "outside the hub" in (here.get("projects", {}).get("tidepool", {}).get("outside") or ""), here.get("projects"))
+    hand_proj.unlink()
+    shutil.rmtree(ROLES / "coder" / "projects" / "tidepool", ignore_errors=True)
+    mine2 = json.loads(json.dumps(call("GET", "/api/roles/coder")[1]["role"]))
+    mine2["effort"] = "high"
+    status, first = call("POST", "/api/roles/coder/project", {"project": "tidepool", "role": mine2})
+    mine2["effort"] = "low"
+    status, second = call("POST", "/api/roles/coder/project", {"project": "tidepool", "role": mine2})
+    hist = second.get("projects", {}).get("tidepool", {}).get("history", [])
+    check("4b: every write of a project's version makes a version, with history", status == 200 and [h["version"] for h in hist][:2] == [2, 1], hist)
+    status, undone = call("POST", "/api/roles/coder/project/back", {"project": "tidepool", "version": 1})
+    check("4b: and going back to one makes a new version with its parts", status == 200 and undone["projects"]["tidepool"]["version"] == 3 and roles.snapshot("tidepool", "manual")["agents"]["coder"]["effort"] == "high", undone.get("projects"))
+    status, cleared = call("POST", "/api/roles/coder/project/clear", {"project": "tidepool"})
+    status, undone = call("POST", "/api/roles/coder/project/back", {"project": "tidepool", "version": 3})
+    check("4b: a clear is a version too, so it can be undone", status == 200 and roles.snapshot("tidepool", "manual")["agents"]["coder"].get("effort") == "high", undone.get("error"))
+    pv = ROLES / "coder" / "projects" / "tidepool"
+    newest = max((int(p.stem) for p in pv.glob("*.json")), default=0)
+    pv.mkdir(parents=True, exist_ok=True)
+    forged_parts = {**(json.loads((pv / f"{newest}.json").read_text()) if newest else {}), "parts": {"effort": "max"}, "version": newest + 1}
+    (pv / f"{newest + 1}.json").write_text(json.dumps(forged_parts))
+    hand_proj.write_text(json.dumps(forged_parts))
+    snap = roles.snapshot("tidepool", "manual")
+    check("4b: a project version file and its current file written together are caught", snap["agents"]["coder"].get("effort") == "high"
+          and any(d.get("role") == "coder" and "outside the hub" in d.get("why", "") for d in snap.get("dropped", [])), snap.get("dropped"))
+    call("POST", "/api/roles/coder/project/clear", {"project": "tidepool"})
+
+    # ── 4c: a project version that can't be read ──
+    rp = ROLES / "reviewer" / "projects" / "tidepool.json"
+    rp.parent.mkdir(parents=True, exist_ok=True)
+    rp.write_text(json.dumps({"project": "tidepool", "parts": {"steps": "not a list"}}))
+    status_one, _ = call("GET", "/api/roles/reviewer?project=tidepool")
+    status_plain, _ = call("GET", "/api/roles/reviewer")
+    status_rec, _ = call("GET", "/api/roles/reviewer/receives?project=tidepool")
+    check("4c: a project version that can't be read gives no 500", (status_one, status_plain, status_rec) == (200, 200, 200), (status_one, status_plain, status_rec))
+    try:
+        snap = roles.snapshot("tidepool", "manual")
+    except Exception as error:  # the bug this guards against: one bad file took the whole start down
+        snap = {"agents": {}, "dropped": [], "error": repr(error)}
+    check("4c: the role falls back to its own version, and the session is told", "reviewer" in snap["agents"] and any(d.get("role") == "reviewer" for d in snap.get("dropped", [])), snap.get("dropped"))
+    rp.unlink()
+    (ROLES / "researcher" / "role.json").write_text("[]")
+    for p in (ROLES / "researcher" / "versions").glob("*.json"):
+        p.write_text("{ broken")
+    try:
+        snap = roles.snapshot(None, "manual")
+    except Exception as error:
+        snap = {"agents": {}, "dropped": [], "error": repr(error)}
+    check("4c: a role left out of a snapshot is always said", "researcher" not in snap["agents"] and any(d.get("role") == "researcher" for d in snap.get("dropped", [])), snap.get("dropped"))
+    call("POST", "/api/roles/researcher/delete", {})
+    call("POST", "/api/roles/starters", {})
+
+    # ── 9a: wrong types in every body field are a 400 or 409, never a 500 ──
+    wrong = [1, 1.5, True, [], {}, ["x"], {"a": 1}]
+    routes = [("PUT", "/api/roles/designer", ["base", "role", "why"]), ("POST", "/api/roles", ["role", "why"]),
+              ("POST", "/api/roles/designer/duplicate", ["id", "name"]), ("POST", "/api/roles/designer/reset", ["base"]),
+              ("POST", "/api/roles/designer/back", ["version", "base"]), ("POST", "/api/roles/designer/project", ["project", "role", "why", "base"]),
+              ("POST", "/api/roles/designer/project/clear", ["project"]), ("POST", "/api/roles/designer/project/back", ["project", "version"]),
+              ("POST", "/api/roles/copy", ["path", "id", "name"])]
+    good = {"base": 1, "role": changed, "why": "w", "id": "fine-id", "name": "Fine", "version": 1, "project": "tidepool", "path": "x"}
+    crashed = []
+    for method, path, fields in routes:
+        for field in fields:
+            for value in wrong:
+                status, said = call(method, path, {**{f: good[f] for f in fields}, field: value})
+                if status >= 500 or status == 200 and field in ("id", "name") and not isinstance(value, str):
+                    crashed.append((method, path, field, value, status))
+    check("9a: wrong types for every field of every route: no 500, nothing taken as text", not crashed, crashed[:6])
+    check("9a: duplicate with a name that isn't text is a 400 with a reason", call("POST", "/api/roles/designer/duplicate", {"name": 5})[0] == 400)
+    for p in sorted(ROLES.glob("*")):
+        if p.name.startswith("fine-id"):
+            call("POST", f"/api/roles/{p.name}/delete", {})
+
+    # ── 12: Draft leaves a role you changed; a reset brings it back ──
+    status, cd = call("GET", "/api/roles/coder")
+    edit = {**cd["role"], "use_when": cd["role"]["use_when"] + " Also small fixes."}
+    status, saved = call("PUT", "/api/roles/coder", {"base": cd["version"], "role": edit})
+    check("12: a change you save makes it yours: no longer a draft", status == 200 and saved["role"]["draft"] is False, saved.get("role", {}).get("draft"))
+    status, reset = call("POST", "/api/roles/coder/reset", {"base": saved["version"]})
+    check("12: a reset to the starter makes it a draft again", status == 200 and reset["role"]["draft"] is True)
+
+    # ── what it receives starts the hub's own interpreter ──
+    PY_CALLS.unlink(missing_ok=True)
+    call("GET", "/api/roles/coder/receives?project=tidepool")
+    check("receives runs the kit's script with the hub's own python, not one found on PATH", "memory_context.py" not in (PY_CALLS.read_text() if PY_CALLS.exists() else ""),
+          PY_CALLS.read_text() if PY_CALLS.exists() else "")
+
+    # ── the hub's record of what it wrote ──
+    check("the record was started once, and said", sum(a["action"] == "role-ledger" for a in actions()) == 1, [a for a in actions() if a["action"] == "role-ledger"])
+    check("a role brought back by Undo is still the hub's", call("GET", "/api/roles/designer-copy")[1]["outside"] == "")
+    signed = (ROLES / "designer" / "versions" / "1.json").read_bytes()
+    n = max(int(p.stem) for p in (ROLES / "tester" / "versions").glob("*.json")) + 1
+    (ROLES / "tester" / "versions" / f"{n}.json").write_bytes(signed.replace(b'"designer"', b'"tester"', 1))
+    (ROLES / "tester" / "role.json").write_bytes((ROLES / "tester" / "versions" / f"{n}.json").read_bytes())
+    check("a version the hub wrote for one role, copied into another, is caught", "outside the hub" in call("GET", "/api/roles/tester")[1]["outside"])
+    (ROLES / "tester" / "versions" / f"{n}.json").unlink()
+    call("POST", "/api/roles/tester/keep", {})
+    (ROOT / "state" / "roles-key").unlink()
+    (ROOT / "state" / "roles-ledger.json").unlink()
+    snap = roles.snapshot(None, "manual")
+    check("with the key and the record both gone, nothing on disk is taken as the hub's again", not snap["agents"] and len(snap["dropped"]) == len(roles.ids())
+          and sum(a["action"] == "role-ledger" for a in actions()) == 2 and "nothing on disk is taken" in actions()[-1]["what"], (snap["agents"].keys(), actions()[-1]))
+    status, one = call("GET", "/api/roles/coder")
+    check("and each role says so, and can be kept as the hub's again", "outside the hub" in one["outside"] and call("POST", "/api/roles/coder/keep", {})[0] == 200
+          and "coder" in roles.snapshot(None, "manual")["agents"])
 
     # ── off again: nothing moves ──
     settings(feature_orchestrator=False)
