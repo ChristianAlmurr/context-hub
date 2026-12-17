@@ -52,6 +52,7 @@ T = Path(os.path.realpath(tempfile.mkdtemp(prefix="hub-orch-story.")))  # HOME a
 BOX = Path(os.path.realpath(os.environ["ORCH_STORY_DIR"])) / f"run-{os.getpid()}" if os.environ.get("ORCH_STORY_DIR") else T / "instance"
 HOME, STATE, CONFIG, JOBS = T / "home", BOX / "state", BOX / "config.json", BOX / "jobs"
 REPO = HOME / "projects" / "tidepool"
+SIGNALS = T / "signals"  # where a role's command says it runs, and where the test lets it end
 ORIGIN = f"http://127.0.0.1:{PORT}"
 OWNER = "you@example.com"
 TMUX = [shutil.which("tmux") or "/opt/homebrew/bin/tmux", "-L", SOCKET]
@@ -160,8 +161,11 @@ CODER = [
     ("test", {"turn": 4}, bash(STEP + " done test --run {RUN} --produced 'C-TEST all pass'")),
     ("diff", {"turn": 5}, bash(STEP + " done diff --run {RUN} --produced 'C-DIFF read'")),
     ("report", {"turn": 6}, say("CODER-DONE: src/settings/notifications.js, committed.")),
-    ("fix (slow: the session closes meanwhile)", {"last": "Fix the finding"}, bash("sleep 60")),
-    ("carry on (slow: the person stops it meanwhile)", {"last": "Carry on with the finding"}, bash("sleep 8; echo C-AWAKE-$((1+1))")),
+    # The two slow turns say when their command really runs (past every hook), and the second waits for the test's word:
+    # the close and the stop then land while a command runs, every time, rather than when a sleep happens to allow it.
+    ("fix (slow: the session closes meanwhile)", {"last": "Fix the finding"}, bash("touch {SIGNALS}/coder-fixing; sleep 120")),
+    ("carry on (held: the person stops it meanwhile)", {"last": "Carry on with the finding"},
+     bash("touch {SIGNALS}/coder-working; for i in $(seq 900); do [ -e {SIGNALS}/coder-release ] && break; sleep 0.1; done; echo C-AWAKE-$((1+1))")),
     ("write after the stop", {"last": "C-AWAKE-2"}, [{"tool": "Write", "input": {"file_path": "{TREE:coder}/src/settings/after-stop.js", "content": "C-AFTER-STOP"}}]),
     ("report the stop", {"seen": "C-AFTER-STOP"}, say("CODER-STOPPED")),
 ]
@@ -356,7 +360,8 @@ try:
 
     with Scripted(scenario(), RECORD) as model:
         model.ids = 5000
-        model.paths = {"REPO": str(REPO), "STEP": str(HUB / "hub_step.py"), "PLAN": str(HUB / "hub_plan.py"), "ROLES": str(BOX / "roles")}
+        SIGNALS.mkdir()
+        model.paths = {"SIGNALS": str(SIGNALS), "REPO": str(REPO), "STEP": str(HUB / "hub_step.py"), "PLAN": str(HUB / "hub_plan.py"), "ROLES": str(BOX / "roles")}
         env = {**standin.claude_env(model.url, str(HOME), path=f"{Path(CLAUDE).parent}:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"),
                "HUB_PORT": str(PORT), "HUB_PREVIEW_PORT": str(PORT + 1), "HUB_STATE": str(STATE), "HUB_TMUX": SOCKET, "HUB_CONFIG": str(CONFIG),
                "HUB_KIT": str(KIT), "HUB_JOBS": str(JOBS), "AGENT_KIT_NO_SCHEDULE": "1", "AGENT_MEMORY_LAUNCHCTL": "none", "LANG": "en_US.UTF-8"}
@@ -469,7 +474,7 @@ try:
               and o.run(coder["id"])["state"] == "working", ([r["turn"] for r in resumed or []], o.run(coder["id"])))
 
         # ══ 6. closed while the Coder works; resumed through the hub ══
-        wait(lambda: used("coder: fix (slow: the session closes meanwhile)"), 20)
+        check("6 the Coder's slow command runs (its hooks passed) when the close comes", bool(wait(lambda: (SIGNALS / "coder-fixing").exists(), 30)))
         status, done = call("POST", f"/api/sessions/{sid}/close", {})
         gone = wait(lambda: subprocess.run(TMUX + ["has-session", "-t", f"hub-{sid}"], capture_output=True).returncode != 0, 15)
         check("6 the hub's close ends the session while the Coder is marked working", status == 200 and bool(gone), (status, done))
@@ -493,7 +498,9 @@ try:
               ([r["turn"] for r in woke or []], o.run(coder["id"])))
 
         # ══ 7. stop one role, stop everything ══
+        check("7 the Coder's held command runs (its hooks passed) when the stop comes", bool(wait(lambda: (SIGNALS / "coder-working").exists(), 30)))
         status, done = call("POST", f"/api/orch/{sid}/runs/{coder['id']}/stop", {})
+        (SIGNALS / "coder-release").touch()  # only now may its command end, and the Coder try its next write
         check("7 POST stop for the Coder while it works: its run ends 'stopped'", status == 200 and o.run(coder["id"]).get("end") == "stopped", (status, done, o.run(coder["id"])))
         heard = wait(lambda: used("orchestrator: hear the Coder was stopped"), 30)
         check("7 the hub told the live session through tmux that the person stopped the Coder", bool(heard))
