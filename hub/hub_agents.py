@@ -395,7 +395,7 @@ def counts(sid: str, transcript, alive: bool) -> dict:
         out["flow"] = {"title": flow["title"], "state": _live(flow["status"], alive), "phases": flow.get("phases", [])}
     loop = _loop(digest, alive)
     if loop:
-        out["loop"] = {"next": loop["next"], "count": loop["count"], "reason": loop["reason"][:120]}
+        out["loop"] = {"next": loop["next"], "from": loop["wakes"][-1]["at"] if loop["wakes"] else 0, "count": loop["count"], "reason": loop["reason"][:120]}  # from: when it last went to sleep, for the ring
     if digest["goal"]:
         out["goal"] = {"text": digest["goal"]["text"][:160], "checks": digest["goal"]["checks"]}
     return out
