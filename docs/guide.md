@@ -126,6 +126,23 @@ Terminal, shows each helper as a live tile, or, switched to **Map**, what each o
 sent is a point on a timeline along the top; click one to go back to it in the chat. Both views fit the pane: one, two
 or four panes, or a phone.
 
+**Start an orchestrator** when a job is more than one piece. In New session choose **With an orchestrator**, or let
+Brief suggest it. It is a normal Claude Code session that plans first: who does what, in which order, what each may
+touch and what proves it is done. Often the plan is "nobody, I'll do it myself", and then it just starts. With a team,
+the plan waits for you, in the conversation, on Home and on your phone: change a row, take one out, add a role, say
+what to change, or approve. Only then do the roles start, as Claude Code's own helpers, and the **Crew** tab shows the
+team: who is working, each one's step, who waits for whom, and what was handed over. When a role reaches a step that
+waits for you, its question shows on Home; your answer goes back to the same role, with its history intact. Stop one
+role or everything at any time; nothing is deleted because something closed. It is a trial (Settings › Features ›
+**Orchestrator and roles**): a plain session looks and works exactly as before.
+
+**Make a role yours** in **Settings › Roles** (`g r`). Four come as drafts: Designer, Coder, Researcher, Reviewer. A
+role's page is its way of working, as a line of steps from start to finish, with where it waits for you and the skill
+each step uses. Change any text in place, reorder steps by drag or keyboard, add skills from everything installed
+(always loaded, or offered when needed), and read **What it receives**: the exact text the role gets at its start in a
+project you pick. Every change is a version you can go back to, a project can have its own version where it must, and
+**Try it** starts the role on a small job. New session's **Run as** starts one session as a role.
+
 **Record a lesson.** When an agent hits a trap and finds the fix, the protocol in `CLAUDE.md` tells it to write one
 line, with its evidence:
 
@@ -192,6 +209,15 @@ kept. Keep is the default.
   generated.
 - **Loading.** A `SessionStart` and `SubagentStart` hook prints a short note, `ORG.md`, Steering and the index:
   pinned lines first with their cure, then the newest, in at most 9,500 characters. Agents grep for the rest.
+- **Orchestrator and roles.** The hub runs no agents of its own. A role compiles to a Claude Code agent definition,
+  given to the session with `--agents`; the orchestrator's short text is added with `--append-system-prompt-file`, so
+  Claude Code's own instructions stay. The hub holds what Claude Code doesn't: the roles and their versions, the copy
+  a session started with, the plan and your approval, each role's recorded steps, and its questions to you. Hooks check
+  them: no role starts before you approve the plan, a role can't finish with a step or a proof missing (it is sent back
+  once, then ends as "not finished", never as done), and only your answer, given in the hub, opens a question. One
+  memory per project is shared by every role; the session archive and each memory write record the role, its version
+  and its step. What you changed or refused, what a Reviewer found and what was sent back are kept as evidence for
+  learning, in `<state>/evidence/`. More in [hub/README.md](../hub/README.md#orchestrator).
 - **Helpers in worktrees.** A helper that Claude Code starts in a worktree of its own (`isolation: "worktree"`, or
   `claude --worktree`) reaches the same memory and starts from the commit of the session that launched it. Two
   settings do it, written by the installer and by every sync: `worktree.symlinkDirectories: ["memory"]` and
@@ -416,6 +442,16 @@ tier, and stores shared between machines (the lock is a local file lock).
 - Helpers in worktrees need git. In a jj repo with no `.git` beside it, Claude Code refuses to make the worktree and
   the helper doesn't start. A `claude --worktree` session in a repo where the kit's files aren't committed has
   `memory/` but none of the kit's hooks, so commit the kit first.
+- The orchestrator is a trial. Whether a team does better than one session on your work isn't shown yet: a
+  comparison on five tasks of yours is prepared in `agent-memory-kit/eval/orchestrator_proof.py` (at most $30) and runs
+  only when you start it. A team costs several times what one session does.
+- An orchestrator's guards are hooks and files. A session that may run commands without asking (Skip permissions) can,
+  like any program running as you, write those files: while the hub runs that is detected, put back and shown as
+  "Changed outside the hub: not your approval"; while the hub isn't running it isn't detected. A role with a shell,
+  the Reviewer included, can change files with a command. Auto mode wasn't tested with roles (it needs the real
+  model). Claude Code deletes old transcripts after a while; a role whose transcript is gone can't be woken.
+- A role that names a skill which isn't installed still starts without it. The hub warns on the role's page, before a
+  start and in the plan, but can't make Claude Code refuse.
 - Dreams cost usage. The due rule keeps them rare; raise its numbers if they find little.
 
 More, with the reasons, in [agent-memory-kit/README.md](../agent-memory-kit/README.md#known-limits-honest).
