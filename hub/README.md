@@ -162,6 +162,26 @@ are read only. **Files** is the second view: every file as it is, its history, a
 Steering, where **Edit rules** (`e`) and **Write your rules** lead too. Lines written while you read wait behind a
 notice at the foot of the page. `tests/guards_check.py` checks the reading, `tests/pages_check.py` the page.
 
+**History** is the third view (`#/p/<name>/memory/changes`; not `history`, which is a folder of the store), offered once
+the store's log has a write and only with the Features switch **Memory history and check** (`feature_memory_history`).
+It is the kit's own record, never a log of the hub's: each row of the store's `CHANGELOG.md`, newest first and a day at a
+time, says what the write did ("Edited a line in gotchas"), who made it (an agent's name, `dream`, `you`) and its why. A
+row opens to its diff: `git blame` of the row's line in `CHANGELOG.md` names the commit that wrote it (the log only
+grows), and `git show` of that commit for the row's file is the change; a store outside git shows the log's own before
+and after. **Undo this write** is the kit's guarded undo (`memwrite.undo` as `human`, through `hub_kit.undo`), a new write
+under the store's lock with every check a write has, asked once in words. It is offered only for a line of `project/`
+that the write added, edited or removed and that is still as that write left it; your principles, Steering, the inbox
+and agents' notes show their history with no Undo, the server refuses them and the kit's `resolve()` does too, and
+nothing is undone while a dream holds the store. The search box filters the rows. Routes: `GET /api/p/<name>/changes`,
+`GET /api/p/<name>/change?row=<n>`, `POST /api/p/<name>/undo` (`hub_memhist.py`).
+
+**Check this memory**, at the end of the start line, runs the kit's checks on demand (`GET /api/p/<name>/audit`,
+`hub_kit.audit`) and lists what it finds under that line: what loads at start against the kit's limit, pairs of lines
+that say the same thing by the rule that holds an append as SIMILAR (`build_index.same`, leaving out lines written with
+`--distinct`), lines naming a file no folder has (`check_stale.py`), and lines whose date and last write are further back
+than the session archive keeps sessions (`archive.KEEP_DAYS`, 180 days). Each finding links to its file with the line
+marked. Nothing is changed by it. `tests/memhist_check.py` checks both.
+
 ## Projects and sessions
 
 Each project has a homepage (`#/p/<name>`) with its sessions nested under it in the sidebar. A session has its own

@@ -141,6 +141,12 @@ The write is committed in the store, logged in `CHANGELOG.md`, and the next sess
 changed since the agent read it, the write is refused as `STALE` and the agent reads again: several agents can write at
 once without overwriting each other.
 
+**See what changed.** On the project's Memory page, **History** lists every write, newest first: what it did, who made
+it and why. Open one to see its diff. **Undo this write** asks once, then turns the write round through the same checked
+command, so it is one more write in the history; your principles show their history with no Undo. **Check this memory**,
+on the line that says what each session starts with, lists repeats, lines naming a file that is gone and lines nobody has
+written to in 180 days, each linked to its line. It changes nothing. Turn both off in Settings › Features.
+
 **The first dream.** Press **Dream now** on the project's Dreams page, or type `/dream` in a Claude session in the repo.
 The dream collects the sessions since the last one (slimmed, with anything that looks like a credential removed), has
 `transcript-analyst` subagents read them in parallel, checks memory against the code, and writes
