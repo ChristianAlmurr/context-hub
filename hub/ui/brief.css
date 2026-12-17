@@ -11,20 +11,24 @@
 .br-go { gap: 12px; padding-inline: 12px; align-items: flex-start; }
 .br-radio { width: 14px; height: 14px; margin-top: 3px; flex: none; box-shadow: inset 0 0 0 1px var(--edge); }
 .br-go[aria-checked=true] .br-radio { background: var(--accent); box-shadow: inset 0 0 0 3px var(--ground), inset 0 0 0 4px var(--accent); }
-.br-go .br-two, .br-role .br-two { display: grid; gap: 2px; min-width: 0; }
-.br-go strong, .br-role strong { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-weight: 500; }
-.br-go small, .br-role small { display: block; color: var(--soft); font-size: calc(13 * var(--tp)); line-height: calc(18 * var(--tp)); overflow-wrap: break-word; }
+.br-go .br-two { display: grid; gap: 2px; min-width: 0; }
+.br-go strong { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-weight: 500; }
+.br-go small { display: block; color: var(--soft); font-size: calc(13 * var(--tp)); line-height: calc(18 * var(--tp)); overflow-wrap: break-word; }
 .br-go:focus-visible { outline-offset: -2px; }
 
-/* the roles you'd like: a wish, under "With an orchestrator" */
-.br-team-box { margin: 16px 0 0 38px; }
+/* the roles you'd like: a wish, flush with the two ways. One line a role: the "use when" is cut, its title holds all */
+.br-team-box { margin: 16px 0 0; }
 .br-team-box h3 { margin: 0; color: var(--ink); font-size: calc(14 * var(--tp)); line-height: calc(20 * var(--tp)); font-weight: 600; }
 .br-team-box > .quiet-line { margin-top: 2px; }
 .br-team { margin-top: 8px; }
-.br-role { gap: 12px; padding-inline: 12px; align-items: flex-start; }
-.br-role input { width: 16px; height: 16px; margin-top: 2px; }
-.br-role label { flex: 1; min-width: 0; display: flex; align-items: flex-start; gap: 12px; cursor: pointer; }
-.br-role .mark.role { margin-top: 3px; flex: none; }
+.br-role { min-height: 32px; padding: 4px 12px; gap: 12px; cursor: pointer; }
+.br-role input { width: 16px; height: 16px; }
+.br-role .mark.role { flex: none; }
+.br-role .br-two { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 12px; }
+.br-role-name { display: inline-flex; align-items: center; gap: 8px; flex: none; max-width: 50%; font-weight: 500; }
+.br-role-name > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.br-role small { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--soft); font-size: calc(13 * var(--tp)); line-height: calc(18 * var(--tp)); }
+.br-more { display: inline-block; margin: 4px 0 0 12px; }
 .br-team-box .or-warn { margin-top: 8px; }
 .br-team-box .or-warn code { font-family: var(--mono); font-size: calc(12 * var(--tp)); overflow-wrap: break-word; }
 .br-team-box .or-warn .rv-link { white-space: nowrap; }
@@ -52,8 +56,10 @@
 @media (max-width: 760px), (pointer: coarse) and (max-height: 500px) {
   .brief .quiet-line .rv-link, .br-team-box .or-warn .rv-link { display: inline-block; padding: 13px 0; }
   .br-go { padding-inline: 4px; }
-  .br-team-box { margin-inline-start: 0; }
-  .br-role { padding-inline: 4px; }
-  .br-role input { width: 22px; height: 22px; margin-top: 0; }
-  .br-role label { min-height: 44px; }
+  .br-radio { width: 18px; height: 18px; margin-top: 1px; }
+  .br-role { min-height: 44px; padding: 6px 4px; }
+  .br-role input { width: 22px; height: 22px; }
+  .br-role .br-two { display: grid; gap: 0; }
+  .br-role-name { max-width: 100%; }
+  .br-more { margin-inline-start: 4px; padding: 13px 0; }
 }

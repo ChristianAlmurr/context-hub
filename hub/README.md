@@ -659,13 +659,17 @@ kept). On the page:
   asked of `/api/orch` until that press, which opens the two rows with an orchestrator chosen and in focus, and keeps them
   open on this brief.
 - *A team suggested*: **How to start**, two radios (arrow keys move between them), the suggested one tagged with Brief's
-  reason. Under "With an orchestrator": **Roles you'd like**, every role with its "use it when" line, Brief's suggestion
-  ticked. Ticking is a wish the orchestrator follows or argues with, never a plan. A skill a role names that isn't
-  installed (`GET /api/orch/check`) is shown there before anything starts; one found only at the press stops that press
-  and is shown. A quiet line says mode, model and effort are the orchestrator's; each role has its own.
+  reason. Under it, flush with the radios: **Roles you'd like**, one line a role (the whole row is the checkbox's label;
+  its "use it when" is cut on that line, the `title` has all of it; on a phone it goes under the name), Brief's
+  suggestion ticked. Ticked and suggested roles come first, others up to six; the rest wait behind "N more roles", which
+  opens in place and stays open on this brief. Ticking is a wish the orchestrator follows or argues with, never a plan.
+  Skills a role names that aren't installed (`GET /api/orch/check`) are shown before anything starts: one role in its
+  own sentence, several in one warning that names each with "Open Roles". One found only at the press stops that press
+  and is shown. A quiet line says mode, model and effort are the orchestrator's; each role has its own. Opened from the
+  quiet line, the side sheet says "It plans first, and shows you the plan", since Brief gave no reason.
 - *Techniques that would do an orchestrator's job* (`COMPETES`: subagents, agent team, workflow, batch, code review and
   fresh eyes) are left out of the prompt and of Send afterwards while an orchestrator is chosen, and one line under
-  **Make it stronger** says why. Choosing one session brings them back as they were; the Playbook keeps them all.
+  **Make it stronger** says why ("It plans its own helpers and its own review"). Choosing one session brings them back as they were; the Playbook keeps them all.
 - **Start with an orchestrator** (`⌘↩`) posts `/api/sessions` with `orchestrator: true`, the roles ticked and the brief's
   id; the task is the brief's own text, which `hub_orch.begin` saves whole as the session's `brief.md`.
 

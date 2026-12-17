@@ -373,7 +373,7 @@
     // Every technique that fits: tick it and its words join the prompt where they'll be sent, or the messages after it.
     const drawWays = () => {
       const b = job.brief, out = b.techniques.filter((t) => away().includes(t.id));
-      fill(waysBox, out.length ? h("p", { class: "quiet-line br-left", "data-key": "brief-left-out", dir: "auto" }, `Left out with an orchestrator: ${andList(out.map((t) => t.name))}. It plans its own team, and a Reviewer checks the result. One session brings ${out.length === 1 ? "it" : "them"} back.`) : null,
+      fill(waysBox, out.length ? h("p", { class: "quiet-line br-left", "data-key": "brief-left-out", dir: "auto" }, `Left out with an orchestrator: ${andList(out.map((t) => t.name))}. It plans its own helpers and its own review. One session brings ${out.length === 1 ? "it" : "them"} back.`) : null,
         b.techniques.map((t, i) => {
         if (away().includes(t.id)) return null;
         const el = h("div", { class: "rv-row br-way", "data-id": t.id }), full = way(t);
@@ -412,7 +412,7 @@
     const wished = () => { const b = job.brief, known = team && team.roles ? new Set(team.roles.map((r) => r.id)) : null; return (b.wished || []).filter((id) => !known || known.has(id)); };
     const lessonGo = (id) => {
       const b = job.brief, said = id === "orch" ? b.start === "orchestrator" && b.why : b.start === "plain" && b.why;
-      if (id === "orch") say_("go:orch", "Why an orchestrator", said || "Parts that can each be judged alone", words("It reads the code first, then plans the smallest team that fits. Often that is nobody, and it does the work itself."),
+      if (id === "orch") say_("go:orch", "Why an orchestrator", said || "It plans first, and shows you the plan", words("It reads the code first, then plans the smallest team that fits. Often that is nobody, and it does the work itself."),
         words("Your brief stays the source of truth: every role gets it word for word, and its Done when is what the Reviewer checks."), h("p", { class: "or-note", textContent: "You see the plan first. Nothing starts until you approve it, and one session is always a choice." }));
       else say_("go:plain", "Why one session", "One Claude, as today", said ? words(said) : null, words("You follow one conversation. Right for one small change, or for work whose parts can’t be judged apart."));
     };
@@ -434,14 +434,27 @@
       if (!team) { teamBox.setAttribute("aria-busy", "true"); fill(teamBox, h("span", { class: "sr-only", textContent: "Reading the roles" }), [56, 44, 50].map((w) => h("i", { class: "skel", style: `--w:${w}%` }))); return; }
       teamBox.removeAttribute("aria-busy");
       if (team.error) { fill(teamBox, h("div", { class: "fail-line", role: "alert" }, h("span", { dir: "auto", textContent: `The roles couldn’t be read: ${team.error}` }), h("button", { type: "button", class: "btn", textContent: "Try again", onclick: once("Reading…", async () => { team = null; teamFor = ""; drawTeam(); await loadTeam(); if (here()) drawTeam(); }) }))); return; }
-      const names = Object.fromEntries(team.roles.map((r) => [r.id, r.name || r.id])), suggested = new Set(b.roles || []);
+      const names = Object.fromEntries(team.roles.map((r) => [r.id, r.name || r.id])), suggested = new Set(b.roles || []), ticked = new Set(b.wished || []);
       warned = team.missing.map((m) => `${m.role}:${m.skill}`).join(",");
+      // One line a role. The ticked and the suggested first, then others up to six; the rest wait behind "N more roles".
+      const first = team.roles.filter((r) => ticked.has(r.id) || suggested.has(r.id)), others = team.roles.filter((r) => !ticked.has(r.id) && !suggested.has(r.id));
+      const shown = b.allRoles ? [...first, ...others] : [...first, ...others.slice(0, Math.max(0, 6 - first.length))], hidden = team.roles.length - shown.length;
+      const row = (r) => {
+        const box_ = h("input", { type: "checkbox", "data-key": `brief-role-${r.id}`, checked: ticked.has(r.id), onchange: () => { b.wished = box_.checked ? [...new Set([...(b.wished || []), r.id])] : (b.wished || []).filter((x) => x !== r.id); keep(); } });
+        return h("label", { class: "rv-row br-role", "data-role": r.id }, box_, roleMark(r.mark || r.id, 15),
+          h("span", { class: "br-two" }, h("span", { class: "br-role-name" }, h("span", { dir: "auto", textContent: r.name || r.id }), suggested.has(r.id) ? h("span", { class: "tag", textContent: "Suggested" }) : null),
+            r.use_when ? h("small", { dir: "auto", title: r.use_when, textContent: r.use_when }) : null));
+      };
+      const lacking = [...new Set(team.missing.map((m) => m.role))];
+      const warn = !lacking.length ? null : lacking.length === 1
+        ? h("span", { dir: "auto" }, `The ${names[lacking[0]] || lacking[0]} names the skill${team.missing.length > 1 ? "s " : " "}`, team.missing.map((m, i) => [i ? (i === team.missing.length - 1 ? " and " : ", ") : "", h("code", { textContent: m.skill })]),
+          `, which ${team.missing.length > 1 ? "aren’t" : "isn’t"} installed on this Mac. It would start without ${team.missing.length > 1 ? "them" : "it"} and say nothing. `, h("a", { class: "rv-link", href: `#/settings/roles/${P(lacking[0])}`, textContent: "Open the role" }))
+        : h("span", { dir: "auto" }, `${lacking.length} roles name skills that aren’t installed on this Mac: `, lacking.map((id, i) => [i ? ", " : "", `${names[id] || id} (`, team.missing.filter((m) => m.role === id).map((m, j) => [j ? ", " : "", h("code", { textContent: m.skill })]), ")"]),
+          ". Each would start without them and say nothing. ", h("a", { class: "rv-link", href: "#/settings/roles", textContent: "Open Roles" }));
       fill(teamBox, h("h3", { id: "br-team-h", textContent: "Roles you’d like" }), h("p", { class: "quiet-line", textContent: team.roles.length ? "A wish, not a plan: the orchestrator follows it or says why not." : "No role is switched on, so the orchestrator would work alone." }),
-        team.roles.length ? h("div", { class: "br-team", role: "group", "aria-labelledby": "br-team-h" }, team.roles.map((r) => {
-          const box_ = h("input", { type: "checkbox", id: `br-role-${r.id}`, "data-key": `brief-role-${r.id}`, checked: (b.wished || []).includes(r.id), onchange: () => { b.wished = box_.checked ? [...new Set([...(b.wished || []), r.id])] : (b.wished || []).filter((x) => x !== r.id); keep(); } });
-          return h("div", { class: "rv-row br-role" }, box_, h("label", { htmlFor: box_.id }, roleMark(r.mark || r.id, 15), h("span", { class: "br-two" }, h("strong", { dir: "auto" }, h("span", { textContent: r.name || r.id }), suggested.has(r.id) ? h("span", { class: "tag", textContent: "Suggested" }) : null), r.use_when ? h("small", { dir: "auto", textContent: r.use_when }) : null)));
-        })) : null,
-        team.missing.map((m) => h("div", { class: "or-warn", "data-key": `brief-missing-${m.role}` }, svg(WARN), h("span", { dir: "auto" }, `The ${names[m.role] || m.role} names the skill `, h("code", { textContent: m.skill }), ", which isn’t installed on this Mac. It would start without it and say nothing. ", h("a", { class: "rv-link", href: `#/settings/roles/${P(m.role)}`, textContent: "Open the role" })))));
+        team.roles.length ? h("div", { class: "br-team", role: "group", "aria-labelledby": "br-team-h" }, shown.map(row)) : null,
+        hidden > 0 ? h("button", { type: "button", class: "rv-link br-more", "data-key": "brief-more-roles", onclick: () => { b.allRoles = true; keep(); const at = shown.length; drawTeam(); const next = teamBox.querySelectorAll(".br-role input")[at]; if (next) next.focus({ preventScroll: true }); } }, `${hidden} more ${hidden === 1 ? "role" : "roles"}`) : null,
+        warn ? h("div", { class: "or-warn", "data-key": "brief-missing" }, svg(WARN), warn) : null);
     };
     const drawStart = () => {
       const b = job.brief;

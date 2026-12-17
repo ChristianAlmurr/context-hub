@@ -320,9 +320,7 @@ check("and refuses a wrong id there too", api("GET", "/api/brief/job/zz")[0] == 
 BRIEF = {**made, "mode": "plan"}
 FAKE = {"book": {**mine, "more": [{"id": "cmd:shinything", "name": "/shinything", "command": "shinything", "use": "/shinything", "what": "<img src=x onerror=alert(1)> A new thing.", "doc": "https://code.claude.com/docs/en/commands", "new": True, "used": 0}], "checked": {"version": "9.9.2", "at": time.time(), "docs": time.time(), "looking": False, "updates": True}},
         "recent": [{"id": "0123456789ab", "project": NAME, "task": "An older one", "at": time.time() - 4000, "cost": 0.03}]}
-# brief.css is linked here until index.html links it (the lead adds the one line); a second link changes nothing.
 LAY = """(() => { if (window.briefOn) return; window.briefOn = true; window.sent = []; window.urls = []; window.answers = window.answers || []; const real = window.fetch;
-  if (!document.querySelector('link[href="/ui/brief.css"]')) { const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/ui/brief.css'; document.head.append(l); }
   const ok = (data) => new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } });
   window.fetch = async (url, options) => { const u = String(url), body = options && options.body ? JSON.parse(options.body) : null;
     urls.push(u);
@@ -530,13 +528,16 @@ try:
     check("Start says so, and one quiet line says mode, model and effort are the orchestrator's", text("[data-key=brief-start]").startswith("Start with an orchestrator") and "orchestrator’s. Each role has its own." in text("[data-key=brief-sets-note]"), text("[data-key=brief-start]"))
     c.js("document.querySelector('[data-way=orch]').focus()"); time.sleep(0.3)
     check("the side sheet explains the choice in force", text(".br-why .br-k") == "Why an orchestrator" and text(".br-why h2") == "Three parts, each judged alone." and "You see the plan first." in text(".br-why"), text(".br-why"))
-    ticks = c.js("[...document.querySelectorAll('.br-role input')].map(e => [e.id, e.checked])")
-    check("the roles Brief suggested are ticked, as a wish, each with its use-it-when line", ticks == [["br-role-designer", True], ["br-role-coder", False], ["br-role-reviewer", True]]
+    ticks = c.js("[...document.querySelectorAll('.br-role')].map(e => [e.dataset.role, e.querySelector('input').checked])")
+    check("the roles Brief suggested are ticked and come first, as a wish, each with its use-it-when line", ticks == [["designer", True], ["reviewer", True], ["coder", False]]
           and "A wish, not a plan" in text(".br-team-box") and "Something a person will see" in text(".br-team-box"), ticks)
-    check("a missing skill is shown before anything starts", "access-check" in text(".br-team-box .or-warn") and "isn’t installed" in text(".br-team-box .or-warn"), text(".br-team-box"))
+    check("a missing skill is shown before anything starts, in today's sentence for one role", text(".br-team-box .or-warn").startswith("The Designer names the skill access-check, which isn’t installed on this Mac.") and "Open the role" in text(".br-team-box .or-warn"), text(".br-team-box"))
+    rowh = c.js("[...document.querySelectorAll('.br-role')].map(e => Math.round(e.getBoundingClientRect().height))")
+    check("#1 each role is one line, 32 px, its use-when cut on that line with all of it in the title", set(rowh) == {32} and c.js("(() => { const s = document.querySelector('.br-role[data-role=designer] small'); return s.title === s.textContent && getComputedStyle(s).textOverflow === 'ellipsis'; })()"), rowh)
+    check("#4 the roles box is flush with the two ways", c.js("Math.round(document.querySelector('.br-team-box').getBoundingClientRect().left - document.querySelector('.br-go').getBoundingClientRect().left)") == 0)
     with_orch = read()
     check("techniques that compete with an orchestrator are left out of the prompt, and one line says why", "subagent" not in with_orch and not seen(".br-way[data-id=subagents]") and not seen(".br-next")
-          and "Subagents and Code review" in text("[data-key=brief-left-out]") and "One session brings them back" in text("[data-key=brief-left-out]"), [with_orch[:80], text("[data-key=brief-left-out]")])
+          and "Subagents and Code review" in text("[data-key=brief-left-out]") and text("[data-key=brief-left-out]").endswith("It plans its own helpers and its own review. One session brings them back.") and "Reviewer" not in text("[data-key=brief-left-out]"), [with_orch[:80], text("[data-key=brief-left-out]")])
     check("the page says, quietly, what project memory was read", text("[data-key=brief-memory]") == "Read 14 lines of project memory.")
     c.js("document.querySelector('#view').scrollTop = 0"); time.sleep(0.2); c.shot("8-orchestrator")
     c.js("document.querySelector('[data-way=orch]').focus()"); c.press("ArrowDown"); time.sleep(0.3)
@@ -547,7 +548,7 @@ try:
     click("[data-key=brief-role-coder]"); click("[data-key=brief-role-reviewer]")
     c.js("window.CHECK.missing.push({ role: 'reviewer', skill: 'diff-check', how: 'may' }); window.started = null; window.startOk = true")
     click("[data-key=brief-start]"); time.sleep(0.6)
-    check("a skill found missing only at the press stops that press, and is shown", c.js("window.started") is None and c.js("document.querySelectorAll('.br-team-box .or-warn').length") == 2 and "diff-check" in text(".br-team-box"))
+    check("a skill found missing only at the press stops that press, and is shown", c.js("window.started") is None and c.js("document.querySelectorAll('.br-team-box .or-warn').length") == 1 and text(".br-team-box .or-warn").startswith("2 roles name skills that aren’t installed on this Mac: Designer (access-check), Reviewer (diff-check). Each would start without them"), text(".br-team-box .or-warn"))
     c.js("window.linked = null"); whole_now = copied()
     click("[data-key=brief-start]"); time.sleep(0.8)
     body = c.js("window.started")
@@ -563,10 +564,40 @@ try:
     c.shot("9-one-session")
     click("[data-key=brief-go-open]"); time.sleep(0.6)
     check("Use an orchestrator instead opens the two rows, an orchestrator chosen and in focus, no tag, no reason made up, no role ticked",
-          c.js("document.activeElement.dataset.way") == "orch" and "Suggested" not in text(".br-go[data-way=orch]") and text(".br-go[data-way=orch] small") == "It plans a small team and shows you the plan before anyone starts."
+          c.js("document.activeElement.dataset.way") == "orch" and "Suggested" not in text(".br-go[data-way=orch]") and text(".br-why h2") == "It plans first, and shows you the plan" and "You see the plan first." in text(".br-why") and text(".br-go[data-way=orch] small") == "It plans a small team and shows you the plan before anyone starts."
           and c.js("document.querySelectorAll('.br-role input:checked').length") == 0, [c.js("document.activeElement.dataset.way"), text(".br-go[data-way=orch]")])
     c.js("location.hash = '#/'"); time.sleep(0.6); c.js("location.hash = '#/brief/aaaaaaaaaaaa'"); time.sleep(1.2)
     check("and it stays open on this brief", c.js("document.querySelectorAll('.br-go').length") == 2 and c.js("document.querySelector('[data-way=orch]').getAttribute('aria-checked')") == "true")
+    # Many roles: fourteen, long and right-to-left names, four missing skills in three roles.
+    MANY = {"roles": CHECK["roles"] + [{"id": f"role-{n}", "name": ("مراجع التصميم الطويل" if n == 3 else f"Role number {n} with a rather long name for a role"), "mark": f"role-{n}",
+                                        "use_when": f"Use it when {n} things need a very long explanation that runs on and on past the end of any line on any screen.", "version": 1} for n in range(11)],
+            "missing": [{"role": "designer", "skill": "access-check", "how": "always"}, {"role": "coder", "skill": "repo-tests", "how": "may"}, {"role": "role-3", "skill": "ghost", "how": "step"}, {"role": "role-3", "skill": "spook", "how": "may"}]}
+    CHECK_KEEP = CHECK
+    CHECK = MANY
+    orch_page({"state": "done", "brief": ORCH, "memory": {"lines": 14, "of": 14}})
+    shown_roles = c.js("[...document.querySelectorAll('.br-role')].map(e => e.dataset.role)")
+    check("#1 more than six roles: the ticked and suggested first, then others up to six, the rest behind N more roles", shown_roles[:2] == ["designer", "reviewer"] and len(shown_roles) == 6 and text("[data-key=brief-more-roles]") == "8 more roles", [shown_roles, text("[data-key=brief-more-roles]")])
+    check("#1 several roles lacking skills are one warning that names them", c.js("document.querySelectorAll('.br-team-box .or-warn').length") == 1
+          and text(".br-team-box .or-warn") == "3 roles name skills that aren’t installed on this Mac: Designer (access-check), Coder (repo-tests), مراجع التصميم الطويل (ghost, spook). Each would start without them and say nothing. Open Roles", text(".br-team-box .or-warn"))
+    box_h = c.js("Math.round(document.querySelector('.br-team-box').getBoundingClientRect().height)")
+    check("#1 the box stays short at a desk", box_h < 420, box_h)
+    click("[data-key=brief-more-roles]")
+    check("#1 N more roles opens them in place", c.js("document.querySelectorAll('.br-role').length") == 14 and not seen("[data-key=brief-more-roles]") and c.js("document.activeElement === document.querySelectorAll('.br-role input')[6]"))
+    rtl = c.js("(() => { const row = document.querySelector('.br-role[data-role=role-3]'), name = row.querySelector('.br-role-name > span'), box = row.querySelector('input'); return [name.getAttribute('dir'), Math.round(name.getBoundingClientRect().left - box.getBoundingClientRect().right), row.querySelector('.br-role-name').getAttribute('dir')]; })()")
+    check("#5 a right-to-left name stays beside its box: dir=auto on the name's own span", rtl[0] == "auto" and rtl[1] < 40 and rtl[2] is None, rtl)
+    check("#1 fourteen rows are still one line each", set(c.js("[...document.querySelectorAll('.br-role')].map(e => Math.round(e.getBoundingClientRect().height))")) == {32})
+    c.js("location.hash = '#/'"); time.sleep(0.6); c.js("location.hash = '#/brief/aaaaaaaaaaaa'"); time.sleep(1.2)
+    check("#1 and they stay open on this brief", c.js("document.querySelectorAll('.br-role').length") == 14)
+    c.js("document.querySelector('.br-go-box').scrollIntoView()"); time.sleep(0.2); c.shot("10-many-roles")
+    size(1920, 1080); time.sleep(0.5)
+    check("at 1920 nothing scrolls sideways and the foot is one row", c.js("document.querySelector('#view').scrollWidth <= document.querySelector('#view').clientWidth + 1")
+          and c.js("(() => { const a = document.querySelector('[data-key=brief-copy]').getBoundingClientRect(), b = document.querySelector('[data-key=brief-start]').getBoundingClientRect(), m = document.querySelector('[data-key=brief-model]').getBoundingClientRect(); return Math.abs(a.top - b.top) < 2 && Math.abs(a.top - m.top) < 12; })()"))
+    c.js("document.querySelector('.br-go-box').scrollIntoView()"); time.sleep(0.2); c.shot("11-1920")
+    c.js("window.started = null; window.startOk = false; document.querySelector('[data-way=orch]').focus()")
+    c.press("Enter", "Enter", 4); time.sleep(0.8); c.js("hideToast()")
+    check("⌘↩ starts with an orchestrator, as the button does", (c.js("window.started") or {}).get("orchestrator") is True and c.js("window.started.brief") == "aaaaaaaaaaaa", c.js("window.started"))
+    size(1440, 900); time.sleep(0.4)
+    CHECK = CHECK_KEEP
     OFF_BRIEF = {k: v for k, v in ORCH.items() if k not in ("start", "why", "roles")}
     def off_page(brief):
         orch_page({"state": "done", "brief": brief}, off=True)
@@ -607,6 +638,18 @@ try:
     click(".br-try button")
     check("a way of working opens from below", seen(".br-drawer") and "Good when" in text(".br-why"), text(".br-why"))
     thumbs("its sheet")
+    CHECK = MANY
+    orch_page({"state": "done", "brief": ORCH})
+    c.js("document.querySelector('.br-go-box').scrollIntoView()"); time.sleep(0.3)
+    thumbs("how to start, with fourteen roles")
+    phone_rows = c.js("[...document.querySelectorAll('.br-role')].map(e => Math.round(e.getBoundingClientRect().height))")
+    check("on a phone each role is at least 44 px: name and tag, then its use-when on one line", min(phone_rows) >= 44 and c.js("(() => { const r = document.querySelector('.br-role[data-role=coder]'), n = r.querySelector('.br-role-name').getBoundingClientRect(), s = r.querySelector('small').getBoundingClientRect(); return s.top >= n.bottom - 1 && s.height < 22; })()"), phone_rows)
+    was = c.js("document.querySelector('.br-role[data-role=coder] input').checked")
+    c.js("document.querySelector('.br-role[data-role=coder] small').click()"); time.sleep(0.2)
+    check("#2 the whole row is the checkbox's target: the input is inside its label", c.js("document.querySelector('.br-role[data-role=coder]').tagName") == "LABEL" and c.js("!!document.querySelector('.br-role[data-role=coder] > input')")
+          and c.js("document.querySelector('.br-role[data-role=coder] input').checked") != was)
+    check("#7 on a phone the radio mark is 18 px", c.js("Math.round(document.querySelector('.br-radio').getBoundingClientRect().width)") == 18)
+    c.shot("12-phone-roles")
     check("no errors in the page", not c.errors, c.errors)
 finally:
     chrome.terminate(); chrome.wait()
