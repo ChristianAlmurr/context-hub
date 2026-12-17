@@ -298,7 +298,7 @@ starts a session, `g s` goes to the sidebar. ⌘K (or `/`, or the search button 
 sidebar row with focus, or the pane you're in): Open, Peek, Rename, Close, Resume, Copy the phone link, Delete… Below them every
 session, in attention order before you type (needs you, finished and unread, working, the rest), with what it is doing
 or asking. Every word typed must match, across its name, project, folder, branch, the tool it is on, what it asks and
-what it said last; Needs you, Working and Done filter it (or type `is:needs`, `is:working`, `is:done`). Closed sessions
+what it said last; Needs you, Working and Finished filter it (or type `is:needs`, `is:working`, `is:done`). Closed sessions
 follow a line, with Resume (⌘↵); then the projects, boards and commands. The last row is always **New session** with the
 words you typed as its task: it opens New session with them in the box, and starts nothing.
 
@@ -340,7 +340,7 @@ A session's `⋯` menu in the sidebar renames or deletes it (Delete is also in a
 
 A session needs you when Claude asks permission or a dialog is open on its screen, whatever the hooks last said. A turn
 that finishes on a question (its last sentence ends in `?`, read from the transcript by `question_in` in `hub_data.py`)
-is **Done · asks you**: done, with a small "asks you" tag in the sidebar and on Home, and `asks: true` in the state.
+is **Finished · asks you**: finished, with a small "asks you" tag in the sidebar and on Home, and `asks: true` in the state.
 The setting `asks_as_needs` (in config.json's `"settings"`, and `pref("asks_as_needs")` in the page) counts it as
 needs instead. Needs shows in the sidebar and, when the app isn't in front, as a browser notification (turn on from
 the sidebar). A worker in `ui/clock.js` keeps polling in background tabs.
@@ -437,7 +437,7 @@ each live state its own colour: working is a globe that turns, jade, and what Cl
 trail wanders over a dimmer globe, violet; searching: a beam crosses it, sky blue; using a tool: lines are typed across
 it, amber; compacting: it draws in and lets go, silver; in the background, its turn over while its agents work on:
 sparse and dim, jade; closing: a lid comes down and lifts, blue); needs you is the fullest orb, rose, with a solid
-rim and one bright pixel running round it, the strongest mark on a page; done is at rest with its top lit, blue, and
+rim and one bright pixel running round it, the strongest mark on a page; finished is at rest with its top lit, blue, and
 the quietest mark once you have read it; idle is at rest; a terminal is a flat chequer, hollow once Claude has left it;
 ended is the rim alone, closed the rim with its bottom settled, not connected a broken rim; an error has lost a piece of
 its upper right, fallen to its foot, rose, and while the API retries it winds back and the piece climbs, orange;
@@ -445,7 +445,7 @@ dreaming (a project's, or the Dream Catcher's run) is a crescent moon with the g
 
 Every orb in a live state moves, wherever it shows (the sidebar, the tabs, a pane's strip, Home, a peek), all at once:
 working, thinking, searching, using a tool, compacting, in the background, retrying, needs you, closing and dreaming.
-Done, idle and everything gone hold still. The motion steps ten times a second, like pixel art, and every orb of a state
+Finished, idle and everything gone hold still. The motion steps ten times a second, like pixel art, and every orb of a state
 and size shares one frame, worked out once per step. One timer draws them all, only for orbs on screen (an
 IntersectionObserver), and none in a hidden tab. Measured in headless Chrome, thirty moving orbs on screen add about
 0.2% to the page's main thread (`tests/orbs_check.py` says it each run). With reduced motion every orb holds a frame
@@ -457,7 +457,7 @@ that still tells its state apart, by shape and colour. Where an orb can't draw y
 | Jade square | Working |
 | Rose diamond | Needs you |
 | Rose cross | Error: the API stopped the turn, or Claude's process is gone. **Clear** in the pane's strip |
-| Blue check | Done |
+| Blue check | Finished |
 | Jade tray | Closing: writing its handoff |
 | Tray | Closed: a record you can read or resume |
 | Hollow square | Ended on its own |
@@ -538,7 +538,7 @@ can use the same order.
 front of you. Read marks are on the server (see Home), so every device agrees.
 
 **The sidebar's order.** The button in the sidebar's header (or the `sidebar_order` setting, `project` or `attention`)
-sorts it by what needs you: one list in bands, Needs you, Done, Working and Idle, each row with its project after its
+sorts it by what needs you: one list in bands, Needs you, Finished, Working and Idle, each row with its project after its
 name, and the projects under it. Rows glide to their new place when the order changes (they jump with reduced motion).
 Between those changes a poll updates rows in place, so a working session's line changes without the list being redrawn,
 and hover, focus and scroll stay put.
@@ -631,7 +631,7 @@ same ones; whether a folder is open is kept per browser (`foldersShut` in localS
   the left corner, and on a phone the drawer comes from the right. `body[data-sidebar]` says which side it is on, so a
   panel placed beside the session can take the other one.
 - **Subagents** (`feature_subagents`). A live session that started subagents has a line under its row, `3 subagents,
-  1 running`, open while one runs: a row each with what it was asked and Running, Done, Failed or Stopped. It reads
+  1 working`, open while one runs: a row each with what it was asked and Working, Finished, Failed or Stopped. It reads
   `agents.list` in `/api/state` (`counts` in `hub_agents.py`: the latest six, running first), so it costs nothing more. With
   Crew on, the line also counts a workflow, background commands and monitors, and shows the loop's countdown (see What
   Claude runs beside itself).
@@ -666,7 +666,7 @@ Until its person names it in Project settings, the home project is called Contex
 - The home project's Overview has a **Hub-wide sessions** panel under its own Sessions: the ones running (one that
   asks you is in Needs you above, marked "Hub-wide"), the ended ones folded, and **New hub-wide session** beside the
   project's own composer. The home project's ⋯ menu, and the project chooser on a new-session page, offer it too.
-- Home's Needs you, Working and Done list them as every session, named as the home project's; its counts, the
+- Home's Needs you, Working and Finished list them as every session, named as the home project's; its counts, the
   notices and Go to say the same.
 - The home project's **Artifacts** tab lists what they made beside its own sessions', each with the hub mark (see
   "Artifacts").

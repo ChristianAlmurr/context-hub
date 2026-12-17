@@ -411,14 +411,16 @@ try:
     fake(desk, B, {"agents": crew})
     desk.poll()
     check("a session's subagents nest under its row, folded to one line until opened, so projects stay in view", desk.js(f"document.querySelectorAll('#side [data-crew=\"{B}\"] .crew-row').length") == 0
-          and desk.js(f"document.querySelector('#side [data-crew=\"{B}\"] .crew-word').textContent") == "3 subagents, 1 running")
+          and desk.js(f"document.querySelector('#side [data-crew=\"{B}\"] .crew-word').textContent") == "3 subagents, 1 working")
     desk.click(f'#side [data-key="crew:{B}"]')
     check("opened, they list one row each", desk.js(f"document.querySelectorAll('#side [data-crew=\"{B}\"] .crew-row').length") == 3)
     check("each says its state", desk.js(f"[...document.querySelectorAll('#side [data-crew=\"{B}\"] .crew-row')].map((r) => r.className.split(' c-')[1])") == ["running", "done", "failed"])
+    words = desk.js(f"[...document.querySelectorAll('#side [data-crew=\"{B}\"] .crew-row .crew-state')].map((r) => r.textContent)")
+    check("in words a helper is Working or Finished: no Done on helper rows, Done is the person's mark", words == ["Working", "Finished", "Failed"], words)
     desk.shot("sidebar-desk-subagents")
     desk.click(f'#side [data-key="crew:{B}"]')
     folded = desk.js(f"[document.querySelectorAll('#side [data-crew=\"{B}\"] .crew-row').length, (document.querySelector('#side [data-crew=\"{B}\"] .crew-word') || {{}}).textContent, localStorage.getItem('crewOpen')]")
-    check("the line folds them away and says how many", folded[:2] == [0, "3 subagents, 1 running"], folded)
+    check("the line folds them away and says how many", folded[:2] == [0, "3 subagents, 1 working"], folded)
     desk.click(f'#side [data-key="crew:{B}"]')
 
     # Jump numbers

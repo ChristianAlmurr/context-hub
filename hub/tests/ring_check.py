@@ -364,7 +364,7 @@ try:
     tiles = waited(lambda: desk.js("document.querySelectorAll('.crew-tile header > .ring').length"), 8)
     check("crew tiles mark their state with the ring", tiles and tiles >= 2 and desk.js("!document.querySelector('.crew-tile header > .dot')"), tiles)
     flow = waited(lambda: ring(desk, ".crew-flow header > .ring"), 6)
-    check("a running workflow's ring fills with its agents done (1 of 3)", flow and "rk-progress" in flow["kind"] and abs(float(flow["p"] or 0) - 0.333) < 0.01 and flow["label"] == "1 of 3 agents done", flow)
+    check("a running workflow's ring fills with its agents done (1 of 3)", flow and "rk-progress" in flow["kind"] and abs(float(flow["p"] or 0) - 0.333) < 0.01 and flow["label"] == "1 of 3 agents finished", flow)
     check("nothing in the head or the crew is wide or cut", not overflow(desk, ".pane-top *") and not overflow(desk, ".crew-tile *"), overflow(desk, ".pane-top *") + overflow(desk, ".crew-tile *"))
     desk.shot("on-desk-crew")
     desk.click('[data-key="view"]')

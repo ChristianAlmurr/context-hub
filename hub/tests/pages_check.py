@@ -263,7 +263,7 @@ try:
 
     # ── the sidebar ──
     check("subagents fold to one line until opened", c.js(f"document.querySelectorAll('#side [data-crew=\"{B}\"] .crew-row').length") == 0
-          and c.js(f"(document.querySelector('#side [data-crew=\"{B}\"] .crew-word') || {{}}).textContent") == "2 subagents, 1 running")
+          and c.js(f"(document.querySelector('#side [data-crew=\"{B}\"] .crew-word') || {{}}).textContent") == "2 subagents, 1 working")
     fold = c.js(f"(() => {{ const f = document.querySelector('#side [data-key=\"terms:{NAME}\"]'); return f ? [f.textContent, f.getAttribute('aria-expanded')] : null; }})()")
     check("two idle terminals fold into one row; a young one would not", fold == ["Terminals2", "false"] and not c.js(f"!!document.querySelector('#side [data-sid=\"{C}\"]')"), fold)
     c.js(f"document.querySelector('#side [data-key=\"terms:{NAME}\"]').click()"); time.sleep(0.4)

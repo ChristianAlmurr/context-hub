@@ -10,7 +10,7 @@
   UI.loop = '<path d="M13 8a5 5 0 1 1-1.5-3.6"/><path d="M13 2.5v2.4h-2.4"/>';
   UI.goal = '<circle cx="8" cy="8" r="5.5"/><circle cx="8" cy="8" r="2.5"/>';
 
-  const STATE = { running: "Working", done: "Done", failed: "Failed", stopped: "Stopped" };
+  const STATE = { running: "Working", done: "Finished", failed: "Failed", stopped: "Stopped" };
   const DOT = { running: "working", done: "finished", failed: "error", stopped: "ended" };  // a failure is an error (its X), not "needs you"
   const KIND = { agent: "Helper", workflow: "Workflow", command: "Command", monitor: "Monitor", timer: "Timer" };
   const PROMPT = { prompt: "You asked", command: "Command", answer: "You answered", interrupt: "You stopped Claude", shell: "Shell line", peer: "Another session wrote", auto: "Claude woke itself", compact: "Summarised" };
@@ -24,7 +24,7 @@
   const flowMark = (x) => {
     const agents = x.agents || [], done = agents.filter((a) => a.status === "done").length;
     if (!ringy()) return uiIcon("flow");
-    return ringMark(x.status === "running" ? "working" : DOT[x.status] || "finished", { orb: false, progress: x.status === "running" && agents.length ? done / agents.length : null, label: agents.length ? `${done} of ${agents.length} agents done` : STATE[x.status] });
+    return ringMark(x.status === "running" ? "working" : DOT[x.status] || "finished", { orb: false, progress: x.status === "running" && agents.length ? done / agents.length : null, label: agents.length ? `${done} of ${agents.length} agents finished` : STATE[x.status] });
   };
   // One rule for "working", in the strip, the sheet and Crew alike: a timer waiting for its hour is on repeat, not working
   const isWorking = (x) => x.status === "running" && x.kind !== "timer";
@@ -43,7 +43,7 @@
   const helperNow = (x) => x.kind === "agent" ? (x.status === "running" ? x.now || x.said || "Starting" : firstLine(x.result) || x.said || STATE[x.status])
     : x.kind === "workflow" ? flowLine(x)
     : x.kind === "timer" ? (x.status === "running" && x.next ? `Next at ${clock(x.next)}` : x.runs ? short(x.runs, 120) : STATE[x.status])
-    : x.summary ? short(x.summary, 140) : x.status === "running" ? "Running" : STATE[x.status];  // how long sits beside it, ticking
+    : x.summary ? short(x.summary, 140) : x.status === "running" ? "Working" : STATE[x.status];  // how long sits beside it, ticking
   const flowLine = (x) => {
     const agents = x.agents || [];
     const done = agents.filter((a) => a.status === "done").length, working = agents.filter((a) => a.status === "running").length;
@@ -372,7 +372,7 @@
       count ? h("section", { class: "crew-sec" }, h("h3", { class: "go", textContent: `Working now · ${count}` }), running.map((x) => flowGroup(x, ctx)),
         working.length ? h("div", { class: "crew-grid" }, working.map((x) => tile(x, ctx))) : null) : null,
       lastFlow.map((x) => flowGroup(x, ctx)),
-      finished.length ? h("section", { class: "crew-sec" }, h("h3", { textContent: `Done · ${finished.length}` }),
+      finished.length ? h("section", { class: "crew-sec" }, h("h3", { textContent: `Finished · ${finished.length}` }),
         h("div", { class: "crew-grid" }, (ctx.allDone ? finished : finished.slice(0, folded)).map((x) => tile(x, ctx))),
         finished.length > folded ? h("button", { type: "button", class: "linkish crew-more", onclick: () => ctx.toggleDone(), textContent: ctx.allDone ? "Show fewer" : `Show all ${finished.length}` }) : null) : null,
       !helpers.length && !data.loop && !data.goal ? h("div", { class: "empty-line crew-alone", textContent: "Claude is working alone. Helpers, workflows, loops and background commands show here when it starts them." }) : null);

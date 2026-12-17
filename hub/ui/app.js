@@ -189,7 +189,7 @@ const loadingIn = (box, text, stillMine = () => true) => { const timer = setTime
 const retryLine = (text, retry) => h("div", { class: "empty-line retry-line", role: "alert" }, h("span", { textContent: text }), h("button", { type: "button", class: "retry", textContent: "Retry", onclick: once("Retrying…", async (e) => { await Promise.all([retry(e), new Promise((done) => setTimeout(done, 400))]); }) }));
 // Shape first, colour second: every state reads without hue and without motion.
 const DOT_WORDS = { working: "Working", needs: "Needs you", finished: "Finished", shell: "Terminal", ended: "Ended", closing: "Closing", closed: "Closed", offline: "Not connected", "no-claude": "Claude isn't running", error: "Stopped with an error",
-  dreaming: "Dreaming", reasoning: "Thinking", searching: "Searching", using: "Using a tool", compacting: "Compacting", retrying: "Retrying", background: "Working in the background", waiting: "Waiting", idle: "Idle", asks: "Done, asks you" };
+  dreaming: "Dreaming", reasoning: "Thinking", searching: "Searching", using: "Using a tool", compacting: "Compacting", retrying: "Retrying", background: "Working in the background", waiting: "Waiting", idle: "Idle", asks: "Finished, asks you" };
 // The terminal is still open but Claude has left it: that isn't Ended.
 const shownState = (s) => s.state === "ended" && s.alive ? "no-claude" : s.state;
 // A name stays on one line when it fits, so "web-shop" doesn't break at its hyphen.
@@ -873,7 +873,7 @@ const rowLine = (s) => {
   if (state === "needs") return oneLine(s.asking) || "Needs your input";
   if (state === "error") return oneLine(s.error) || "Stopped with an error";
   if (state === "finished" && s.asks) return oneLine(s.asking) || "Asks you";
-  if (state === "finished") return oneLine(s.said) || "Done";
+  if (state === "finished") return oneLine(s.said) || "Finished";
   if (state === "closing") return "Writing a handoff";
   if (state === "no-claude") return "Claude isn't running";
   return "";
@@ -1320,7 +1320,7 @@ const lostPanel = () => {
           h("button", { class: "btn lost-one", type: "button", "data-key": `lost:${s.id}`, "aria-label": `${s.lost.error ? "Try again" : "Resume"}: ${bareTitle(s)}`, onclick: once("Resuming…", () => resumeLost([s.id])) }, s.lost.error ? "Try again" : "Resume")));
     })));
 };
-const statusLine = (s) => s.state === "error" ? (s.error || "Something went wrong") : s.state === "working" ? `Working${s.now ? `: ${s.now}` : ""}` : s.state === "needs" ? (s.asking || "Needs your input") : s.state === "finished" ? (s.asks ? `Done · asks you${s.asking ? `: ${s.asking}` : ""}` : `Done${s.said ? `: ${s.said}` : ""}`) : s.state === "shell" ? "Terminal"
+const statusLine = (s) => s.state === "error" ? (s.error || "Something went wrong") : s.state === "working" ? `Working${s.now ? `: ${s.now}` : ""}` : s.state === "needs" ? (s.asking || "Needs your input") : s.state === "finished" ? (s.asks ? `Finished · asks you${s.asking ? `: ${s.asking}` : ""}` : `Finished${s.said ? `: ${s.said}` : ""}`) : s.state === "shell" ? "Terminal"
   : s.state === "closing" ? "Closing: tidying up and writing a handoff" : s.state === "closed" ? `Closed${s.note ? `: ${noteLine(s.note)}` : ""}` : s.alive ? "Claude isn't running. The terminal is still open." : "Ended";
 // The first line of a handoff is what it finished: the line a row has room for.
 const noteLine = (note) => oneLine((note || "").split("\n").find((line) => line.trim()) || "").replace(/^\**done:?\**\s*/i, "");
@@ -2258,7 +2258,7 @@ const tipTime = (at) => at ? h("time", { textContent: ago(at) === "now" ? "just 
 const sessionTip = (s) => {
   const p = ownerOf(s), state = orbState(s), kind = attentionKind(s), from = turnSince(s), a = s.state === "working" && s.activity;
   const said = gone(s) ? noteLine(s.note) : a ? [DOING[a.tool] || a.tool, a.target].filter(Boolean).join(" ") : rowLine(s);
-  const word = asksYou(s) ? "Done · asks you" : DOT_WORDS[state] || s.state;
+  const word = asksYou(s) ? "Finished · asks you" : DOT_WORDS[state] || s.state;
   const act = kind === "needs" || asksYou(s) ? ["Answer", "space", () => peekSession(s.id)] : kind === "done" ? ["Mark as read", "", () => { setRead([s.id], true); render(); }]
     : canResume(s) ? ["Resume", "", guard(() => resumeSession(s))] : s.kind === "claude" ? ["Peek", "space", () => peekSession(s.id)] : null;
   const crew = (s.agents && s.agents.running) || 0;
@@ -2965,7 +2965,7 @@ const rowOf = (s) => {
   const row = { nav: s.id, sid: s.id, href: `#/s/${s.id}`, state: orbState(s), title: bareTitle(s), at: s.closedAt || (s.state === "finished" ? doneSince(s) : changedAt(s)) };
   if (s.state === "working" || s.state === "closing") return { ...row, line: workLine(s), from: turnSince(s), at: s.created, crew: s.agents && s.agents.doing && s.agents.doing.length ? `${countOf(s.agents.running || s.agents.doing.length, "subagent")}: ${s.agents.doing.join(", ")}` : null };
   if (s.state === "closed") return { ...row, state: "closed", line: noteLine(s.note) || s.said || "Closed" };
-  if (s.state === "finished") return { ...row, asks: asksYou(s), line: (asksYou(s) && oneLine(s.asking)) || oneLine(s.said) || "Done" };
+  if (s.state === "finished") return { ...row, asks: asksYou(s), line: (asksYou(s) && oneLine(s.asking)) || oneLine(s.said) || "Finished" };
   return { ...row, line: s.state === "ended" && s.alive ? "Claude isn't running" : oneLine(s.said) || (s.kind === "claude" ? oneLine(s.task) : "Terminal") };
 };
 // On the project's own page a row also says what the session runs with.
@@ -5553,7 +5553,7 @@ const openPeek = (id, origin, was) => {
     setOrb(orb, orbState(s));
     box.dataset.state = s.state;
     title.textContent = bareTitle(s);
-    const word = s.state === "working" ? (s.activity && /using|searching/.test(s.orb || "") ? "Working" : ORB_WORDS[s.orb] || "Working") : s.state === "error" ? "Error" : asksYou(s) ? "Done · asks you" : DOT_WORDS[shownState(s)] || "";
+    const word = s.state === "working" ? (s.activity && /using|searching/.test(s.orb || "") ? "Working" : ORB_WORDS[s.orb] || "Working") : s.state === "error" ? "Error" : asksYou(s) ? "Finished · asks you" : DOT_WORDS[shownState(s)] || "";
     fill(when, word, s.state === "working" && s.turn && s.turn.since ? [" · ", turnClock(s.turn.since)] : null);
     why.textContent = s.why ? `Why: ${s.why}` : ""; why.title = why.textContent; why.hidden = !s.why;
     drawNext(s);
@@ -10816,7 +10816,7 @@ window.addEventListener("blur", () => endPrefix(false));
 // ── Go to (⌘K, / or the phone's search button): every session, found by any words across its name, project, folder,
 // branch, the tool it is on, what it asks and what it said last. Attention order before you type, filters by state,
 // closed sessions under a line with Resume, and the commands it always had. ──
-const GOTO_FILTERS = [["all", "All"], ["needs", "Needs you"], ["working", "Working"], ["done", "Done"]];
+const GOTO_FILTERS = [["all", "All"], ["needs", "Needs you"], ["working", "Working"], ["done", "Finished"]];
 const filterOf = (s) => attentionRank(s) === 0 ? "needs" : s.state === "working" || s.state === "closing" ? "working" : isDone(s) ? "done" : "";
 const folderOf = (s) => (s.repo || "").split("/").pop() || "";
 const placeOf = (s) => { const p = (ownerOf(s) || {}).display || s.project; return [...new Set([p, folderOf(s) !== s.project ? folderOf(s) : "", s.branch].filter(Boolean))].join(" · "); };
@@ -10913,7 +10913,7 @@ function openPalette() {
       pastShown.length ? [h("div", { class: "pal-sep", role: "presentation" }, h("span", { textContent: "Closed" }), past.length > pastShown.length ? h("span", { class: "faint", textContent: `${pastShown.length} of ${past.length}, type to find the rest` }) : null), rows(pastShown)] : null,
       cmds.length ? [acts.length || now.length || pastShown.length ? h("div", { class: "pal-rule", role: "presentation" }) : null, rows(cmds)] : null,
       fresh.length ? [found ? h("div", { class: "pal-rule", role: "presentation" }) : h("div", { class: "empty-line", role: "presentation", textContent: "No matches" }), rows(fresh)] : null,
-    ] : h("div", { class: "empty-line", textContent: only === "all" ? "No matches" : `Nothing ${{ needs: "needs you", working: "is working", done: "is done" }[only]}${words.length ? " with those words" : ""}` }));
+    ] : h("div", { class: "empty-line", textContent: only === "all" ? "No matches" : `Nothing ${{ needs: "needs you", working: "is working", done: "finished" }[only]}${words.length ? " with those words" : ""}` }));
     mark_();
   };
   const pick = (o, resume) => { dialog.close(); if (resume && o.resume) o.resume(); else o.run(); };
@@ -12394,7 +12394,7 @@ function armProjectRow(row) {
 
 // ── Subagents under the session that started them (feature_subagents): read-only, from what the state already carries
 // (agents.list: the latest six, running first). One line says how many and how many run; it opens to one row each. ──
-const CREW_WORDS = { running: "Running", done: "Done", failed: "Failed", stopped: "Stopped" };
+const CREW_WORDS = { running: "Working", done: "Finished", failed: "Failed", stopped: "Stopped" };
 function crewOf(s) {
   const list = (s.agents && s.agents.list) || [];
   // Beside the subagents, what else runs for a session you aren't looking at: its loop's next wake-up, a workflow, and
@@ -12407,7 +12407,7 @@ function crewOf(s) {
   const kept = saved.get("crewOpen", {}), open = s.id in kept ? !!kept[s.id] : false;  // folded until you open it, so projects stay in view (feat/polish-pages)
   const toggle = () => { saved.set("crewOpen", { ...saved.get("crewOpen", {}), [s.id]: !open }); sideKey = ""; drawSide(); const again = sideList.querySelector(`[data-key="crew:${CSS.escape(s.id)}"]`); if (again) again.focus({ preventScroll: true }); };
   const busyWords = busy.map(([kind, n]) => countOf(n, kind === "command" ? "command" : kind === "monitor" ? "monitor" : "timer"));
-  const word = [list.length ? `${total} ${total === 1 ? "subagent" : "subagents"}${running ? `, ${running} running` : ""}` : "", more && more.flow ? `workflow ${more.flow.title} working` : "",
+  const word = [list.length ? `${total} ${total === 1 ? "subagent" : "subagents"}${running ? `, ${running} working` : ""}` : "", more && more.flow ? `workflow ${more.flow.title} working` : "",
     more && more.loop ? `loop wakes in ${hubCrew.until(more.loop.next)}` : "", ...busyWords].filter(Boolean).join(", ");
   const working = running + busy.reduce((n, [kind, v]) => n + (kind === "timer" ? 0 : v), 0) + (more && more.flow ? 1 : 0);
   const chip = h("button", { class: `crew-fold ${working ? "running" : ""} ${open ? "open" : ""}`, type: "button", "aria-expanded": open ? "true" : "false", "data-key": `crew:${s.id}`, "data-crew": s.id, onclick: toggle, title: `${word}. ${open ? "Fold them" : "Show them"}` },
@@ -12416,9 +12416,9 @@ function crewOf(s) {
     h("span", { class: "crew-word sr-only", textContent: word }));
   const toCrew = (mode) => (e) => { e.preventDefault(); saved.set("crewBy", { ...saved.get("crewBy", {}), [s.id]: mode }); go(`#/s/${s.id}`); };
   const extraRows = more ? [
-    more.flow ? h("li", { class: "crew-row c-running" }, h("span", { class: "crew-mark", role: "img", "aria-label": "Running" }), h("a", { class: "crew-what", href: `#/s/${s.id}`, dir: "auto", onclick: toCrew("map"), textContent: `Workflow: ${more.flow.title}` }), h("span", { class: "crew-state", textContent: "Running" })) : null,
+    more.flow ? h("li", { class: "crew-row c-running" }, h("span", { class: "crew-mark", role: "img", "aria-label": "Working" }), h("a", { class: "crew-what", href: `#/s/${s.id}`, dir: "auto", onclick: toCrew("map"), textContent: `Workflow: ${more.flow.title}` }), h("span", { class: "crew-state", textContent: "Working" })) : null,
     more.loop ? h("li", { class: "crew-row c-loop" }, h("span", { class: "crew-mark", role: "img", "aria-label": "Loop" }), h("a", { class: "crew-what", href: `#/s/${s.id}`, onclick: toCrew("crew"), textContent: "Loop" }), h("span", { class: "crew-state", "data-crew-until": more.loop.next, textContent: hubCrew.until(more.loop.next) })) : null,
-    ...busy.map(([kind, n]) => h("li", { class: "crew-row c-running" }, h("span", { class: "crew-mark", role: "img", "aria-label": "Running" }), h("a", { class: "crew-what", href: `#/s/${s.id}`, onclick: toCrew("crew"), textContent: countOf(n, kind === "command" ? "background command" : kind) }), h("span", { class: "crew-state", textContent: "Running" }))),
+    ...busy.map(([kind, n]) => h("li", { class: "crew-row c-running" }, h("span", { class: "crew-mark", role: "img", "aria-label": "Working" }), h("a", { class: "crew-what", href: `#/s/${s.id}`, onclick: toCrew("crew"), textContent: countOf(n, kind === "command" ? "background command" : kind) }), h("span", { class: "crew-state", textContent: "Working" }))),
   ].filter(Boolean) : [];
   const rows = open ? h("ul", { class: "crew-list", "data-crew": s.id, "aria-label": `What runs beside ${bareTitle(s)}` }, extraRows, list.map((a) => h("li", { class: `crew-row c-${a.state}`, title: `${a.type}: ${a.what}` },
     h("span", { class: "crew-mark", role: "img", "aria-label": CREW_WORDS[a.state] || a.state }), crewOn() && s.alive ? h("a", { class: "crew-what", href: `#/s/${s.id}`, dir: "auto", onclick: toCrew("crew"), textContent: a.what }) : h("span", { class: "crew-what", dir: "auto", textContent: a.what }),

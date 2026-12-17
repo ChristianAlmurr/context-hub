@@ -274,6 +274,8 @@ try:
     check("it is a tab panel at the large size on a whole screen", layer and layer["role"] == "tabpanel" and layer["size"] in ("xl", "l"), layer)
     check("the timeline holds a point for each prompt", layer and layer["points"] >= 11, layer)
     check("Crew counts as the strip does", layer and layer.get("working") == "Working now · 4", layer)
+    heads = c.js("[...document.querySelectorAll('.pane .crew-layer:not([hidden]) .crew-sec h3')].map((e) => e.textContent).join(' | ')")
+    check("helpers that ended say Finished, never Done (Done is the person's mark)", "Done" not in heads and "Running" not in heads, heads)
     c.js("document.querySelector('.pane .crew-point.k-prompt').focus()")
     tip = c.js("(() => { const t = document.querySelector('.pane .crew-tip'); if (!t || t.hidden) return null; const r = t.getBoundingClientRect(), track = document.querySelector('.pane .crew-rail-track').getBoundingClientRect(); return { below: r.top >= track.bottom - 4, h: r.height, text: t.textContent.slice(0, 40) }; })()")
     check("a focused point shows its prompt's card, whole, below the line", tip and tip["below"] and tip["h"] > 20, tip)

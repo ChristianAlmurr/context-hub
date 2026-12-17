@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """A session's state end to end, with real Claude sessions (Haiku, low effort, manual mode) in a throwaway project,
-hub-test-throwaway-<n>, made here and removed at the end: why it is in its state, "Done · asks you" and the
+hub-test-throwaway-<n>, made here and removed at the end: why it is in its state, "Finished · asks you" and the
 asks_as_needs setting in the config's "settings", alive_at while it runs, and the sessions a Mac restart took, resumed
 all at once, with a failed one keeping its error.
 
@@ -83,7 +83,7 @@ try:
     tell(sid, "Reply with exactly this sentence and nothing else: Shall I write the tests next?")
     asked = wait(sid, lambda s: s["state"] == "finished" and s.get("asks"), 120, "a reply ending in ? is done, with asks")
     if asked:
-        check("Done · asks you keeps the question", "tests next?" in asked.get("asking", ""), asked.get("asking"))
+        check("Finished · asks you keeps the question", "tests next?" in asked.get("asking", ""), asked.get("asking"))
         check("its why says the reply ends in ?", asked["why"].endswith("reply ends in ?"), asked.get("why"))
     set_settings({"asks_as_needs": True})
     needs = wait(sid, lambda s: s["state"] == "needs" and s.get("asks"), 20, "with asks_as_needs in the config's settings, it counts as needs")
