@@ -224,7 +224,7 @@ try:
     check("very narrow panes keep their controls inside", len(tight) == 3 and all(t[1] and t[2] for t in tight), tight)
     size(390, 844, True); go(A)
     phone = c.js("({ name: (document.querySelector('#top .top-name') || {}).innerText, pills: [...document.querySelectorAll('#top .proj-pill')].filter((e) => e.offsetParent).length, rows: new Set([...document.querySelectorAll('#top .pane-top button')].filter((e) => e.offsetParent).map((e) => Math.round(e.getBoundingClientRect().top))).size, wide: document.documentElement.scrollWidth })")
-    check("a phone has the title, the pill and one row of buttons", "Update banner" in (phone["name"] or "") and phone["pills"] == 1 and phone["rows"] == 1 and phone["wide"] <= 390, phone)
+    check("a phone has the title and one row of buttons, no project chip (the title keeps the room)", "Update banner" in (phone["name"] or "") and phone["pills"] == 0 and phone["rows"] == 1 and phone["wide"] <= 390, phone)
     check("the page had no errors", not c.errors, c.errors[:3])
 finally:
     if chrome:

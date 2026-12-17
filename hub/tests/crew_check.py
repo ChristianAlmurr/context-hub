@@ -362,7 +362,7 @@ try:
     go(p, main_sid, "document.querySelector('.crew-strip')")
     p.shot("phone-1-strip")
     slim = p.js("(() => { const s = document.querySelector('#top .crew-strip'), t = document.querySelector('#top .top-title, #top h1, #top .top-name'); return s && { shown: [...s.children].filter((e) => e.offsetParent).map((e) => e.className), w: Math.round(s.getBoundingClientRect().width), trouble: s.classList.contains('trouble'), title: t ? Math.round(t.getBoundingClientRect().width) : null }; })()")
-    check("on a phone the pill is the count, and the failure while there is one, calm", slim and slim["shown"] == ["crew-count", "crew-chip fail"] and slim["w"] <= 110 and not slim["trouble"], slim)
+    check("on a phone the pill is the count alone, calm (a failure is in its sheet), and the title keeps half the bar", slim and slim["shown"] == ["crew-count"] and slim["w"] <= 110 and not slim["trouble"] and slim["title"] * 2 >= 390, slim)
     p.tap(".crew-strip") if hasattr(p, "tap") else p.click(".crew-strip")
     bottom = waited(lambda: p.js("(() => { const s = document.querySelector('.crew-sheet'); return s && s.classList.contains('bottom') && Math.round(s.getBoundingClientRect().bottom) === innerHeight; })()"), 4)
     check("on a phone the sheet comes up from the bottom", bottom)
