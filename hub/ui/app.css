@@ -3788,8 +3788,8 @@ a.k:hover { color: var(--ink); }
 :is(.hm-main, .hm-needs) time, :is(.hm-main, .hm-needs) .q-meta .ticking { color: var(--faint); font: calc(12 * var(--tp))/calc(20 * var(--tp)) var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .hm-facts { flex: none; display: inline-flex; align-items: center; gap: 10px; color: var(--faint); font-size: calc(13 * var(--tp)); line-height: calc(20 * var(--tp)); white-space: nowrap; }
 .hm-facts .tree { display: inline-flex; }
-.hm-facts svg { width: 14px; height: 14px; }
 .hm-facts .done-mark { display: inline-flex; color: var(--done); }  /* your own Done mark */
+.hm-facts svg { width: 14px; height: 14px; }
 :is(.hm-main, .hm-needs) .qrow > .icon { flex: none; margin-block: -4px; }
 .overview > .needs-here { margin: 0 0 24px; }
 .board-quiet .empty-line { padding-inline: 0; }
@@ -4818,3 +4818,45 @@ a.crew-what { color: inherit; text-decoration: none; }
   .crew-strip > :not(:first-child):not(.fail) { display: none; }
   .crew-strip { padding-inline: 7px; }
 }
+
+/* ── The inbox (inbox.js): a bell on the sidebar's top row, and the panel it opens over the sidebar ── */
+.brand > .inbox-bell { margin-inline-start: auto; }
+.inbox-bell { position: relative; flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-width: 28px; height: 28px; padding: 0 6px; color: var(--faint); font-weight: 400; }
+.inbox-bell svg { width: 15px; height: 15px; }
+@media (hover: hover) { .inbox-bell:hover { color: var(--ink); background: var(--field); } }
+.inbox-bell.on { color: var(--ink); background: var(--press); }
+.inbox-bell:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 1px; }
+.inbox-n { font: calc(12 * var(--tp))/calc(16 * var(--tp)) var(--mono); font-variant-numeric: tabular-nums; min-width: 16px; height: 16px; padding: 0 4px; display: inline-flex; align-items: center; justify-content: center; color: var(--ground); background: var(--done); }
+.inbox-n.loud { background: var(--trouble); }  /* rose only while something needs you or failed; finished work alone is periwinkle */
+.inbox-bell:has(.inbox-n) { color: var(--soft); }
+/* In the rail the bell is a rail item, its number a corner mark as Home's was */
+.inbox-bell.rail-item { width: 100%; height: auto; padding: 0; }
+.inbox-bell.rail-item .inbox-n { position: absolute; top: 2px; right: 6px; min-width: 14px; height: 14px; padding: 0 3px; font-size: 10px; line-height: 14px; }
+.inbox-panel { position: fixed; z-index: 60; display: flex; flex-direction: column; background: var(--raise); box-shadow: 0 0 0 1px var(--line2), 0 12px 32px var(--shadow); overflow: hidden; }
+.inbox-panel:focus { outline: none; }
+.inbox-head { flex: none; display: flex; align-items: center; gap: 8px; padding: 6px 6px 0 16px; min-height: 40px; }
+.inbox-head h2 { flex: 1; margin: 0; font-size: calc(14 * var(--tp)); font-weight: 600; color: var(--ink); }
+.inbox-acts .rv-link { font-size: calc(13 * var(--tp)); padding: 4px 6px; }
+.inbox-chips { flex: none; display: flex; gap: 4px; padding: 6px 12px 8px; overflow-x: auto; scrollbar-width: none; }
+.inbox-chips::-webkit-scrollbar { display: none; }
+.inbox-chips[hidden] { display: none; }
+.inbox-chips button { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; color: var(--soft); font-size: calc(13 * var(--tp)); white-space: nowrap; box-shadow: inset 0 0 0 1px var(--line); transition: color .1s, background-color .1s, box-shadow .1s; }
+.inbox-chips button .n { font: calc(12 * var(--tp)) var(--mono); font-variant-numeric: tabular-nums; color: var(--ink); }
+.inbox-chips button.on { background: var(--accent-wash); color: var(--accent-ink); box-shadow: inset 0 0 0 1px var(--accent-ink); }
+.inbox-chips button:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 1px; }
+.inbox-list { overflow-y: auto; overscroll-behavior: contain; padding: 0 8px 8px; min-height: 0; }
+.inbox-list .hm-ask { margin-inline: 0; }
+.inbox-list .qrow { border-radius: 0; }
+.inbox-list .qrow + .qrow, .inbox-done:not([hidden]) { box-shadow: inset 0 1px 0 var(--line); }
+.inbox-list .hm-needs[hidden] + .inbox-done { box-shadow: none; }
+.inbox-done[hidden] { display: none; }
+.inbox-empty { margin: 0; padding: 14px 16px 18px; color: var(--soft); font-size: calc(14 * var(--tp)); }
+.inbox-empty[hidden] { display: none; }
+.inbox-panel.sheet { left: 0; right: 0; top: auto; width: auto; max-height: 80dvh; box-shadow: 0 -1px 0 var(--line2), 0 -12px 32px var(--shadow); }
+.inbox-panel.sheet .inbox-head .icon { width: 44px; height: 44px; }
+.inbox-panel.sheet .inbox-acts .rv-link { min-height: 44px; display: inline-flex; align-items: center; padding-inline: 10px; }
+.inbox-panel.sheet .inbox-chips button { height: 44px; padding-inline: 14px; }
+.inbox-panel.sheet .inbox-list { padding-bottom: 12px; }
+.inbox-panel.sheet .q-act { min-height: 44px; visibility: visible; }  /* no hover on a phone: Mark read is always there, a full tap high */
+.inbox-panel.sheet .hm-ask-head .q-t { padding-block: 12px; margin-block: -12px; }  /* the title link takes a 44px tap without moving a thing */
+#phone-bar .pb-badge.calm { background: var(--done); }

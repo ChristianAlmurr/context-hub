@@ -214,7 +214,7 @@ first. A click opens one; its + ticks several, up to the four panes a split hold
 one here, **Add one in another project** asks where. Start sends one request per project and opens what started as a
 split. A project that refuses keeps its tasks in the draft, still under its own name.
 
-**Where things are.** The sidebar starts with its places: Go to (⌘K), Home (its count is what needs you there),
+**Where things are.** The sidebar starts with its places: Go to (⌘K), Home (its count is what needs you there, when the inbox is off: then the bell on the top row says it),
 Sessions and the Dream Catcher. The Projects header holds the list's own
 controls: sort by what needs you, new folder and new project. Settings is the row at the foot. Every page's top bar names
 where you are (a session says its project and itself), with at most one primary action and a ⋯ for the rest; a project's
@@ -505,11 +505,25 @@ name, and the projects under it. Rows glide to their new place when the order ch
 Between those changes a poll updates rows in place, so a working session's line changes without the list being redrawn,
 and hover, focus and scroll stay put.
 
-**The card at the foot.** A session that needs you has its row. Only while that row is out of sight (scrolled away, or in
-a folded project) does a card stand over the foot of the list: one at a time, with **+n** for the others. Home, Sessions
-and the list sorted by what needs you show them all, so there it stays away. In the rail and on a phone it is a bar
-under the top bar, gone when nothing waits; a project's Overview lists its own, so there the bar names only other
-projects'.
+**The inbox** (`feature_inbox`, on by default; `ui/inbox.js`). One place for everything that waits on you: what asks
+or stopped with an error, what dreams left for you, and every finished turn you haven't read. A bell on the sidebar's
+top row carries the sidebar's one number: rose while something needs you or failed, the accent's calm blue when only
+finished work waits, and no number at all when nothing does (the bell stays, faint). It names what it counts ("Inbox: 1
+needs you, 1 error, 2 finished"). The bell, `g i` or Go to's **Inbox** opens a panel over the sidebar, inside the window
+at any width and pane count; in the rail the bell is the rail's first item. Filters (All, Needs you, Finished, Errors)
+show only when there are two kinds or more, each with its count. What needs you is Home's own list, `needsList()`, so it
+is answered in place the same way, in the same order (`waitingRows()` feeds both); a finished row has **Mark read**,
+**Mark all read** is in the head, and opening one goes to its session (in its pane if one shows it), which reads it.
+Empty, it says "Nothing waits on you." Esc closes it and gives the focus back; Tab stays inside. On a phone the inbox is
+the first tab of the bottom bar, in Home's place (Home leads the drawer), with the one count, and opens as a sheet on
+the bar. With the inbox on, Home's row in the sidebar has no count of its own, Sessions' tab on a phone has none, and
+the card at the foot is gone at a desk: the bell, always at the top, says it. `tests/inbox_check.py` checks it all.
+
+**The card at the foot** (with the inbox off). A session that needs you has its row. Only while that row is out of sight
+(scrolled away, or in a folded project) does a card stand over the foot of the list: one at a time, with **+n** for the
+others. Home, Sessions and the list sorted by what needs you show them all, so there it stays away. In the rail and on a
+phone it is a bar under the top bar (inbox or not), gone when nothing waits, its **+n** opening the inbox when it is on;
+a project's Overview lists its own, so there the bar names only other projects'.
 
 **Updates.** After an update Home says so on one line, "Updated. See what's new", until you dismiss it. An update still to
 take shows on Home and in Settings; one that is running or stopped shows everywhere.
@@ -540,7 +554,7 @@ was due before that, the hub says so once.
 is doing, Chat | Terminal and ⋯. The name opens the other open sessions, and from there Go to; ⋯ is a sheet from the
 bottom with the mode, the model, files and links, pin, rename, the project, and opening another beside. `drawPhoneTop` moves the
 pane's head into the top bar, and back into the pane when the screen becomes a desk's. Every other page has a bottom bar:
-Home (with Home's count), Sessions, New, Projects (the drawer, with Settings at its foot) and Brief, and Go to at its top. Menus are sheets from
+Inbox (with its one count; Home with Home's count when the inbox is off), Sessions, New, Projects (the drawer, with Settings at its foot) and Brief, and Go to at its top. Menus are sheets from
 the bottom, and notices come in under the top bar, clear of the buttons under your thumb.
 
 ## Folders of projects
@@ -1643,6 +1657,7 @@ cost usage and also appear on the phone while they run).
     /usr/bin/python3 tests/navigation_check.py <folder-for-screenshots>
     /usr/bin/python3 tests/nav_check.py <folder-for-screenshots>
     /usr/bin/python3 tests/side_check.py <folder-for-screenshots>
+    /usr/bin/python3 tests/inbox_check.py <folder-for-screenshots>
     /usr/bin/python3 tests/hubwide_check.py <folder-for-screenshots>
     /usr/bin/python3 tests/theme_check.py <folder-for-screenshots>
     /usr/bin/python3 tests/mobile_check.py <folder-for-screenshots>

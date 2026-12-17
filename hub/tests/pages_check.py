@@ -296,12 +296,12 @@ try:
     check("the Dream Catcher says what it is and lists what waits, by project, in the same row, before it judged them", ca and ca[0] == "Waiting on you" and ca[1] == [Q1, Q2] and ca[2] == "Dream question · not checked yet" and ca[3], ca)
     c.shot("02-catcher")
 
-    # ── a card for what needs you names its project ──
+    # ── what needs you names its project, in the inbox (it took the foot card's place) ──
     c.js("location.hash = '#/settings/terminal'"); time.sleep(1.5)
-    c.js(f"document.querySelector('.side-row[data-sid=\"{A}\"]') && document.querySelector('[data-key=\"chev:{NAME}\"]').click()"); time.sleep(0.6)
-    card = c.js(f"(() => {{ const a = document.querySelector('#alerts [data-key=\"alert:{A}\"]'); return a && a.querySelector('.alert-proj') ? a.querySelector('.alert-proj').textContent.trim() : null; }})()")
-    check("with its project folded, the card for a session that needs you names its project", card == f"{disp} ·", card)
-    c.js(f"document.querySelector('[data-key=\"chev:{NAME}\"]').click()"); time.sleep(0.4)
+    c.js("hubInbox.open()")
+    card = waited(lambda: c.js(f"(() => {{ const a = document.querySelector('.inbox-panel [data-nav=\"{A}\"] .q-p'); return a ? a.textContent.trim() : null; }})()"), 6)
+    check("in the inbox a session that needs you names its project", card == disp, card)
+    c.js("hubInbox.close(false)"); time.sleep(0.3)
 
     # ── Settings ──
     rows = c.js("[...document.querySelectorAll('.set-row')].map(r => r.dataset.setting)")

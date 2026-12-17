@@ -386,6 +386,7 @@ let SETTINGS = {};
 const pref = (name, fallback) => { const v = SETTINGS[name]; return v === undefined || v === null ? fallback : v; };
 // A feature switch from Settings › Features. Off, the hub works as it did before that feature: its code must check this.
 const feature = (name) => pref(`feature_${name}`, true) !== false;
+const inboxOn = () => feature("inbox");  // one inbox for what waits on you, a bell on the sidebar (inbox.js); Settings › Features
 const crewOn = () => feature("crew");  // Crew, Map, the strip and the prompt timeline (crew.js); Settings › Features
 // Panels a session can show beside it (Settings › Features › Session side panel). A feature adds one with addPanel():
 // { id, title, icon, feature, order, available(s) → bool, render(s, box) → node, leave?() }. The side panel lists those
@@ -480,7 +481,7 @@ const bind = (hints, actions = {}) => { pageHints = hints; pageKeys = actions; d
 const inTerminal = () => !!(document.activeElement && document.activeElement.closest && document.activeElement.closest(".xterm"));
 function drawStatus() {
   const { needs, working } = attentionCounts();  // the sessions' own numbers, the same as the browser tab's and Sessions'
-  const hints = chording() ? [["g", "then"], ["h", "home"], ["d", "dreams"], ["m", "memory"], ["n", "new session"], ["a", "all sessions"], ["s", "sidebar"], [",", "settings"]] : prefix.armed ? prefixHints() : typeof pageHints === "function" ? pageHints() : pageHints;
+  const hints = chording() ? [["g", "then"], ["h", "home"], ...(inboxOn() ? [["i", "inbox"]] : []), ["d", "dreams"], ["m", "memory"], ["n", "new session"], ["a", "all sessions"], ["s", "sidebar"], [",", "settings"]] : prefix.armed ? prefixHints() : typeof pageHints === "function" ? pageHints() : pageHints;
   fill(status_, hints.map(([keys, word]) => h("span", {}, h("kbd", { textContent: keys }), word)), inTerminal() || prefix.armed ? null : [hints.some(([keys]) => keys === "/") ? null : h("span", {}, h("kbd", { textContent: "/" }), "go to"), h("span", {}, h("kbd", { textContent: "?" }), "keys")],
     h("span", { class: "tally" }, working ? h("button", { type: "button", class: "work", "data-key": "tally-work", title: "Show what is working", textContent: `${working} working`, onclick: () => homeTab("working") }) : null,
       needs ? h("button", { type: "button", class: "need", "data-key": "tally-need", title: "Next session that needs you", textContent: `${countOf(needs, "session")} ${needs === 1 ? "needs" : "need"} you`, onclick: () => nextForYou() }) : null));
@@ -954,7 +955,7 @@ const drawSide = () => {
   if (sideEdit.kind === "rename" && side.querySelector(".side-input")) return;
   const r = route(), order = railed() ? "rail" : sideOrder();
   // What is listed, and in what order, rebuilds the list; what a listed session is doing is patched in place (patchSide).
-  const key = JSON.stringify([location.hash, hub.ready, hub.down, sideEdit, settingsProblems(), order, !!window.hubOrb, S.projects.map((p) => [p.name, p.display, p.icon, openReview(p), p.dreaming, p.needs]),
+  const key = JSON.stringify([location.hash, hub.ready, hub.down, sideEdit, settingsProblems(), order, inboxOn() && !!window.hubInbox, !!window.hubOrb, S.projects.map((p) => [p.name, p.display, p.icon, openReview(p), p.dreaming, p.needs]),
     S.sessions.map((s) => [s.id, s.title, s.project, s.alive, s.pinned, gone(s) ? s.state : ""]), order === "attention" ? attentionOrder().map((s) => [s.id, attentionKind(s)]) : order === "rail" ? [homeNeeds(), S.projects.map((p) => attention(p.name))] : null,
     expanded(), iconStamp, S.groups, saved.get("foldersShut", {}), catcherShown(), sidebarExtrasKey(), saved.get("termsOpen", {}), S.sessions.map((s) => s.kind === "shell" && shownState(s) === "shell" && s.created), Math.floor(Date.now() / 300000), saved.get("hub.tabs", []), [...workNow()], saved.get("quietShut", false), S.sessions.filter(isHandled).map((s) => s.id), saved.get("handledOpen", {})]);
   const live = sideNow();
@@ -988,8 +989,10 @@ const needsCount = (name) => attentionCounts(name ? sessionsOf(name) : S.session
 const homeNeeds = () => needsCount();
 const goToRow = () => h("button", { type: "button", class: "nav side-go", "data-key": "goto", onclick: () => { closeSide(); openPalette(); } },
   slot(uiIcon("find")), h("span", { class: "label", textContent: "Go to" }), h("kbd", { class: "side-kbd", "aria-hidden": "true", textContent: "⌘K" }));
+// With the inbox on, the bell on the top row carries what waits on you, and Home's row says nothing: one number in the sidebar.
+const sideBell = (cls) => phone.matches || !window.hubInbox ? null : hubInbox.bell(cls);
 const homeRow = (r) => {
-  const count = homeNeeds();
+  const count = inboxOn() ? 0 : homeNeeds();
   return h("a", { class: `nav ${r.name === "now" ? "on" : ""}`, href: "#/", onclick: closeSide, "aria-current": r.name === "now" ? "page" : undefined, "data-key": "home" },
     slot(uiIcon("home")), h("span", { class: "label", textContent: "Home" }), count ? h("span", { class: "count", textContent: count }) : null);
 };
@@ -1175,7 +1178,7 @@ function drawTree(r) {
   const foldQuiet = () => { saved.set("quietShut", !quietShut); sideKey = ""; drawSide(); const again = sideList.querySelector('[data-key="quiet"]'); if (again) again.focus({ preventScroll: true }); };
   const looseDrop = (e) => { const name = e.dataTransfer.getData("text/x-hub-project"); e.currentTarget.classList.remove("drop-on"); if (name && groupOf(name)) { e.preventDefault(); changeGroups({ op: "move", project: name, id: null }, "Out of its folder"); } };
   fill(sideList,
-    h("div", { class: "brand" }, slot(h("i")), h("span", { class: "label", textContent: "Context Hub" })),
+    h("div", { class: "brand" }, slot(h("i")), h("span", { class: "label", textContent: "Context Hub" }), sideBell()),
     sidePlaces(r, hubHome() ? null : projectTree(hubProject(), true)),
     screenBox,
     pinnedBand(r),
@@ -1192,7 +1195,7 @@ function drawTree(r) {
 }
 // The rail keeps what you supervise: each project's mark and an orb for every session still running under it.
 function drawRail(r) {
-  const count = homeNeeds();
+  const count = inboxOn() ? 0 : homeNeeds();  // with the inbox, its bell carries the count
   const item = (attrs, label, ...kids) => h("a", { ...attrs, class: `nav rail-item ${attrs.class || ""}`, "aria-label": label, onclick: closeSide }, slot(...kids));
   const railSession = (s) => {
     const shown = r.name === "session" && r.ids.includes(s.id);
@@ -1216,6 +1219,7 @@ function drawRail(r) {
   fill(sideList,
     h("div", { class: "brand" }, slot(h("i")), h("span", { class: "sr-only", textContent: "Context Hub" })),
     h("button", { type: "button", class: "nav rail-item side-go", "data-label": "Go to (⌘K)", "aria-label": "Go to", "data-key": "goto", onclick: () => openPalette() }, slot(uiIcon("find"))),
+    sideBell("nav rail-item"),
     item({ href: "#/", class: r.name === "now" ? "on" : "", "aria-current": r.name === "now" ? "page" : undefined, "data-key": "home" }, count ? `Home, ${count} ${count === 1 ? "needs" : "need"} you` : "Home", uiIcon("home"), count ? h("span", { class: "rail-count", "aria-hidden": "true" }) : null),
     item({ href: "#/brief", class: r.name === "brief" ? "on" : "", "aria-current": r.name === "brief" ? "page" : undefined, "data-key": "brief" }, "Brief", uiIcon("brief")),
     item({ href: "#/sessions", class: r.name === "sessions" ? "on" : "", "aria-current": r.name === "sessions" ? "page" : undefined, "data-key": "sessions" }, `Sessions, ${openSessions().length} open`, uiIcon("sessions")),
@@ -1736,7 +1740,8 @@ const drawAlerts = () => {
   const onHome = ["now", "sessions"].includes(route().name) || (!barred() && sideOrder() === "attention");
   // A project's Overview lists its own the same way: there the strip names only another project's.
   const listed = (s) => { const r = route(); return r.name === "project" && r.tab === "home" && r.project === ownerName(s); };
-  const asking = onHome ? [] : told.filter((s) => !askedInView(s.id) && !listed(s));
+  // At a desk the inbox's bell, always in sight at the top, says it: the card at the foot is for when the inbox is off.
+  const asking = onHome || (inboxOn() && !barred()) ? [] : told.filter((s) => !askedInView(s.id) && !listed(s));
   // Room for the card stays at the list's end while any waits, so it can come and go without the list moving.
   sideWrap.classList.toggle("docks", !barred() && asking.length > 0);
   const waiting = barred() ? asking : asking.filter((s) => !rowInSight(s.id));
@@ -1751,7 +1756,8 @@ const drawAlerts = () => {
       h("span", { class: "alert-text" }, h("b", { dir: "auto", textContent: bareTitle(s) || (ownerOf(s) || {}).display || s.project }),
         h("small", { dir: "auto" }, ownerOf(s) ? h("span", { class: "alert-proj" }, mark(ownerOf(s), 12), " ", ownerOf(s).display, " · ") : null, oneLine(s.asking) || "Needs your input"))),
     dismiss(s))),
-    more ? h("a", { class: "alert-more", href: "#/", "aria-label": `${more} more ${more === 1 ? "needs" : "need"} you, on Home`, textContent: barred() ? `${more} more` : `+${more}` }) : null,
+    more ? h("a", { class: "alert-more", href: "#/", "aria-label": `${more} more ${more === 1 ? "needs" : "need"} you, ${inboxOn() ? "in the inbox" : "on Home"}`, textContent: barred() ? `${more} more` : `+${more}`,
+      onclick: inboxOn() && window.hubInbox ? (e) => { e.preventDefault(); hubInbox.open(e.currentTarget); } : undefined }) : null,
     barred() && cards.length ? h("button", { class: "alert-next", type: "button", "data-key": "alert-next", title: "Next session that needs you", "aria-label": "Next session that needs you", onclick: nextForYou }, h("span", { textContent: "Next" }), svg(UI.chev)) : null);
   if (!was && cards.length && !barred() && !stillMotion() && alertsList.animate) alertsList.animate([{ opacity: 0, transform: "translateY(8px)" }, { opacity: 1, transform: "none" }], { duration: 160, easing: "cubic-bezier(.23, 1, .32, 1)" });
 };
@@ -1821,6 +1827,7 @@ const show = (key, build) => {
 };
 const render = () => {
   drawSide();
+  if (window.hubInbox) hubInbox.draw();
   drawTabs();
   drawStatus();
   drawAlerts();
@@ -2467,7 +2474,7 @@ const patchSide = () => {
   });
   const home = sideList.querySelector('.nav[data-key="home"]:not(.rail-item)');
   if (home) {
-    const count = homeNeeds(), had = home.querySelector(":scope > .count");
+    const count = inboxOn() ? 0 : homeNeeds(), had = home.querySelector(":scope > .count");  // the inbox's bell carries it
     if (!count && had) had.remove();
     else if (count && had) { if (had.textContent !== String(count)) had.textContent = count; }
     else if (count) home.append(h("span", { class: "count", textContent: count }));
@@ -2520,7 +2527,7 @@ function drawByAttention(r) {
   };
   const bands = ATTENTION_BANDS.map(([kind, word]) => [kind, word, order.filter((s) => attentionKind(s) === kind)]).filter(([, , list]) => list.length);
   fill(sideList,
-    h("div", { class: "brand" }, slot(h("i")), h("span", { class: "label", textContent: "Context Hub" })),
+    h("div", { class: "brand" }, slot(h("i")), h("span", { class: "label", textContent: "Context Hub" }), sideBell()),
     sidePlaces(r),
     screenBox,
     pinnedBand(r),
@@ -2720,18 +2727,21 @@ const drawPhoneBar = () => {
   document.body.classList.toggle("has-phone-bar", show);
   phoneBar.hidden = !show;
   if (!show) { drawn.delete(phoneBar); return; }
-  const r = route(), n = homeNeeds();
-  const at = r.name === "now" ? "home" : r.name === "sessions" ? "sessions" : r.name === "project" && r.tab === "new" ? "start" : r.name === "brief" ? "brief" : r.name === "project" || r.name === "new" ? "projects" : "";
-  const hot = S.sessions.filter((s) => attentionKind(s) === "needs").length;
-  if (!differs(phoneBar, at, n, hot, sideOpen())) return;
-  const slot_ = (key, word, icon, attrs, badge) => h(attrs.href ? "a" : "button", { ...attrs, type: attrs.href ? undefined : "button", class: `pb-item ${at === key ? "on" : ""}`, "data-key": `pb:${key}`, "aria-current": at === key ? "page" : undefined },
-    h("span", { class: "pb-icon" }, uiIcon(icon), badge ? h("span", { class: "pb-badge", textContent: badge > 99 ? "99+" : String(badge) }) : null), h("span", { class: "pb-word", textContent: word }),
-    badge ? h("span", { class: "sr-only", textContent: `, ${badge} ${badge === 1 ? "needs" : "need"} you` }) : null);
+  // With the inbox on, its tab takes Home's place (Home leads the drawer) and carries the one count; Sessions' goes.
+  const inbox = inboxOn() && window.hubInbox, c = inbox ? hubInbox.counts() : null, opened = inbox && hubInbox.isOpen();
+  const r = route(), n = inbox ? c.all : homeNeeds();
+  const at = opened ? "inbox" : r.name === "now" ? "home" : r.name === "sessions" ? "sessions" : r.name === "project" && r.tab === "new" ? "start" : r.name === "brief" ? "brief" : r.name === "project" || r.name === "new" ? "projects" : "";
+  const hot = inbox ? 0 : S.sessions.filter((s) => attentionKind(s) === "needs").length;
+  if (!differs(phoneBar, at, n, hot, sideOpen(), !!inbox, c && c.loud)) return;
+  const slot_ = (key, word, icon, attrs, badge, said) => h(attrs.href ? "a" : "button", { ...attrs, type: attrs.href ? undefined : "button", class: `pb-item ${at === key ? "on" : ""}`, "data-key": `pb:${key}`, "aria-current": at === key && attrs.href ? "page" : undefined },
+    h("span", { class: "pb-icon" }, uiIcon(icon), badge ? h("span", { class: `pb-badge ${key === "inbox" && !c.loud ? "calm" : ""}`, textContent: badge > 99 ? "99+" : String(badge) }) : null), h("span", { class: "pb-word", textContent: word }),
+    badge ? h("span", { class: "sr-only", textContent: said || `, ${badge} ${badge === 1 ? "needs" : "need"} you` }) : null);
   fill(phoneBar,
-    slot_("home", "Home", "home", { href: "#/" }, n),
+    inbox ? slot_("inbox", "Inbox", "bell", { "aria-haspopup": "dialog", "aria-expanded": opened ? "true" : "false", onclick: (e) => { if (sideOpen()) setSide(false); hubInbox.toggle(e.currentTarget); } }, n, `, ${hubInbox.labelOf(c).replace(/^Inbox, /, "")}`)
+      : slot_("home", "Home", "home", { href: "#/" }, n),
     slot_("sessions", "Sessions", "sessions", { href: "#/sessions" }, hot),
     slot_("start", "New", "plus", { onclick: () => newSession() }),
-    slot_("projects", "Projects", "folder", { "aria-haspopup": "true", "aria-expanded": sideOpen() ? "true" : "false", onclick: () => { setSide(!sideOpen()); drawPhoneBar(); } }),
+    slot_("projects", "Projects", "folder", { "aria-haspopup": "true", "aria-expanded": sideOpen() ? "true" : "false", onclick: () => { if (window.hubInbox) hubInbox.close(false); setSide(!sideOpen()); drawPhoneBar(); } }),
     slot_("brief", "Brief", "brief", { href: "#/brief" }));
 };
 document.addEventListener("focusin", (e) => { if (phone.matches && isTyping(e.target)) document.body.classList.add("typing"); });
@@ -2897,10 +2907,11 @@ const whose = (p) => h("span", { class: "hm-whose" }, mark(p, 15), h("span", { c
 const workLine = (s) => s.state === "closing" ? "Tidying up and writing a handoff" : s.activity ? `${DOING[s.activity.tool] || s.activity.tool} ${s.activity.target || ""}`.trim() : oneLine(s.now) || ORB_WORDS[s.orb] || "Working";
 // One session, or one dream at work, as a calm row: what it is, whose, the line under it, and how long.
 const calmRow = (row) => h("div", { class: `rv-row qrow ${row.read ? "read" : ""}`, "data-nav": row.nav, "data-drag-sid": row.sid && session(row.sid) ? row.sid : undefined,
-  onclick: (e) => { if (!e.target.closest("a, button")) go(row.href); } },
+  onclick: (e) => { if (!e.target.closest("a, button")) { if (row.open) row.open(); else go(row.href); } } },  // row.open: a way of its own to go there (the inbox's)
   rowOrb(row.state, ROW_ORB),
   h("span", { class: "q-main" },
-    h("span", { class: "hm-head" }, row.hubwide ? h("span", { class: "hub-mark", title: "Hub-wide", "aria-hidden": "true" }, uiIcon("hub")) : null, h("a", { class: "q-t", href: row.href, dir: "auto", title: row.title, textContent: row.title }), row.p ? whose(row.p) : null),
+    h("span", { class: "hm-head" }, row.hubwide ? h("span", { class: "hub-mark", title: "Hub-wide", "aria-hidden": "true" }, uiIcon("hub")) : null, h("a", { class: "q-t", href: row.href, dir: "auto", title: row.title, textContent: row.title,
+      onclick: row.open ? (e) => { if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); row.open(); } : undefined }), row.p ? whose(row.p) : null),
     row.line ? h("span", { class: "q-line", dir: "auto", title: row.line }, row.asks ? asksTag() : null, row.line) : null,
     row.crew ? h("span", { class: "q-line hm-crew", dir: "auto", title: row.crew, textContent: row.crew }) : null),
   row.facts && row.facts.length ? h("span", { class: "hm-facts" }, row.facts.map((f) => f === "tree" ? h("span", { class: "tree", role: "img", "aria-label": "Has its own worktree", title: row.treeTip }, svg(UI.branch))
@@ -2934,6 +2945,12 @@ const ASK_CALM = 800, ASK_OPENED = 400;  // ms: it came up by itself; you opened
 const ASK_ACTS = (d) => d.kind !== "question" && d.kind !== "review";
 const needRow = (s) => ({ nav: s.id, sid: s.id, href: `#/s/${s.id}`, state: s.state, name: bareTitle(s), title: s.state === "error" ? oneLine(s.error) || "Stopped with an error" : oneLine(s.asking) || "Needs your input", p: ownerOf(s), at: changedAt(s), hubwide: s.project === HUB, turn: (s.turn || {}).since || 0 });
 const needRowsOf = (sessions) => byAttention(sessions.filter((s) => attentionKind(s) === "needs")).map(needRow);
+// What waits on you, everywhere: Home leads with it and the inbox lists it (inbox.js), from these two, so the two never
+// disagree. Waiting: each session that asks or stopped, then what dreams left. Finished: every finished turn, read or not
+// (Home folds the read ones away; the inbox takes the unread).
+const waitingRows = () => [...needRowsOf(S.sessions), ...S.projects.flatMap((p) => dreamRows(p, false)).map((row) => ({ ...row, state: "needs" }))];
+const finishedNow = () => S.sessions.filter((s) => isDone(s) && !["needs", "handled"].includes(attentionKind(s)));
+const finishedRow = (s, onRead) => { const row = { ...rowOf(s), p: ownerOf(s), read: isRead(s) }; row.onRead = () => onRead(row); return row; };
 const DREAM_SAYS = {
   review: ["Review it", "A dream read the latest sessions and suggests this. Nothing changes until you tick it."],
   asks: ["Open Dreams", "A dream wrote these down because only a person can decide them."],
@@ -3282,14 +3299,14 @@ function pageNow() {
   ["focusin", "focusout"].forEach((name) => root.addEventListener(name, () => setTimeout(drawStatus)));
 
   const gather = () => {
-    rows.needs = [...needRowsOf(S.sessions), ...S.projects.flatMap((p) => dreamRows(p, false)).map((row) => ({ ...row, state: "needs" }))];
+    rows.needs = waitingRows();
     // Marked done: one that still works stays in Working, quiet, with its check; the rest go to the Earlier fold.
     const doneRow = (s) => ({ ...rowOf(s), p: ownerOf(s), read: true, facts: ["done"] });
     const busy = (s) => s.state === "working" || s.state === "closing";
     rows.handled = S.sessions.filter((s) => isHandled(s) && !busy(s)).map(doneRow);
     rows.working = [...S.sessions.filter(busy).sort((a, b) => b.created - a.created).map((s) => isHandled(s) ? doneRow(s) : { ...rowOf(s), p: ownerOf(s) }),
       ...S.projects.filter((p) => p.dreaming).map((p) => ({ nav: `d:${p.name}`, href: `#/p/${P(p.name)}/dreams`, state: "dreaming", title: "Dreaming", line: p.batch ? `Reading ${countOf(p.batch, "session")}` : "Reading the latest sessions", p }))];
-    rows.done = S.sessions.filter((s) => isDone(s) && !["needs", "handled"].includes(attentionKind(s))).map((s) => { const row = { ...rowOf(s), p: ownerOf(s), read: isRead(s) }; row.onRead = () => toggleRead(row); return row; }).sort((a, b) => (b.at || 0) - (a.at || 0));
+    rows.done = finishedNow().map((s) => finishedRow(s, toggleRead)).sort((a, b) => (b.at || 0) - (a.at || 0));
   };
   const lineOf = () => {
     const n = homeNeeds(), going = rows.working.length, over = rows.done.filter((r) => !r.read).length, lost = lostNow().length;
@@ -3382,7 +3399,8 @@ function pageNow() {
     // What you have dealt with, read or marked done, is one quiet fold: the newest first, a done one with its check.
     const unread = rows.done.filter((r) => !r.read || kept.has(r.sid)), earlier = [...rows.done.filter((r) => r.read && !kept.has(r.sid)), ...rows.handled].sort((a, b) => (b.at || 0) - (a.at || 0));
     done.set([...capped(unread, allDone, phone.matches ? 5 : 8, "done-more", () => { allDone = true; draw(true); }),
-      earlier.length ? row_("read", [earlier.length, readOpen], () => foldButton("done-read", `${earlier.length} earlier`, readOpen, () => { readOpen = !readOpen; draw(true); })) : null, ...(readOpen ? earlier.map(keepRow) : [])], { n: rows.done.filter((r) => !r.read).length });
+      earlier.length ? row_("read", [earlier.length, readOpen], () => foldButton("done-read", `${earlier.length} earlier`, readOpen, () => { readOpen = !readOpen; draw(true); })) : null, ...(readOpen ? earlier.map(keepRow) : [])], { n: rows.done.filter((r) => !r.read).length,
+      side: rows.done.filter((r) => !r.read).length > 1 ? row_("read-all", [], () => h("button", { type: "button", class: "rv-link", "data-key": "home-read-all", textContent: "Mark all read", onclick: () => { const ids = rows.done.filter((r) => !r.read).map((r) => r.sid); setRead(ids, true); toast(`Marked ${ids.length} read`); draw(true); } })) : null });
     const acts = data ? [...data.activity, ...closedStory(S.sessions.filter((s) => !isDone(s)))].sort((a, b) => b.at - a.at) : [];
     if (oneDay && !project(oneDay.name)) oneDay = null;
     if (oneDay) { if (differs(told.body, oneDay, data && data.projects[oneDay.name], dayWord(Date.now() / 1000), iconStamp)) told.set(dayStory()); }
@@ -6509,6 +6527,7 @@ function pageSession(startLayout) {
       })() : null) : null;
     const menuAnchor = () => entry.head.querySelector('[data-key="more"]') || entry.head;
     const moreItems = () => [
+      ...(phone.matches ? markItems(s) : []),  // on a phone the sheet is long: the marks lead it
       ...(!phone.matches ? [
         live && s.project !== HUB ? { name: entry.pending === "mode" ? "Switching mode…" : `Mode: ${modeName(s.mode) || "Not known"}`, icon: "mode", run: () => { if (!entry.pending) popover(menuAnchor(), [{ group: "Mode" }, ...modeItems]); } } : null,
         live ? { name: entry.pending === "model" ? "Switching model…" : `Model: ${modelName(s.model) || "Not known"}`, icon: "model", run: () => { if (!entry.pending) popover(menuAnchor(), [{ group: "Model" }, ...modelItems]); } } : null,
@@ -6529,7 +6548,6 @@ function pageSession(startLayout) {
         s.project !== HUB && project(s.project) ? { name: `Go to ${project(s.project).display}`, icon: "folder", run: () => go(`#/p/${P(s.project)}`) } : null,
         { group: ids.length > 1 ? `Open together: ${ids.length}` : "Several at once" },
         ids.length < MAX_PANES ? { name: "Open another beside", icon: "split", run: () => pickInto() } : null,
-      ...(phone.matches ? markItems(s) : []),  // on a phone the sheet is long: the marks lead it
         ids.length > 1 ? { name: "Close this pane", icon: "close", say: s.alive ? "The session keeps running" : undefined, run: () => goLayout(layoutWithout(layout, s.id)) } : null,
         ...wholeSplit().filter((item) => !item.group),
       ].filter(Boolean) : []),
@@ -10434,6 +10452,7 @@ function openPalette() {
       { text: "New session", where: p.display, mark: p, run: () => newSession(p.name) },
     ]),
     { text: "Home", keys: "g h", run: () => go("#/") },
+    ...(inboxOn() && window.hubInbox ? [{ text: "Inbox", where: "What waits on you", icon: "bell", keys: "g i", run: () => setTimeout(() => hubInbox.open()) }] : []),
     { text: "Brief", where: "The best way to ask Claude", icon: "brief", run: () => go("#/brief") },
     { text: "Playbook", where: "Every way to work with Claude", icon: "brief", run: () => go("#/brief/playbook") },
     { text: "Sessions", where: "Every project's", icon: "sessions", keys: "g a", run: () => go("#/sessions") },
@@ -11253,7 +11272,7 @@ const projectHere = () => {
   return key && key.startsWith("p:") ? key.slice(2) : null;
 };
 const inProject = (tab) => () => { const name = projectHere(); if (name) go(`#/p/${P(name)}/${tab}`); else toast(`Choose a project first, then g ${tab[0]}`); };
-const CHORDS = { ",": () => go("#/settings"), h: () => go("#/"), a: () => go("#/sessions"), d: inProject("dreams"), m: inProject("memory"), n: () => newSession(projectHere() || undefined), s: () => { side.contains(document.activeElement) || moveSide(0); } };
+const CHORDS = { ",": () => go("#/settings"), h: () => go("#/"), i: () => { if (inboxOn() && window.hubInbox) hubInbox.open(); }, a: () => go("#/sessions"), d: inProject("dreams"), m: inProject("memory"), n: () => newSession(projectHere() || undefined), s: () => { side.contains(document.activeElement) || moveSide(0); } };
 let chordTimer = null;
 const chording = () => chordTimer !== null;
 const endChord = () => { clearTimeout(chordTimer); chordTimer = null; drawStatus(); };
@@ -11277,7 +11296,7 @@ window.addEventListener("keydown", (e) => {
   }
   if (isPrefix(e)) {
     e.preventDefault();
-    if (!document.querySelector("dialog[open]:not(.keys-help), .popup")) armPrefix();
+    if (!document.querySelector("dialog[open]:not(.keys-help), .popup, .inbox-panel")) armPrefix();
     return;
   }
   // This listener runs first (capture). Esc inside something that closes itself on Esc is that thing's, not "go up a page".
@@ -11288,7 +11307,7 @@ window.addEventListener("keydown", (e) => {
   if (crewIn && crewIn.crewLeave) { e.preventDefault(); crewIn.crewLeave(); return; }  // and Esc in the crew goes back to the conversation
   if (key === "Escape" && document.querySelector("dialog.keys-help") && !(e.target.closest && e.target.closest(".xterm"))) { e.preventDefault(); document.querySelector("dialog.keys-help").close(); return; }
   if (key === "Escape" && toastEl.classList.contains("sticky") && !(e.target.closest && e.target.closest(".xterm"))) { e.preventDefault(); hideToast(); return; }
-  if (document.querySelector("dialog[open]:not(.keys-help), .popup, .crew-sheet")) return;
+  if (document.querySelector("dialog[open]:not(.keys-help), .popup, .crew-sheet, .inbox-panel")) return;
   if (peekOpen && !e.metaKey && !e.ctrlKey && !e.altKey && (peekOpen.box.contains(e.target) || e.target === document.body)) return;  // the peek's own: 1 answers and n is its Next, not the page's under it
   if (key === "Escape" && sideEdit.id) { e.preventDefault(); closeEdit(); return; }
   if (key === "Escape" && sideOpen()) { e.preventDefault(); closeSide(); return; }
