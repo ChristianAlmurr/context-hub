@@ -183,6 +183,16 @@ for key in ("deny", "allow"):
 for event, wanted in new["hooks"].items():
     have = cur.setdefault("hooks", {}).setdefault(event, [])
     have += [x for x in wanted if x not in have]
+# A helper Claude Code starts in a worktree of its own gets memory/ through symlinkDirectories (Claude Code turns git hooks
+# off for the worktrees it makes, so the post-checkout link never runs there) and starts from this checkout's commit
+# (baseRef "head"; the default branches from the remote's default branch). The repo's own choices stay: its other
+# directories, and a baseRef it set itself. A worktree value that isn't an object is the repo's to put right, and is left.
+tree = cur.setdefault("worktree", {})
+if isinstance(tree, dict):
+    links = tree.setdefault("symlinkDirectories", [])
+    if isinstance(links, list):
+        links += [d for d in new["worktree"]["symlinkDirectories"] if d not in links]
+    tree.setdefault("baseRef", new["worktree"]["baseRef"])
 save(settings, cur)
 
 # Personal: this machine's path to the store, in the file git ignores.
@@ -192,6 +202,13 @@ dirs = cur.setdefault("permissions", {}).setdefault("additionalDirectories", [])
 store = f"~/agent-memory/{name}"
 if store not in dirs:
     dirs.append(store)
+# A helper in a worktree with no copy of the scripts (the kit not committed) is sent to this checkout's memwrite.py by its
+# start note (memory_context.borrowed). That spelling needs its own allow rule, and the path is this machine's. Claude Code
+# reads this file at the main checkout's root for its worktrees too.
+rule = f"Bash(python3 {os.path.realpath(repo)}/scripts/memwrite.py *)"
+allow = cur["permissions"].setdefault("allow", [])
+if isinstance(allow, list) and rule not in allow:
+    allow.append(rule)
 save(local, cur)
 
 if updated != text:

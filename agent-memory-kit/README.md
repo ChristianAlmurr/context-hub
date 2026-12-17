@@ -137,7 +137,40 @@ A new store starts on the hourly scheduler, with the alert, a generated index an
 `memwrite.py` commits every write. Inside a project repo, those commits land on the working branch, and in a jj repo each one also leaves a stray copy of the uncommitted work. In a shared repo your notes would also reach your teammates.
 
 ### Agents in git worktrees
-The installer adds a `post-checkout` hook, so `git worktree add` links `memory/` by itself. `link-worktrees.sh` also links worktrees that already exist. Every link points at the same store and the same lock, so the hash check still protects them. A worktree on a branch from before the kit reached main has the link but not the scripts, so its agents get the memory only after that branch merges main. jj workspaces don't run git hooks, so link those by hand.
+A helper Claude Code starts in a worktree of its own (`isolation: "worktree"` on the Agent tool, or an agent with
+`isolation: worktree` in its frontmatter) and a session started with `claude --worktree` both get the memory, and start
+from your commit:
+
+- The kit's settings name `memory` in `worktree.symlinkDirectories`, so Claude Code links it into every worktree it makes.
+  Claude Code turns git hooks off for those worktrees, so the `post-checkout` hook doesn't run there.
+- `worktree.baseRef` is `"head"`, so a helper starts from the commit you are on, not from the remote's default branch.
+  The default is the remote's branch. A helper started from it doesn't have your branch's work, and may not have the
+  kit's scripts.
+- When you launch such a helper, a hook (`worktree_context.py`) tells your session which commit it starts from, and how
+  many changed and untracked files it won't see. It names the first few and never a name that looks like a secret's.
+  It says nothing when your tree is clean, and nothing in a repo listed as `no_vcs` in Context Hub's config.
+
+Install and sync write both keys, and keep a repo's own: other directories are added to, and a `baseRef` the repo set
+is left alone (`amk status` says what that means). A worktree made with `git worktree add` (Context Hub's way) is linked
+by the `post-checkout` hook, and `link-worktrees.sh` links worktrees that already exist. Every link points at the same
+store and the same lock, so the hash check still protects them.
+
+Where it can't work, or works only in part:
+
+- **The kit not committed:** the worktree is made from a commit with no `scripts/`. A helper still gets `memory/` and
+  the memory at start, because Claude Code reads the settings and `CLAUDE.md` from the main checkout. Its start note
+  sends it to the main checkout's `memwrite.py`, which writes the same store, and the machine's local settings allow
+  that path. A `claude --worktree` session there gets `memory/` and nothing else of the kit, because it reads the
+  worktree's own settings. Commit the kit to give it the rest.
+- **jj:** in a colocated repo the helper's worktree is a git worktree at git's `HEAD`, which is jj's `@-`. What is in `@`
+  is missing, and the hook names it. In a repo with no `.git`, Claude Code makes no worktree and the helper doesn't start.
+  The kit doesn't install there either. A `WorktreeCreate` hook could make one, but it replaces Claude Code's git
+  worktrees for every repo it applies to, and Claude Code doesn't remove what it made. jj workspaces don't run git hooks,
+  so link those by hand.
+- **A worktree on a branch from before the kit reached it** has the link but not the scripts, as above.
+
+`amk status` lists a repo whose settings lack either key, and a worktree with no link, with the sync that puts it right.
+`python3 scripts/worktree_context.py check` gives the same for every store, reading files and running no git.
 
 ### Changing the kit
 The kit is a git repo. Each repo keeps its own copy, so after a change run `sh agent-memory-kit/sync-kit.sh` and commit the result in each repo. It keeps each repo's Steering block and settings.
@@ -154,7 +187,7 @@ A `CLAUDE.md` from before the markers is migrated once, on its first sync. Its `
 
 - `python3 scripts/memcheck.py`: is this store intact?
 - `agent-memory-kit/bin/amk status`: every store on one line (the last check and what it said, the last dream, the newest proposal and how much of it is ticked, how its dreams are started (`checks hourly, dreams when idle` on the scheduler), how many problems). A store on the scheduler whose job launchd has not loaded is a problem (it asks `launchctl print`, which only reads; `AGENT_MEMORY_LAUNCHCTL=none` asks nothing), and so is a store on the scheduler that still has a daily job of its own, the dream's or the fixer's. `amk status <store>` gives one store in full and `--json` the same for programs. It only reads. The index has a fixed room, so as a store grows it shows a smaller share of `project/`: when that share is under 40%, the store's line says so, with how many lines came this week (`index shows 21% of 172 lines (+32 this week)`), and a healthy store's line stays as it was.
-- `sh tests/test-kit.sh`: every rule, offline, in a throwaway HOME. About two minutes, no cost. `sh tests/test-kit.sh "$(command -v python3)"` runs the scripts and `amk` under that Python. It always ends with a line that says how it went.
+- `sh tests/test-kit.sh`: every rule, offline, in a throwaway HOME. About seven minutes, no cost. It runs `tests/test-worktrees.py`, which drives the real `claude` against a stand-in for the model (`tests/standin/`, offline, about 25 s) and skips with one line when `claude` isn't installed. `sh tests/test-kit.sh "$(command -v python3)"` runs the scripts and `amk` under that Python. It always ends with a line that says how it went.
 - `python3 eval/memory_proof.py`: does the memory help? Five small tasks, the same with the memory and without it, graded by code. On its own it is a dry run: it checks that each grader can tell right from wrong, says how many sessions a run would start and what it could cost, and starts none. `--run --budget <dollars>` starts real Claude sessions and spends money.
 - `bash tests/test-live.sh`: the whole loop with real agents in a throwaway project. Run it after changing the kit.
 - `sh tests/live-fixer.sh`: the fixer once with a real Claude in a throwaway project, and its sandbox on its own. Run it after changing the fixer.
