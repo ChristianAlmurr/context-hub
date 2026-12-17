@@ -126,6 +126,12 @@ Terminal, shows each helper as a live tile, or, switched to **Map**, what each o
 sent is a point on a timeline along the top; click one to go back to it in the chat. Both views fit the pane: one, two
 or four panes, or a phone.
 
+**See what each prompt changed.** In the chat, a prompt that made Claude edit files gets one quiet line in its bubble:
+how many files, and the lines added and removed ("2 files +7 −1"). Click it for the files and each edit's diff. It is read
+from the conversation, so it covers Claude's edits and its helpers'; when Claude also ran commands, it says "and
+commands", since what a command changed can't be known. The timeline's card shows the same counts. Turn it off in
+Settings › Features.
+
 **Record a lesson.** When an agent hits a trap and finds the fix, the protocol in `CLAUDE.md` tells it to write one
 line, with its evidence:
 

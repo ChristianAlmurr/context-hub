@@ -1278,6 +1278,22 @@ the hub's turn clock.
 **Not open.** A sidebar row's subagent line (`feature_subagents`) also counts a workflow, background commands and
 monitors, and shows the loop's countdown. Its rows link to the session's Crew view, or its Map for a workflow.
 
+**What each prompt changed** (`hub_turns.py`, Settings › Features › **What each prompt changed**,
+`feature_prompt_changes`). From the transcript only: every Edit, MultiEdit, Write and NotebookEdit between one prompt and
+the next whose result came back without an error, plus a subagent's edits, which count for the prompt that started it
+(a workflow's agents don't). The reader (`hub_agents`) keeps counts and the byte offsets of each edit's call and result,
+never the text, so it stays as cheap as the rest of the digest; `GET /api/sessions/<id>/turn?n=<prompt>` reads those
+lines again and builds the diff: Claude Code's own `structuredPatch` (exact, with line numbers as the file was then),
+all lines added for a Write that made a file, or, with neither, the hunks rebuilt from `old_string` and `new_string`
+with no line numbers, said in the sheet. Counts add up each edit, so a line changed twice counts twice; the sheet shows
+each edit in turn ("edit 2 of 3"). A shell command can change files too, but the transcript can't say which: a turn
+that ran a command that isn't plainly read-only (`hub_turns.may_write`) says "and commands", and nothing is guessed.
+Files the hub never shows (`.env`, keys) are named with no text. Where it shows: one quiet line in your prompt's bubble
+in the chat and the record ("2 files +7 −1"), only when the prompt edited a file, and one line in the timeline's card.
+The line opens **What prompt #n changed** over the conversation, under the pane's head: the whole pane up to 1100 px
+wide, a 760 px sheet beside the chat in a wider one, the screen's width on a phone with the files folded. Esc or
+Close gives the keys back to the line. It never reverts, snapshots or touches git. `tests/promptdiff_check.py`.
+
 ## What a session shares
 
 Links and file paths on screen are clickable, including ones wrapped across two rows. In the chat they show inside the conversation (see The chat). Paste or drop a file into a
