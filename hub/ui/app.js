@@ -1003,7 +1003,7 @@ const drawSide = () => {
   // What is listed, and in what order, rebuilds the list; what a listed session is doing is patched in place (patchSide).
   const key = JSON.stringify([location.hash, hub.ready, hub.down, sideEdit, settingsProblems(), order, inboxOn() && !!window.hubInbox, !!window.hubOrb, S.projects.map((p) => [p.name, p.display, p.icon, openReview(p), p.dreaming, p.needs]),
     S.sessions.map((s) => [s.id, s.title, s.project, s.alive, s.pinned, gone(s) ? s.state : ""]), order === "attention" ? attentionOrder().map((s) => [s.id, attentionKind(s)]) : order === "rail" ? [homeNeeds(), S.projects.map((p) => attention(p.name))] : null,
-    expanded(), iconStamp, S.groups, saved.get("foldersShut", {}), catcherShown(), sidebarExtrasKey(), saved.get("termsOpen", {}), S.sessions.map((s) => s.kind === "shell" && shownState(s) === "shell" && s.created), Math.floor(Date.now() / 300000), saved.get("hub.tabs", []), [...workNow()], saved.get("quietShut", false), S.sessions.filter(isHandled).map((s) => s.id), saved.get("handledOpen", {})]);
+    expanded(), iconStamp, S.groups, saved.get("foldersShut", {}), catcherShown(), sidebarExtrasKey(), saved.get("termsOpen", {}), S.sessions.map((s) => s.kind === "shell" && shownState(s) === "shell" && s.created), Math.floor(Date.now() / 300000), saved.get("hub.tabs", []), [...workNow()], saved.get("quietShut", false), S.sessions.filter(isHandled).map((s) => s.id), saved.get("handledOpen", {}), S.hubwide && S.hubwide.home]);  // the home project decides where hub-wide sessions sit
   const live = sideNow();
   if (key === sideKey) { if (live !== sideLive) { sideLive = live; patchSide(); keepTip(); } return; }
   sideKey = key; sideLive = live;
