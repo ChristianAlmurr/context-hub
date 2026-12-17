@@ -1494,6 +1494,21 @@ in Settings, and where those are empty, from what the browser remembered before.
 script, Open Claude) takes the defaults on the server. **Use these everywhere** makes every project forget its own
 choice. The model list there replaces the built-in one in every picker; a session can start with any model in it.
 
+**Launch presets** (Settings › Features › Launch presets, `feature_presets`; the list is the `start_presets` setting,
+so every device has it and only the person writes it, through `PUT /api/settings`). A preset is a name and a set of
+what New session already offers: mode, model, effort, worktree on or off, Code Mode. Nothing new is offered. On the New
+session page (not a hub-wide one, not a plain terminal) the presets are a row of chips above Mode, shown only when there
+is one; a chip is on while the choices below are exactly its own, and choosing it sets them, nothing more: Start
+still starts, and a mode of Skip permissions still meets Claude Code's own question. **Save as preset**, at the end of
+the extras row, names the current choices in place (Enter saves, Esc puts the link back); it steps aside while the
+choices are a preset already, and it is the only trace of the feature for someone with none. A preset that skips
+permissions carries the rose edge warnings carry, on its chip and its row. Settings › New sessions › Presets renames,
+reorders, deletes and makes one the default: New session then starts with it, over the project's last choice. The
+server refuses a default that skips permissions, two defaults, two names alike (case aside), over eight, or a mode,
+effort or model id New session can't use; a model is checked for its form only, so a preset outlives a change to the
+model list (a model the picker no longer offers falls back to the first). On a phone the chips are one row that
+scrolls sideways, each 44 px tall. `tests/profiles_check.py`.
+
 The Dream Catcher's switch is kept in its own file, `<state>/dream-catcher/settings.json`, as its page writes it;
 Settings writes the same file, so there is one switch. `"dream_catcher_auto"` at the top of the config is only the
 starting point before the switch is first used, and Health says when the two disagree.

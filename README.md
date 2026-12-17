@@ -81,6 +81,7 @@ Claude Code deletes transcripts after 30 days. The kit keeps a scrubbed copy of 
 | **Browser and device preview** | A session's dev server on `localhost`, opened from your phone through the hub |
 | **Themes** | Midnight ink (dark), Paper (light) or follow the system, with your own accent colour |
 | **Code Mode** | An option for new project sessions that starts Claude Code in Code Mode |
+| **Launch presets** | Save how you like to start a session (mode, model, effort, worktree, Code Mode) under a name and pick it on New session; one can be the default, never one that skips permissions |
 | **New project** | A new folder or ones you have, what matters there if you want to say it, a list of what Create will do, and a first session to start with |
 | **Code map** | Optional: [Graphify](https://pypi.org/project/graphifyy/) maps a project's code on your Mac, without AI, so you and your sessions can look up who calls what. Any project, new or old, has it in its Code map tab, as a list or a graph. Off until you turn it on |
 | **Brief** | Say what you want; get the best way to ask Claude for it, with the model, the techniques that fit and why. Its Playbook lists every command you have and marks new ones |
