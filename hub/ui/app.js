@@ -747,12 +747,21 @@ const syncSide = () => {
   const button = top_.querySelector(".menu-btn");
   if (button) button.setAttribute("aria-expanded", sideOpen() ? "true" : "false");
 };
+// Whether the last thing pressed was a key: a focus handed back after a tap shows no ring, one after a key does.
+let keyedLast = false;
+addEventListener("keydown", () => { keyedLast = true; const at = document.activeElement; if (at && at.classList) at.classList.remove("calm-focus"); }, true);
+addEventListener("pointerdown", () => { keyedLast = false; }, true);
+const focusBack = (el) => {
+  if (!el) return;
+  if (!keyedLast) { el.classList.add("calm-focus"); el.addEventListener("blur", () => el.classList.remove("calm-focus"), { once: true }); }
+  el.focus({ preventScroll: true });
+};
 function setSide(open) {
   const was = sideOpen(), inside = side.contains(document.activeElement);
   document.body.classList.toggle("side-open", open);
   syncSide();
   if (open && !was) { const first = side.querySelector("a, button"); if (first) first.focus({ preventScroll: true }); }
-  if (!open && was && inside) { const button = top_.querySelector(".menu-btn"); if (button) button.focus({ preventScroll: true }); }
+  if (!open && was && inside) focusBack(top_.querySelector(".menu-btn"));
 }
 function closeSide() { setSide(false); }
 window.addEventListener("hashchange", () => { if (phone.matches && sideOpen()) closeSide(); });  // going back with the drawer open must not leave it over the next page

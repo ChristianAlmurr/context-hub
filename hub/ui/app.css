@@ -5027,6 +5027,8 @@ a.crew-what { color: inherit; text-decoration: none; }
 .preset-chip.on { background-color: var(--accent-wash); color: var(--accent-ink); box-shadow: inset 0 0 0 1px var(--accent-ink); }
 .preset-chip.skips { padding-left: 14px; box-shadow: inset 2px 0 0 var(--trouble), inset 0 0 0 1px var(--line2); }
 .preset-chip.skips.on { box-shadow: inset 2px 0 0 var(--trouble), inset 0 0 0 1px var(--accent-ink); }
+.preset-chip.on:focus-visible { box-shadow: none; outline-offset: 0; }  /* one outline, not the chosen edge and the focus ring */
+.preset-chip.skips.on:focus-visible { box-shadow: inset 2px 0 0 var(--trouble); }
 @media (hover: hover) { .preset-chip:not(.on):hover { box-shadow: inset 0 0 0 1px var(--edge); } .preset-chip.skips:not(.on):hover { box-shadow: inset 2px 0 0 var(--trouble), inset 0 0 0 1px var(--edge); } }
 .preset-chip.new { animation: rise .16s var(--out); }
 .preset-warn-glyph { display: inline-flex; flex: none; margin-inline-end: 6px; color: var(--trouble); }  /* a shape as well as the rose edge: not colour alone */
@@ -5078,3 +5080,5 @@ a.crew-what { color: inherit; text-decoration: none; }
 }
 /* The bell on Home lands on Home's first waiting row: a brief wash says that is where it went. */
 .hm-found { animation: crew-found 1.2s var(--out); }
+/* Focus handed back after a tap (the drawer's menu button): no ring until a key is pressed. */
+.calm-focus:focus-visible { outline: none; box-shadow: none; }
