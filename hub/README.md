@@ -183,9 +183,10 @@ notice at the foot of the page. `tests/guards_check.py` checks the reading, `tes
 
 **History** is the third view (`#/p/<name>/memory/changes`; not `history`, which is a folder of the store), offered whenever
 the Features switch **Memory history and check** (`feature_memory_history`) is on; an empty log says so in the view, so
-the bar never shifts as the log answers.
+the bar never shifts as the log answers. Switched off, its address opens Lessons.
 It is the kit's own record, never a log of the hub's: each row of the store's `CHANGELOG.md`, newest first and a day at a
-time, says what the write did ("Edited a line in gotchas"), who made it (an agent's name, `dream`, `you`) and its why. A
+time, says what the write did ("Edited a line in Traps": the shared files go by Lessons' names, Traps, Decisions and How it
+fits together), who made it (an agent's name, `dream`, `you`) and its why. A
 row opens to its diff: `git blame` of the row's line in `CHANGELOG.md` names the commit that wrote it (the log only
 grows), and `git show` of that commit for the row's file is the change; a store outside git shows the log's own before
 and after. **Undo this write** is the kit's guarded undo (`memwrite.undo` as `human`, through `hub_kit.undo`), a new write
