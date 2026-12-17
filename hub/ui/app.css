@@ -4912,6 +4912,11 @@ a.crew-what { color: inherit; text-decoration: none; }
 .preset-chip.skips.on { box-shadow: inset 2px 0 0 var(--trouble), inset 0 0 0 1px var(--accent-ink); }
 @media (hover: hover) { .preset-chip:not(.on):hover { box-shadow: inset 0 0 0 1px var(--edge); } .preset-chip.skips:not(.on):hover { box-shadow: inset 2px 0 0 var(--trouble), inset 0 0 0 1px var(--edge); } }
 .preset-chip.new { animation: rise .16s var(--out); }
+.preset-warn-glyph { display: inline-flex; flex: none; margin-inline-end: 6px; color: var(--trouble); }  /* a shape as well as the rose edge: not colour alone */
+.preset-warn-glyph svg { width: 13px; height: 13px; }
+.preset-note { margin: 8px 0 0; color: var(--soft); font-size: calc(13 * var(--tp)); }
+.preset-full { font-size: calc(13 * var(--tp)); }
+.set-row .preset-rules { grid-column: 1 / -1; margin: 8px 0 0; }  /* inside the Effort row, under the three it speaks of */
 .preset-save { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; flex-basis: 100%; }  /* naming takes a line of its own under the extras */
 .preset-save .preset-name-in { width: min(240px, 100%); min-height: 32px; padding: 0 8px; border: 0; font: inherit; background: var(--raise); color: var(--ink); box-shadow: inset 0 0 0 1px var(--line2); }
 .preset-save .preset-name-in:focus { outline: none; box-shadow: inset 0 0 0 1px var(--accent-ink); }
@@ -4940,6 +4945,10 @@ a.crew-what { color: inherit; text-decoration: none; }
 @media (max-width: 760px), (pointer: coarse) and (max-height: 500px) {
   /* A phone: one row of chips that scrolls sideways, each a finger's size */
   .preset-chips { flex-wrap: nowrap; overflow-x: auto; scroll-snap-type: x proximity; scrollbar-width: none; }
+  /* More chips past the edge: that edge fades, so the row reads as one that scrolls */
+  .preset-chips.more-right { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent); }
+  .preset-chips.more-left { -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 40px), transparent); mask-image: linear-gradient(to left, #000 calc(100% - 40px), transparent); }
+  .preset-chips.more-left.more-right { -webkit-mask-image: linear-gradient(to right, transparent, #000 40px, #000 calc(100% - 40px), transparent); mask-image: linear-gradient(to right, transparent, #000 40px, #000 calc(100% - 40px), transparent); }
   .preset-chips::-webkit-scrollbar { display: none; }
   .preset-chip { flex: none; min-height: 44px; max-width: 72vw; scroll-snap-align: start; }
   .preset-save .preset-name-in { min-height: 44px; font-size: 16px; flex: 1 1 160px; }

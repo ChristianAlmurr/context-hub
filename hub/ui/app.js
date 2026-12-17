@@ -79,6 +79,7 @@ const UI = {
   brief: '<path d="M9.5 2.5h-6v11h9v-5"/><path d="M6 10.5 6.4 8 12 2.4l1.8 1.8-5.6 5.6Z"/>',
   catcher: '<circle cx="8" cy="6" r="4.5"/><path d="M8 3.6 10.4 6 8 8.4 5.6 6Z"/><path d="M5 10.4v4M8 10.5v4.5M11 10.4v4"/>',
 };
+UI.warn = '<path d="M8 2.5 14 13H2Z"/><path d="M8 6.5v3"/><path d="M8 11.3v.2"/>';  // a warning: what skips permissions
 UI.edit = '<path d="M3 13l.7-3L11 2.7l2.3 2.3L6 12.3 3 13Z"/><path d="m9.5 4.2 2.3 2.3"/>';
 // Header actions: a pane gains another beside it, fills the split, and goes back. Mode and model each have their own mark.
 UI.splitAdd = '<rect x="2" y="2.5" width="6" height="11" rx="1"/><path d="M12 5.5v5M9.5 8h5"/>';
@@ -3604,12 +3605,26 @@ function composer({ name, full, splitWith, pick, unpicked = false }) {
     choose.querySelectorAll("[role=radiogroup]")[where].querySelector("[aria-checked=true]").focus();
   };
   const focusKey = (key) => { const el = choose.querySelector(`[data-key="${CSS.escape(key)}"]`); if (el) el.focus(); };
+  // The chips' arrows, as Mode's tiles: the choice follows the focus. A row that scrolls (a phone) fades the edge that has more.
+  const presetKeys = (e) => {
+    const by = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+    if (!by) return;
+    e.preventDefault();
+    const group = [...e.currentTarget.parentNode.children], next = group[(group.indexOf(e.currentTarget) + by + group.length) % group.length];
+    const key = next.dataset.key;
+    next.click(); focusKey(key);
+  };
+  const presetFade = (row) => { row.classList.toggle("more-right", row.scrollLeft + row.clientWidth < row.scrollWidth - 2); row.classList.toggle("more-left", row.scrollLeft > 2); };
   const presetsHere = () => full && !p.hub && !shell ? presets() : [];
   const presetOn = (x) => x.mode === prefs.mode && x.model === prefs.model && (x.effort || "") === (prefs.effort || "") && !!x.code === codeMode() && !!x.worktree === wantsTree();
+  // A chip fills in the choices below; the project keeps them only once a session starts with them (Start keeps them).
+  let presetNote = "";
   const usePreset = (x) => {
-    prefs.mode = x.mode; if (knownModel(x.model)) prefs.model = x.model; prefs.effort = x.effort || ""; prefs.code = !!x.code;
+    prefs.mode = x.mode; prefs.effort = x.effort || ""; prefs.code = !!x.code;
+    presetNote = knownModel(x.model) ? "" : `Its model, ${x.model}, isn't offered now. Pick one below.`;
+    if (!presetNote) prefs.model = x.model;
     touched = true; isolate = !!x.worktree; justSaved = "";
-    keep(); paint(); focusKey(`preset:${x.name}`);
+    paint(); focusKey(`preset:${x.name}`);
   };
   const savePreset = async () => {
     const title = nameInput.value.trim().replace(/\s+/g, " ");
@@ -3623,13 +3638,16 @@ function composer({ name, full, splitWith, pick, unpicked = false }) {
   const presetRow = () => {
     const list = presetsHere();
     if (!list.length) return null;
+    // A radio group, as Mode is: one Tab stop (the chip that's on, else the first), arrows move the choice.
+    const anyOn = list.some(presetOn);
     return h("div", { class: "choice presets" }, h("h2", { id: "presets-h", textContent: "Presets" }),
-      h("div", { class: "preset-chips", role: "group", "aria-labelledby": "presets-h" }, list.map((x) => {
+      h("div", { class: "preset-chips", role: "radiogroup", "aria-labelledby": "presets-h", onscroll: (e) => presetFade(e.currentTarget) }, list.map((x, i) => {
         const on = presetOn(x), skips = x.mode === "bypassPermissions";
-        return h("button", { type: "button", class: `preset-chip ${on ? "on" : ""} ${skips ? "skips" : ""} ${x.name === justSaved ? "new" : ""}`, "aria-pressed": on ? "true" : "false", "data-key": `preset:${x.name}`,
-          title: `${x.name}: ${presetFacts(x)}`, onclick: () => { if (!presetOn(x)) usePreset(x); } },
-          h("span", { class: "preset-label", dir: "auto", textContent: x.name }), h("span", { class: "sr-only", textContent: `: ${presetFacts(x)}` }));
-      })));
+        return h("button", { type: "button", class: `preset-chip ${on ? "on" : ""} ${skips ? "skips" : ""} ${x.name === justSaved ? "new" : ""}`, role: "radio", "aria-checked": on ? "true" : "false", tabIndex: on || (!anyOn && !i) ? 0 : -1, "data-key": `preset:${x.name}`,
+          title: `${x.name}: ${presetFacts(x)}`, onclick: () => { if (!presetOn(x)) usePreset(x); }, onkeydown: presetKeys },
+          skips ? h("span", { class: "preset-warn-glyph", "aria-hidden": "true" }, uiIcon("warn")) : null,
+          h("span", { class: "preset-label", dir: "auto", textContent: x.name }), h("span", { class: "sr-only", textContent: `: ${presetFacts(x)}${skips ? ". Skips permissions" : ""}` }));
+      })), presetNote ? h("p", { class: "preset-note", role: "status", textContent: presetNote }) : null);
   };
   const presetSave = () => {
     if (!full || p.hub || shell || !feature("presets")) return null;
@@ -3638,6 +3656,7 @@ function composer({ name, full, splitWith, pick, unpicked = false }) {
       h("button", { type: "button", class: "quiet", textContent: "Cancel", onclick: () => { naming = false; nameError = ""; paint(); focusKey("preset-save"); } }),
       nameError ? h("span", { class: "preset-error", role: "alert", textContent: nameError }) : prefs.mode === "bypassPermissions" ? h("span", { class: "preset-warn", textContent: "It skips permissions, so it can't be the default." }) : null);
     if (presets().some(presetOn)) return null;  // these choices are a preset already: its chip is on
+    if ((pref("start_presets", []) || []).length >= PRESETS_MOST) return h("span", { class: "preset-full faint", "data-key": "preset-full" }, `${PRESETS_MOST} presets is the most. `, h("a", { class: "in-link", href: "#/settings/sessions", textContent: "Delete one in Settings" }), " to save another.");
     return h("button", { type: "button", class: "quiet", "data-key": "preset-save", title: "Keep these choices under a name, to pick next time", onclick: () => { naming = true; nameError = ""; paint(); nameInput.focus(); } }, uiIcon("plus"), "Save as preset");
   };
   // A preset saved or changed on another device shows here too; a name being typed is left alone.
@@ -3676,7 +3695,7 @@ function composer({ name, full, splitWith, pick, unpicked = false }) {
           boxes.length < 8 && S.projects.length > 1 ? h("button", { type: "button", class: "quiet", "aria-haspopup": "menu", "data-key": "add-elsewhere", onclick: (e) => projectsMenu(e.currentTarget, "", (to) => addAgent(to)) }, uiIcon("folderPlus"), "Add one in another project") : null),
         presetRow(),
         p.hub ? null : h("div", { class: "choice" }, h("h2", { textContent: "Mode" }), h("div", { class: "tiles modes", role: "radiogroup", "aria-label": "Mode" }, MODES.map((m) => tile(m, prefs.mode === m.id, () => { prefs.mode = m.id; keep(); paint(); })))),
-        h("div", { class: "choice" }, h("h2", { textContent: "Model" }), h("div", { class: "tiles", role: "radiogroup", "aria-label": "Model" }, MODELS.map((m) => tile(m, prefs.model === m.id, () => { prefs.model = m.id; keep(); paint(); })))),
+        h("div", { class: "choice" }, h("h2", { textContent: "Model" }), h("div", { class: "tiles", role: "radiogroup", "aria-label": "Model" }, MODELS.map((m) => tile(m, prefs.model === m.id, () => { prefs.model = m.id; presetNote = ""; keep(); paint(); })))),
         h("div", { class: "choice row" },
           h("div", {}, h("h2", { textContent: "Effort" }), h("div", { class: "seg", role: "radiogroup", "aria-label": "Effort" }, [["", "Default"], ...EFFORTS.map((e) => [e, e === "xhigh" ? "Extra high" : e[0].toUpperCase() + e.slice(1)])].map(([id, text]) => h("button", { type: "button", class: prefs.effort === id ? "on" : "", role: "radio", "aria-checked": prefs.effort === id ? "true" : "false", tabIndex: prefs.effort === id ? 0 : -1, textContent: text, onclick: () => { prefs.effort = id; keep(); paint(); }, onkeydown: radioKeys })))),
           agents.length ? h("div", {}, h("h2", { textContent: "Run as" }), pill(prefs.agent || "Claude", "Run as", agentMenu)) : null,
@@ -3687,6 +3706,8 @@ function composer({ name, full, splitWith, pick, unpicked = false }) {
           presetSave()),
       ],
       p.hub ? null : h("div", { class: "choice extras end" }, h("button", { type: "button", class: "quiet", textContent: shell ? "Start a Claude session instead" : "Open a plain terminal instead", onclick: () => { shell = !shell; prompts.parentNode.style.display = shell ? "none" : ""; paint(); if (!shell) boxes[0].focus(); } })));
+    const chips = choose.querySelector(".preset-chips");
+    if (chips) requestAnimationFrame(() => presetFade(chips));
   }
   const startNow = once("Starting…", async () => {
     // One request for each project, in the order they were written; a project that refuses keeps its tasks here, and
@@ -3711,6 +3732,7 @@ function composer({ name, full, splitWith, pick, unpicked = false }) {
       } catch (error) { failed.push(job); startError = `${jobs.length > 1 ? `${(project(job.project) || {}).display || job.project}: ` : ""}${error.known ? error.message : NO_ANSWER}`; }
     }
     if (!started.length) { paint(); boxes[0].focus(); return; }
+    if (!shell) keep();  // what it started with is the project's last-used choice (a preset's chip alone keeps nothing)
     const result = { ids: started.sort((a, b) => a.at - b.at).map((x) => x.id) };
     const kept = failed.flatMap((job) => job.at.map((i) => ({ text: boxes[i].value, to: where[i] || "" })));
     if (failed.length) toast(startError, true);
@@ -9229,6 +9251,7 @@ const startPrefs = (name) => {
   return { mode: pref("default_mode", "") || legacy.mode || "auto", model, effort: pref("default_effort", "") || legacy.effort || "", code: !!legacy.code };
 };
 // Launch presets (feature_presets): named sets of what New session offers, kept in Settings so every device has them.
+const PRESETS_MOST = 8;  // as hub_settings.py allows
 const presets = () => feature("presets") ? (pref("start_presets", []) || []) : [];
 const presetFacts = (x) => [modeName(x.mode) || x.mode, modelName(x.model) || x.model, x.effort ? `${x.effort === "xhigh" ? "Extra high" : x.effort[0].toUpperCase() + x.effort.slice(1)} effort` : "", x.worktree ? "own worktree" : "", x.code ? "Code Mode" : ""].filter(Boolean).join(" · ");
 const keepStart = (name, prefs) => {
