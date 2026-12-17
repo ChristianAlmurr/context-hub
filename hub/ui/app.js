@@ -7580,7 +7580,9 @@ function lessonsView(name, { search, write }) {
 // offered only where it can work. The check runs the kit's audit when asked and links each finding to its line.
 let memMark = null;  // a line a link asked to see: {file, text}, marked when that file opens
 const MH_FEW = 60;  // rows shown before "Show older"
-const mhFile = (file) => file === "ORG.md" ? "your principles" : file === "STEERING.md" ? "Steering" : file.replace(/^(project|inbox)\//, "").replace(/^agents\/(.*)\/scratch\.md$/, "$1's notes").replace(/\.md$/, "");
+// The three shared files go by Lessons' own words, so History and Lessons name them alike.
+const MH_NAMES = { "project/gotchas.md": "Traps", "project/decisions.md": "Decisions", "project/architecture.md": "How it fits together" };
+const mhFile = (file) => file === "ORG.md" ? "your principles" : file === "STEERING.md" ? "Steering" : MH_NAMES[file] || file.replace(/^(project|inbox)\//, "").replace(/^agents\/(.*)\/scratch\.md$/, "$1's notes").replace(/\.md$/, "");
 const mhSaid = (row) => {
   const f = mhFile(row.file);
   return { add: `Added a line to ${f}`, edit: `Edited a line in ${f}`, remove: `Removed a line from ${f}`, restore: `Put a line back in ${f}`, retire: `Retired a line of ${f}` }[row.kind]
@@ -7621,7 +7623,7 @@ function historyView(name, { search }) {
   };
   const undone = async (row) => {
     await api(`/api/p/${P(name)}/undo`, { row: row.row });
-    toast(`Undone. The line is back in ${mhFile(row.file)}.`);
+    toast(`Undone. The line is back in ${mhFile(row.file)}`);
     opened.clear();
     diffs.clear();
     await load();
@@ -7892,6 +7894,7 @@ function pageMemory(name, rest) {
   page.retarget = (next) => {
     const was = modeOf();
     page.dirty = null;
+    if (!logs && next === "changes") next = "";  // History switched off: its address opens Lessons here too, not a file called "changes"
     rest = next; filed = inFiles(next); logged = inLog(next);
     if (filed) selected = next;
     if (was !== modeOf()) {

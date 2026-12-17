@@ -302,7 +302,7 @@ try:
     check("History lists the writes a day at a time", c.js("document.querySelectorAll('.mh-day').length") >= 1 and c.js("document.querySelectorAll('.mh-row').length") >= 7, c.js("document.querySelectorAll('.mh-row').length"))
     check("History is the button that is on", c.js("document.querySelector('[data-key=memory-changes]').getAttribute('aria-pressed')") == "true")
     first = c.js("[...document.querySelectorAll('.mh-row')].map((r) => r.textContent).slice(0, 2)")
-    check("a row says what happened, by whom", first and "Put a line back in decisions" in first[0] and "you" in first[0] and "Changed gotchas" in first[1] and "dream" in first[1], first)
+    check("a row says what happened, by whom", first and "Put a line back in Decisions" in first[0] and "you" in first[0] and "Changed Traps" in first[1] and "dream" in first[1], first)
     c.click(f"[data-key='change:{edit_row['row']}']")
     check("a row opens to its diff", waited(lambda: c.js(f"document.querySelectorAll('#mh-{edit_row['row']} .mh-dl.a, #mh-{edit_row['row']} .mh-dl.d').length >= 2"), 10))
     check("the diff draws its text as written: no ligatures", c.js("getComputedStyle(document.querySelector('.mh-diff')).fontVariantLigatures") == "none")
@@ -326,7 +326,7 @@ try:
     c.js("[...document.querySelectorAll('dialog.confirm[open] button')].find((b) => b.textContent === 'Undo').click()")
     check("Undo from the page goes through", waited(lambda: api("GET", f"/api/p/{NAME}/changes")[1]["total"] == after["total"] + 1, 15))
     check("the edit is turned round in the file", waited(lambda: TRAP in (store / "project" / "gotchas.md").read_text(), 5))
-    check("the list shows the new write at its top", waited(lambda: c.js("(() => { const r = document.querySelector('.mh-row'); return r && /Edited a line in gotchas/.test(r.textContent) && /you/.test(r.textContent); })()"), 10))
+    check("the list shows the new write at its top", waited(lambda: c.js("(() => { const r = document.querySelector('.mh-row'); return r && /Edited a line in Traps/.test(r.textContent) && /you/.test(r.textContent); })()"), 10))
     # the search
     c.js("const s = document.querySelector('.mem-bar .search'); s.value = 'generator'; s.dispatchEvent(new Event('input'))")
     time.sleep(0.4)
@@ -385,7 +385,7 @@ try:
     check("with the switch off the bar is as it was", o.js("[...document.querySelectorAll('.mem-bar .seg button')].map((b) => b.textContent).join('|')") == "Lessons|Files")
     go(o, f"#/p/{NAME}/memory/changes", "document.querySelector('.mem-bar')")
     time.sleep(1)
-    check("with the switch off its address is just a file that isn't there", o.js("!document.querySelector('.mh-row')"))
+    check("with the switch off its address opens Lessons, not a file that didn't load", o.js("!document.querySelector('.mh-row') && !/didn.t load/.test(document.querySelector('#view').innerText) && document.querySelector('[data-key=memory-lessons]').getAttribute('aria-pressed') === 'true'"), o.js("document.querySelector('#view').innerText.slice(0, 200)"))
     o.shot("12-switch-off")
     api("PUT", "/api/settings", {"feature_memory_history": True})
 

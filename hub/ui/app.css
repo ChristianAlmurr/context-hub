@@ -4318,7 +4318,7 @@ s.dr-word { font-weight: inherit; text-decoration: line-through; background: col
 .mem-fresh { position: sticky; bottom: 16px; display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 16px; padding: 12px 16px; }
 .memory .split { margin-top: 24px; gap: 40px; }
 /* History (feature_memory_history): the kit's log of writes, a day at a time; a row opens to its diff and, where the kit can, Undo. */
-.mh { margin-top: 24px; max-width: 920px; }
+.mh { margin-top: 24px; }  /* as wide as its search row, as Lessons is */
 .mh-day + .mh-day { margin-top: 24px; }
 .mh-who { font: calc(12 * var(--tp)) var(--mono); font-variant-ligatures: none; color: var(--faint); max-width: 16ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mh-who.you { color: var(--accent-ink); }
