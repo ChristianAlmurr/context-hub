@@ -317,7 +317,10 @@ The result itself and what you would have had to correct are for you to judge. E
 - **The real run spends money and needs your yes:** `python3 eval/orchestrator_proof.py --run --budget 30`, with `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` set. `--each` changes the cap per session, `--model` picks the model and `--task` limits the run to some tasks. The report goes to `eval/orchestrator-results/<date>/`. Git ignores that folder and your `orchestrator_tasks.json`.
 
 **Before a real run, know this:**
-- Both arms may use Bash freely, in their throwaway copy and home. In `-p` there is no one to answer a prompt, and the hub's own plan command is a heredoc that Claude Code can't check before it runs.
+- Both arms run as a hub session does, with the hub's settings in `acceptEdits`. The hub's own commands and its drafts folder (`<state>/drafts/<session>/`, where plans, questions and a step's words go by file) are allowed by those settings, so the orchestrator's work asks nothing.
+- One thing is wider than a hub session, the same in both arms. In `-p` no one answers a prompt, and a prompt is a refusal, so the commands you would approve to check the work are allowed: `python3` and `/usr/bin/python3`, `pytest`, `npm test`, `ls`, and `git status`, `diff`, `log` and `show`.
+- Anything else is refused and counted in the report as "refused tools". Change the list with `--tools`.
+- An open need is answered oldest first, and each one is counted. Only a run that ended `finished` counts as done; any other end counts as "not finished".
 
 ## Known limits (honest)
 

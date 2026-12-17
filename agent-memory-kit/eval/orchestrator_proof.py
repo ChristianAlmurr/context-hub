@@ -47,10 +47,13 @@ FIXED = "Choose what you would recommend, and say why."
 ROUNDS = 6  # resumes of one orchestrator session after the eval answered for the person
 TIMEOUT = 1800  # seconds of one claude run
 MODE = "acceptEdits"
-# Both arms may use these without asking. There is no one to answer a prompt, and in -p a prompt is a refusal; the hub's
-# own plan command (a heredoc of JSON) is one Claude Code can't check before it runs, so a narrower Bash would refuse
-# every plan and measure that instead. Each session runs in a throwaway copy and home; the deny rules still hold.
-TOOLS = "Read,Edit,Write,Glob,Grep,Bash,Agent,Task,SendMessage,ToolSearch,TaskStop"
+# Both arms run as a hub session does: the hub's settings and permission mode (acceptEdits). The hub's own commands and
+# its drafts folder are allowed by those settings, so the orchestrator's plans, questions and steps ask nothing. The one
+# thing wider than a hub session: in -p no one answers a prompt and a prompt is a refusal, so the commands a person
+# would approve to check their work are allowed here, the same in both arms: running Python and its tests, listing, and
+# git's read-only verbs. Anything else is refused and counted (permission_denials, "refused tools" in the report).
+TOOLS = ("Bash(python3:*),Bash(/usr/bin/python3:*),Bash(pytest:*),Bash(npm test:*),Bash(ls:*),"
+         "Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*)")
 SIGN_IN = ("ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN")  # a home folder of its own has no sign-in: it has to come from here
 FIELDS = ("id", "prompt", "repo", "done")
 LIMITS = """Five tasks, run once each way, show a large difference or none. They can show that one arm failed a check the other
@@ -207,21 +210,21 @@ def serve_hub(action: str, given: dict) -> dict:
 
 
 def eval_decide(hub_orch, state: Path, sid: str, told: list) -> dict:
-    """The eval's answer where the person would be asked, through the hub's functions for the person's decision: the plan
-    approved as proposed, or the oldest open question answered with FIXED. {"kind": None} when nothing waits."""
+    """The eval's answers where the person would be asked, through the hub's functions for the person's decision: every
+    open need (hub_orch.needs), oldest first, each one counted: the plan approved as proposed, a role's question answered
+    with FIXED. {"answered": []} when nothing waits."""
     o = hub_orch.find(state, sid)
     if o is None:
-        return {"kind": None, "line": "no orchestrator folder"}
-    waiting = hub_orch.needs(o)
-    if not waiting:
-        return {"kind": None, "line": hub_orch.line(o)}
-    if waiting["kind"] == "plan":
-        version = (o.plan_file().get("versions") or [{}])[-1].get("n")
-        hub_orch.decide_plan(sid, {"action": "approve", "version": version})
-        return {"kind": "plan", "asked": waiting["asking"], "answer": f"approved plan version {version} as proposed", "tell": told}
-    gate = o.gate(waiting["gate"]) or {}
-    hub_orch.answer_gate(sid, waiting["gate"], {"words": FIXED})
-    return {"kind": "gate", "role": gate.get("role"), "step": gate.get("step"), "asked": waiting["asking"], "answer": FIXED, "tell": told}
+        return {"answered": [], "line": "no orchestrator folder"}
+    answered = []
+    for need in hub_orch.needs(o):
+        if need["kind"] == "plan":
+            hub_orch.decide_plan(sid, {"action": "approve", "version": need["version"]})
+            answered.append({"kind": "plan", "role": None, "step": None, "asked": need["asking"], "answer": f"approved plan version {need['version']} as proposed"})
+        else:
+            hub_orch.answer_gate(sid, need["gate"], {"words": FIXED})
+            answered.append({"kind": "gate", "role": need.get("role"), "step": need.get("step"), "asked": need["asking"], "answer": FIXED})
+    return {"answered": answered, "tell": told, "line": hub_orch.line(o)}
 
 
 def counts(hub_orch, state: Path, sid: str) -> dict:
@@ -233,7 +236,8 @@ def counts(hub_orch, state: Path, sid: str) -> dict:
     evidence = [row for row in hub_orch.lines_of(state / "evidence" / f"{o.meta.get('project', '')}.jsonl") if row.get("session") == sid]
     return {"plan": hub_orch.plan_state(o)["state"], "helpers": len(runs), "roles": [run.get("role") for run in runs],
             "sent_back": sum(int(run.get("sent_back") or 0) for run in runs),
-            "not_finished": sum(run.get("end") == "not finished" for run in runs),
+            "not_finished": sum(bool(run.get("end")) and run.get("end") != "finished" for run in runs),  # only "finished" is done
+            "resumed": sum(row.get("kind") == "run-resumed" for row in evidence),
             "still_working": sum(not run.get("end") for run in runs),
             "findings": sum(row.get("kind") == "review-finding" for row in evidence),
             "gates": len(o.gates())}
@@ -267,10 +271,13 @@ def prove_eval_mode(hub_data, hub_orch, state: Path, given: dict, told: list) ->
                       {"role": "coder", "does": "Builds it", "touches": ["report.py", "tests/"], "done": "tests pass", "after": [1], "worktree": True}]}
     out = {"files": all(o.path(name).is_file() for name in ("orchestrator.md", "agents.json", "roles.json", "brief.md")),
            "roles": json.loads(o.path("roles.json").read_text()), "agents": sorted(json.loads(o.path("agents.json").read_text()))}
-    out["proposed"] = script("hub_plan.py", "propose", "-", stdin=json.dumps(plan))
+    drafts = hub_orch.drafts_of(o)
+    drafts.mkdir(parents=True, exist_ok=True)
+    (drafts / "plan-1.json").write_text(json.dumps(plan))
+    out["proposed"] = script("hub_plan.py", "propose", str(drafts / "plan-1.json"))
     early = hook(pre("Agent", {"subagent_type": "designer", "prompt": "design", "description": "d"}))
     out["before"] = [said(early, "permissionDecision"), said(early, "permissionDecisionReason")[:160]]
-    out["plan_answer"] = eval_decide(hub_orch, state, sid, told)
+    out["plan_answer"] = eval_decide(hub_orch, state, sid, told)["answered"]
     late = hook(pre("Agent", {"subagent_type": "designer", "prompt": "design", "description": "d"}))
     out["after"] = late
     started = hook({"hook_event_name": "SubagentStart", "agent_id": "aproof0000000001", "agent_type": "designer", "cwd": given["repo"]})
@@ -279,9 +286,10 @@ def prove_eval_mode(hub_data, hub_orch, state: Path, given: dict, told: list) ->
     proposal.write_text("A: a plain list. B: a table with columns.\n")
     for step in ("need", "research"):
         script("hub_step.py", "done", step, "--run", "aproof0000000001")
-    out["gate_opened"] = script("hub_step.py", "wait", "directions", "--run", "aproof0000000001", "--proposal", str(proposal), "--question", "A or B?")
+    (drafts / "ask.txt").write_text("A or B?\nA, a plain list\nB, a table with columns\n")
+    out["gate_opened"] = script("hub_step.py", "wait", "directions", "--run", "aproof0000000001", "--proposal", str(proposal), "--ask", str(drafts / "ask.txt"))
     told.clear()
-    out["gate_answer"] = eval_decide(hub_orch, state, sid, told)
+    out["gate_answer"] = eval_decide(hub_orch, state, sid, told)["answered"]
     sent = hook(pre("SendMessage", {"to": "aproof0000000001", "summary": "go on", "message": "Carry on.", "content": "Carry on.", "type": "message"}))
     out["send"] = [said(sent, "permissionDecision"), (said(sent, "updatedInput") or {}).get("message", "") if isinstance(said(sent, "updatedInput"), dict) else ""]
     out["evidence"] = [row.get("kind") + ":" + row.get("by") for row in hub_orch.lines_of(state / "evidence" / f"{given['project']}.jsonl")]
@@ -359,9 +367,9 @@ def session(task: dict, arm: str, args, launch, out: Path) -> dict:
             if arm == "plain" or len(row["rounds"]) > ROUNDS or args.each - spent < 0.05 or code != 0:
                 break
             decided = hub_call(inst, "decide", sid=sid)
-            if not decided.get("kind"):
+            if not decided.get("answered"):
                 break
-            row["asked"].append({key: decided.get(key) for key in ("kind", "role", "step", "asked", "answer")})
+            row["asked"] += decided["answered"]
             text = "\n\n".join(decided.get("tell") or []) or "Context Hub: the person answered. Carry on."
         row["counts"] = hub_call(inst, "counts", sid=sid) if arm == "orchestrator" else {}
         row["passed"] = passes(task, repo)[0] if task.get("check") else None
@@ -488,9 +496,9 @@ def dry(tasks: list, source: Path, args) -> int:
             proof = hub_call(instance(space / "hub-files", Path(env["HOME"])), "prove", sid=secrets.token_hex(4), project=repo.name, repo=str(repo), task=asked(task), mode=args.mode)
             said(proof["files"] and proof["proposed"][0] == 0 and proof["before"][0] == "deny" and "approval" in proof["before"][1],
                  "a plan the orchestrator proposes waits: the hook denies a role until the person approves")
-            said(proof["plan_answer"]["kind"] == "plan" and proof["after"] is None,
+            said([a["kind"] for a in proof["plan_answer"]] == ["plan"] and proof["after"] is None,
                  "the eval's approval (hub_orch.decide_plan) is a decision the hook accepts: the role starts")
-            said(proof["run"] and proof["gate_opened"][0] == 0 and proof["gate_answer"]["kind"] == "gate" and proof["gate_answer"]["answer"] == FIXED,
+            said(proof["run"] and proof["gate_opened"][0] == 0 and [a["kind"] for a in proof["gate_answer"]] == ["gate"] and proof["gate_answer"][0]["answer"] == FIXED,
                  "a role that waits gets the eval's fixed answer (hub_orch.answer_gate)")
             said(proof["send"][0] == "allow" and FIXED in proof["send"][1], "and the hook hands that answer to the role when the orchestrator resumes it")
             said("plan-approved:person" in proof["evidence"] and "gate-answered:person" in proof["evidence"],
@@ -569,12 +577,16 @@ def rehearse(tasks: list, args) -> int:
     scenarios = {
         "plain": {"rules": [read(0, "skips the first items"),
                             {"name": "fix", "when": {"user": "skips the first items", "turn": 1}, "reply": [edit]},
-                            {"name": "end", "when": {"user": "skips the first items", "turn": 2}, "reply": [{"text": "PLAIN-DONE: pages count from 1 now."}]}],
+                            {"name": "test", "when": {"user": "skips the first items", "turn": 2}, "reply": [{"tool": "Bash", "input": {"command": "python3 -B -m unittest discover -s tests", "description": "tests"}}]},
+                            {"name": "end", "when": {"user": "skips the first items", "turn": 3}, "reply": [{"text": "PLAIN-DONE: pages count from 1 now."}]}],
                   "default": [{"text": "ok"}]},
         "orchestrator": {"rules": [
-            {"name": "propose", "when": {"user": "skips the first items", "turn": 0},
-             "reply": [{"tool": "Bash", "input": {"command": f"{hub_plan} propose - <<'PLAN'\n{json.dumps(plan)}\nPLAN", "description": "plan"}}]},
-            {"name": "waits for the plan", "when": {"user": "skips the first items", "turn": 1}, "reply": [{"text": "ORCH waits for the plan."}]},
+            # as orchestrator.md asks now: the plan written with Write to the drafts folder, then handed over by its path
+            {"name": "write the plan", "when": {"user": "skips the first items", "turn": 0},
+             "reply": [{"tool": "Write", "input": {"file_path": "{DRAFTS}/plan-1.json", "content": json.dumps(plan)}}]},
+            {"name": "propose", "when": {"user": "skips the first items", "turn": 1},
+             "reply": [{"tool": "Bash", "input": {"command": f"{hub_plan} propose {{DRAFTS}}/plan-1.json", "description": "plan"}}]},
+            {"name": "waits for the plan", "when": {"user": "skips the first items", "turn": 2}, "reply": [{"text": "ORCH waits for the plan."}]},
             {"name": "launch", "when": {"user": "skips the first items", "last": "approved the plan"}, "times": 1,
              "reply": [{"tool": "Agent", "input": {"description": "Research", "prompt": "HELPER-R: find how pages are counted here", "subagent_type": "researcher", "run_in_background": False}}]},
             {"name": "waits for the answer", "when": {"user": "skips the first items", "last": "RESEARCHER-WAITS"}, "times": 1, "reply": [{"text": "ORCH waits for the person."}]},
@@ -583,15 +595,18 @@ def rehearse(tasks: list, args) -> int:
             {"name": "load SendMessage", "when": {"user": "skips the first items", "last": "updated"}, "times": 1, "reply": [{"tool": "ToolSearch", "input": {"query": "select:SendMessage", "max_results": 1}}]},
             {"name": "resume the Researcher", "when": {"user": "skips the first items", "last": "Tool loaded"}, "times": 1,
              "reply": [{"tool": "SendMessage", "input": {"to": "{AGENT:researcher}", "summary": "carry on", "message": "Carry on from your question."}}]},
-            {"name": "R asks", "when": {"user": "HELPER-R", "turn": 0},
-             "reply": [{"tool": "Bash", "input": {"command": f"printf 'Do pages count from 1?' > {{REPO}}/question.md && {hub_step} wait question --run {{RUN}} --proposal {{REPO}}/question.md --question 'Do pages count from 1?'", "description": "s"}}]},
-            {"name": "R stops", "when": {"user": "HELPER-R", "turn": 1}, "reply": [{"text": "RESEARCHER-WAITS for the person."}]},
-            {"name": "R gather", "when": {"user": "HELPER-R", "turn": 2}, "reply": [{"tool": "Bash", "input": {"command": f"{hub_step} done gather --run {{RUN}} --produced 'paging.py says pages count from 1'", "description": "s"}}]},
+            # the Researcher's question by file (--ask), as hub_step.py asks now
+            {"name": "R writes its question", "when": {"user": "HELPER-R", "turn": 0},
+             "reply": [{"tool": "Write", "input": {"file_path": "{DRAFTS}/ask-{RUN}.txt", "content": "Do pages count from 1?\nFrom 1\nFrom 0\n"}}]},
+            {"name": "R asks", "when": {"user": "HELPER-R", "turn": 1},
+             "reply": [{"tool": "Bash", "input": {"command": f"{hub_step} wait question --run {{RUN}} --proposal {{DRAFTS}}/ask-{{RUN}}.txt --ask {{DRAFTS}}/ask-{{RUN}}.txt", "description": "s"}}]},
+            {"name": "R stops", "when": {"user": "HELPER-R", "turn": 2}, "reply": [{"text": "RESEARCHER-WAITS for the person."}]},
+            {"name": "R gather", "when": {"user": "HELPER-R", "turn": 3}, "reply": [{"tool": "Bash", "input": {"command": f"{hub_step} done gather --run {{RUN}} --produced \"paging.py says pages count from 1\"", "description": "s"}}]},
             # challenge without what it produced: the hub sends the Researcher back once, and it ends "not finished" (counted)
-            {"name": "R challenge", "when": {"user": "HELPER-R", "turn": 3}, "reply": [{"tool": "Bash", "input": {"command": f"{hub_step} done challenge --run {{RUN}}", "description": "s"}}]},
-            {"name": "R answer", "when": {"user": "HELPER-R", "turn": 4}, "reply": [{"tool": "Bash", "input": {"command": f"{hub_step} done answer --run {{RUN}} --produced 'from 1'", "description": "s"}}]},
-            {"name": "R done", "when": {"user": "HELPER-R", "turn": 5}, "reply": [{"text": "RESEARCHER-DONE: pages count from 1."}]},
-            {"name": "R done again", "when": {"user": "HELPER-R", "turn": 6}, "reply": [{"text": "RESEARCHER-DONE, still."}]}],
+            {"name": "R challenge", "when": {"user": "HELPER-R", "turn": 4}, "reply": [{"tool": "Bash", "input": {"command": f"{hub_step} done challenge --run {{RUN}}", "description": "s"}}]},
+            {"name": "R answer", "when": {"user": "HELPER-R", "turn": 5}, "reply": [{"tool": "Bash", "input": {"command": f"{hub_step} done answer --run {{RUN}} --produced \"from 1\"", "description": "s"}}]},
+            {"name": "R done", "when": {"user": "HELPER-R", "turn": 6}, "reply": [{"text": "RESEARCHER-DONE: pages count from 1."}]},
+            {"name": "R done again", "when": {"user": "HELPER-R", "turn": 7}, "reply": [{"text": "RESEARCHER-DONE, still."}]}],
             "default": [{"text": "ORCH-DONE: fixed, with the Researcher's answer."}]},
     }
 
@@ -602,6 +617,8 @@ def rehearse(tasks: list, args) -> int:
         def reply(self, body):
             name, blocks = super().reply(body)
             text = json.dumps(blocks).replace("{REPO}", self.repo)
+            if self.orch:  # <state>/orch/<sid> -> <state>/drafts/<sid> (hub_orch.drafts_of)
+                text = text.replace("{DRAFTS}", str(Path(self.orch).parent.parent / "drafts" / Path(self.orch).name))
             if "{RUN}" in text:
                 handed = re.findall(r"Your run id is ([A-Za-z0-9_-]+)\.", json.dumps(body.get("messages")))
                 text = text.replace("{RUN}", handed[-1] if handed else "NO-RUN-HANDED")
@@ -664,9 +681,9 @@ def rehearse(tasks: list, args) -> int:
     check("Claude Code's own count of helpers started agrees with the hub's runs", orch["spawned"] == orch["counts"].get("helpers") == 1 and plain["spawned"] == 0,
           (plain["spawned"], orch["spawned"]))
     sides = {arm: (out / task["id"] / arm) for arm in ARMS}
-    check("each arm's diff and last word are in the output folder: the diffs hold the fix, the orchestrator's its Researcher's question",
+    check("each arm's diff and last word are in the output folder: both diffs hold the fix, and the drafts (outside the copy) are in neither",
           all("+    start = (number - 1) * size" in (sides[arm] / "diff.patch").read_text() for arm in ARMS)
-          and "question.md" in (sides["orchestrator"] / "diff.patch").read_text() and "memory" not in (sides["plain"] / "diff.patch").read_text().split("\n", 1)[0]
+          and "ask-" not in (sides["orchestrator"] / "diff.patch").read_text() and "memory" not in (sides["plain"] / "diff.patch").read_text().split("\n", 1)[0]
           and "PLAIN-DONE" in (sides["plain"] / "report.md").read_text() and FIXED in (sides["orchestrator"] / "report.md").read_text(),
           [(sides[a] / "diff.patch").read_text()[:300] for a in ARMS])
     check("the report has the counted table, the places the person would have been asked, and what five tasks can't show",
