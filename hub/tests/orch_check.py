@@ -1230,16 +1230,20 @@ try:
     said_ = start("bbbb000d")
     fd = hub_orch.find(STATE, "bbbb000d")
     text_ = fd.path("orchestrator.md").read_text()
-    check("dropped: the start's answer says each role left out, and why", said_["dropped"] == ROLES.dropped and "The archivist role was left out: Its file was changed outside the hub." in said_["said"]
-          and "own version for shop was left out" in said_["said"], said_.get("said"))
-    check("dropped: GET /api/orch/check carries them", hub_orch.route("GET", ["check"], {"project": ["shop"]}, {})["dropped"] == ROLES.dropped)
-    check("dropped: the orchestrator's text says them", "Left out of this session: The archivist role was left out" in text_, text_[:900])
-    check("dropped: the plan view carries them for the pages", hub_orch.view(fd)["plan"]["dropped"] == ROLES.dropped)
+    named_ = [{**ROLES.dropped[0], "name": "Archivist"}, {**ROLES.dropped[1], "name": "Coder"}]
+    check("dropped: the start's answer says each role left out by the name you see, and why", said_["dropped"] == named_
+          and "The Archivist role was left out: Its file was changed outside the hub." in said_["said"]
+          and "The Coder role's own version for shop was left out" in said_["said"] and "archivist" not in said_["said"], said_.get("said"))
+    check("dropped: GET /api/orch/check carries them, with each role's name", hub_orch.route("GET", ["check"], {"project": ["shop"]}, {})["dropped"] == named_)
+    check("dropped: the orchestrator's text says them", "Left out of this session: The Archivist role was left out" in text_, text_[:900])
+    check("dropped: the plan view carries them for the pages, with each role's name", hub_orch.view(fd)["plan"]["dropped"] == named_)
+    check("dropped: a role named nowhere reads as its id in words", hub_orch.dropped_said([{"role": "brand-voice", "what": "role", "why": "It is turned off."}])
+          == "The Brand voice role was left out: It is turned off.")
     real_tmux = hub_data.tmux
     hub_data.tmux = lambda *a: subprocess.CompletedProcess(a, 0, "", "")
     made_ = hub_data.start_sessions({"project": "shop", "orchestrator": True, "tasks": ["x"]})
     hub_data.tmux = real_tmux
-    check("dropped: POST /api/sessions answers with them too", made_.get("dropped") == ROLES.dropped, made_)
+    check("dropped: POST /api/sessions answers with them too", made_.get("dropped") == named_, made_)
     ROLES.dropped = []
     plain_ = json.dumps(json.loads(hub_data.HOOKS.read_text())["permissions"]["deny"])
     check("every hub session's settings deny reading the roles' and the orchestrator's keys and writing their records",
@@ -1323,6 +1327,22 @@ try:
     ROLES.switch = True
     attempt("17 …and its row says so: 'Orchestrator is switched off: turn it on to answer'",
             lambda: ((row_.get("orch") or {}).get("line") == "Orchestrator is switched off: turn it on to answer", row_))
+    start("bbbb000e")
+    fe = hub_orch.find(STATE, "bbbb000e")
+    script(fe, "hub_plan.py", "propose", "--json", json.dumps(PLAN))
+    ROLES.switch = False
+    row_ = {"id": "bbbb000e", "alive": True, "state": "finished", "live": {}}
+    hub_orch.overlay({"id": "bbbb000e", "orch": True}, row_)
+    ROLES.switch = True
+    attempt("17 switched off with a plan waiting for approval: its row says 'Orchestrator is switched off: turn it on to answer' too",
+            lambda: ((row_.get("orch") or {}).get("line") == "Orchestrator is switched off: turn it on to answer" and row_["orch"].get("off") is True, row_))
+    hub_orch.decide_plan("bbbb000e", {"action": "say", "version": 1, "words": "Drop the Reviewer."})
+    ROLES.switch = False
+    row_ = {"id": "bbbb000e", "alive": True, "state": "finished", "live": {}}
+    hub_orch.overlay({"id": "bbbb000e", "orch": True}, row_)
+    ROLES.switch = True
+    check("17 …but once you said what to change, the plan waits for the orchestrator, not you: 'Orchestrator is switched off'",
+          (row_.get("orch") or {}).get("line") == "Orchestrator is switched off", row_)
 
     # 19. the cheap ones
     real_snapshot = ROLES.snapshot

@@ -1646,9 +1646,9 @@ record of the session in `<state>/orch-ledger/<sid>.json`, outside that folder. 
 `unix:<path>`) and `HUB_ORCH_TOKEN` (this session's token). A resume passes the same files again, so a role changed
 since doesn't change a running job. A skill a role names that isn't installed is in the answer (`missing`) and in the
 orchestrator's text; a role changed outside the hub is said in the answer (`outside`); a role or a project's own version
-the roles part left out (`hub_roles.snapshot()`'s `dropped`) is in the answer (`dropped`, and said in `said`), in
-`/api/orch/check`, in the orchestrator's text and in the plan view, never silently absent. Roles whose compiled text is
-over 200 KB are refused before anything is written (it goes on Claude Code's command line). A start whose tmux fails
+the roles part left out (`hub_roles.snapshot()`'s `dropped`) is in the answer (`dropped`, each with the role's `name` as
+the person sees it, and said in `said` by that name: "The Archivist role was left out: …"), in `/api/orch/check`, in
+the orchestrator's text and in the plan view, never silently absent. Roles whose compiled text is over 200 KB are refused before anything is written (it goes on Claude Code's command line). A start whose tmux fails
 leaves nothing behind: the folder, the drafts folder and the record go. A plain session is untouched: no flag, no
 variable, no hook of these.
 
@@ -1783,7 +1783,8 @@ closed, without a plan reads "No plan yet"; "Planning" while it works. Your acti
 press once it did something, never a refused one. Off, `/api/orch` answers 404, an orchestrator start is refused, a
 resume is a plain one, and the scripts record nothing; the hooks let everything pass except starting or waking a role,
 which they refuse with "the Orchestrator is switched off … Turn it on in Settings › Features to answer", and the
-session's row says "Orchestrator is switched off: turn it on to answer" while a question is open.
+session's row says "Orchestrator is switched off: turn it on to answer" while a role's question is open or its plan
+waits for approval (not once the person said what to change: that waits for the orchestrator).
 
 **Run as a role, and Try it.** `POST /api/sessions` with `role: "<id>"` starts a normal session that is that role,
 working with you directly: Claude Code's own prompt with the role's text appended (`--append-system-prompt-file

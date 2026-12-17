@@ -1057,20 +1057,38 @@ def check(project: str, mode: str = "", ticked=None) -> dict:
     return {"roles": roles, "missing": snap.get("missing") or [], "dropped": _dropped(snap)}
 
 
+def _shown_name(rid: str) -> str:
+    """A role's name as the person sees it, for a role the snapshot left out: its file as the roles part holds it, else
+    its id in words ("brand-voice" → "Brand voice")."""
+    try:
+        name = ((_roles()._state(rid) or {}).get("shown") or {}).get("name")
+    except Exception:
+        name = None
+    return str(name)[:80] if isinstance(name, str) and name.strip() else (rid.replace("-", " ").replace("_", " ").capitalize() or rid)
+
+
 def _dropped(snap: dict) -> list:
-    """What the roles part left out ({role, what: role | project, project?, why}), as it said it."""
-    return [{k: str(d[k])[:300] for k in ("role", "what", "project", "why") if d.get(k) is not None}
-            for d in snap.get("dropped") or [] if isinstance(d, dict) and d.get("role")][:30]
+    """What the roles part left out ({role, name, what: role | project, project?, why}), as it said it, with the role's
+    name as the person sees it."""
+    names = {r.get("id"): r.get("name") for r in snap.get("roles") or [] if isinstance(r, dict) and r.get("name")}
+    out = []
+    for d in snap.get("dropped") or []:
+        if isinstance(d, dict) and d.get("role"):
+            item = {k: str(d[k])[:300] for k in ("role", "what", "project", "why") if d.get(k) is not None}
+            item["name"] = str(names.get(item["role"]) or _shown_name(item["role"]))[:80]
+            out.append(item)
+    return out[:30]
 
 
 def dropped_said(dropped: list) -> str:
-    """The dropped roles in sentences: never a role silently absent."""
+    """The dropped roles in sentences, each by the name the person sees: never a role silently absent."""
     said = []
     for d in dropped or []:
+        who = d.get("name") or _shown_name(str(d.get("role")))
         if d.get("what") == "project":
-            said.append(f"The {d['role']} role's own version for {d.get('project') or 'this project'} was left out ({d.get('why') or 'no reason given'}): it runs as it is everywhere.")
+            said.append(f"The {who} role's own version for {d.get('project') or 'this project'} was left out ({d.get('why') or 'no reason given'}): it runs as it is everywhere.")
         else:
-            said.append(f"The {d['role']} role was left out: {d.get('why') or 'no reason given'}")
+            said.append(f"The {who} role was left out: {d.get('why') or 'no reason given'}")
     return " ".join(said)
 
 
@@ -1385,7 +1403,11 @@ def overlay(meta: dict, row: dict):
     if not available():
         # Off: nothing can answer its plan or its roles' questions, and its hooks refuse to start or wake a role. Said
         # on its row instead of letting it look finished.
-        waiting = bool(open_gates(o, verified(o.state, o.dir / "person.json", o.sid)))
+        # Waiting for the person: a role's open question, or a plan that waits for their approval (not one they already
+        # said what to change in: that waits for the orchestrator).
+        person = decisions(o)
+        plan = plan_state(o, person)
+        waiting = (plan["state"] == "waits" and "asked" not in plan) or bool(open_gates(o, person))
         row["orch"] = {"line": "Orchestrator is switched off" + (": turn it on to answer" if waiting else ""), "plan": None, "needs": [], "roles": [], "off": True}
         return
     seen = summary(o)
