@@ -155,6 +155,18 @@ def letter(c, ch):
     time.sleep(0.12)
 
 
+def click(c, selector):
+    """A real press with the mouse: down, then up, as a person makes it (a field's change fires between them)."""
+    c.js(f"document.querySelector({json.dumps(selector)}).scrollIntoView({{block: 'center'}})")
+    time.sleep(0.15)
+    x, y = c.js(f"(() => {{ const r = document.querySelector({json.dumps(selector)}).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2] }})()")
+    c.call("Input.dispatchMouseEvent", type="mouseMoved", x=x, y=y)
+    c.call("Input.dispatchMouseEvent", type="mousePressed", x=x, y=y, button="left", clickCount=1)
+    time.sleep(0.05)
+    c.call("Input.dispatchMouseEvent", type="mouseReleased", x=x, y=y, button="left", clickCount=1)
+    time.sleep(0.3)
+
+
 DRAFT = f"hubRoles && JSON.parse(localStorage.getItem('hub.roleDraft.{ROLE}') || 'null')"
 ORDER = "[...document.querySelectorAll('.ro-line > .ro-step')].map(li => li.dataset.sid).join()"
 BAR = "(() => { const b = document.querySelector('.ro-bar'); return b && !b.hidden ? b.innerText : '' })()"
@@ -191,13 +203,16 @@ try:
 
     # ── the list ──
     api = call("GET", "/api/roles")[1]
-    check("the list draws a row for each role the API gives", c.wait(f"document.querySelectorAll('.ro-list .ro-item').length === {len([r for r in api['roles'] if not r.get('broken')])}"), c.js("document.querySelector('.set-body').innerText.slice(0, 300)"))
+    check("the list draws a row for each role the API gives", c.wait(f"document.querySelectorAll('.ro-list .ro-item:not(.plain)').length === {len([r for r in api['roles'] if not r.get('broken')])}"), c.js("document.querySelector('.set-body').innerText.slice(0, 300)"))
     check("Roles is in Settings' list, under Sessions, and marked as the page", c.js("(() => { const a = document.querySelector('.set-nav a[href=\"#/settings/roles\"]'); return !!a && a.classList.contains('on') && a.closest('[role=group]').getAttribute('aria-label') === 'Sessions' })()"))
     row = c.js(f"(() => {{ const r = document.querySelector('[data-nav=\"role-{ROLE}\"]'); return r && [r.getAttribute('aria-label'), r.querySelector('.or-steps').getAttribute('aria-label'), r.innerText] }})()") or ["", "", ""]
     check("a row says its name, draft, steps, waits and version to a screen reader", "UI check, draft." in row[0] and "6 steps, waits for you once." in row[0] and "Version 1." in row[0], row[0])
     check("its little step line has a cut where it waits", row[1] == "6 steps, waits for you once" and c.js(f"document.querySelectorAll('[data-nav=\"role-{ROLE}\"] .or-steps b.w').length") == 1, row)
     runs = next(r for r in api["roles"] if r["id"] == ROLE).get("runs")
-    check("runs are shown only as the API gives them", (f"{runs} runs" in row[2]) if isinstance(runs, int) else ("runs" not in row[2]), row[2])
+    check("runs are shown only above zero: never \"0 runs\"", (f"{runs} runs" in row[2]) if isinstance(runs, int) and runs > 0 else ("runs" not in row[2]), row[2])
+    check("\"The four here are drafts\" is gone while a role that isn't a starter is listed", "are drafts" not in c.js("document.querySelector('.set-lead').textContent"))
+    widths = c.js("[...document.querySelectorAll('.ro-list:not(.plain-list) > .ro-item:not(.plain) .m')].map(m => Math.round(m.getBoundingClientRect().width))")
+    check("the right column has one width on every row", len(set(widths)) == 1, widths)
     check("the agent files are listed as they are, each with Make it a role", c.js("document.querySelectorAll('.ro-item.plain').length") == len(api["agents"]) and c.js("[...document.querySelectorAll('.ro-item.plain button.rv-link')].every(b => b.textContent === 'Make it a role')"))
     c.js("document.activeElement && document.activeElement.blur()")
     letter(c, "j")
@@ -218,14 +233,25 @@ try:
 
     # text, edited in place
     c.js("(() => { const e = document.querySelector('[data-edit=\"steps.need.name\"]'); e.focus(); const r = document.createRange(); r.selectNodeContents(e); r.collapse(false); getSelection().removeAllRanges(); getSelection().addRange(r); })()")
+    c.js("window.barIn = 0; document.addEventListener('animationstart', (e) => { if (e.target.classList.contains('ro-bar')) window.barIn++ }, true)")
     t0 = time.time(); c.type(" first"); took = time.time() - t0
     check("typing in a step's name changes it in place, at once", c.js("document.querySelector('[data-edit=\"steps.need.name\"]').textContent") == "Understand the need first" and took < 0.5, took)
     check("the change is marked, and the bar says 1 change, not in use yet", c.js("document.querySelector('[data-edit=\"steps.need.name\"]').classList.contains('dirty')") and "1 change, not in use yet" in c.js(BAR), c.js(BAR))
     check("it is kept on this device as it is typed", c.wait(f"(({DRAFT}) || {{}}).draft && ({DRAFT}).draft.steps[0].name === 'Understand the need first'", 3))
+    check("the bar comes in once, when the first change is made, not on each letter", c.js("window.barIn") == 1, c.js("window.barIn"))
     press(c, "Esc")
-    check("Esc leaves the field, and stays on the page", c.js("document.activeElement.tagName") == "BODY" and c.js("location.hash") == f"#/settings/roles/{ROLE}")
+    check("Esc leaves the field, focus on its step's handle, and stays on the page", c.wait("document.activeElement.dataset.key === 'grip-need'", 2) and c.js("location.hash") == f"#/settings/roles/{ROLE}", c.js("document.activeElement.outerHTML.slice(0, 100)"))
+    time.sleep(0.4)
+    c.js("document.querySelector('[data-key=\"grip-research\"]').click()")
+    time.sleep(0.3)
+    check("and it doesn't come in again when the page draws (a step's edit opened): no animation on it", c.js("document.getAnimations().filter(a => a.effect && a.effect.target && a.effect.target.classList.contains('ro-bar')).length") == 0 and c.js("window.barIn") == 1 and c.js("!!document.querySelector('.or-edit')"))
+    c.js("document.querySelector('[data-key=\"se-done-research\"]').click()")
+    time.sleep(0.2)
+    c.js("(() => { const e = document.querySelector('[data-edit=name]'); e.focus(); })()")
+    press(c, "Enter")
+    check("Enter leaves the name, focus on the head", c.wait("document.activeElement.dataset.key === 'ro-head'", 2))
     c.js("document.querySelector('[data-key=ro-discard]').click()")
-    check("Discard puts it back, says so, and offers Undo", c.wait("document.querySelector('[data-edit=\"steps.need.name\"]').textContent === 'Understand the need'") and "Undo" in c.js(BAR) and c.js(DRAFT) is None)
+    check("Discard puts it back, says \"Your changes were discarded.\", and offers Undo", c.wait("document.querySelector('[data-edit=\"steps.need.name\"]').textContent === 'Understand the need'") and "Your changes were discarded." in c.js(BAR) and "Undo" in c.js(BAR) and c.js(DRAFT) is None)
     c.js("document.querySelector('[data-key=ro-undo-discard]').click()")
     check("Undo brings the changes back", c.wait("document.querySelector('[data-edit=\"steps.need.name\"]').textContent === 'Understand the need first'"))
     c.js("document.querySelector('[data-key=ro-discard]').click()")
@@ -266,6 +292,29 @@ try:
     c.js("document.querySelector('[data-key=ro-discard]').click()")
     time.sleep(0.2)
 
+    # a list it checks, typed, then one press; the panel opens in view, above the bar
+    c.js("document.querySelector('[data-key=\"step-states\"]').scrollIntoView({block: 'end'})")
+    c.js("document.querySelector('[data-key=\"grip-states\"]').click()")
+    c.wait("!!document.querySelector('[data-key=\"step-states\"] .or-edit')")
+    time.sleep(0.3)
+    inview = "(() => { const p = document.querySelector('.or-edit').getBoundingClientRect(), b = document.querySelector('.ro-bar:not([hidden])'), v = document.getElementById('view').getBoundingClientRect(); const floor = b ? b.getBoundingClientRect().top : v.bottom; return p.top >= v.top && (p.bottom <= floor + 1 || document.activeElement.getBoundingClientRect().bottom <= floor) })()"
+    check("a step's edit opens in view, clear of the bar", c.js(inview), c.js("[document.querySelector('.or-edit').getBoundingClientRect().bottom, innerHeight]"))
+    c.js("(() => { const t = document.querySelector('#se-l-states'); t.focus(); t.setSelectionRange(t.value.length, t.value.length); })()")
+    c.type("\nprint")
+    click(c, '[data-key="se-done-states"]')
+    check("one press on Done right after typing in the list is enough", c.wait("!document.querySelector('.or-edit')", 1) and "print" in c.js("document.querySelector('[data-key=\"gate-states\"]').innerText"))
+    c.js("(() => { const e = document.querySelector('[data-edit=\"steps.states.produces\"]'); e.focus(); })()")
+    c.type(" now")
+    click(c, '[data-key="grip-handover"]')
+    check("one press on a handle right after typing in place is enough", c.wait("!!document.querySelector('[data-key=\"step-handover\"] .or-edit')", 1))
+    n_before = c.js("document.querySelectorAll('.ro-line > .ro-step').length")
+    click(c, '[data-key="se-rm-handover"]')
+    check("Remove step takes it out of the line, as a change, and focus goes to a handle", c.js("document.querySelectorAll('.ro-line > .ro-step').length") == n_before - 1 and not c.js("!!document.querySelector('[data-key=\"step-handover\"]')") and c.wait("document.activeElement.classList.contains('or-grip')", 2), c.js(BAR))
+    hist0 = len(detail(ROLE)["history"])
+    c.js("document.querySelector('[data-key=ro-discard]').click()")
+    c.wait("!!document.querySelector('[data-key=\"step-handover\"]')", 2)
+    check("and Discard brings it back, with nothing saved", len(detail(ROLE)["history"]) == hist0 and c.js("!!document.querySelector('[data-key=\"step-handover\"]')"))
+
     # what a step waits for
     c.js("document.querySelector('[data-key=\"grip-research\"]').click()")
     check("pressing a handle opens the step's edit, focus on what happens after it", c.wait("!!document.querySelector('[data-key=\"step-research\"] .or-edit')") and c.wait("document.activeElement.dataset.key === 'sg-research-go'", 2), c.js("document.activeElement.outerHTML.slice(0, 120)"))
@@ -275,10 +324,11 @@ try:
     check("Wait for me draws the bar after the step", c.wait("!!document.querySelector('[data-key=\"gate-research\"].wait')") and "Waits for you twice" not in c.js("document.querySelector('.ro-sum').textContent") and "twice" in c.js("document.querySelector('.ro-sum').textContent"))
     c.js("(() => { const i = document.querySelector('#se-w-research'); i.focus(); })()")
     c.type("the sources disagree")
-    c.js("document.querySelector('[data-key=\"se-done-research\"]').click()")
-    check("Done closes the edit, focus back on the handle", c.wait("!document.querySelector('.or-edit')") and c.wait("document.activeElement.dataset.key === 'grip-research'", 2))
+    click(c, '[data-key="se-done-research"]')
+    check("one press on Done right after typing in Only if is enough: the edit closes, focus back on the handle", c.wait("!document.querySelector('.or-edit')", 1) and c.wait("document.activeElement.dataset.key === 'grip-research'", 2))
     check("Only if is the condition the sentence beside the bar gives", "Only if the sources disagree" in c.js("document.querySelector('[data-key=\"gate-research\"]').innerText"), c.js("document.querySelector('[data-key=\"gate-research\"]').innerText"))
     check("the bar counts both parts of the step", "2 changes" in c.js(BAR), c.js(BAR))
+
 
     # Use them: one version
     hist = len(detail(ROLE)["history"])
@@ -287,6 +337,7 @@ try:
     c.js("document.querySelector('[data-key=ro-use]').click()")
     check("Use them makes exactly one version, with the why", c.wait("document.querySelector('.ro-bar.said') !== null", 5) and len(detail(ROLE)["history"]) == hist + 1 and detail(ROLE)["history"][0]["why"] == "Wait when sources disagree", detail(ROLE)["history"][:2])
     check("the page says it is in use, and the version moved", "a new version is in use" in c.js(BAR) and "Version 2" in c.js("document.querySelector('.ro-head .ver').textContent") and c.js(DRAFT) is None, c.js(BAR))
+    check("after Use them focus is on the head, not lost", c.wait("document.activeElement.dataset.key === 'ro-head'", 2), c.js("document.activeElement.outerHTML.slice(0, 80)"))
     check("the step it changed is as saved", detail(ROLE)["role"]["steps"][1].get("gate") == "wait" and detail(ROLE)["role"]["steps"][1].get("wait_if") == "the sources disagree", detail(ROLE)["role"]["steps"][1])
 
     # a stale base
@@ -325,6 +376,10 @@ try:
     c.type("interface")
     sk = call("GET", "/api/roles/skills")[1]["skills"]
     craft = next(s for s in sk if s["name"] == "interface-craft")
+    c.js("(() => { const i = document.querySelector('[data-key=pick-find]'); i.value = 'repo-tests'; i.dispatchEvent(new Event('input')); })()")
+    time.sleep(0.3)
+    check("a project's skill is grouped \"In tidepool\" and says only tidepool has it", c.js("[...document.querySelectorAll('.ro-pick-list h3')].map(h => h.textContent).join('|')") == "In tidepool" and c.wait("(document.querySelector('[data-key=pick-only]')?.textContent || '') === 'Only tidepool has it. In another project the role starts without it.'", 3))
+    c.js("(() => { const i = document.querySelector('[data-key=pick-find]'); i.value = 'interface'; i.dispatchEvent(new Event('input')); })()")
     check("the skill can be read before it is added", c.wait("(document.querySelector('.ro-read pre.txt')?.textContent || '').length > 500", 5) and craft["about_words"] in c.js("document.querySelector('.ro-read .from').textContent"))
     c.js("document.querySelector('[data-key=\"pm-always\"]').click()")
     check("choosing Always says what it costs", "Always has a cost." in c.js("document.querySelector('.ro-read').innerText"))
@@ -341,7 +396,7 @@ try:
 
     # a missing skill is never silent
     edit(ROLE, lambda r: r["skills"]["may"].append("gone-skill"))
-    c.call("Page.reload"); c.wait("!!document.querySelector('.ro-line')", 10)
+    c.call("Page.reload"); time.sleep(1); c.wait("!!document.querySelector('.ro-line')", 10)
     check("a skill that isn't installed is warned at the top and in Skills", c.wait("!!document.querySelector('[data-key=\"warn-gone-skill\"]')", 5) and c.js("document.querySelector('[data-key=\"skill-gone-skill\"]').classList.contains('missing')")
           and "would start without it and say nothing" in c.js("document.querySelector('[data-key=\"skill-gone-skill\"]').innerText"))
     c.shot("role-missing-1440")
@@ -350,32 +405,142 @@ try:
     c.js("document.querySelector('[data-key=ro-use]').click()"); c.wait("document.querySelector('.ro-bar.said') !== null", 5)
 
     # what it receives, for a project picked
+    c.wait("document.querySelectorAll('.ro-part').length === 5", 10)
+    check("What it receives never says about 0 words, and its parts carry no numbers", "about 0 words" not in c.js("document.querySelector('#ro-receives').innerText") and not c.js("[...document.querySelectorAll('.ro-part summary b')].some(b => /^\\d/.test(b.textContent))"), c.js("document.querySelector('#ro-receives').innerText.slice(0, 400)"))
+    c.js("document.querySelector('[data-key=\"recv-role\"] summary').click()")
+    time.sleep(0.2)
     c.js("(() => { const s = document.querySelector('[data-key=ro-recv-p]'); s.value = 'tidepool'; s.dispatchEvent(new Event('change')); })()")
-    check("What it receives, for a project, comes in labelled parts", c.wait("document.querySelectorAll('.ro-part').length === 5", 25) and c.js("[...document.querySelectorAll('.ro-part summary b')].map(b => b.textContent).join('|')").startswith("1. The role|2. Skills read at its start"), c.js("[...document.querySelectorAll('.ro-part summary b')].map(b => b.textContent).join('|')"))
+    check("What it receives, for a project, comes in labelled parts", c.wait("document.querySelectorAll('.ro-part').length === 5", 25) and c.js("[...document.querySelectorAll('.ro-part summary b')].map(b => b.textContent).join('|')").startswith("The role|Skills read at its start"), c.js("[...document.querySelectorAll('.ro-part summary b')].map(b => b.textContent).join('|')"))
+    check("a part that was open stays open when the project changes", c.wait("document.querySelector('[data-key=\"recv-role\"]').open === true", 3))
     check("the project's memory is a part of its own", "Principles and memory" in c.js("document.querySelector('[data-key=\"recv-memory\"] summary').innerText"))
 
-    # the phone: no sideways scroll, a sheet
+    # the phone: no sideways scroll, a sheet, 16 px text, 44 px targets
+    edit(ROLE, lambda r: r["skills"]["may"].append("gone-skill"))
+    c.call("Page.reload"); time.sleep(1); c.wait("!!document.querySelector('.ro-line')", 10)
+    c.wait("!!document.querySelector('[data-key=\"skill-gone-skill\"]')", 5)
     for width in (320, 390):
-        c.size(width, 800, True)
-        time.sleep(0.4)
+        c.size(width, 844, True)
+        time.sleep(0.5)
+        sizes = c.js("[...new Set([...document.querySelectorAll('.ro-page [data-edit]')].map(e => getComputedStyle(e).fontSize))]")
+        check(f"at {width} text changed in place is 16 px", sizes == ["16px"], sizes)
+        small = c.js("[...document.querySelectorAll('.ro-read-btn, .ro-skill-at, .ro-warn-act, .ro-page .or-grip, .ro-jump a, .ro-cares-more:not([hidden])')].filter(e => e.offsetParent && e.getBoundingClientRect().height < 44).map(e => e.className + ' ' + Math.round(e.getBoundingClientRect().height))")
+        check(f"at {width} the targets checked are 44 px high", small == [], small)
+        miss = c.js("(() => { const r = document.querySelector('[data-key=\"skill-gone-skill\"]'); return [!!r.querySelector('.icon'), r.querySelector('.nm').getBoundingClientRect().top - r.getBoundingClientRect().top] })()")
+        check(f"at {width} a missing skill's row has no lone ×, and its name leads", miss[0] is False and miss[1] < 16, miss)
+        warn = c.js("(() => { const w = document.querySelector('[data-key=\"warn-gone-skill\"]'); const a = w.querySelector('.ro-warn-act'); return getComputedStyle(a).display })()")
+        check(f"at {width} the missing-skill warning's link has a line of its own", warn == "flex", warn)
         check(f"nothing scrolls sideways at {width}, on a role", c.js("document.documentElement.scrollWidth <= innerWidth && document.getElementById('view').scrollWidth <= document.getElementById('view').clientWidth"), c.js("(() => { const v = document.getElementById('view'); return [v.scrollWidth, ...[...v.querySelectorAll('*')].filter(e => e.getBoundingClientRect().right > v.clientWidth + 1).slice(0, 4).map(e => e.tagName + '.' + e.className + ' ' + (e.textContent || '').slice(0, 30))] })()"))
         c.shot(f"role-{width}")
         check(f"at {width} the fields are 16px and a step's handle is 44px", c.js("getComputedStyle(document.querySelector('#ro-model')).fontSize") == "16px" and c.js("document.querySelector('.ro-step .or-grip').getBoundingClientRect().height") == 44)
+        c.js("document.querySelector('[data-key=\"grip-check\"]').click()")
+        c.wait("!!document.querySelector('[data-key=\"step-check\"] .or-edit')", 2)
+        time.sleep(0.4)
+        tops = c.js("[...document.querySelectorAll('.or-edit .seg button')].map(b => Math.round(b.getBoundingClientRect().top))")
+        check(f"at {width} a step's three choices are one to a row, 44 px", len(set(tops)) == 3 and c.js("[...document.querySelectorAll('.or-edit .seg button')].every(b => b.getBoundingClientRect().height >= 44)"), tops)
+        check(f"at {width} a step's edit opens in view", c.js(inview), c.js("[document.querySelector('.or-edit').getBoundingClientRect().top, document.querySelector('.or-edit').getBoundingClientRect().bottom, innerHeight]"))
+        c.js("document.querySelector('[data-key=\"sg-check-wait\"]').click()")
+        time.sleep(0.4)
+        bar = c.js("(() => { const b = document.querySelector('.ro-bar'); return [Math.round(b.getBoundingClientRect().height), !!b.querySelector('[data-key=ro-note]') && b.querySelector('[data-key=ro-note]').offsetParent !== null, getComputedStyle(b.querySelector('.inp')).display] })()")
+        check(f"at {width} the bar is two rows: the sentence with Add a note, then the buttons", bar[0] <= 124 and bar[1] and bar[2] == "none", bar)
+        c.js("document.querySelector('[data-key=ro-note]').click()")
+        check(f"at {width} Add a note opens the field, in focus", c.wait("document.activeElement.dataset.key === 'ro-why'", 2))
+        c.js("document.querySelector('[data-key=ro-discard]').click()")
+        time.sleep(0.3)
     c.go("#/settings/roles")
     c.wait("!!document.querySelector('.ro-list .ro-item')")
     check("nothing scrolls sideways at 390 on the list", c.js("document.getElementById('view').scrollWidth <= document.getElementById('view').clientWidth"))
+    edit(ROLE, lambda r: r["skills"].update(may=[x for x in r["skills"]["may"] if x != "gone-skill"]))
     c.shot("list-390")
     c.size(1440, 900)
     time.sleep(0.3)
 
+    # Esc back to the list marks the row you came from
+    c.go(f"#/settings/roles/{ROLE}"); c.wait("!!document.querySelector('.ro-line')")
+    c.js("document.activeElement.blur()")
+    press(c, "Esc")
+    check("Esc on a role goes back to the list, the row you came from marked and in focus", c.wait(f"location.hash === '#/settings/roles' && !!document.querySelector('[data-nav=\"role-{ROLE}\"].sel')", 5) and c.wait(f"document.activeElement.dataset.nav === 'role-{ROLE}'", 2))
+
     # create
-    c.go("#/settings/roles/new")
-    c.wait("!!document.querySelector('[data-edit=name]')")
+    c.js("document.activeElement.blur()")
+    letter(c, "n")
+    check("n opens a new role with focus in its name", c.wait("location.hash === '#/settings/roles/new'", 3) and c.wait("document.activeElement.dataset.edit === 'name'", 3))
+    check("a new role with no skills says it works from its steps alone", "No skills. It works from its steps alone." in c.js("document.querySelector('#ro-skills').innerText"))
+    lay = c.js("(() => { const b = document.querySelector('.ro-bar'), u = b.querySelector('[data-key=ro-use]'); return [Math.round(b.getBoundingClientRect().right - u.getBoundingClientRect().right), Math.round(u.getBoundingClientRect().left - b.querySelector('b').getBoundingClientRect().right)] })()")
+    check("a new role's bar has its buttons at the right", lay[0] <= 20 and lay[1] > 100, lay)
+    c.js("document.querySelector('[data-key=ro-use]').click()")
+    check("Make it with no name says \"Give it a name first.\"", c.wait("document.querySelector('.ro-bar').innerText.includes('Give it a name first.')", 2) and c.wait("document.activeElement.dataset.edit === 'name'", 2))
     for path, text in (("name", "A check role"), ("use_when", "The check needs a role of its own."), ("steps.work.name", "Do the work"), ("steps.work.do", "Do it well."), ("steps.work.produces", "The work"), ("done.0", "It is done")):
         c.js(f"(() => {{ const e = document.querySelector('[data-edit=\"{path}\"]'); e.focus(); }})()")
         c.type(text)
     c.js("document.querySelector('[data-key=ro-use]').click()")
     check("New role makes a role from what is typed, as a draft, and opens it", c.wait("location.hash === '#/settings/roles/a-check-role'", 5) and detail("a-check-role").get("role", {}).get("draft") is True, c.js("document.querySelector('.ro-bar')?.innerText"))
+    check("after Make it focus is on the new role's head", c.wait("document.activeElement.dataset.key === 'ro-head'", 3), c.js("document.activeElement.outerHTML.slice(0, 80)"))
+
+    # What it cares about: five lines, then Show all; the steps start on the first screen at 1440 by 900
+    c.go("#/settings/roles/designer"); c.wait("!!document.querySelector('.ro-line')")
+    view_top = c.js("document.getElementById('view').getBoundingClientRect().top")
+    check("\"What it cares about\" shows five lines and Show all; step 1 starts on the first screen", c.wait("!document.querySelector('[data-key=ro-cares-more]').hidden", 2) and c.js("document.querySelector('.ro-line .ro-step').getBoundingClientRect().top") < 700, c.js("document.querySelector('.ro-line .ro-step').getBoundingClientRect().top"))
+    c.js("document.querySelector('[data-key=ro-cares-more]').click()")
+    check("Show all shows all of it, and says Show less", c.js("!document.querySelector('.ro-cares-t').classList.contains('clamp')") and c.js("document.querySelector('[data-key=ro-cares-more]').textContent") == "Show less")
+    c.js("document.querySelector('[data-key=ro-cares-more]').click()")
+    c.js("document.querySelector('[data-edit=instructions]').focus()")
+    check("focus in the text shows all of it", c.js("!document.querySelector('.ro-cares-t').classList.contains('clamp')"))
+    c.js("document.activeElement.blur()")
+
+    # dragging near the bottom edge scrolls the page
+    c.js("document.getElementById('view').scrollTop = 0; document.querySelector('[data-key=\"step-need\"]').scrollIntoView({block: 'center'})")
+    time.sleep(0.2)
+    x, y = c.js("(() => { const r = document.querySelector('[data-key=\"grip-need\"]').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2] })()")
+    top0 = c.js("document.getElementById('view').scrollTop")
+    c.call("Input.dispatchMouseEvent", type="mouseMoved", x=x, y=y)
+    c.call("Input.dispatchMouseEvent", type="mousePressed", x=x, y=y, button="left", clickCount=1)
+    for step in range(1, 6):
+        c.call("Input.dispatchMouseEvent", type="mouseMoved", x=x, y=y + (870 - y) * step / 5, button="left", buttons=1)
+        time.sleep(0.05)
+    time.sleep(0.8)
+    scrolled = c.js("document.getElementById('view').scrollTop") - top0
+    c.call("Input.dispatchMouseEvent", type="mouseReleased", x=x, y=870, button="left", clickCount=1)
+    check("dragging a step to the bottom edge scrolls the page under it", scrolled > 100, scrolled)
+    time.sleep(0.3)
+    if c.js("!!document.querySelector('[data-key=ro-discard]')"):
+        c.js("document.querySelector('[data-key=ro-discard]').click()")
+
+    # Try it: a project, a small task, the skills it would start without, then the session
+    edit(ROLE, lambda r: r["skills"]["may"].append("repo-tests"))
+    c.go(f"#/settings/roles/{ROLE}", reload=True); time.sleep(1); c.wait("!!document.querySelector('[data-key=ro-try]')", 10)
+    c.js("document.activeElement.blur()")
+    letter(c, "t")
+    check("t opens Try it, with the task in focus", c.wait("!!document.querySelector('dialog[open] [data-key=try-task]')", 3) and c.wait("document.activeElement.dataset.key === 'try-task'", 2))
+    c.js("(() => { const s = document.querySelector('[data-key=try-project]'); s.value = 'atlas-notes'; s.dispatchEvent(new Event('change')); })()")
+    check("a skill the role would start without there is named before it starts", c.wait("!!document.querySelector('[data-key=\"try-missing-repo-tests\"]')", 5), c.js("document.querySelector('dialog[open]').innerText"))
+    c.js("(() => { const s = document.querySelector('[data-key=try-project]'); s.value = 'tidepool'; s.dispatchEvent(new Event('change')); })()")
+    check("and not where the project has it", c.wait("!document.querySelector('[data-key=\"try-missing-repo-tests\"]')", 5))
+    c.js("document.querySelector('[data-key=try-start]').click()")
+    check("Start with no task asks for one", c.wait("document.querySelector('dialog[open]').innerText.includes('Give it a task first.')", 2))
+    c.js("document.querySelector('[data-key=try-task]').focus()")
+    c.type("Say which tests this project has. Change nothing.")
+    def rows(node):
+        if isinstance(node, dict):
+            if isinstance(node.get("id"), str) and "project" in node and "role" in node:
+                yield node
+            for v in node.values():
+                yield from rows(v)
+        elif isinstance(node, list):
+            for v in node:
+                yield from rows(v)
+    c.js("document.querySelector('[data-key=try-start]').click()")
+    started = c.wait("location.hash.startsWith('#/s/')", 15)
+    sid = c.js("location.hash").split("/")[2] if started else ""
+    row = {}
+    for _ in range(20):
+        row = next((x for x in rows(call("GET", "/api/state")[1]) if x["id"] == sid), {})
+        if row:
+            break
+        time.sleep(0.5)
+    check("Start it opens a session that is the role, in that project", started and row.get("project") == "tidepool" and (row.get("role") or {}).get("id") == ROLE, (sid, row))
+    if sid:
+        call("POST", f"/api/sessions/{sid}/close", {})
+    edit(ROLE, lambda r: r["skills"].update(may=[x for x in r["skills"]["may"] if x != "repo-tests"]))
 
     # duplicate, delete and undo
     c.go(f"#/settings/roles/{ROLE}"); c.wait("!!document.querySelector('.ro-line')")

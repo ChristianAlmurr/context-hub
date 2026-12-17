@@ -44,7 +44,7 @@ a.tag:hover { color: var(--ink); }
 .or-grip svg { width: 14px; height: 14px; }
 .or-grip[aria-expanded=true] { color: var(--accent-ink); }
 @media (hover: hover) { .or-grip { opacity: 0; transition: opacity .12s; } .ro-step:hover .or-grip, .or-grip:focus-visible, .or-grip[aria-expanded=true], .ro-step.lift .or-grip { opacity: 1; } }
-.or-edit { display: grid; grid-template-columns: 116px minmax(0, 1fr); gap: 8px 12px; margin-top: 12px; padding: 12px 0 4px; box-shadow: inset 0 1px 0 var(--line); align-items: start; animation: crew-in .16s var(--out); }
+.or-edit { display: grid; grid-template-columns: 116px minmax(0, 1fr); gap: 8px 12px; margin-top: 12px; padding: 12px 0 4px; box-shadow: inset 0 1px 0 var(--line); align-items: start; animation: crew-in .16s var(--out); scroll-margin: 16px 0 96px; }  /* opens clear of the bar */
 .or-edit > label, .or-edit > .lbl { color: var(--faint); font-size: calc(13 * var(--tp)); line-height: 32px; }
 .or-edit .or-edit-acts { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; }
 .or-edit .or-edit-acts .btn:last-child { margin-inline-start: auto; }
@@ -60,15 +60,16 @@ select.inp option { background: var(--panel); color: var(--ink); }
 /* ── Settings › Roles: the list ── */
 .ro-top { display: flex; align-items: center; gap: 12px; }
 .ro-top .set-title { flex: 1; min-width: 0; }
-.ro-list { margin-top: 8px; }
-.ro-item { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; column-gap: 16px; align-items: center; padding: 12px 8px; }
+.ro-list { margin-top: 8px; display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; column-gap: 16px; }
+/* each row on the list's own columns, so the right column is as wide as its widest line on every row */
+.ro-item { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: center; padding: 12px 8px; }
 .ro-item .mark { width: 30px; height: 30px; }
 .ro-item .ro-txt { min-width: 0; display: block; }
 .ro-item .t { display: flex; align-items: center; gap: 8px; font-weight: 600; min-width: 0; }
 .ro-item .t > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .ro-item .t > .mono { font-family: var(--mono); font-size: calc(13 * var(--tp)); font-weight: 500; }
 .ro-item .w { display: block; color: var(--soft); font-size: calc(13 * var(--tp)); line-height: calc(18 * var(--tp)); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
-.ro-item .m { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; color: var(--faint); font-size: calc(12 * var(--tp)); line-height: calc(16 * var(--tp)); white-space: nowrap; }
+.ro-item .m { display: flex; flex-direction: column; align-items: flex-end; justify-self: stretch; gap: 6px; color: var(--faint); font-size: calc(12 * var(--tp)); line-height: calc(16 * var(--tp)); white-space: nowrap; }
 .ro-item .m .mono { font-family: var(--mono); }
 .ro-item.plain .mark { color: var(--faint); }
 .ro-item.plain .ro-read-btn { text-align: start; min-width: 0; max-width: 100%; }
@@ -84,6 +85,13 @@ select.inp option { background: var(--panel); color: var(--ink); }
 .ro-head h2 [data-edit] { min-width: 2ch; }
 .ro-head .ver { color: var(--faint); font-family: var(--mono); font-size: calc(12 * var(--tp)); font-weight: 400; }
 .ro-head .acts { display: flex; gap: 8px; align-items: center; }
+.ro-head:focus { outline: none; }
+.ro-head:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 4px; }
+.ro-try kbd { margin-inline-start: 4px; color: var(--faint); font-family: var(--mono); font-size: calc(11 * var(--tp)); }
+.ro-skill-at { display: inline-flex; align-items: center; }
+.ro-try-body { display: flex; flex-direction: column; gap: 8px; }
+.ro-try-body .lbl { color: var(--faint); font-size: calc(13 * var(--tp)); margin-top: 4px; }
+.ro-try-body textarea.inp { min-height: 96px; resize: vertical; }
 .ro-when { grid-column: 2 / -1; color: var(--soft); font-size: calc(15 * var(--tp)); line-height: calc(22 * var(--tp)); max-width: 64ch; }
 .ro-when b { color: var(--faint); font-weight: 400; margin-inline-end: 6px; }
 .ro-off { grid-column: 2 / -1; color: var(--soft); font-size: calc(13 * var(--tp)); line-height: calc(18 * var(--tp)); display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; }
@@ -99,7 +107,10 @@ select.inp option { background: var(--panel); color: var(--ink); }
 /* The settings page makes room for it: the list of sections, then 880px of role (the design's own width). */
 .page.settings:has(> .set-body.wide), #view > .page.settings:has(> .set-body.wide) { max-width: min(1192px, calc(100% - max(0px, (100% - 1180px) / 2))); }
 .ro-two { display: grid; grid-template-columns: minmax(0, 1fr) 232px; gap: 24px 40px; align-items: start; margin-top: 24px; }
-.ro-cares { color: var(--soft); max-width: 64ch; margin: 0 0 24px; white-space: pre-wrap; }
+.ro-cares { color: var(--soft); max-width: 64ch; margin: 0 0 24px; }
+.ro-cares-t { white-space: pre-wrap; }
+.ro-cares-t.clamp { max-height: calc(5lh); overflow: hidden; }
+.ro-cares-more { margin-top: 4px; font-size: calc(13 * var(--tp)); }
 .ro-cares b { display: block; color: var(--faint); font-weight: 400; font-size: calc(13 * var(--tp)); line-height: calc(18 * var(--tp)); margin-bottom: 2px; white-space: normal; }
 /* the line, read downward */
 .ro-line { list-style: none; margin: 0; padding: 0; }
@@ -140,7 +151,10 @@ select.inp option { background: var(--panel); color: var(--ink); }
 [data-edit]:empty::before { content: attr(data-ph); color: var(--faint); font-weight: 400; }
 :has(> [data-edit].dirty) { position: relative; }
 :has(> [data-edit].dirty)::after { content: ""; position: absolute; inset-inline-start: -10px; top: 3px; bottom: 3px; width: 2px; background: var(--accent-ink); }
-.ro-bar { position: sticky; bottom: 0; z-index: 3; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 16px; padding: 12px 16px; background: var(--raise); box-shadow: 0 0 0 1px var(--line2), 0 -8px 24px var(--shadow); animation: crew-in .16s var(--out); }
+.ro-bar { position: sticky; bottom: 0; z-index: 3; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 16px; padding: 12px 16px; background: var(--raise); box-shadow: 0 0 0 1px var(--line2), 0 -8px 24px var(--shadow); }
+.ro-bar.enter { animation: crew-in .16s var(--out); }  /* once, when the first change is made (roles.js syncBar) */
+.ro-bar .ro-note-link { display: none; }
+.ro-bar.new > b { margin-inline-end: auto; }  /* a new role's bar: the buttons at the right */
 .ro-bar b { font-weight: 500; }
 .ro-bar .inp { flex: 1 1 180px; width: auto; }
 .ro-bar .ro-bar-say { flex: 1 1 100%; font-size: calc(13 * var(--tp)); line-height: calc(18 * var(--tp)); color: var(--soft); }
@@ -178,7 +192,7 @@ select.inp option { background: var(--panel); color: var(--ink); }
 .ro-page .rv-sec .or-note { max-width: 64ch; margin-bottom: 8px; }
 /* the skills picker, and the sheets that read a file */
 dialog.ro-sheet { width: min(880px, calc(100vw - 48px)); height: min(640px, 84vh); max-height: none; padding: 0; overflow: hidden; }
-dialog.ro-sheet.short { width: min(640px, calc(100vw - 48px)); height: auto; max-height: min(640px, 84vh); }
+dialog.ro-sheet.short { width: min(640px, calc(100vw - 48px)); height: fit-content;  /* a modal dialog is inset 0: auto would stretch it */ max-height: min(640px, 84vh); }
 dialog.ro-sheet[open] { display: flex; flex-direction: column; }
 .ro-sheet-head { display: flex; align-items: center; gap: 12px; padding: 14px 12px 14px 20px; box-shadow: inset 0 -1px 0 var(--line); flex: none; }
 .ro-sheet-head h2 { flex: 1; min-width: 0; font-size: calc(15 * var(--tp)); line-height: calc(22 * var(--tp)); font-weight: 600; overflow-wrap: anywhere; }
@@ -221,7 +235,7 @@ pre.txt { margin: 0; padding: 12px; background: var(--term); color: var(--soft);
 .ro-part summary::-webkit-details-marker { display: none; }
 .ro-part summary b { font-weight: 500; flex: 0 1 auto; min-width: 0; }
 .ro-part summary span { color: var(--soft); font-size: calc(13 * var(--tp)); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ro-part summary time { color: var(--faint); flex: none; }
+.ro-part summary time { color: var(--faint); flex: none; margin-inline-start: auto; }
 .ro-part summary svg { width: 10px; height: 10px; flex: none; color: var(--faint); transition: transform .15s var(--out); }
 .ro-part[open] summary svg { transform: rotate(90deg); }
 .ro-part summary:focus-visible { outline-offset: -2px; }
@@ -237,7 +251,7 @@ pre.txt { margin: 0; padding: 12px; background: var(--term); color: var(--soft);
 .ro-ver .from .rv-link { margin-inline-start: 4px; }
 .ro-ver ul { grid-column: 2 / -1; margin: 6px 0 0; padding: 0 0 0 16px; color: var(--soft); font-size: calc(13 * var(--tp)); line-height: calc(18 * var(--tp)); }
 
-:root[data-motion-set=on] .ro-bar, :root[data-motion-set=on] .or-edit { animation: none; }
+:root[data-motion-set=on] .ro-bar.enter, :root[data-motion-set=on] .or-edit { animation: none; }
 :root[data-motion-set=on] [data-edit], :root[data-motion-set=on] .ro-part summary svg, :root[data-motion-set=on] .or-grip { transition: none; }
 
 @media (max-width: 760px), (pointer: coarse) and (max-height: 500px) {
@@ -252,12 +266,20 @@ pre.txt { margin: 0; padding: 12px; background: var(--term); color: var(--soft);
   .ro-step, .ro-gate, .ro-end { column-gap: 12px; grid-template-columns: 24px minmax(0, 1fr) 36px; }
   .or-edit { grid-template-columns: minmax(0, 1fr); gap: 4px; }
   .or-edit > label, .or-edit > .lbl { line-height: 18px; margin-top: 8px; }
-  .or-edit .seg { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); width: 100%; }
+  .or-edit .seg { display: grid; grid-template-columns: minmax(0, 1fr); width: 100%; }  /* one choice to a row */
+  .or-edit { scroll-margin-bottom: 136px; }
+  .ro-page [data-edit] { font-size: 16px; }  /* text changed in place is a field: 16 px on a phone */
+  .ro-read-btn { display: inline-flex; align-items: center; min-height: 44px; }
+  .ro-skill-at { min-height: 44px; }
+  .or-warn .ro-warn-act { display: flex; align-items: center; min-height: 44px; width: max-content; }
+  .ro-head .acts { grid-column: 1 / -1; grid-row: 3; margin-top: 8px; }  /* under use when: Try it full width, More beside it */
+  .ro-head .acts .ro-try { flex: 1; justify-content: center; min-height: 44px; } .ro-try kbd { display: none; }
+  .ro-cares-more { display: inline-flex; align-items: center; min-height: 44px; }
   .or-edit .seg button, .or-edit .btn { min-height: 44px; }
   .or-edit .or-edit-acts .btn:last-child { margin-inline-start: 0; flex: 1 1 100%; justify-content: center; }
   .inp, .ro-search input, select.inp { font-size: 16px; min-height: 44px; }
   select.inp { background-position: calc(100% - 15px) 20px, calc(100% - 10px) 20px; }
-  .ro-item { grid-template-columns: 30px minmax(0, 1fr); } .ro-item .t { flex-wrap: wrap; gap: 4px 8px; }
+  .ro-list { grid-template-columns: 30px minmax(0, 1fr); } .ro-item .t { flex-wrap: wrap; gap: 4px 8px; }
   .ro-item .t > span:first-child { white-space: normal; overflow-wrap: anywhere; }
   .ro-item .m { grid-column: 2; flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: flex-start; margin-top: 6px; gap: 4px 12px; white-space: normal; }
   .ro-item .rv-link { display: inline-flex; align-items: center; min-height: 44px; }
@@ -280,6 +302,9 @@ pre.txt { margin: 0; padding: 12px; background: var(--term); color: var(--soft);
   .ro-ver { grid-template-columns: 32px minmax(0, 1fr); } .ro-ver > .btn, .ro-ver > .tag { grid-column: 2; justify-self: start; margin-top: 8px; } .ro-ver > .btn { min-height: 44px; }
   .ro-ver .from .rv-link { display: inline-flex; align-items: center; min-height: 44px; }
   .ro-bar { margin-inline: -16px; padding-bottom: calc(12px + env(safe-area-inset-bottom)); } .ro-bar .btn { flex: 1; justify-content: center; min-height: 44px; }
+  /* two rows: the sentence with Add a note, then the buttons; the note's field opens above them */
+  .ro-bar > b { flex: 1 1 auto; } .ro-bar .ro-note-link { display: inline-flex; align-items: center; min-height: 44px; }
+  .ro-bar:not(.noting) .inp { display: none; } .ro-bar .inp { flex-basis: 100%; }
   .ro-facts select.inp { width: 100%; }
   .ro-facts .rv-link, .ro-add, .ro-off .rv-link { display: inline-flex; align-items: center; min-height: 44px; }
   .fail-line .btn { min-height: 44px; }

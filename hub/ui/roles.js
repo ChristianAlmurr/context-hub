@@ -67,14 +67,15 @@
     undo: null,  // the role deleted last, while its Undo is offered
     recv: {}, recvFor: "", recvBusy: "",
     texts: {},  // skill name → its text, or { err }
+    caresOpen: {},  // role id → "What it cares about" shown whole
     slow: 0,
   };
   const where = () => {
     const p = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean).map((x) => { try { return decodeURIComponent(x); } catch { return x; } });
     return p[0] === "settings" && p[1] === "roles" ? { id: p[2] || "", part: p[3] || "" } : { id: "", part: "" };
   };
-  const nameOf = (id) => { const e = R.ed[id], d = R.detail[id]; return (e && e.draft.name) || (d && d.role && d.role.name) || id; };
-  const theName = (id) => `the ${nameOf(id)}`;
+  const nameOf = (id) => { const e = R.ed[id], d = R.detail[id], listed = R.list && R.list.roles.find((r) => r.id === id); return (e && e.draft.name) || (d && d.role && d.role.name) || (listed && listed.name) || ""; };
+  const theName = (id) => nameOf(id) ? `the ${nameOf(id)}` : "this role";
 
   // ── a role as it reads: its own text, counted as hub_roles.size() counts it (render without the hub's lines or skills) ──
   const ownText = (role) => {
@@ -163,9 +164,10 @@
       if (!el.textContent) el.replaceChildren();  // :empty shows the hint again
       changed(id, false);
     });
+    // Enter (Shift+Enter for a new line where there can be one) or Esc leaves the text, and focus goes somewhere you can
+    // carry on from: the step's handle, the head for its name and the rest of the role, or Add a line under Done means.
     el.addEventListener("keydown", (ev) => {
-      if (ev.key === "Enter" && !(multi && ev.shiftKey)) { ev.preventDefault(); el.blur(); }
-      if (ev.key === "Escape") { ev.preventDefault(); el.blur(); }
+      if ((ev.key === "Enter" && !(multi && ev.shiftKey)) || ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); leaveText(path); }
     });
     el.addEventListener("blur", () => { if (path.endsWith(".name") || path === "name") syncNames(id); });
     return el;
@@ -177,6 +179,12 @@
     keep(id);
     if (redraw) draw(); else { syncBar(id); syncRoom(id); }
   };
+  const leaveText = (path) => {
+    const [a, b] = path.split(".");
+    const to = a === "steps" ? `grip-${b}` : a === "done" ? "ro-add-done" : "ro-head";
+    const el = R.root && R.root.querySelector(`[data-key="${CSS.escape(to)}"]`);
+    if (el) el.focus(); else if (document.activeElement) document.activeElement.blur();
+  };
   const syncNames = (id) => { if (where().id === id) drawTop(); };
 
   // ── the page's frame ──
@@ -185,12 +193,17 @@
     R.host = body;
     body.classList.add("wide");
     const fresh = !R.root || R.root.parentNode !== body;
+    // Back on the list from a role, that row is marked. Kept apart from R.key: Settings may hand over a new body.
+    if (R.was && R.was !== "new" && !w.id && R.was !== w.id) R.cameFrom = R.was;
+    R.was = w.id;
     if (fresh) { R.root = h("div", { class: "ro-page" }); fill(body, R.root); R.key = null; }
     if (R.key !== w.id) {
       if (R.key !== null) { view.scrollTop = 0; if (R.key !== w.id) R.lift = null; }
+      if (w.id === "new") R.focusAfter = "ed-name";  // n, New role: straight into its name
       R.key = w.id; R.part = w.part;
       load(true);
       draw();
+      if (R.focusAfter) { const key = R.focusAfter; R.focusAfter = null; requestAnimationFrame(() => { const el = R.root && R.root.querySelector(`[data-key="${CSS.escape(key)}"]`); if (el) { el.focus(); if (el.matches("[data-edit]")) caretEnd(el); } }); }
       if (w.part) requestAnimationFrame(() => toPart(w.part));
     } else if (R.part !== w.part) { R.part = w.part; toPart(w.part); }
     drawTop();
@@ -215,9 +228,10 @@
     if (!id) { bind([["j k", "move"], ["↵", "open"], ["n", "new role"], ["esc", "back"]], { n: () => go("#/settings/roles/new"), Escape: up }); return; }
     const grips = () => [...R.root.querySelectorAll(".ro-step .or-grip")];
     const step = (by) => { const all = grips(); if (!all.length) return; const at = all.indexOf(document.activeElement.closest && document.activeElement.closest(".ro-step") ? document.activeElement.closest(".ro-step").querySelector(".or-grip") : null); const next = all[at < 0 ? (by > 0 ? 0 : all.length - 1) : Math.max(0, Math.min(all.length - 1, at + by))]; next.focus(); next.scrollIntoView({ block: "nearest" }); };
-    bind([["e", "change the text in focus"], ["j k", "steps"], ["space", "lift a step"], ["⌥↑ ⌥↓", "move it"], ["esc", "back"]], {
+    bind([["e", "change the text in focus"], ["t", "try it"], ["j k", "steps"], ["space", "lift a step"], ["⌥↑ ⌥↓", "move it"], ["esc", "back"]], {
       e: () => { const at = document.activeElement, box = at && at.closest && at.closest(".ro-step, .ro-head, .ro-cares, .ro-end, .ro-gate"); const t = (box || R.root).querySelector("[data-edit]"); if (t) { t.focus(); caretEnd(t); } },
       j: () => step(1), k: () => step(-1), Escape: up,
+      t: () => { const b = R.root.querySelector("[data-key=ro-try]:not([disabled])"); if (b) b.click(); },
     });
   };
   const caretEnd = (el) => { const r = document.createRange(); r.selectNodeContents(el); r.collapse(false); const s = getSelection(); s.removeAllRanges(); s.addRange(r); };
@@ -305,11 +319,28 @@
   };
 
   // ── drawing ──
+  // A draw never lands between a press and its release: what was pressed must still be there when the press ends (a
+  // field's change fires as the pointer goes down on a button).
   const draw = () => {
     if (!live()) return;
+    if (R.pressing) { R.heldDraw = true; return; }
     const w = where();
+    // fill keeps focus on controls only; the head (focus after leaving a text, after Use them) is kept here.
+    const onHead = document.activeElement && document.activeElement.dataset && document.activeElement.dataset.key === "ro-head";
     fill(R.root, ...(w.id ? rolePage(w.id) : listPage()));
+    if (onHead) { const head = R.root.querySelector("[data-key=ro-head]"); if (head) head.focus({ preventScroll: true }); }
+    if (!w.id && R.cameFrom) markCame();
+    else if (!w.id && typeof markNav === "function") markNav();  // a redraw keeps the marked row marked
     if (w.id && R.ed[w.id]) { syncBar(w.id); syncRoom(w.id); }
+  };
+  const markCame = () => {
+    const row = R.root.querySelector(`[data-nav="role-${CSS.escape(R.cameFrom)}"]`);
+    if (!row) return;
+    R.cameFrom = null;
+    navKey = row.dataset.nav;
+    if (typeof markNav === "function") markNav();
+    row.focus({ preventScroll: true });
+    row.scrollIntoView({ block: "nearest" });
   };
   const skeleton = (words) => h("div", { "aria-busy": "true" }, h("span", { class: "skel", style: "--w:64%" }), h("span", { class: "skel", style: "--w:52%" }), h("span", { class: "skel", style: "--w:58%" }), h("span", { class: "sr-only", role: "status", textContent: words }),
     R.slow ? h("p", { class: "or-note", textContent: "Still loading: the hub is slow to answer." }) : null);
@@ -322,7 +353,8 @@
     const L = R.list;
     const head = [
       h("div", { class: "ro-top" }, h("h2", { class: "set-title", textContent: "Roles" }), h("a", { class: "btn", href: "#/settings/roles/new", "data-key": "ro-new", textContent: "New role" })),
-      h("p", { class: "set-lead", textContent: "A role is a way of working: its steps, where it waits for you, and the skills it brings. An orchestrator picks from these. The four here are drafts. Change them until they work the way you do." }),
+      // "The four here are drafts" only while it is true: every role listed is a starter still marked Draft.
+      h("p", { class: "set-lead", textContent: `A role is a way of working: its steps, where it waits for you, and the skills it brings. An orchestrator picks from these.${L && L.roles.length && L.roles.every((r) => r.starter && r.draft) ? ` The ${L.roles.length === 4 ? "four" : plural(L.roles.length, "role").replace(/ roles?$/, "")} here are drafts. Change them until they work the way you do.` : ""}` }),
     ];
     const undo = R.undo ? h("div", { class: "set-undo", role: "status" }, h("span", { textContent: R.undo.said }), h("button", { type: "button", class: "btn", "data-key": "ro-undo", textContent: "Undo", onclick: once("Bringing it back…", async () => {
       const a = await post(`/api/roles/${encodeURIComponent(R.undo.id)}/restore`);
@@ -348,7 +380,7 @@
   const clock = (ms) => new Date(ms).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
   const roleRow = (r) => {
     const missingN = new Set((r.missing || []).map((m) => m.skill)).size;
-    const runs = typeof r.runs === "number" ? r.runs : null;
+    const runs = typeof r.runs === "number" && r.runs > 0 ? r.runs : null;  // never "0 runs"
     const label = [`${r.name}${r.draft ? ", draft" : ""}${r.off ? ", turned off" : ""}.`, `${stepsWords(r.steps, r.waits)}.`, `Version ${r.version}.`,
       missingN ? `${plural(missingN, "skill")} missing.` : "", r.outside ? "Changed outside the hub." : "", runs !== null ? `Ran ${plural(runs, "time")} in the last 30 days.` : "", r.use_when].filter(Boolean).join(" ");
     return h("a", { class: "rv-row ro-item", href: `#/settings/roles/${encodeURIComponent(r.id)}`, "data-nav": `role-${r.id}`, "data-key": `role-${r.id}`, "aria-label": label },
@@ -363,13 +395,13 @@
   const agentsSection = (agents) => h("section", { class: "rv-sec", "aria-labelledby": "ro-agents-h" },
     h("header", {}, h("h2", { id: "ro-agents-h", textContent: "Agents Claude Code already has" }), h("span", { class: "n", textContent: agents.length })),
     h("p", { class: "or-note" }, "Files in ", h("code", { textContent: ".claude/agents" }), ". An orchestrator can use them as they are. They have no steps here until you make one a role."),
-    agents.length ? agents.map((a) => {
+    agents.length ? h("div", { class: "ro-list" }, agents.map((a) => {
       const place = a.from === "yours" ? "~/.claude/agents" : `${a.from}/.claude/agents`;
       return h("div", { class: "rv-row ro-item plain", "data-key": `agent-${a.file}` }, roleMark("plain", 30),
         h("span", { class: "ro-txt" }, h("span", { class: "t" }, h("button", { type: "button", class: "ro-read-btn mono", "aria-label": `Read the agent file ${a.name}`, onclick: () => readAgent(a), textContent: a.name })),
           h("span", { class: "w", dir: "auto", textContent: a.description || "No description in its file." })),
         h("span", { class: "m" }, h("span", { title: a.shown, textContent: place }), h("button", { type: "button", class: "rv-link", "aria-label": `Make ${a.name} a role`, textContent: "Make it a role", onclick: once("Making it…", () => makeRole(a)) })));
-    }) : h("p", { class: "empty", textContent: "None on this Mac. Agent files are Markdown files in ~/.claude/agents or a project's .claude/agents." }));
+    })) : h("p", { class: "empty", textContent: "None on this Mac. Agent files are Markdown files in ~/.claude/agents or a project's .claude/agents." }));
   const makeRole = async (a) => {
     const answer = await post("/api/roles/copy", { path: a.file });
     R.detail[answer.id] = answer; delete R.ed[answer.id];
@@ -399,7 +431,7 @@
     if (!d && R.detailErr[id] === "gone") return [h("div", { class: "empty" }, h("b", { textContent: "There's no role called that." }), "It may have been deleted, or the address is wrong.", h("br"), h("a", { class: "btn", href: "#/settings/roles", textContent: "All roles" }))];
     if (!d && R.detailErr[id]) return [failLine(`The role couldn't be loaded: ${R.detailErr[id]}`, async () => { R.detailErr[id] = ""; draw(); await loadRole(id); }, "Try again")];
     if (!d) return [h("div", { class: "ro-head", "aria-busy": "true" }, h("span", { class: "skel", style: "width:40px;height:40px;margin:0" }), h("span", { class: "skel", style: "--w:40%;height:20px;margin:0" })), skeleton("Loading the role")];
-    if (!d.role) return [failLine(`${nameOf(id)} couldn't be read: ${d.broken}. Its last good version is in its history.`), historySection(id, d)];
+    if (!d.role) return [failLine(`${nameOf(id) || id} couldn't be read: ${d.broken}. Its last good version is in its history.`), historySection(id, d)];
     const e = edOf(id), r = e.draft;
     return [head(id, d, e), warnings(id, d, e), summary(r), jump(id, d, e),
       h("div", { class: "ro-two" }, h("div", { style: "min-width:0" }, cares(id), line(id)), facts(id, d, e)),
@@ -413,9 +445,10 @@
       d.starter ? { name: "Reset to the starter", icon: "move", say: "As it came with the hub, as a new version", run: guard(() => reset(id)) } : null,
       { name: "Delete", icon: "close", say: "Kept with its history: Undo brings it back", run: guard(() => remove(id)) },
     ].filter(Boolean)) }, uiIcon("dots"));
-    return h("div", { class: "ro-head", "data-key": "ro-head" }, roleMark(r.mark || id, 40),
+    return h("div", { class: "ro-head", "data-key": "ro-head", tabIndex: -1, role: "group", "aria-label": r.name || id }, roleMark(r.mark || id, 40),
       h("h2", { class: "set-title" }, ed(id, "name", "The role's name", "Name it"), r.draft ? tag("Draft") : null, h("span", { class: "ver", textContent: `Version ${d.version}` })),
-      h("div", { class: "acts" }, more),
+      h("div", { class: "acts" }, h("button", { type: "button", class: "btn ro-try", "data-key": "ro-try", disabled: !!saved_.off, title: saved_.off ? "Turned off: turn it on to try it." : undefined,
+        onclick: () => tryIt(id) }, "Try it", h("kbd", { textContent: "t" })), more),
       h("p", { class: "ro-when" }, h("b", { textContent: "Use when" }), ed(id, "use_when", "When an orchestrator should use this role", "Say when an orchestrator should use it")),
       saved_.off ? h("p", { class: "ro-off", role: "status" }, h("span", {}, h("b", { textContent: "Off:" }), " an orchestrator can't pick it."), r.off ? h("button", { type: "button", class: "rv-link", "data-key": "ro-turn-on", textContent: "Turn on", onclick: () => { r.off = false; changed(id); } }) : h("span", { textContent: "On again when you press Use them." })) : null);
   };
@@ -426,19 +459,20 @@
       d.history && d.history[0] ? h("button", { type: "button", class: "btn", "data-key": "ro-back-out", textContent: `Go back to version ${d.version}`, onclick: once("Going back…", async () => { const a = await post(`/api/roles/${encodeURIComponent(id)}/back`, { version: d.version, base: d.version }); afterWrite(id, a); }) }) : null));
     if (R.detailOff[id]) out.push(failLine(`The hub can't be reached. This is the role as it was when it last answered; your changes are kept on this device.`, async () => { await loadRole(id); }, "Try again", true));
     const missing = missingOf(id);
-    missing.forEach((m) => out.push(h("div", { class: "or-warn", "data-key": `warn-${m.skill}` }, icon("warn"), h("span", {}, missingWords(id, m), " The role would start without it and say nothing. ", h("a", { class: "rv-link", href: `#/settings/roles/${id}/skills`, textContent: "Choose another, or take it out" })))));
+    missing.forEach((m) => out.push(h("div", { class: "or-warn", "data-key": `warn-${m.skill}` }, icon("warn"), h("span", {}, missingWords(id, m), " The role would start without it and say nothing. ", h("a", { class: "rv-link ro-warn-act", href: `#/settings/roles/${id}/skills`, textContent: "Choose another, or take it out" })))));
     Object.entries(d.projects || {}).forEach(([p, own]) => {
       const n = own.differences.length, shown = (project(p) || {}).display || p;
       out.push(h("div", { class: "fail-line calm", id: `ro-own-${p}`, "data-key": `own-${p}` }, h("span", {}, `In ${shown} this role differs in ${n === 1 ? "one place" : `${n} places`}. Everywhere else it is as shown here.`),
         h("button", { type: "button", class: "btn", textContent: `Use this one in ${shown} too`, onclick: once("…", async () => { const a = await post(`/api/roles/${encodeURIComponent(id)}/project/clear`, { project: p }); afterWrite(id, a); }) })));
       out.push(h("div", { class: "dr-diff" }, own.differences.flatMap((x) => [
-        h("div", { class: "dr-row del" }, h("span", { class: "dr-sign", "aria-label": "Everywhere", textContent: "−" }), h("span", { class: "dr-words", textContent: `${x.label}: ${partWords(x.was)}` })),
-        h("div", { class: "dr-row add" }, h("span", { class: "dr-sign", "aria-label": `In ${shown}`, textContent: "+" }), h("span", { class: "dr-words", textContent: `${x.label}: ${partWords(x.now)}` }))])));
+        h("div", { class: "dr-row del" }, h("span", { class: "dr-sign", "aria-label": "Everywhere", textContent: "−" }), h("span", { class: "dr-words", textContent: `${x.label}: ${partWords(x.was, x.part)}` })),
+        h("div", { class: "dr-row add" }, h("span", { class: "dr-sign", "aria-label": `In ${shown}`, textContent: "+" }), h("span", { class: "dr-words", textContent: `${x.label}: ${partWords(x.now, x.part)}` }))])));
     });
     if (e.left && count(id)) out.push(h("p", { class: "or-note", role: "status", textContent: `You left ${plural(e.left.n, "change")} here on ${dayOf(e.left.at)}. They aren't in use until you press Use them.` }));
     return out.length ? h("div", { class: "ro-warns" }, out) : null;
   };
-  const partWords = (v) => v === null || v === undefined ? "nothing" : typeof v === "string" ? v || "nothing" : typeof v === "boolean" ? (v ? "yes" : "no") : Array.isArray(v) ? (v.join(", ") || "none")
+  // An empty model or effort is the session's default, so it reads "Default", never "nothing".
+  const partWords = (v, part) => (part === "model" || part === "effort") && !v ? "Default" : part === "model" && typeof v === "string" ? (MODELS.find((m) => m.id === v) || {}).name || v : v === null || v === undefined ? "nothing" : typeof v === "string" ? v || "nothing" : typeof v === "boolean" ? (v ? "yes" : "no") : Array.isArray(v) ? (v.join(", ") || "none")
     : v.name ? `${v.name}: ${v.do}` : v.always ? `always ${v.always.join(", ") || "none"}; may use ${v.may.join(", ") || "none"}` : JSON.stringify(v);
   const missingOf = (id) => {
     if (!R.inv) return (R.detail[id] && R.detail[id].missing) || [];
@@ -469,7 +503,17 @@
     h("a", { class: "rv-link", href: `#/settings/roles/${id}/skills`, "data-key": "jump-skills" }, "Skills", h("span", { class: "mono", textContent: skillNames(e.draft).length })),
     h("a", { class: "rv-link", href: `#/settings/roles/${id}/receives`, "data-key": "jump-receives", textContent: "What it receives" }),
     h("a", { class: "rv-link", href: `#/settings/roles/${id}/history`, "data-key": "jump-history" }, "History", h("span", { class: "mono", textContent: (d.history || []).length })));
-  const cares = (id) => h("p", { class: "ro-cares", "data-key": "ro-cares" }, h("b", { textContent: "What it cares about" }), ed(id, "instructions", "What it cares about", "What it cares about, and what good looks like", true));
+  // Five lines until asked for more (decision 89); focus in the text shows all of it.
+  const cares = (id) => {
+    const open = !!R.caresOpen[id];
+    const box = h("div", { class: `ro-cares-t${open ? "" : " clamp"}`, onfocusin: () => { if (!R.caresOpen[id]) { R.caresOpen[id] = true; box.classList.remove("clamp"); more.textContent = "Show less"; more.setAttribute("aria-expanded", "true"); } } },
+      ed(id, "instructions", "What it cares about", "What it cares about, and what good looks like", true));
+    const more = h("button", { type: "button", class: "rv-link ro-cares-more", "data-key": "ro-cares-more", "aria-expanded": open ? "true" : "false", hidden: true, textContent: open ? "Show less" : "Show all",
+      onclick: () => { R.caresOpen[id] = !R.caresOpen[id]; box.classList.toggle("clamp", !R.caresOpen[id]); more.textContent = R.caresOpen[id] ? "Show less" : "Show all"; more.setAttribute("aria-expanded", R.caresOpen[id] ? "true" : "false"); } });
+    requestAnimationFrame(() => { if (!more.isConnected) return; const clamped = box.classList.contains("clamp"); box.classList.remove("clamp"); const tall = box.scrollHeight > lineHeight(box) * 5 + 2; box.classList.toggle("clamp", clamped); more.hidden = !tall; });
+    return h("div", { class: "ro-cares", "data-key": "ro-cares" }, h("b", { textContent: "What it cares about" }), box, more);
+  };
+  const lineHeight = (el) => parseFloat(getComputedStyle(el).lineHeight) || 20;
 
   // The line of steps, read downward. A wait cuts it; a list it checks sits in it; carrying on draws nothing.
   const line = (id) => {
@@ -492,7 +536,7 @@
         h("p", { class: "ro-name" }, h("span", { class: "sr-only", textContent: `Step ${i + 1}: ` }), ed(id, `steps.${s.id}.name`, `Step ${i + 1}, its name`, "Name this step")),
         h("p", { class: "ro-do" }, ed(id, `steps.${s.id}.do`, `Step ${i + 1}, what to do`, "Say what to do at this step", true)),
         h("p", { class: "ro-makes" }, h("span", {}, h("b", { textContent: "Produces" }), ed(id, `steps.${s.id}.produces`, `Step ${i + 1}, what it produces`, "What it must produce")),
-          sk ? h("a", { class: `tag mono${R.inv && !have ? " warn" : ""}`, href: `#/settings/roles/${id}/skills`, title: R.inv && !have ? "Not installed on this Mac" : "A skill opened at this step", textContent: `${R.inv && !have ? "missing: " : ""}${sk}` }) : null),
+          sk ? h("a", { class: "ro-skill-at", href: `#/settings/roles/${id}/skills`, title: R.inv && !have ? "Not installed on this Mac" : "A skill opened at this step" }, h("span", { class: `tag mono${R.inv && !have ? " warn" : ""}`, textContent: `${R.inv && !have ? "missing: " : ""}${sk}` })) : null),
         open ? stepEdit(id, s, i, n) : null),
       h("button", { type: "button", class: "or-grip", "data-key": `grip-${s.id}`, "aria-expanded": open ? "true" : "false",
         "aria-label": `Step ${i + 1}, ${s.name || "without a name"}. Enter changes what happens after it, Space lifts it to move`,
@@ -512,6 +556,10 @@
     const into = intoEdit && R.root.querySelector(`.ro-step[data-sid="${CSS.escape(sid)}"] .or-edit [role=radio][aria-checked=true]`);
     const g = into || R.root.querySelector(`[data-key="grip-${CSS.escape(sid)}"]`);
     if (g) g.focus({ preventScroll: !!into });
+    // The panel opens in view: all of it if it fits, else its top with the control in focus, above the bar.
+    const panel = into && into.closest(".or-edit");
+    // Too tall to show whole (a phone): the choice in focus goes to the middle, clear of the bar and anything above.
+    if (panel) (panel.offsetHeight + 160 < view.clientHeight ? panel : into).scrollIntoView({ block: panel.offsetHeight + 160 < view.clientHeight ? "nearest" : "center" });
   });
   // A step's own edit: what happens after it, the skill it opens, and moving, adding or taking out a step.
   const stepEdit = (id, s, i, n) => {
@@ -592,6 +640,10 @@
       focusGrip(sid);
     }
   };
+  document.addEventListener("pointerdown", (ev) => { if (R.root && R.root.contains(ev.target)) R.pressing = true; }, true);
+  const released = () => { if (!R.pressing) return; R.pressing = false; if (R.heldDraw) setTimeout(() => { if (R.heldDraw && !R.pressing) { R.heldDraw = false; draw(); } }); };
+  document.addEventListener("pointerup", released, true);
+  document.addEventListener("pointercancel", released, true);
   document.addEventListener("keyup", (ev) => { if (ev.key === " " && ev.target.classList && ev.target.classList.contains("or-grip") && ev.target.closest(".ro-line")) ev.preventDefault(); }, true);
   // Dragging a step by its handle, with the pointer. The step and what happens after it travel together; the order is
   // kept when the pointer lets go. A press that doesn't travel is a click, and opens the step's edit.
@@ -600,20 +652,33 @@
     const grip = ev.currentTarget, li = grip.closest(".ro-step"), ol = li.parentNode, y0 = ev.clientY;
     let moving = false;
     const pair = () => { const g = li.nextElementSibling; return g && g.classList.contains("ro-gate") ? [li, g] : [li]; };
-    const move = (e2) => {
-      if (!moving && Math.abs(e2.clientY - y0) < 6) return;
-      if (!moving) { moving = true; R.dragged = true; li.classList.add("lift", "dragging"); grip.setPointerCapture(ev.pointerId); }
-      e2.preventDefault();
+    let lastY = y0, scroller = 0;
+    const place = (y) => {
       const steps = [...ol.querySelectorAll(":scope > .ro-step")], at = steps.indexOf(li);
       const prev = steps[at - 1], next = steps[at + 1];
-      if (prev && e2.clientY < prev.getBoundingClientRect().top + prev.getBoundingClientRect().height / 2) { pair().forEach((x) => ol.insertBefore(x, prev)); }
+      if (prev && y < prev.getBoundingClientRect().top + prev.getBoundingClientRect().height / 2) { pair().forEach((x) => ol.insertBefore(x, prev)); }
       else if (next) {
         const r2 = next.getBoundingClientRect();
-        if (e2.clientY > r2.top + r2.height / 2) { const after = next.nextElementSibling && next.nextElementSibling.classList.contains("ro-gate") ? next.nextElementSibling : next; const mine = pair(); ol.insertBefore(mine[0], after.nextSibling); if (mine[1]) ol.insertBefore(mine[1], mine[0].nextSibling); }
+        if (y > r2.top + r2.height / 2) { const after = next.nextElementSibling && next.nextElementSibling.classList.contains("ro-gate") ? next.nextElementSibling : next; const mine = pair(); ol.insertBefore(mine[0], after.nextSibling); if (mine[1]) ol.insertBefore(mine[1], mine[0].nextSibling); }
       }
+    };
+    // Near the top or bottom of the page (48 px, above the bar when it shows), the page scrolls under the step.
+    const edgeScroll = () => {
+      const box = view.getBoundingClientRect(), bar = R.root.querySelector(".ro-bar:not([hidden])");
+      const bottom = bar ? Math.min(box.bottom, bar.getBoundingClientRect().top) : box.bottom;
+      const by = lastY < box.top + 48 ? -Math.ceil((box.top + 48 - lastY) / 4) : lastY > bottom - 48 ? Math.ceil((lastY - bottom + 48) / 4) : 0;
+      if (by) { const was = view.scrollTop; view.scrollTop += by; if (view.scrollTop !== was) place(lastY); }
+    };
+    const move = (e2) => {
+      if (!moving && Math.abs(e2.clientY - y0) < 6) return;
+      if (!moving) { moving = true; R.dragged = true; li.classList.add("lift", "dragging"); grip.setPointerCapture(ev.pointerId); scroller = setInterval(edgeScroll, 16); }
+      e2.preventDefault();
+      lastY = e2.clientY;
+      place(lastY);
     };
     const up = () => {
       window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); window.removeEventListener("pointercancel", up);
+      clearInterval(scroller);
       if (!moving) return;
       const order = [...ol.querySelectorAll(":scope > .ro-step")].map((x) => x.dataset.sid), r = R.ed[id].draft;
       const before = r.steps.map((s) => s.id).join();
@@ -690,10 +755,10 @@
       const how = missing ? (mode === "step" ? `Named by the step ${q((r.steps[at[0]] || {}).name || "")}, but not on this Mac.` : `${mode === "always" ? "Read at every start" : "Offered to it"}, but not on this Mac.`) + " The role would start without it and say nothing." : (it.about || "Its file says nothing about what it is for.");
       return h("div", { class: `ro-skill${missing ? " missing" : ""}`, "data-key": `skill-${name}` },
         h("div", {}, h("p", { class: "nm" }, h("span", { textContent: name }), missing ? tag("Not installed", "warn") : it ? tag(where_) : null), h("p", { class: "ds", textContent: how })),
-        missing ? h("span") : h("div", { class: "seg", role: "radiogroup", "aria-label": `How ${who} gets ${name}` }, [["always", "Always"], ["may", "May use"], ["step", stepWord]].map(([m, t]) =>
+        missing ? null : h("div", { class: "seg", role: "radiogroup", "aria-label": `How ${who} gets ${name}` }, [["always", "Always"], ["may", "May use"], ["step", stepWord]].map(([m, t]) =>
           h("button", { type: "button", role: "radio", class: mode === m ? "on" : "", "aria-checked": mode === m ? "true" : "false", tabIndex: mode === m ? 0 : -1, "data-key": `sm-${name}-${m}`, textContent: t, onkeydown: radios,
             onclick: () => { if (mode === m) return; setMode(id, name, m); changed(id); focusEl(`sm-${name}-${m}`); } }))),
-        h("button", { type: "button", class: "icon", "data-key": `sk-rm-${name}`, "aria-label": `Remove ${name} from ${who}`, title: `Remove ${name}`, onclick: () => { dropSkill(id, name); changed(id); focusEl("ro-add-skill"); say(`${name} taken out. Not in use until you press Use them.`); } }, uiIcon("close")),
+        missing ? null : h("button", { type: "button", class: "icon", "data-key": `sk-rm-${name}`, "aria-label": `Remove ${name} from ${who}`, title: `Remove ${name}`, onclick: () => { dropSkill(id, name); changed(id); focusEl("ro-add-skill"); say(`${name} taken out. Not in use until you press Use them.`); } }, uiIcon("close")),
         h("p", { class: "cost" }, cost));
     });
     const always = r.skills.always.filter((n) => inv(n)), total = always.reduce((a, n) => a + inv(n).words, 0);
@@ -701,7 +766,7 @@
       h("header", {}, h("h2", { id: "ro-skills-h", textContent: "Skills" }), h("span", { class: "n", textContent: names.length })),
       h("p", { class: "or-note", textContent: "A skill is a set of instructions the role can bring. Always is read whole at every start. May use and At a step cost one line until they are needed." }),
       R.invErr && !R.inv ? failLine(`The skills on this Mac couldn't be read: ${R.invErr}`, async () => { await loadInv(); }, "Try again") : null,
-      rows.length ? rows : h("p", { class: "empty", textContent: `No skills. ${theName(id)[0].toUpperCase()}${theName(id).slice(1)} works from its steps alone.` }),
+      rows.length ? rows : h("p", { class: "empty", textContent: id === "new" ? "No skills. It works from its steps alone." : `No skills. ${theName(id)[0].toUpperCase()}${theName(id).slice(1)} works from its steps alone.` }),
       h("div", { class: "ro-total" }, h("span", {}, always.length ? ["Skills read at every start add ", h("b", { textContent: aboutWords(total) }), " to each one, beside the role's own text."] : "No skill is read at every start. Only the role's own text is."),
         h("button", { type: "button", class: "btn", "data-key": "ro-add-skill", textContent: "Add a skill", onclick: () => openPicker(id) })));
   };
@@ -730,7 +795,7 @@
     const groups = (rows) => {
       const out = [], put = (label, items) => { if (items.length) out.push([label, items]); };
       put("Yours", rows.filter((s) => s.from === "yours"));
-      [...new Set(rows.filter((s) => s.from === "project").map((s) => s.where))].forEach((p) => put(`In the project ${p}`, rows.filter((s) => s.from === "project" && s.where === p)));
+      [...new Set(rows.filter((s) => s.from === "project").map((s) => s.where))].forEach((p) => put(`In ${(project(p) || {}).display || p}`, rows.filter((s) => s.from === "project" && s.where === p)));
       put("Plugins", rows.filter((s) => s.from === "plugin"));
       return out;
     };
@@ -764,7 +829,8 @@
       const how = opts.replace ? modeOf(r, opts.replace) : P_.mode;
       fill(read,
         h("button", { type: "button", class: "rv-link back", textContent: "All skills", onclick: () => { P_.reading = false; pickBox.classList.remove("reading"); const o = list.querySelector("[aria-selected=true]"); if (o) o.focus(); } }),
-        h("h3", { textContent: s.name }), h("p", { class: "from", textContent: `${s.from === "plugin" ? `From the plugin ${s.plugin}` : s.from === "yours" ? "Yours, in ~/.claude/skills" : `In the project ${s.where}`} · ${s.about_words}` }),
+        h("h3", { textContent: s.name }), h("p", { class: "from", textContent: `${s.from === "plugin" ? `From the plugin ${s.plugin}` : s.from === "yours" ? "Yours, in ~/.claude/skills" : `In ${(project(s.where) || {}).display || s.where}`} · ${s.about_words}` }),
+        s.from === "project" ? h("p", { class: "or-note", "data-key": "pick-only", textContent: `Only ${(project(s.where) || {}).display || s.where} has it. In another project the role starts without it.` }) : null,
         opts.replace ? h("p", { class: "or-note", textContent: `It takes the place of ${opts.replace}, the same way: ${how === "always" ? "always" : how === "may" ? "may use" : "at its step"}.` }) : [
           h("p", { class: "set-sub", id: "ro-pick-how", textContent: `How ${who} gets it` }),
           h("div", { class: "seg", role: "radiogroup", "aria-labelledby": "ro-pick-how" }, [["may", "May use"], ["step", "At a step"], ["always", "Always"]].map(([m, text]) =>
@@ -807,19 +873,19 @@
     // The API's sentence for the role says "gates"; the interface never does (spec 1.5).
     const plain = (text) => String(text || "").replace(/steps and gates/g, "steps and where it waits").replace(/\bgates?\b/g, "waits");
     const part = (p, i) => {
-      const words = typeof p.words === "number" && (p.text || p.items) ? aboutWords(p.words) : p.key === "task" ? "varies" : p.key === "claude" ? "not shown" : "";
+      const words = typeof p.words === "number" && p.words > 0 && (p.text || (p.items && p.items.length)) ? aboutWords(p.words) : p.key === "task" ? "varies" : p.key === "claude" ? "not shown" : "";
       const inner = p.key === "skills" ? (p.items.length ? p.items.map((it) => it.missing ? h("div", { class: "or-warn" }, icon("warn"), h("span", {}, h("code", { textContent: it.name }), ` ${it.about}`))
         : [h("h4", { textContent: `${it.name} · ${it.about_words}` }), h("pre", { class: "txt", tabIndex: 0, "aria-label": `The skill ${it.name}, whole`, textContent: it.text })]) : h("p", { textContent: p.about }))
         : p.key === "claude" ? h("p", { textContent: "Named, not shown: it is Claude Code's own, and the hub doesn't change it. Every session starts with it." })
         : typeof p.text === "string" && p.text ? [p.about ? h("p", { textContent: plain(p.about) }) : null, h("pre", { class: "txt", tabIndex: 0, "aria-label": p.label, textContent: p.text })]
         : h("p", { textContent: p.about || "Nothing." });
       return h("details", { class: "ro-part", "data-key": `recv-${p.key}`, open: R.recvOpen && R.recvOpen[p.key] ? true : undefined, ontoggle: (ev) => { R.recvOpen = { ...(R.recvOpen || {}), [p.key]: ev.target.open }; } },
-        h("summary", {}, svg(UI.chev), h("b", { textContent: `${i + 1}. ${p.label}` }), h("span", { textContent: p.key === "role" ? plain(p.about) : p.key === "memory" ? (p.text ? "From the project's memory kit" : "") : p.key === "skills" ? (p.items.length ? `${plural(p.items.length, "skill")}, read whole` : "None read whole") : "" }), words ? h("time", { textContent: words }) : null),
+        h("summary", {}, svg(UI.chev), h("b", { textContent: p.label }), h("span", { textContent: p.key === "role" ? plain(p.about) : p.key === "memory" ? (p.text ? "From the project's memory kit" : "") : p.key === "skills" ? (p.items.length ? `${plural(p.items.length, "skill")}, read whole` : "None read whole") : "" }), words ? h("time", { textContent: words }) : null),
         h("div", { class: "in" }, inner));
     };
     return h("section", { class: "rv-sec", id: "ro-receives", "aria-labelledby": "ro-recv-h", "data-key": "sec-receives", "aria-busy": got === null ? "true" : undefined },
       h("header", {}, h("h2", { id: "ro-recv-h", textContent: "What it receives" })),
-      h("p", { class: "or-note", textContent: `The text ${theName(id)} starts with, in this order. Nothing else is added.${count(id) ? " It is the version in use: your changes aren't in it until you press Use them." : ""}` }),
+      h("p", { class: "or-note", textContent: `Everything ${theName(id)} starts with. Nothing else is added.${count(id) ? " It is the version in use: your changes aren't in it until you press Use them." : ""}` }),
       h("div", { class: "ro-for" }, h("label", { for: "ro-recv-p", textContent: "In the project" }),
         h("select", { class: "inp", id: "ro-recv-p", "data-key": "ro-recv-p", onchange: (ev) => { R.recvFor = ev.target.value; draw(); focusEl("ro-recv-p"); } },
           h("option", { value: "", textContent: "None picked: the role alone", selected: !R.recvFor }), projects.map((p) => h("option", { value: p.name, textContent: p.display || p.name, selected: R.recvFor === p.name })))),
@@ -861,7 +927,12 @@
     R.list = null;
     Object.keys(R.recv).forEach((k) => { if (k.startsWith(`${id}|`)) delete R.recv[k]; });
     say(a.said || "");
-    if (live() && where().id === id) { draw(); drawTop(); }
+    if (live() && where().id === id) {
+      const lost = !document.activeElement || document.activeElement === document.body || !document.activeElement.isConnected || (R.root.querySelector(".ro-bar") || R.root).contains(document.activeElement);
+      draw(); drawTop();
+      // After Use them focus is on the role, never lost to the page; the page stays where it was read.
+      if (lost) requestAnimationFrame(() => { const head = R.root && R.root.querySelector("[data-key=ro-head]"); if (head) head.focus({ preventScroll: true }); });
+    }
   };
   const duplicate = async (id) => {
     const a = await post(`/api/roles/${encodeURIComponent(id)}/duplicate`, {});
@@ -875,7 +946,7 @@
     afterWrite(id, a);
   };
   const remove = async (id) => {
-    const name = nameOf(id);
+    const name = nameOf(id) || id;
     const a = await post(`/api/roles/${encodeURIComponent(id)}/delete`, {});
     localStorage.removeItem(store(id)); delete R.ed[id]; delete R.detail[id];
     R.undo = { id, said: a.said || `${name} is deleted.` };
@@ -885,6 +956,54 @@
     loadList();
   };
 
+  // ── Try it: one small task, as a session that is this role (POST /api/sessions with role, hub_orch.begin_role) ──
+  // The spec's try runs in a scratch folder with the run's trail live in the sheet; what exists today is a normal
+  // session in a project, working with you as the role. The sheet says so, and names any skill the role would start
+  // without there, before it starts.
+  const tryIt = async (id) => {
+    const d = R.detail[id], back = document.activeElement, who = theName(id);
+    if (!d || !d.role) return;
+    const projects = S.projects.filter((p) => !p.hub);
+    const T = { project: R.recvFor || (projects[0] || {}).name || "", skills: {} };
+    const pick = h("select", { class: "inp", id: "ro-try-p", "data-key": "try-project", onchange: () => { T.project = pick.value; paintMissing(); } },
+      projects.map((p) => h("option", { value: p.name, textContent: p.display || p.name, selected: p.name === T.project })));
+    const task = h("textarea", { class: "inp", id: "ro-try-t", "data-key": "try-task", rows: 4, placeholder: "One small task, as you would give it to a person",
+      onkeydown: (ev) => { if (ev.key === "Enter" && (ev.metaKey || ev.ctrlKey)) { ev.preventDefault(); start.click(); } } });
+    const missingBox = h("div", { class: "ro-warns", "aria-live": "polite" });
+    const said = h("p", { class: "ro-bar-say bad", role: "alert", hidden: true });
+    const start = h("button", { type: "button", class: "btn primary", "data-key": "try-start", textContent: "Start it", disabled: !projects.length, onclick: once("Starting…", async () => {
+      if (!task.value.trim()) { said.hidden = false; said.textContent = "Give it a task first."; task.focus(); return; }
+      try {
+        const a = await api("/api/sessions", { project: T.project, tasks: [task.value.trim()], isolate: false, kind: "claude", role: id });
+        dialog.close();
+        say(`${nameOf(id)} is starting in ${(project(T.project) || {}).display || T.project}.`);
+        go(`#/s/${a.ids[0]}`);
+      } catch (error) { said.hidden = false; said.textContent = error.known ? error.message : NO_ANSWER; start.focus(); }
+    }) });
+    const used = [...new Set([...d.role.skills.always, ...d.role.skills.may, ...d.role.steps.map((s) => s.skill).filter(Boolean)])];
+    const paintMissing = async () => {
+      const at = T.project;
+      if (!at || !used.length) { fill(missingBox); return; }
+      if (!T.skills[at]) { try { T.skills[at] = new Set((await get(`/api/roles/skills?project=${encodeURIComponent(at)}`)).skills.map((x) => x.name)); } catch { T.skills[at] = null; } }
+      if (T.project !== at || !dialog.open) return;
+      const have = T.skills[at], shown = (project(at) || {}).display || at;
+      fill(missingBox, have ? used.filter((n) => !have.has(n)).map((n) => h("div", { class: "or-warn", "data-key": `try-missing-${n}` }, icon("warn"), h("span", {}, "It names the skill ", h("code", { textContent: n }), `, which ${shown} doesn't have. It would start without it.`)))
+        : h("p", { class: "or-note", textContent: "The skills there couldn't be checked." }));
+    };
+    const dialog = h("dialog", { class: "ro-sheet short", "aria-labelledby": "ro-try-h" },
+      h("div", { class: "ro-sheet-head" }, h("h2", { id: "ro-try-h", textContent: `Try ${who}` }), h("button", { type: "button", class: "icon", "data-key": "try-close", "aria-label": "Close", onclick: () => dialog.close() }, uiIcon("close"))),
+      h("div", { class: "ro-sheet-body ro-try-body" },
+        h("p", { class: "or-note", textContent: `Give it one small task. It starts as a session of its own in the project you pick, working with you as ${who}: where a step waits for you, it stops and asks you there. It works in the project's own folder, as any session does.` }),
+        count(id) ? h("p", { class: "or-note", textContent: `It runs as version ${d.version}. Your changes that aren't in use yet aren't in it.` }) : null,
+        projects.length ? [h("label", { for: "ro-try-p", class: "lbl", textContent: "In the project" }), pick] : h("p", { class: "or-note", textContent: "There's no project to try it in yet." }),
+        h("label", { for: "ro-try-t", class: "lbl", textContent: "The task" }), task, missingBox, said),
+      h("div", { class: "ro-sheet-foot" }, h("span", { class: "or-note", textContent: "The session opens when it starts." }), h("button", { type: "button", class: "btn", textContent: "Cancel", onclick: () => dialog.close() }), start));
+    dialog.addEventListener("close", () => { if (back && back.isConnected && document.activeElement === document.body) back.focus(); });
+    sheet(dialog);
+    (phone.matches ? dialog.querySelector("[data-key=try-close]") : task).focus();
+    paintMissing();
+  };
+
   // ── the bar: what you changed, and Use them ──
   const bar = (id) => h("div", { class: "ro-bar", id: "ro-bar", role: "region", "aria-label": "Changes not in use yet", hidden: true, "data-bar": id });
   const syncBar = (id) => {
@@ -892,10 +1011,19 @@
     const e = R.ed[id];
     if (!el || !e) return;
     const n = count(id), isNew = id === "new";
-    const sig = JSON.stringify([n, !!e.stale, e.err && e.err.text, e.said, isNew, e.undoDraft ? 1 : 0]);
+    const sig = JSON.stringify([n, !!e.stale, e.err && e.err.text, e.said, isNew, e.undoDraft ? 1 : 0, !!e.noting]);
     if (el.dataset.sig === sig) return;
     el.dataset.sig = sig;
+    paintBar(id, el, e, n, isNew);
+    // It comes in once, when it first shows, and never again while it stays (a redraw makes a new node: no replay).
+    const up = !el.hidden;
+    if (up && !e.barUp) { el.classList.add("enter"); el.addEventListener("animationend", () => el.classList.remove("enter"), { once: true }); }
+    e.barUp = up;
+  };
+  const paintBar = (id, el, e, n, isNew) => {
     el.classList.remove("said");
+    el.classList.toggle("new", isNew);
+    el.classList.toggle("noting", !!e.noting);
     if (e.stale) {
       el.hidden = false;
       fill(el, h("span", { class: "ro-bar-say bad", role: "alert", textContent: `${e.stale.text} Your changes are kept here.` }),
@@ -910,12 +1038,14 @@
     }
     if (!n && e.undoDraft) {
       el.hidden = false; el.classList.add("said");
-      fill(el, h("span", { role: "status", textContent: "Your changes were put back." }), h("button", { type: "button", class: "btn", "data-key": "ro-undo-discard", textContent: "Undo", onclick: () => { e.draft = e.undoDraft; e.undoDraft = null; changed(id); } }));
+      fill(el, h("span", { role: "status", textContent: "Your changes were discarded." }), h("button", { type: "button", class: "btn", "data-key": "ro-undo-discard", textContent: "Undo", onclick: () => { e.draft = e.undoDraft; e.undoDraft = null; changed(id); } }));
       return;
     }
     if (!n && !isNew) { el.hidden = true; fill(el); return; }
     el.hidden = false;
     fill(el, h("b", { textContent: isNew ? "A new role, not made yet" : `${plural(n, "change")}, not in use yet` }),
+      isNew ? null : h("button", { type: "button", class: "rv-link ro-note-link", "data-key": "ro-note", "aria-expanded": e.noting ? "true" : "false", textContent: "Add a note",
+        onclick: () => { e.noting = !e.noting; syncBar(id); if (e.noting) focusEl("ro-why"); } }),
       isNew ? null : h("input", { class: "inp", type: "text", "data-key": "ro-why", "aria-label": "What changed, in a few words", placeholder: "What changed, in a few words", maxLength: 200, value: e.why, oninput: (ev) => { e.why = ev.target.value; } ,
         onkeydown: (ev) => { if (ev.key === "Enter") { ev.preventDefault(); el.querySelector("[data-key=ro-use]").click(); } } }),
       h("button", { type: "button", class: "btn", "data-key": "ro-discard", textContent: "Discard", onclick: () => discard(id) }),
@@ -925,9 +1055,9 @@
   const discard = (id) => {
     const e = R.ed[id];
     if (id === "new") { delete R.ed.new; go("#/settings/roles"); return; }
-    e.undoDraft = e.draft; e.draft = copy(editable(e.base)); e.open = null; e.tools = false; e.err = null; e.left = null; R.lift = null;
+    e.undoDraft = e.draft; e.draft = copy(editable(e.base)); e.open = null; e.noting = false; e.why = ""; e.tools = false; e.err = null; e.left = null; R.lift = null;
     localStorage.removeItem(store(id));
-    draw(); say("Your changes were put back.");
+    draw(); say("Your changes were discarded.");
     focusEl("ro-undo-discard");
     clearTimeout(e.undoTimer); e.undoTimer = setTimeout(() => { e.undoDraft = null; syncBar(id); }, 8000);
   };
@@ -943,14 +1073,14 @@
   const refused = (id, error) => {
     const e = R.ed[id];
     if (error.reason === "stale") { e.stale = { version: error.version, from: e.base.version, text: error.message.replace(/ Open it again to see what changed\.$/, "") }; syncBar(id); focusEl("ro-rebase"); return; }
-    if (error.reason === "outside") { e.err = { text: error.message }; loadRole(id); syncBar(id); return; }
+    if (error.reason === "outside") { e.err = { text: error.message }; syncBar(id); loadRole(id).then(() => focusEl("ro-keep", "ro-use")); return; }
     e.err = { text: error.offline ? "The hub didn't answer. Your changes are kept on this device: press Use them again when it is back." : error.message };
     syncBar(id);
     const r = e.draft, s = error.step ? r.steps[error.step - 1] : null;
     const path = s ? (/what to do/.test(error.message) ? `steps.${s.id}.do` : /produces/.test(error.message) ? `steps.${s.id}.produces` : `steps.${s.id}.name`)
       : { name: "name", use_when: "use_when", instructions: "instructions", done: "done.0" }[error.field];
     if (s && /list|condition|waits/.test(error.message)) { e.open = s.id; draw(); focusGrip(s.id, true); return; }
-    if (path) focusEd(path);
+    if (path) focusEd(path); else focusEl("ro-use");
   };
   // Your changes over the version the server has now: each part you changed is yours, the rest is theirs.
   const rebase = async (id, dropMine) => {
@@ -982,7 +1112,7 @@
   const make = async () => {
     const e = R.ed.new, r = e.draft;
     const id = slug(r.name);
-    if (!id || id.length < 2) { e.err = { text: "Give it a name first: its id is made from the name." }; syncBar("new"); focusEd("name"); return; }
+    if (!id || id.length < 2) { e.err = { text: "Give it a name first." }; syncBar("new"); focusEd("name"); return; }
     try {
       const a = await post("/api/roles", { role: { ...editable(r), id, mark: id } });
       delete R.ed.new;
@@ -990,6 +1120,7 @@
       edOf(a.id).said = [a.said, ...(a.notes || [])].join(" ");
       R.list = null;
       say(a.said);
+      R.focusAfter = "ro-head";
       location.replace(`#/settings/roles/${a.id}`);
     } catch (error) { refused("new", error); }
   };
