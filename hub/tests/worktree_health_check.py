@@ -11,8 +11,12 @@ the real one, so the check can say the row started none.
 - After that command the row passes, in the exact words, and `server.py --check` prints it.
 - A no_vcs repo that would fail is left out.
 - Working the row out starts no git, and takes well under a second.
-- The settings files the hub starts every session with carry worktree.symlinkDirectories ["memory"], and nothing that would
-  override a repo's own baseRef.
+- A repo whose own settings choose another baseRef keeps the row OK, and the row says it applies outside the hub.
+- The settings files the hub starts every session with carry worktree.symlinkDirectories ["memory"] and baseRef "head", so
+  a hub session's helpers start from its commit whatever the repo says (proven against Claude Code in the kit's
+  tests/test-worktrees.py).
+- A project made with New project (hub_data.create_project, what POST /api/projects runs) has both keys in its
+  committed settings.
 
 Run from hub/: /usr/bin/python3 tests/worktree_health_check.py
 """
@@ -87,7 +91,7 @@ try:
     check("the row has the shape of its neighbours", set(row) == {"name", "ok", "text", "fix"} and row["name"] == "Helpers in worktrees", row)
     check("a project the kit hasn't reached fails the row, by name, and so does one with a worktree that has no link",
           row["ok"] is False and "shop" in row["text"] and "notes" in row["text"] and "can't reach memory" in row["text"]
-          and "start from the remote's default branch" in row["text"], row)
+          and "start from the remote's default branch" in row["text"] and "outside the hub" in row["text"] and "already exist" in row["text"], row)
     check("the fix is one command: the kit's sync of those projects", row["fix"] == f"sh {hub_base.pasteable(KIT / 'sync-kit.sh')} notes shop", row["fix"])
     check("the no_vcs repo is left out", "partner" not in row["text"] and "partner" not in row["fix"], row)
     check("working the row out starts no git", calls == "", calls)
@@ -104,20 +108,31 @@ try:
     check("server.py --check prints the row", "✓ Helpers in worktrees: Helpers in their own worktree can reach memory and start from your commit" in out.getvalue(), out.getvalue())
     check("Health lists it among the parts", any(part["name"] == "Helpers in worktrees" for part in hub_settings.health(fresh=True)["parts"]))
 
-    # a repo that set its own baseRef: the row says so, and its fix is the repo's setting, since a sync keeps that choice
+    # a repo that set its own baseRef: hub sessions start from their commit anyway, so the row stays OK and says where it applies
     path = projects / "shop" / ".claude" / "settings.json"
     data = json.loads(path.read_text())
     data["worktree"]["baseRef"] = "fresh"
     path.write_text(json.dumps(data, indent=2))
     row = hub_settings._worktree_row()
-    check("a repo whose own settings choose another baseRef fails the row, and the fix names its settings file",
-          row["ok"] is False and "shop sets worktree.baseRef itself" in row["text"] and str(path.name) in row["fix"] and "baseRef" in row["fix"], row)
+    check("a repo whose own settings choose another baseRef keeps the row OK, and it says that applies outside the hub",
+          row["ok"] is True and row["text"].startswith("Helpers in their own worktree can reach memory and start from your commit. Outside the hub, helpers in shop start")
+          and "its own settings choose that" in row["text"] and row["fix"] == "", row)
 
     # the settings every hub session starts with
     hub_data.prepare()
     for file in (hub_data.HOOKS, hub_data.HUB_SETTINGS):
         data = json.loads(file.read_text())
-        check(f"{file.name} carries worktree.symlinkDirectories [\"memory\"] and no baseRef", data.get("worktree") == {"symlinkDirectories": ["memory"]}, data.get("worktree"))
+        check(f"{file.name} carries worktree.symlinkDirectories [\"memory\"] and baseRef \"head\"", data.get("worktree") == {"symlinkDirectories": ["memory"], "baseRef": "head"}, data.get("worktree"))
+
+    # New project, as the page makes one: a new folder, the kit installed and committed on main
+    name = f"hub-test-throwaway-{os.getpid()}"
+    hub_data.create_project({"name": name})
+    made = projects / name
+    data = json.loads((made / ".claude" / "settings.json").read_text())
+    committed = sh("git", "-C", made, "show", "HEAD:.claude/settings.json").stdout
+    check("New project: the new repo's settings carry both worktree keys, committed",
+          data.get("worktree") == {"symlinkDirectories": ["memory"], "baseRef": "head"} and json.loads(committed or "{}").get("worktree") == data.get("worktree"), data.get("worktree"))
+    check("New project: and the row stays OK with it", hub_settings._worktree_row()["ok"] is True)
 finally:
     subprocess.run(["chflags", "-R", "nouchg", str(ROOT)], capture_output=True)  # the kit locks each throwaway store's ORG.md, as test-kit.sh unlocks its own
     shutil.rmtree(ROOT, ignore_errors=True)

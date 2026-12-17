@@ -653,9 +653,12 @@ WORKTREE_OK = "Helpers in their own worktree can reach memory and start from you
 
 def _worktree_row() -> dict:
     """Whether a helper Claude Code starts in a worktree of its own (Agent isolation, claude --worktree) can reach memory
-    and starts from the person's commit, in every project. The kit's check reads files and starts no git, and Health keeps
-    its rows for a minute, so this costs nothing per poll. A repo the hub never runs git in (no_vcs) is left out: the one
-    command that puts the others right, the kit's sync, runs git in each repo."""
+    and starts from the person's commit, in every project. Every hub session carries both worktree settings itself
+    (hub_data.prepare), so what this row finds is about sessions started outside the hub, and about worktrees that already
+    exist with no memory/ link, which no setting mends. A repo whose own settings choose another baseRef is its choice: it
+    applies outside the hub only, so the row says it and stays OK. The kit's check reads files and starts no git, and Health
+    keeps its rows for a minute, so this costs nothing per poll. A repo the hub never runs git in (no_vcs) is left out: the
+    one command that puts the others right, the kit's sync, runs git in each repo."""
     import hub_base, hub_data, hub_kit
     try:
         found = hub_kit.worktree_trouble([store.name for store in hub_data.stores()])
@@ -672,21 +675,20 @@ def _worktree_row() -> dict:
                 failing.setdefault(name, set()).update(kinds)
             if "base_own" in kinds:
                 own.append(repo)
-    if not failing and not own:
-        return {"name": WORKTREE_TITLE, "ok": True, "text": WORKTREE_OK, "fix": ""}
     shown = lambda names: " and ".join(filter(None, [", ".join(names[:-1]), names[-1]])) if names else ""
+    choice = (f" Outside the hub, helpers in {shown([Path(repo).name for repo in own])} start from the remote's default branch:"
+              f" {'its' if len(own) == 1 else 'their'} own settings choose that.") if own else ""
+    if not failing:
+        return {"name": WORKTREE_TITLE, "ok": True, "text": WORKTREE_OK + ("." + choice if choice else ""), "fix": ""}
     projects = [hub_data.profile_of(name).get("display") or name for name in failing]
-    lacks = set().union(*failing.values()) if failing else set()
-    what = []
-    if lacks & {"link", "worktree"}:
-        what.append("can't reach memory")
-    if "base" in lacks:
-        what.append("start from the remote's default branch, not your commit")
-    text = f"In {shown(projects)}, helpers in their own worktree {' and '.join(what)}." if failing else ""
-    if own:
-        text += (" " if text else "") + f"{shown([Path(repo).name for repo in own])} set{'s' if len(own) == 1 else ''} worktree.baseRef itself, so helpers there start from the remote's default branch."
-    fix = f"sh {pasteable(KIT / 'sync-kit.sh')} {' '.join(failing)}" if failing else f"Set \"worktree\": {{\"baseRef\": \"head\"}} in {pasteable(Path(own[0]) / '.claude' / 'settings.json')}."
-    return {"name": WORKTREE_TITLE, "ok": False, "text": text, "fix": fix}
+    lacks = set().union(*failing.values())
+    said = []
+    if lacks & {"link", "base"}:
+        what = [w for w, kind in (("can't reach memory", "link"), ("start from the remote's default branch, not your commit", "base")) if kind in lacks]
+        said.append(f"In {shown(projects)}, helpers in their own worktree started outside the hub {' and '.join(what)}; hub sessions carry both settings themselves.")
+    if "worktree" in lacks:
+        said.append(f"{'Some' if said else 'In ' + shown(projects) + ', some'} worktrees that already exist have no link to memory.")
+    return {"name": WORKTREE_TITLE, "ok": False, "text": " ".join(said) + choice, "fix": f"sh {pasteable(KIT / 'sync-kit.sh')} {' '.join(failing)}"}
 
 
 # ── about: the version, the branch followed, and what's new since the version the person last saw ──

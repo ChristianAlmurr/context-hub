@@ -62,11 +62,13 @@ def prepare():
     names = ("SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "PreCompact", "PostCompact", "PermissionRequest", "Stop", "StopFailure", "SessionEnd", "Notification", "SubagentStart", "SubagentStop", "PostToolBatch")
     # A session may set its own title (hub_title.py) without asking; nothing else is allowed here.
     titles = {"permissions": {"allow": [f"Bash(/usr/bin/python3 {shlex.quote(str(APP / 'hub_title.py'))} *)"]}}
-    # A helper Claude Code starts in a worktree of its own gets the project's memory/ link, also in a repo whose settings
-    # the kit hasn't reached yet: Claude Code turns git hooks off for its worktrees, so the kit's post-checkout link never
-    # runs there. A list in these settings is added to the repo's own (Claude Code merges lists and the worktree object),
-    # so the repo's other directories and its baseRef still apply; the kit's sync sets baseRef in the repo itself.
-    tree = {"worktree": {"symlinkDirectories": ["memory"]}}
+    # A helper Claude Code starts in a worktree of its own gets the project's memory/ link and starts from the session's
+    # commit, also in a repo whose settings the kit hasn't reached yet: Claude Code turns git hooks off for its worktrees,
+    # so the kit's post-checkout link never runs there, and by default branches them from the remote's default branch.
+    # An orchestrator is a hub session, and its helpers must start from its commit. The list is added to the repo's own
+    # (Claude Code merges lists and the worktree object); baseRef here wins over the repo's, for hub sessions only (these
+    # settings come before the project's). Sessions started outside the hub keep the repo's own baseRef.
+    tree = {"worktree": {"symlinkDirectories": ["memory"], "baseRef": "head"}}
     text = json.dumps({**titles, **tree, "hooks": {name: hook for name in names}})
     if not HOOKS.exists() or HOOKS.read_text() != text:  # running sessions read this file, so it is never seen half written
         spare = HOOKS.with_suffix(".tmp")
