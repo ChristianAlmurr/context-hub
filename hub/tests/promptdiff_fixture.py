@@ -5,7 +5,8 @@ made a file says "create", and a subagent's edits are in its own transcript besi
   #1 "Add a friendly empty state": an Edit with its patch, a Write that makes a file, and `npm test` (may write)
   #2 "What does this page do?": reads and `git status` only, so it changed nothing
   #3 "Rename the helper and tidy the settings": a MultiEdit with no patch (rebuilt from what was sent), an Edit that
-     failed (not counted), an Edit to .env (named, never shown), and a helper that edits a file with its patch
+     failed (not counted), an Edit to .env (named, never shown), a Write that makes a file down a long path (its
+     name must stay whole however narrow the pane), and a helper that edits a file with its patch
   #4 "Thanks": nothing
 
 lines(root): the transcript. write(record, root): it and the helper's transcript beside it.
@@ -14,7 +15,8 @@ import json
 
 from crew_fixture import back, claude, res, stamp, text, use, you
 
-EXPECT = {1: {"files": 2, "added": 7, "removed": 1, "shell": True}, 3: {"files": 3, "added": 4, "removed": 5, "shell": False}}
+EXPECT = {1: {"files": 2, "added": 7, "removed": 1, "shell": True}, 3: {"files": 4, "added": 6, "removed": 5, "shell": False}}
+LONG = "src/features/billing/subscriptions/components/settings/notifications/PlanRenewalReminderPreferences.tsx"
 
 
 def lines(root):
@@ -42,6 +44,8 @@ def lines(root):
         back(689, [res("e2", "String to replace not found in file.", True)]),
         claude(685, [use("e3", "Edit", {"file_path": env, "old_string": "TOKEN=old", "new_string": "TOKEN=new"})]),
         back(684, [res("e3", "The file has been updated.")], {"filePath": env, "structuredPatch": [{"oldStart": 1, "oldLines": 1, "newStart": 1, "newLines": 1, "lines": ["-TOKEN=old", "+TOKEN=new"]}]}),
+        claude(683, [use("w2", "Write", {"file_path": f"{root}/{LONG}", "content": "export const PlanRenewalReminderPreferences = () => null;\nexport default PlanRenewalReminderPreferences;\n"})]),
+        back(682, [res("w2", "File created successfully.")], {"type": "create", "filePath": f"{root}/{LONG}", "content": "export const PlanRenewalReminderPreferences = () => null;\nexport default PlanRenewalReminderPreferences;\n", "structuredPatch": [], "originalFile": None}),
         claude(680, [use("ag1", "Agent", {"description": "Rename the helper", "subagent_type": "general-purpose", "prompt": "Rename fmt to formatDate."})]),
         back(640, [res("ag1", "Renamed fmt to formatDate.")], {"status": "completed", "agentId": "agrename"}),
         claude(635, [text("Renamed and tidied.")]),

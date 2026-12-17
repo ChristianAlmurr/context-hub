@@ -2477,6 +2477,8 @@ def session_turn(sid: str, n) -> dict:
     """What one prompt changed, file by file with each edit's diff (hub_turns.py). Read from the transcript only."""
     import hub_diff
     import hub_turns as turns
+    if not settings.value("feature_prompt_changes"):
+        raise Refused("What each prompt changed is off in Settings › Features.")
     meta = session_meta(sid)
     try:
         n = int(n)

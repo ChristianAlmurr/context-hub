@@ -4646,6 +4646,7 @@ button.crew-line:focus-visible small { color: var(--on-accent); }
 .crew-tip[hidden] { display: none; }
 .crew-tip small { color: var(--faint); }
 .crew-tip .crew-tip-go { color: var(--accent-ink); }
+.crew-tip .crew-tip-made { font-size: calc(12 * var(--tp)); }
 
 .crew-board { display: flex; flex-direction: column; gap: 18px; max-width: 1600px; }
 .crew-grid { display: grid; grid-template-columns: repeat(var(--cols, 4), minmax(0, 1fr)); gap: 10px; }
@@ -4855,21 +4856,33 @@ a.crew-what { color: inherit; text-decoration: none; }
 }
 
 /* What a prompt changed (feature_prompt_changes): a quiet line under your prompt, and the sheet it opens over the pane. */
-.you-changed { display: flex; align-items: center; gap: 6px; width: max-content; max-width: 100%; min-height: 28px; margin: 6px 0 -4px; padding: 0 2px; color: var(--soft); font-size: calc(12 * var(--tp)); text-align: left; flex-wrap: wrap; }
+.you-changed { position: relative; display: flex; align-items: center; gap: 6px; width: max-content; max-width: 100%; min-height: 24px; margin: 4px 0 -4px; padding: 0 2px; color: var(--faint); font-size: calc(12 * var(--tp)); text-align: left; flex-wrap: wrap; }
 .you-changed svg { width: 14px; height: 14px; color: var(--faint); flex: none; }
 .you-changed .mono { font-size: calc(12 * var(--tp)); font-variant-numeric: tabular-nums; }
-.you-changed-more { color: var(--faint); }
-@media (hover: hover) { .you-changed:hover { color: var(--ink); } .you-changed:hover svg { color: var(--accent-ink); } }
+.you-changed-n .n-add, .you-changed-n .n-del { color: inherit; transition: color .12s; }  /* quiet in the bubble; the colours come with a pointer or the focus */
+.you-changed:focus-visible .n-add { color: var(--go); } .you-changed:focus-visible .n-del { color: var(--trouble); }
+@media (hover: hover) { .you-changed:hover { color: var(--ink); } .you-changed:hover svg { color: var(--accent-ink); } .you-changed:hover .n-add { color: var(--go); } .you-changed:hover .n-del { color: var(--trouble); } }
 .chat-log .turn.you .you-changed { margin-inline-start: auto; }
 .pdiff { position: absolute; inset: 0 0 0 auto; z-index: 7; width: min(760px, 100%); display: flex; flex-direction: column; background: var(--panel); box-shadow: -1px 0 0 var(--line), -16px 0 32px var(--shadow); animation: pdiff-in .16s var(--out); }
 .pdiff.whole { position: fixed; }
-@keyframes pdiff-in { from { opacity: 0; transform: translateX(12px); } }
+@keyframes pdiff-in { from { transform: translateX(12px); } }
 .pdiff-top { flex: none; display: flex; align-items: flex-start; gap: 8px; padding: 8px 4px 8px 16px; box-shadow: inset 0 -1px 0 var(--line); }
 .pdiff-titles { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; padding-top: 4px; }
 .pdiff-top h2 { margin: 0; font-size: calc(14 * var(--tp)); font-weight: 600; line-height: calc(20 * var(--tp)); }
 .pdiff-top h2:focus { outline: none; }
 .pdiff-sub p { margin: 0; font-size: calc(12 * var(--tp)); line-height: calc(18 * var(--tp)); color: var(--soft); }
-.pdiff-said { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pdiff-said { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; }
+.pdiff-said.open { display: block; -webkit-line-clamp: unset; line-clamp: none; }
+.pdiff-more { align-self: flex-start; color: var(--accent-ink); font-size: calc(12 * var(--tp)); min-height: 24px; }
+.pdiff:focus { outline: none; }
+.pdiff.leaving { animation: pdiff-out .12s var(--out) forwards; }
+@keyframes pdiff-out { to { transform: translateX(12px); visibility: hidden; } }
+/* A long path: the folder gives way with its own ellipsis, the file's name stays whole; in a narrow pane both wrap. */
+.pdiff .pdiff-path { display: flex; align-items: baseline; overflow: visible; }
+.pdiff .pdiff-dir { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pdiff .pdiff-path b { flex: none; max-width: 100%; overflow-wrap: anywhere; white-space: normal; }
+.pdiff-new { flex: none; color: var(--faint); font-size: calc(12 * var(--tp)); }
+@container pane (max-width: 600px) { .pdiff .pdiff-path { flex-wrap: wrap; } .pdiff .pdiff-dir { white-space: normal; overflow-wrap: anywhere; flex-basis: 100%; } }
 .pdiff-sum .mono { font-variant-numeric: tabular-nums; }
 .pdiff-body { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; background: var(--term); }
 .pdiff .review-rows { font-variant-ligatures: none; }
@@ -4879,10 +4892,10 @@ a.crew-what { color: inherit; text-decoration: none; }
 .pdiff-by { flex: none; font-size: calc(12 * var(--tp)); color: var(--faint); }
 .pdiff-foot { margin: 0; padding: 12px 16px 16px; color: var(--soft); font-size: calc(13 * var(--tp)); }
 @container pane (max-width: 1100px) { .pdiff { width: 100%; box-shadow: none; } }  /* a sliver of chat beside it would read as clutter */
-@media (prefers-reduced-motion: reduce) { .pdiff { animation: none; } }
-:root[data-motion-set=on] .pdiff { animation: none; }
+@media (prefers-reduced-motion: reduce) { .pdiff, .pdiff.leaving { animation: none; } }
+:root[data-motion-set=on] .pdiff, :root[data-motion-set=on] .pdiff.leaving { animation: none; }
 @media (max-width: 760px), (pointer: coarse) and (max-height: 500px) {
-  .you-changed { min-height: 44px; margin: 0 0 -10px; }
+  .you-changed { padding-block: 10px; margin-block: -6px -14px; }  /* a finger's 44 px from padding the bubble doesn't grow by */
   .pdiff-top .icon { width: 44px; height: 44px; }
   .pdiff .file-fold { width: 44px; height: 44px; }
   .pdiff .review-file-top { min-height: 44px; }

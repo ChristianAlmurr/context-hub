@@ -282,6 +282,8 @@ def _absorb(digest: dict, raw: bytes, is_subagent: bool, where: int = 0):
             if digest["prompts"] and not is_subagent:
                 digest["prompts"][-1]["steps"] += 1
             if tool in turns.EDITS and turns.target(tool, given):
+                if len(digest["editing"]) >= 64:  # results that never came (an interrupted turn): the oldest text goes
+                    digest["editing"].pop(next(iter(digest["editing"])))
                 digest["editing"][block.get("id")] = {"id": block.get("id"), "tool": tool, "path": turns.target(tool, given), "use": where, "given": given,
                                                       "n": digest["prompts"][-1]["n"] if digest["prompts"] and not is_subagent else 0}
             elif tool == "Bash" and turns.may_write(given.get("command")):
@@ -357,12 +359,26 @@ def forget(sid: str):
             del _digests[key]
 
 
+_meta_cache = {}  # a subagent's meta file, read again only when it changed: {path: ((mtime, size), meta)}
+
+
 def _metas(transcript: Path) -> dict:
     found = {}
     for path in (transcript.with_suffix("") / "subagents").glob("agent-*.meta.json"):
         try:
-            meta = json.loads(path.read_text())
+            seen = path.stat()
+            stamp = (seen.st_mtime_ns, seen.st_size)
+            kept = _meta_cache.get(str(path))
+            if kept and kept[0] == stamp:
+                meta = kept[1]
+            else:
+                meta = json.loads(path.read_text())
+                if len(_meta_cache) > 4000:
+                    _meta_cache.clear()
+                _meta_cache[str(path)] = (stamp, meta)
         except (OSError, ValueError):
+            continue
+        if not isinstance(meta, dict):
             continue
         found[meta.get("toolUseId")] = {**meta, "agent": path.name[len("agent-"):-len(".meta.json")]}
     return found
@@ -518,6 +534,9 @@ def changed(sid: str, transcript) -> dict:
         one["files"].add(e["path"]); one["added"] += e["added"]; one["removed"] += e["removed"]
         one["helper"] = one["helper"] or bool(e.get("helper"))
     shell |= {p["n"] for p in digest_of(sid, transcript)["prompts"] if p.get("shell")}
+    own = digest_of(sid, transcript)["edits"]
+    if len(own) >= EDIT_LIMIT and own[0]["n"]:  # the oldest edits were let go: a prompt that far back would be undercounted, so it says nothing
+        out = {n: one for n, one in out.items() if n > own[0]["n"]}
     for n, one in out.items():
         one["files"] = len(one["files"])
         one["shell"] = n in shell
@@ -561,7 +580,8 @@ def crew(sid: str, transcript, alive: bool) -> dict:
         helpers.append(out)
     helpers.sort(key=lambda h: h.get("at") or 0)
     goal = dict(digest["goal"]) if digest["goal"] else None
-    made = changed(sid, transcript)
+    import hub_settings  # here: the settings module reads the hub's data, which imports this one
+    made = changed(sid, transcript) if hub_settings.value("feature_prompt_changes") else {}
     prompts = [{**p, "changed": made[p["n"]]} if p["n"] in made else p for p in digest["prompts"][-PROMPT_LIMIT:]]
     return {"lead": lead, "prompts": prompts, "helpers": helpers[-HELPER_LIMIT:], "loop": _loop(digest, alive),
             "goal": goal, "messages": digest["messages"][-40:], "alive": alive, "now": time.time()}

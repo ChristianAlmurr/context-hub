@@ -187,7 +187,11 @@ SPILLS = """(() => { const out = [];
   }
   const p = document.querySelector('.pdiff'); if (p) { const r = p.getBoundingClientRect(); if (r.left < -1 || r.right > innerWidth + 1) out.push('sheet off screen'); }
   return out; })()"""
-SMALL = """(() => [...document.querySelectorAll('.you-changed, .pdiff-top .icon, .pdiff .file-fold')].filter((b) => b.offsetParent).map((b) => b.getBoundingClientRect()).filter((r) => r.height < 44 || r.width < 44).map((r) => Math.round(r.width) + 'x' + Math.round(r.height)))()"""
+# The long path's file name is drawn whole: nothing of it hidden, and inside the sheet.
+NAME_WHOLE = """(() => { const b = [...document.querySelectorAll('.pdiff .pdiff-path b')].find((x) => x.textContent === 'PlanRenewalReminderPreferences.tsx'); if (!b) return false;
+  const r = b.getBoundingClientRect(), s = b.closest('.pdiff').getBoundingClientRect(); return b.scrollWidth <= b.clientWidth + 1 && r.right <= s.right + 1 && r.width > 0; })()"""
+# A target's size, with what its ::after reaches beyond it (the bubble's line takes a finger's room outside itself).
+SMALL = """(() => [...document.querySelectorAll('.you-changed, .pdiff-top .icon, .pdiff .file-fold')].filter((b) => b.offsetParent).map((b) => { const r = b.getBoundingClientRect(), a = getComputedStyle(b, '::after'), y = a.content !== 'none' ? -parseFloat(a.top) || 0 : 0, x = a.content !== 'none' ? -parseFloat(a.left) || 0 : 0; return { width: r.width + 2 * x, height: r.height + 2 * y }; }).filter((r) => r.height < 44 || r.width < 44).map((r) => Math.round(r.width) + 'x' + Math.round(r.height)))()"""
 
 
 def make(sid, title, full):
@@ -203,6 +207,7 @@ def make(sid, title, full):
 
 
 def open_sheet(c, n=1):
+    waited(lambda: c.js("!document.querySelector('.pdiff')"), 3)  # one closing still slides away first
     c.click(f".pane [data-key='changed:{n}']")
     return waited(lambda: c.js("(() => { const s = document.querySelector('.pdiff'); return s && s.querySelectorAll('.review-file').length ? s.querySelectorAll('.review-file').length : null; })()"), 8)
 
@@ -267,7 +272,8 @@ try:
     check("the session opens in its chat", go(c, main_sid, "document.querySelector('.pane .chat-log .turn.you')"))
     lines_ = waited(lambda: c.js("(() => { const l = [...document.querySelectorAll('.pane .you-changed')]; return l.length ? l.map((b) => b.textContent) : null; })()"), 10)
     check("two prompts have a quiet line of what they changed; the others none", lines_ and len(lines_) == 2, lines_)
-    check("the line says files, lines added and removed, and the commands", lines_ and "2 files" in lines_[0] and "+7" in lines_[0] and "−1" in lines_[0] and "and commands" in lines_[0] and "3 files" in lines_[1], lines_)
+    check("the line says files and lines added and removed; commands only in the sheet", lines_ and "2 files" in lines_[0] and "+7" in lines_[0] and "−1" in lines_[0] and "commands" not in lines_[0] and "4 files" in lines_[1], lines_)
+    check("its counts are quiet until pointed at", c.js("getComputedStyle(document.querySelector('.pane .you-changed .n-add')).color === getComputedStyle(document.querySelector('.pane .you-changed')).color"))
     where = c.js("(() => { const b = document.querySelector('.pane .you-changed'); const t = b.closest('.turn.you'); return t && /friendly empty state/.test(t.textContent); })()")
     check("it sits in the prompt's own bubble", where)
     named = c.js("document.querySelector('.pane .you-changed').getAttribute('aria-label')")
@@ -275,8 +281,9 @@ try:
     c.shot("desk-1-chat")
     check("nothing spills in the chat", not c.js(SPILLS), c.js(SPILLS))
     check("the line opens what the prompt changed, file by file", open_sheet(c, 1) == 2)
-    sheet = c.js("(() => { const s = document.querySelector('.pdiff'); return { role: s.getAttribute('role'), title: s.querySelector('h2').textContent, focus: document.activeElement === s.querySelector('h2'), adds: s.querySelectorAll('.dl.a').length, dels: s.querySelectorAll('.dl.d').length, nums: [...s.querySelectorAll('.dl .ln')].some((l) => l.textContent === '13'), tag: !!s.querySelector('.file-tag.added'), foot: !!s.querySelector('.pdiff-foot'), said: (s.querySelector('.pdiff-said') || {}).textContent, w: Math.round(s.getBoundingClientRect().width), pw: Math.round(s.parentNode.getBoundingClientRect().width) }; })()")
-    check("it is a dialog named for the prompt, the keys on its title", sheet["role"] == "dialog" and sheet["title"] == "What prompt #1 changed" and sheet["focus"], sheet)
+    sheet = c.js("(() => { const s = document.querySelector('.pdiff'); return { role: s.getAttribute('role'), title: s.querySelector('h2').textContent, focus: document.activeElement === s.querySelector('h2'), adds: s.querySelectorAll('.dl.a').length, dels: s.querySelectorAll('.dl.d').length, nums: [...s.querySelectorAll('.dl .ln')].some((l) => l.textContent === '13'), tag: !!s.querySelector('.pdiff-new'), inert: [...s.parentNode.children].filter((x) => x !== s).every((x) => x.inert), foot: !!s.querySelector('.pdiff-foot'), said: (s.querySelector('.pdiff-said') || {}).textContent, w: Math.round(s.getBoundingClientRect().width), pw: Math.round(s.parentNode.getBoundingClientRect().width) }; })()")
+    check("it is named for what it shows, the keys on its title", sheet["title"] == "What this prompt changed" and sheet["focus"], sheet)
+    check("over the whole pane it is a dialog and the chat under it is out of reach; beside it, a region", (sheet["role"] == "dialog" and sheet["inert"] and sheet["w"] >= sheet["pw"] - 1) or (sheet["role"] == "region" and sheet["w"] < sheet["pw"] - 1), sheet)
     check("the diff draws as the Changes view does: added and removed lines, line numbers, New", sheet["adds"] == 7 and sheet["dels"] == 1 and sheet["nums"] and sheet["tag"], sheet)
     check("it says the commands may have changed more, and quotes the prompt", sheet["foot"] and "friendly empty state" in (sheet["said"] or ""), sheet)
     check("at a desk it covers the conversation under the pane head, never wider than a reading sheet", sheet["w"] <= sheet["pw"] + 1, sheet)
@@ -286,14 +293,25 @@ try:
     c.shot("desk-2-sheet")
     c.js("window.chatKeep = document.querySelector('.pane .you-changed')"); time.sleep(3.5)
     check("a redraw of the chat leaves the line alone", c.js("window.chatKeep === document.querySelector('.pane .you-changed') && !!document.querySelector('.pdiff')"))
+    c.click(".pdiff .dl.a code")
+    check("a click on the diff's text keeps the keys in the sheet", c.js("document.querySelector('.pdiff').contains(document.activeElement)"), c.js("document.activeElement && document.activeElement.tagName"))
+    c.js("document.activeElement.blur()")  # even with the focus on the page itself, Esc is the sheet's
+    hash_before = c.js("location.hash")
     c.key("Escape")
     check("Escape closes it and gives the keys back to the line", waited(lambda: c.js("!document.querySelector('.pdiff') && document.activeElement && document.activeElement.dataset.key === 'changed:1'"), 3))
+    check("and the session stays open", c.js("location.hash") == hash_before, (c.js("location.hash"), hash_before))
     c.key("Enter")
     check("Enter on the line opens it again", waited(lambda: c.js("!!document.querySelector('.pdiff .review-file')"), 6))
+    c.click(".pane .view-seg [data-word=Terminal]")
+    check("switching to the terminal takes the sheet with the chat", waited(lambda: c.js("!document.querySelector('.pdiff')"), 3))
+    c.click(".pane .view-seg [data-word=Chat]")
+    waited(lambda: c.js("!!document.querySelector('.pane .you-changed')"), 6)
+    open_sheet(c, 1)
     c.click(".pdiff [data-key='pdiff-close']")
     check("Close closes it", waited(lambda: c.js("!document.querySelector('.pdiff')"), 3))
     open_sheet(c, 3)
     t3 = c.js("(() => { const s = document.querySelector('.pdiff'); return { note: !!s.querySelector('.pdiff-note'), env: /can hold keys/.test(s.textContent), token: /TOKEN/.test(s.textContent), helper: !!s.querySelector('.pdiff-by'), foot: !!s.querySelector('.pdiff-foot') }; })()")
+    check("a long path keeps its file's name whole", c.js(NAME_WHOLE), c.js(NAME_WHOLE))
     check("a rebuilt diff says so, .env is named but not shown, the helper's file is marked", t3["note"] and t3["env"] and not t3["token"] and t3["helper"] and not t3["foot"], t3)
     fold = c.js("(() => { const b = document.querySelector('.pdiff .file-fold'); b.click(); return [b.getAttribute('aria-expanded'), b.closest('.review-file').classList.contains('viewed')]; })()")
     check("a file folds, and says so", fold == ["false", True], fold)
@@ -304,7 +322,7 @@ try:
     waited(lambda: c.js("!!document.querySelector('.pane .crew-layer:not([hidden]) .crew-point')"), 6)
     c.js("document.querySelector('.pane .crew-point[data-n=\"1\"]').focus()")
     tip = c.js("(() => { const t = document.querySelector('.pane .crew-tip'); return t && !t.hidden && (t.querySelector('.crew-tip-made') || {}).textContent; })()")
-    check("the timeline's card for the prompt has one quiet line of what it changed", tip == "2 files · +7 −1, and commands", tip)
+    check("the timeline's card for the prompt has one quiet line of what it changed", tip == "2 files · +7 −1", tip)
     check("the point's name says it too", "Changed 2 files" in (c.js("document.querySelector('.pane .crew-point[data-n=\"1\"]').getAttribute('aria-label')") or ""))
     c.shot("desk-4-tip")
     c.js("document.querySelector('.pane .crew-point[data-n=\"2\"]').focus()")
@@ -325,6 +343,10 @@ try:
     c2.shot("four-1-chat")
     open_sheet(c2, 1)
     check("in a quarter pane the sheet fits, its title and files whole", not c2.js(SPILLS), c2.js(SPILLS))
+    c2.js("document.querySelector('.pdiff [data-key=pdiff-close]').click()")
+    open_sheet(c2, 3)
+    check("in a quarter pane a long path keeps its file's name whole", c2.js(NAME_WHOLE), c2.js(NAME_WHOLE))
+    c2.shot("four-3-long-path")
     c2.shot("four-2-sheet")
     check("no script errors in a split", not errors_of(c2), c2.errors[:3])
 
@@ -340,6 +362,12 @@ try:
     check("its buttons are big enough to tap", not p.js(SMALL), p.js(SMALL))
     check("nothing spills on a phone", not p.js(SPILLS) and p.js("document.documentElement.scrollWidth <= innerWidth"), p.js(SPILLS))
     p.shot("phone-2-sheet")
+    p.click(".pdiff [data-key=pdiff-close]")
+    open_sheet(p, 3)
+    check("on a phone a long path keeps its file's name whole", p.js(NAME_WHOLE), p.js(NAME_WHOLE))
+    p.shot("phone-2b-long-path")
+    p.click(".pdiff [data-key=pdiff-close]")
+    open_sheet(p, 1)
     p.click(".pdiff .file-fold")
     check("a tap opens a file", p.js("!document.querySelector('.pdiff .review-file').classList.contains('viewed')"))
     p.shot("phone-3-open")
@@ -367,6 +395,10 @@ try:
     check("switched off: the timeline's card is as it was", o.js("(() => { const t = document.querySelector('.pane .crew-tip'); return t && !t.hidden && !t.querySelector('.crew-tip-made'); })()"))
     status, rec = api("GET", f"/api/sessions/{main_sid}/record")
     check("switched off: the conversation carries nothing extra", not any(i.get("changed") for i in rec.get("items", [])))
+    status, off = api("GET", f"/api/sessions/{main_sid}/turn?n=1")
+    check("switched off: the server refuses a prompt's changes", status >= 400 and "off" in json.dumps(off), (status, off))
+    status, crew_off = api("GET", f"/api/sessions/{main_sid}/crew")
+    check("switched off: the crew's prompts carry nothing extra", status == 200 and not any(p_.get("changed") for p_ in crew_off.get("prompts", [])))
     check("no script errors with it off", not errors_of(o), o.errors[:3])
 except Exception as error:  # noqa: BLE001
     import traceback

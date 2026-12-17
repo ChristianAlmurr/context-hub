@@ -1287,12 +1287,18 @@ lines again and builds the diff: Claude Code's own `structuredPatch` (exact, wit
 all lines added for a Write that made a file, or, with neither, the hunks rebuilt from `old_string` and `new_string`
 with no line numbers, said in the sheet. Counts add up each edit, so a line changed twice counts twice; the sheet shows
 each edit in turn ("edit 2 of 3"). A shell command can change files too, but the transcript can't say which: a turn
-that ran a command that isn't plainly read-only (`hub_turns.may_write`) says "and commands", and nothing is guessed.
-Files the hub never shows (`.env`, keys) are named with no text. Where it shows: one quiet line in your prompt's bubble
-in the chat and the record ("2 files +7 −1"), only when the prompt edited a file, and one line in the timeline's card.
-The line opens **What prompt #n changed** over the conversation, under the pane's head: the whole pane up to 1100 px
-wide, a 760 px sheet beside the chat in a wider one, the screen's width on a phone with the files folded. Esc or
-Close gives the keys back to the line. It never reverts, snapshots or touches git. `tests/promptdiff_check.py`.
+that ran a command that isn't plainly read-only (`hub_turns.may_write`) says so in the sheet's footnote, and nothing is
+guessed. Files the hub never shows (`.env`, keys, `.npmrc`, `.netrc`, `credentials*.json`, `secrets.*`, `*.tfvars`,
+`id_rsa`…: `hub_diff.hidden`) are named with no text. Where it shows: one quiet line in your prompt's bubble in the
+chat and the record ("2 files +7 −1", its counts in the faint colour until pointed at), only when the prompt edited a
+file, and one line in the timeline's card. Neither says "commands". A prompt older than the oldest edit the reader
+kept says nothing rather than a short count. The line opens **What this prompt changed** over the conversation, under
+the pane's head: the whole pane up to 1100 px wide, as a dialog with the chat under it inert; a 760 px region beside
+the chat in a wider one; the screen's width on a phone with the files folded. A long path's folder gives way with an
+ellipsis and the file's name stays whole; under 600 px both wrap. Esc closes it wherever the focus is (a click on its
+text included) and gives the keys back to the line, and the page's letter keys wait while it's open; switching to
+Terminal or Crew closes it. Off in Settings, the server neither counts nor serves it. It never reverts, snapshots or
+touches git. `tests/promptdiff_check.py`.
 
 ## What a session shares
 

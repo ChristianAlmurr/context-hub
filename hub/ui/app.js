@@ -5419,26 +5419,41 @@ const flashTurn = (turn) => {
 // ── What a prompt changed (feature_prompt_changes, hub_turns.py): one quiet line under the prompt, opening its diff ──
 // The line is there only when the prompt's turn edited a file. It opens a sheet over the pane: each file with its counts
 // and every edit as the Changes view draws a diff, built from the transcript (an edit's own patch, or what Claude sent).
-const changedWords = (c) => `${countOf(c.files, "file")} · +${c.added} −${c.removed}${c.shell ? ", and commands" : ""}`;
+// A count of nothing isn't drawn: a file only added to says +12, not +12 −0.
+const someCounts = (c) => [c.added || !c.removed ? h("span", { class: "n-add", textContent: `+${c.added}` }) : null, c.added && c.removed ? " " : null, c.removed ? h("span", { class: "n-del", textContent: `−${c.removed}` }) : null];
+const closeTurnChanges = (where) => { const box = where && where.querySelector(".pdiff"); if (box && box.pdiffClose) box.pdiffClose(false); };
 const changedLink = (sid, c) => !c || !c.files || !feature("prompt_changes") ? null
   : h("button", { type: "button", class: "you-changed", "data-key": `changed:${c.n}`, "aria-haspopup": "dialog", title: "What this prompt changed",
-    "aria-label": `What this prompt changed: ${countOf(c.files, "file")}, ${c.added} lines added, ${c.removed} removed${c.shell ? ", and commands" : ""}`,
+    "aria-label": `What this prompt changed: ${countOf(c.files, "file")}, ${c.added} lines added, ${c.removed} removed`,
     onclick: (e) => { e.stopPropagation(); openTurnChanges(sid, c.n, e.currentTarget); } },
-    uiIcon("diff"), h("span", { textContent: countOf(c.files, "file") }), h("span", { class: "mono" }, counts(c)), c.shell ? h("span", { class: "you-changed-more", textContent: "and commands" }) : null);
+    uiIcon("diff"), h("span", { textContent: countOf(c.files, "file") }), h("span", { class: "mono you-changed-n" }, counts(c)));
 const openTurnChanges = async (sid, n, anchor) => {
   const pane = anchor.closest(".pane-body") || anchor.closest(".pane") || document.body;  // over the conversation, under the pane's head
   if (pane.pdiff) pane.pdiff.close(false);
   const back = () => { const again = anchor.isConnected ? anchor : pane.querySelector(`[data-key="changed:${n}"]`); if (again) again.focus({ preventScroll: true }); };
-  const title = h("h2", { id: `pdiff-${sid}-h`, tabindex: "-1", textContent: `What prompt #${n} changed` });
+  const title = h("h2", { id: `pdiff-${sid}-h`, tabindex: "-1", textContent: "What this prompt changed" });
   const sub = h("div", { class: "pdiff-sub" });
   const body = h("div", { class: "pdiff-body" });
-  const box = h("section", { class: "pdiff", role: "dialog", "aria-labelledby": title.id },
+  const box = h("section", { class: "pdiff", role: "dialog", tabindex: "-1", "aria-labelledby": title.id },
     h("header", { class: "pdiff-top" }, h("div", { class: "pdiff-titles" }, title, sub), h("button", { type: "button", class: "icon", "data-key": "pdiff-close", title: "Close (Esc)", "aria-label": "Close", onclick: () => close() }, uiIcon("close"))), body);
-  const close = (focus = true) => { box.remove(); if (pane.pdiff && pane.pdiff.box === box) pane.pdiff = null; if (focus) back(); };
+  // Over the whole pane it is a dialog and the chat under it is out of reach (inert); beside the chat on a wide pane it
+  // is a region you can Tab out of. It leaves with a short slide, and with the Chat view when you switch away.
+  let muted = [];
+  const close = (focus = true) => {
+    if (box.classList.contains("leaving")) return;
+    muted.forEach((el) => { el.inert = false; }); muted = [];
+    if (pane.pdiff && pane.pdiff.box === box) pane.pdiff = null;
+    const gone = () => box.remove();
+    if (stillMotion() || !box.isConnected) gone(); else { box.classList.add("leaving"); box.addEventListener("animationend", gone, { once: true }); setTimeout(gone, 200); }
+    if (focus) back();
+  };
+  box.pdiffClose = close;
   pane.pdiff = { box, close };
   box.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); } });
   if (pane === document.body) box.classList.add("whole");
   pane.append(box);
+  if (box.offsetWidth >= pane.clientWidth - 1) { muted = [...pane.children].filter((el) => el !== box && !el.inert); muted.forEach((el) => { el.inert = true; }); }
+  else box.setAttribute("role", "region");
   requestAnimationFrame(() => title.focus({ preventScroll: true }));
   const stop = loadingIn(body, "Reading the changes…", () => box.isConnected);
   let got;
@@ -5446,8 +5461,13 @@ const openTurnChanges = async (sid, n, anchor) => {
   catch (error) { stop(); if (box.isConnected) fill(body, retryLine(error.known ? error.message : "The changes didn't load.", () => { close(false); openTurnChanges(sid, n, anchor); })); return; }
   stop();
   if (!box.isConnected) return;
-  fill(sub, h("p", { class: "pdiff-said", dir: "auto", title: got.text, textContent: got.text || "" }),
-    h("p", { class: "pdiff-sum" }, h("span", { textContent: countOf(got.files.length, "file") }), " · ", h("span", { class: "mono" }, counts(got))));
+  const said = h("p", { class: "pdiff-said", dir: "auto", textContent: got.text || "" });
+  fill(sub, said,
+    h("p", { class: "pdiff-sum" }, h("span", { textContent: countOf(got.files.length, "file") }), " · ", h("span", { class: "mono" }, someCounts(got))));
+  if (said.scrollHeight > said.clientHeight + 1) {  // a long prompt shows three lines; More shows the rest
+    const more = h("button", { type: "button", class: "pdiff-more", "aria-expanded": "false", textContent: "More", onclick: () => { const open = said.classList.toggle("open"); more.setAttribute("aria-expanded", open ? "true" : "false"); more.textContent = open ? "Less" : "More"; } });
+    said.after(more);
+  }
   const esc = (t) => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   const rowsHtml = (f) => f.hunks.map((hunk, hi) => {
     const edit = f.edits > 1 && (hi === 0 || f.hunks[hi - 1].edit !== hunk.edit) ? `edit ${hunk.edit} of ${f.edits}` : "";
@@ -5457,21 +5477,26 @@ const openTurnChanges = async (sid, n, anchor) => {
   }).join("");
   const split = (path) => { const at = path.lastIndexOf("/"); return at < 0 ? ["", path] : [path.slice(0, at + 1), path.slice(at + 1)]; };
   const folded = phone.matches && got.files.length > 1;  // on a phone the files come folded: their names first, a tap opens one
+  let room = phone.matches ? 4000 : 12000;  // rows drawn in all: a phone stops sooner, and says so
   const files = got.files.map((f, i) => {
-    const [dir, name] = split(f.path);
+    const [dir, name] = split(shortPath(f.path));
     const rows = h("div", { class: "review-rows", id: `pdiff-${sid}-${n}-${i}` });
     const section = h("section", { class: `review-file ${folded ? "viewed" : ""}`, "aria-label": f.path });
     const fold = h("button", { type: "button", class: "file-fold", "aria-expanded": folded ? "false" : "true", "aria-controls": rows.id, "aria-label": `${folded ? "Show" : "Fold"} ${f.path}`,
       onclick: () => { const shut = section.classList.toggle("viewed"); fold.setAttribute("aria-expanded", shut ? "false" : "true"); fold.setAttribute("aria-label", `${shut ? "Show" : "Fold"} ${f.path}`); } }, uiIcon("chev"));
     section.append(h("header", { class: "review-file-top" }, fold,
-      h("span", { class: "file-path", title: f.full || f.path }, dir ? h("span", { class: "faint", textContent: dir }) : null, h("b", { textContent: name })),
-      f.status === "added" ? h("span", { class: "file-tag added", textContent: "New" }) : null,
+      h("span", { class: "file-path pdiff-path", title: f.full || f.path }, dir ? h("span", { class: "faint pdiff-dir", textContent: dir }) : null, h("b", { textContent: name })),
+      f.status === "added" ? h("span", { class: "pdiff-new", textContent: "new" }) : null,
       f.helper ? h("span", { class: "pdiff-by", textContent: "helper" }) : null,
-      h("span", { class: "mono file-counts" }, counts(f))), rows);
+      h("span", { class: "mono file-counts" }, someCounts(f))), rows);
     if (f.hidden) fill(rows, h("div", { class: "empty-line", textContent: "Not shown: a file like this can hold keys." }));
     else if (!f.hunks.length) fill(rows, h("div", { class: "empty-line", textContent: "The transcript doesn't hold this edit's text." }));
     else {
-      rows.innerHTML = (f.exact ? "" : `<div class="empty-line pdiff-note">Rebuilt from what Claude sent, so line numbers aren't known.</div>`) + rowsHtml(f)
+      const lines = f.hunks.reduce((n, hk) => n + hk.rows.length, 0), over = lines > room;
+      const hunks = over ? [] : f.hunks;
+      room -= over ? 0 : lines;
+      rows.innerHTML = over ? `<div class="empty-line">Too many lines to draw here. Open the file to read them.</div>`
+        : (f.exact ? "" : `<div class="empty-line pdiff-note">Rebuilt from what Claude sent, so line numbers aren't known.</div>`) + rowsHtml({ ...f, hunks })
         + (f.cut ? `<div class="empty-line">More lines than fit here. Open the file to read the rest.</div>` : "");
     }
     return section;
@@ -5922,6 +5947,7 @@ function pageSession(startLayout) {
   const crewKept = (id, mode) => { const all = { ...saved.get("crewBy", {}) }; if (mode) { all[id] = mode; saved.set("crewModeLast", mode); } else delete all[id]; saved.set("crewBy", all); };
   const showCrew = (entry, mode, pick, how) => {
     if (!entry.body || !window.hubCrew) return;
+    closeTurnChanges(entry.body);
     closeReader(entry, false);
     if (!entry.crew) {
       entry.crew = hubCrew.view(entry.id, mode, { onJump: (p) => jumpTo(entry, p), onMode: (m) => { entry.crewMode = m; crewKept(entry.id, m); }, session });
@@ -5981,6 +6007,7 @@ function pageSession(startLayout) {
     }
   };
   const switchView = (entry, view, how = "click") => {
+    if (view !== "chat") closeTurnChanges(entry.body);
     saved.set(viewKey(), view);
     const chat = view === "chat", terminal = entry.terminal;
     if (!terminal || chat === !!entry.chat) return;
@@ -11404,6 +11431,11 @@ window.addEventListener("keydown", (e) => {
   }
   // This listener runs first (capture). Esc inside something that closes itself on Esc is that thing's, not "go up a page".
   if (key === "Escape" && e.target.closest && e.target.closest(".review, .peek-pop, .line-note-edit, .side-panel, .mem-audit, .pdiff")) return;
+  // What a prompt changed, open: Esc closes it wherever the focus fell (a click on its text drops it to the page), and the
+  // page's letters under it wait until it's gone.
+  const turnDiff = !(e.target.closest && e.target.closest(".xterm, dialog[open]")) && document.querySelector(".pdiff:not(.leaving)");
+  if (turnDiff && key === "Escape" && !isTyping(e.target)) { e.preventDefault(); turnDiff.pdiffClose(); return; }
+  if (turnDiff && !e.metaKey && !e.ctrlKey && !e.altKey && (turnDiff.contains(e.target) || e.target === document.body)) return;
   const crewDetail = key === "Escape" && !isTyping(e.target) && !document.querySelector(".crew-sheet") && document.querySelector(".crew-layer.with-detail:not([hidden])");
   if (crewDetail && crewDetail.crewClose) { e.preventDefault(); crewDetail.crewClose(); return; }  // a helper's detail closes before the page goes up
   const crewIn = key === "Escape" && !isTyping(e.target) && !document.querySelector(".crew-sheet") && e.target.closest && e.target.closest(".crew-layer:not([hidden])");

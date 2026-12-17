@@ -205,7 +205,7 @@
     const showTip = (b, p) => {
       fill(tip, h("small", { textContent: [`#${p.n}`, PROMPT[p.kind], clock(p.at)].filter(Boolean).join(" · ") }), h("span", { dir: "auto", textContent: short(p.text || PROMPT[p.kind], 220) }),
         p.steps || p.helpers ? h("small", { textContent: [p.steps ? countOf(p.steps, "step") : "", p.helpers ? `started ${countOf(p.helpers, "helper")}` : ""].filter(Boolean).join(" · ") }) : null,
-        made(p) ? h("small", { class: "crew-tip-made" }, `${countOf(p.changed.files, "file")} · `, h("span", { class: "n-add", textContent: `+${p.changed.added}` }), " ", h("span", { class: "n-del", textContent: `−${p.changed.removed}` }), p.changed.shell ? ", and commands" : "") : null,
+        made(p) ? h("small", { class: "crew-tip-made" }, `${countOf(p.changed.files, "file")} · `, h("span", { class: "n-add", textContent: `+${p.changed.added}` }), " ", h("span", { class: "n-del", textContent: `−${p.changed.removed}` })) : null,
         b.classList.contains("tipping") ? h("small", { class: "crew-tip-go", textContent: "Tap again to go back to it" }) : null);
       tip.hidden = false;
       const r = b.getBoundingClientRect(), box = rail.getBoundingClientRect(), w = tip.offsetWidth;
