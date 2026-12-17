@@ -3512,8 +3512,10 @@ function pageHome(name) {
   };
   const toggleRead = (row) => { if (!row) return; kept.add(row.sid); setRead([row.sid], !row.read); toast(row.read ? "Marked unread" : "Marked read"); draw(true); };
   page.ownSpace = true;
-  bind(() => needs.inside() ? askHints(needs) : [["j k", "move"], ["↵", "open"], ["space", "answer or peek"], ["i", "prompt"], ["n", "new session"], ["m", "memory"], ["d", "dreams"], [",", "project settings"]], {
-    i: () => compose.focus(), n: () => newSession(name), m: () => go(`#/p/${P(name)}/memory`), d: () => go(`#/p/${P(name)}/dreams`), ",": () => projectSettings(name),
+  // d is done wherever rows are, as on Home; the project's Dreams are g d, from anywhere.
+  bind(() => needs.inside() ? askHints(needs) : [["j k", "move"], ["↵", "open"], ["space", "answer or peek"], ...(markDoneOn() ? [["d", "done"]] : []), ["i", "prompt"], ["n", "new session"], ["m", "memory"], ["g d", "dreams"], [",", "project settings"]], {
+    i: () => compose.focus(), n: () => newSession(name), m: () => go(`#/p/${P(name)}/memory`), ",": () => projectSettings(name),
+    d: () => { const s = session(navKey); if (s && !needs.inside()) toggleDone(s, () => draw(true)); },
     e: () => toggleRead(doneRows.find((r) => r.nav === navKey)),
     " ": () => { if (!needs.space() && session(navKey)) peekSession(navKey); },
     Escape: () => needs.inside() ? needs.out() : goUp(),
@@ -10955,7 +10957,7 @@ const KEYS = [
   ["Anywhere", [["⌘K", "Go to a session, or act on the one in hand"], ["/", "Go to a session, project or board"], ["?", "Show or hide this sheet"], ["⌘B", "Fold or unfold the sidebar"], ["g h", "Home"], ["g d", "Dreams of this project"], ["g m", "Memory of this project"], ["g n", "New session"], ["g a", "All sessions"], ["g s", "Go to the sidebar"], ["g ,", "Settings"], ["⌘,", "Settings"], ["esc", "Leave a field, then go up a level"]]],
   ["Lists and the sidebar", [["j k", "Move down and up"], ["↵", "Open"], ["space", "Peek at a session"], ["e", "Mark a finished session read or unread"], ["d", "Mark a session done, or bring it back"], ["n", "In a peek: the next session that asks"], ["⌘ click", "Open a session beside this one"]]],
   ["Session", [["↵", "Back to the terminal"], ["1–4", "Choose a pane"], ["⌥1–4", "Choose a pane while typing"], ["z", "Zoom a pane, or show the whole split"], ["p", "Show or hide the panel"], ["s", "Split"], ["esc", "Restore a zoomed pane, then go up"]]],
-  ["Project", [["i", "Go to the prompt"], ["n", "New session"], ["N", "New project, from Home"], ["m d", "Memory, Dreams"], [",", "Project settings"], ["⌘↩", "Start a session"]]],
+  ["Project", [["i", "Go to the prompt"], ["n", "New session"], ["N", "New project, from Home"], ["m", "Memory"], ["g d", "Dreams"], [",", "Project settings"], ["⌘↩", "Start a session"]]],
   ["Memory and Dreams", [["e", "Edit a memory file"], ["y n", "In a proposal: yes or no to the change in front of you"], ["x a r", "Tick, apply, dream now"]]],
 ];
 // ── The terminal's keys (Settings › Features): after the prefix, t for the scratch shell, e, space and o for the

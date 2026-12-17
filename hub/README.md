@@ -129,7 +129,7 @@ clears it at the desk. A mark is keyed to what the session last said, so its nex
 a browser kept before (`hub.read` in `localStorage`) move to the server once.
 
 **Mark unread and Mark done** (`feature_mark_done` switches off Mark done). A session's row menu, its pane's `⋯` and Go
-to's actions hold both; on Home and on a session's row in the sidebar `e` marks read or unread and `d` marks done.
+to's actions hold both; on Home, a project's Overview and a session's row in the sidebar `e` marks read or unread and `d` marks done.
 **Mark unread** puts a finish you have read back in Finished; marked while its pane is on screen, it stays unread as you
 leave, and is read again only when you come back. **Mark done** leaves the session running and folds it out of the way:
 into a **Done** fold under its project in the sidebar (a folded band of its own when the sidebar is sorted by what
@@ -168,7 +168,7 @@ how it stands (what needs you, what runs, what finished, or when the last sessio
 waiting for you), its ⋯ menu, and the tabs: Overview with how many sessions need you, Memory with how many lessons,
 Dreams with how many things there wait for you, Code map and Artifacts. In a window under 640px tall the line moves up
 beside the name. On a phone it is the name and the tabs, which scroll sideways and fade at the edge that has more.
-`m` and `d` still jump to Memory and Dreams.
+`m` still jumps to Memory, and `g d` to Dreams: on the Overview, as on Home, `d` marks the session in hand done.
 
 **Memory** opens as lessons (`#/p/<name>/memory`): your rules, decisions, traps, what works, how it fits together and
 other notes, each with its own address (`memory/lessons/<kind>`, or `memory/lessons/<file>` for a topic file). Pinned
