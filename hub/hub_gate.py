@@ -45,9 +45,10 @@ def gate_agent(o, e):
         return  # Claude Code's own helpers and the person's agent files are not the plan's business
     name = roles[kind].get("name") or kind
     plan = hub_orch.plan_state(o)
-    propose = f"/usr/bin/python3 {shlex.quote(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'hub_plan.py'))} propose -"
+    propose = f"/usr/bin/python3 {shlex.quote(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'hub_plan.py'))} propose"
     reason = {
-        "none": f"Context Hub: no plan yet, so no role can start. Propose one with {propose} (the plan as JSON on stdin), then end your turn: the person approves it in the hub.",
+        "none": f"Context Hub: no plan yet, so no role can start. Write the plan as JSON to a new file in {hub_orch.drafts_of(o)}/ with the Write tool, "
+                f"run {propose} <that file>, then end your turn: the person approves it in the hub.",
         "waits": f"Context Hub: plan version {plan['version']} waits for the person's approval. End your turn; you'll be told where the approved plan is.",
         "alone": f"Context Hub: your plan says you work alone. To use the {name}, propose a plan with it and wait for the person.",
         "refused": f"Context Hub: the person asked you to work alone. Do the work yourself, or propose a new plan and wait for them.",
@@ -96,13 +97,15 @@ def gate_send(o, e):
     person = o.person()
     approved_at = ((person.get("plan") or {}).get("at") or 0)
     stopped = (person.get("stopped") or {}).get(run["id"])
-    if run.get("stopped_by") == "person" and (not stopped or stopped > approved_at):
+    lifted = (person.get("resumed") or {}).get(run["id"])  # the person asked for it to go on (hub_orch.resume_run), after the stop
+    if run.get("stopped_by") == "person" and (not stopped or stopped > approved_at) and not (lifted and lifted > (stopped or 0)):
         return deny(f"Context Hub: the person stopped the {name}. Don't wake it unless they ask you to.")
     add, note = "", ""
-    if run.get("end") in ("finished", "not finished", "stopped when the session closed"):
+    if run.get("end") in ("finished", "not finished", "stopped when the session closed", "stopped"):
         with o.lock():  # resumed: the same run goes on, and its steps are checked again when it stops
             fresh = o.run(run["id"]) or run
-            fresh.update(state="working", end=None, ended=None, sent_back=0, missing=[], resumed=(fresh.get("resumed") or 0) + 1)
+            fresh.update(state="working", end=None, ended=None, sent_back=0, missing=[], resumed=(fresh.get("resumed") or 0) + 1,
+                         woken=time.time(), stopped_by=None)
             o.save_run(fresh)
     if run.get("state") == "waits" and run.get("waits"):
         gate = o.gate(run["waits"]) or {"id": run["waits"]}
@@ -113,7 +116,7 @@ def gate_send(o, e):
         add = _answer_text(o, gate, answer)
         with o.lock():
             fresh = o.run(run["id"]) or run
-            fresh.update(state="working", waits=None, sent_back=0, missing=[], resumed=(fresh.get("resumed") or 0) + 1)
+            fresh.update(state="working", waits=None, sent_back=0, missing=[], resumed=(fresh.get("resumed") or 0) + 1, woken=time.time())
             o.save_run(fresh)
             gate = o.gate(gate["id"]) or gate
             gate["delivered"] = time.time()
@@ -277,13 +280,18 @@ def start_text(o, run: dict) -> str:
                      + (f" You may touch: {', '.join(row.get('touches') or [])}." if row.get("touches") else "")
                      + (f" Done means: {row.get('done')}." if row.get("done") else ""))
     if steps:
-        lines += ["Record each step as you finish it, with what it produced (a path, or a few words):",
-                  f"  {step} done <step> --run {run['id']} --produced '<what>'",
+        drafts = hub_orch.drafts_of(o)
+        lines += ["Record each step as you finish it, with what it produced: a path, or a few words in double quotes:",
+                  f"  {step} done <step> --run {run['id']} --produced \"<what>\"",
+                  f"Words with a $ or a backtick, or more than a line: write them with the Write tool to a new file in {drafts}/ "
+                  "(you may write there without asking) and give --produced-file <that file> instead of --produced.",
                   "Your steps, in order:", listed,
-                  "At a step that waits for the person: write your proposal to a file, then",
-                  f"  {step} wait <step> --run {run['id']} --proposal <file> --question '<one question>' [--option '<a choice>']…",
-                  "and end your turn. Only the person's answer opens the gate; you are resumed with their own words.",
-                  "You can't finish while a step is unrecorded. A step you skip on purpose: record it with --produced 'skipped: <why>'."]
+                  f"At a step that waits for the person: write your proposal to a file, and your question to a new file in {drafts}/ "
+                  "(its first line the question, each next line one choice), then",
+                  f"  {step} wait <step> --run {run['id']} --proposal <file> --ask <the question's file>",
+                  "and end your turn. Only the person's answer opens the gate; you are resumed with their own words. "
+                  "(If you can't write files: --question \"<one question>\" [--option \"<a choice>\"]… instead of --ask.)",
+                  "You can't finish while a step is unrecorded. A step you skip on purpose: record it with --produced \"skipped: <why>\"."]
     lines.append(f"Your scratchpad name is {run.get('role')}-{run['id'][:8]}.")
     return "\n".join(lines)
 
@@ -364,8 +372,8 @@ def subagent_stop(o, e):
     if block:
         here = os.path.dirname(os.path.abspath(__file__))
         out({"decision": "block", "reason": f"Context Hub: you can't finish yet. Missing: {'; '.join(block)}. Do what is missing and record each step "
-             f"with /usr/bin/python3 {shlex.quote(os.path.join(here, 'hub_step.py'))} done <step> --run {agent} --produced '<what>' "
-             "(a step you skip on purpose: --produced 'skipped: <why>'), then end with your report. This is asked once."})
+             f"with /usr/bin/python3 {shlex.quote(os.path.join(here, 'hub_step.py'))} done <step> --run {agent} --produced \"<what>\" "
+             "(a step you skip on purpose: --produced \"skipped: <why>\"), then end with your report. This is asked once."})
     elif kind == "run-not-finished":
         hub_orch.queue_tell(o, f"Context Hub: the {name} (agent id {agent}) ended not finished: missing {'; '.join(missing)}. Nothing of it is "
                                f"marked done. Resume it with SendMessage to {agent} if it should finish, or say so in your report.", kind="run")

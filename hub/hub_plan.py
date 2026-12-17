@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
-"""An orchestrator's plan: `hub_plan.py propose <plan.json>` (or `-` for stdin), run by the orchestrator in a session
-Context Hub started with one.
+"""An orchestrator's plan: `hub_plan.py propose <plan.json>`, run by the orchestrator in a session Context Hub started
+with one. The file is one the orchestrator wrote with the Write tool in its drafts folder (hub_orch.drafts_of), so the
+command holds only a path and Claude Code never stops to ask about it. In plan mode, where nothing can be written,
+`propose --json "<the plan>"`; `propose -` still reads stdin.
 
 A plan is {summary, why, alone, roles: [{role, does, touches: [], reads: [], done, after: [], worktree}]}. It is checked
 here and kept as a new version in <state>/orch/<sid>/plan.json. It never approves anything: a plan with a team waits for
@@ -200,13 +202,18 @@ def main(args) -> int:
     if not hub_orch.switched_on(o):
         print("The orchestrator is switched off in Context Hub: nothing was kept.")
         return 1
-    if len(args) != 2 or args[0] != "propose":
-        print("Use: hub_plan.py propose <plan.json>   (or - to read the plan from stdin)")
+    if not (len(args) == 2 or (len(args) == 3 and args[1] == "--json")) or args[0] != "propose":
+        print("Use: hub_plan.py propose <plan.json>   (in plan mode, where files can't be written: propose --json \"<the plan>\")")
         return 2
     try:
-        raw = sys.stdin.read() if args[1] == "-" else open(args[1]).read()
-    except OSError as error:
-        print(f"Can't read {args[1]}: {error.strerror}.")
+        if len(args) == 3:
+            raw = args[2]
+        elif args[1] == "-":
+            raw = sys.stdin.read(100_001)
+        else:
+            raw = hub_orch.read_text_file(o, args[1], 100_000)
+    except hub_orch.Unreadable as error:
+        print(error)
         return 1
     if len(raw) > 100_000:
         print("That plan is too long: keep it under 100 KB.")

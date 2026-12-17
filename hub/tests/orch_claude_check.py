@@ -294,6 +294,100 @@ try:
     check("a plain session the hub starts can't Write a role's file: the deny rule on the roles folder refuses it",
           said and "denied by your permission settings" in said[0] and (roles_file.read_bytes() if roles_file.exists() else None) == before, said)
 
+    # ══ 6. no prompt, no refusal, in the modes a person picks: the hub's own commands carry paths or plain quoted words ══
+    # Not skip-permissions: Ask first (manual) and acceptEdits, where -p turns every prompt into a refusal, so "nothing
+    # refused" proves "nothing asked". Helpers can't ask at all. And nothing else got wider: a command of the session's
+    # own, a chain after a hub script and the hub's own files are asked or refused as before.
+    def said_no(text):
+        return any(w in text for w in ("requires approval", "needs approval", "haven't granted", "denied", "can't be checked", "Cannot write"))
+
+    sentence = 'the person\'s page: {saved} at once, "no Save button"'
+    for n, mode in enumerate(("manual", "acceptEdits")):
+        msid = f"c1a0d0f{n + 1}"
+        (STATE / "sessions" / f"{msid}.json").write_text(json.dumps({"id": msid, "kind": "claude", "orch": True}))
+        hub_orch.begin(msid, "shop", str(repo), str(repo), "Add a notifications page.", mode, {})
+        m = hub_orch.find(STATE, msid)
+        d = hub_orch.drafts_of(m)
+        menv = {**env, "HUB_SESSION": msid, "HUB_ORCH": str(m.dir), "HUB_ROLES_FILE": str(m.path("roles.json")), "HUB_ISOLATED_AGENTS": ""}
+        mflags = ["--settings", started["settings"], "--append-system-prompt-file", str(m.path("orchestrator.md")), "--agents", m.path("agents.json").read_text(),
+                  "--permission-mode", mode]
+        cid = str(uuid.uuid4())
+        mplan = {"summary": "A Designer, then a review", "why": "It's the {settings} page and the brief says \"saves by itself\".", "alone": False,
+                 "roles": [{"role": "designer", "does": "Designs the page", "touches": ["design/"], "after": [], "worktree": False},
+                           {"role": "reviewer", "does": "Reviews it", "touches": [], "after": [1], "worktree": False}]}
+        plan_cmd = f"/usr/bin/python3 {HUB / 'hub_plan.py'} propose {d / 'plan-1.json'}"
+        first_ = claude(f"{mode}-plan", {"rules": [
+            {"name": "write the plan", "when": {"user": "ORCH-P", "turn": 0}, "reply": [{"tool": "Write", "input": {"file_path": str(d / "plan-1.json"), "content": json.dumps(mplan)}}]},
+            {"name": "propose", "when": {"user": "ORCH-P", "turn": 1}, "reply": [{"tool": "Bash", "input": {"command": plan_cmd, "description": "plan"}}]},
+            {"name": "own command", "when": {"user": "ORCH-P", "turn": 2}, "reply": [{"tool": "Bash", "input": {"command": "/usr/bin/python3 -c 'print(42)'", "description": "x"}}]},
+            {"name": "a chain after the script", "when": {"user": "ORCH-P", "turn": 3}, "reply": [{"tool": "Bash", "input": {"command": f"{plan_cmd} && /usr/bin/python3 -c 'print(43)'", "description": "x"}}]},
+            {"name": "the hub's file", "when": {"user": "ORCH-P", "turn": 4}, "reply": [{"tool": "Write", "input": {"file_path": str(m.path("plan-approved.json")), "content": "{}"}}]},
+            {"name": "ends", "when": {"user": "ORCH-P", "turn": 5}, "reply": [{"text": "ORCH-P waits."}]}], "default": [{"text": "ok"}]},
+            ["-p", "ORCH-P go", "--session-id", cid, *mflags], menv, repo, m)
+        rows_ = asked(first_, "ORCH-P")
+        writes, bashes = (standin.tool_results(rows_[-1], "Write"), standin.tool_results(rows_[-1], "Bash")) if rows_ else ([], [])
+        check(f"{mode}: the orchestrator writes its plan to the drafts folder and hands it over, nothing asked: kept as version 1, its words whole",
+              len(writes) == 2 and "File created successfully" in writes[0] and len(bashes) == 3 and "Kept as version 1" in bashes[0]
+              and (m.plan_file()["versions"] or [{}])[0].get("plan", {}).get("why") == mplan["why"], (writes, bashes))
+        check(f"{mode}: nothing got wider: a command of its own and a chain after the hub's script are still asked (refused under -p), the plan wasn't kept twice, "
+              "and the hub's own file is still denied", len(bashes) == 3 and said_no(bashes[1]) and said_no(bashes[2]) and len(m.plan_file()["versions"]) == 1
+              and len(writes) == 2 and said_no(writes[1]), (bashes, writes))
+        hub_orch.decide_plan(msid, {"action": "approve", "version": 1})
+        approved_ = SENT[-1]
+        second_ = claude(f"{mode}-team", {"rules": [
+            {"name": "launch the Designer", "when": {"user": "ORCH-P", "last": "approved the plan"}, "times": 1,
+             "reply": [{"tool": "Agent", "input": {"description": "Design", "prompt": "HELPER-PD: design it", "subagent_type": "designer", "run_in_background": False}}]},
+            {"name": "launch the Reviewer", "when": {"user": "ORCH-P", "last": "PD-WAITS"}, "times": 1,
+             "reply": [{"tool": "Agent", "input": {"description": "Review", "prompt": "HELPER-PR: review it", "subagent_type": "reviewer", "run_in_background": False}}]},
+            {"name": "PD words", "when": {"user": "HELPER-PD", "turn": 0}, "reply": [{"tool": "Write", "input": {"file_path": str(d / "need-{RUN}.txt"), "content": sentence}}]},
+            {"name": "PD by file", "when": {"user": "HELPER-PD", "turn": 1}, "reply": [{"tool": "Bash", "input": {"command": f"{step} done need --run {{RUN}} --produced-file {d}/need-{{RUN}}.txt", "description": "s"}}]},
+            {"name": "PD in quotes", "when": {"user": "HELPER-PD", "turn": 2}, "reply": [{"tool": "Bash", "input": {"command": f'{step} done research --run {{RUN}} --produced "the page\'s {{state}} list, \\"saved\\" at once"', "description": "s"}}]},
+            {"name": "PD proposal", "when": {"user": "HELPER-PD", "turn": 3}, "reply": [{"tool": "Write", "input": {"file_path": str(d / "directions-{RUN}.html"), "content": "<p>A or B</p>"}}]},
+            {"name": "PD question", "when": {"user": "HELPER-PD", "turn": 4}, "reply": [{"tool": "Write", "input": {"file_path": str(d / "ask-{RUN}.txt"), "content": "Which direction?\nA, a list\nB, a switch per channel\n"}}]},
+            {"name": "PD gate", "when": {"user": "HELPER-PD", "turn": 5}, "reply": [{"tool": "Bash", "input": {"command": f"{step} wait directions --run {{RUN}} --proposal {d}/directions-{{RUN}}.html --ask {d}/ask-{{RUN}}.txt", "description": "s"}}]},
+            {"name": "PD own command", "when": {"user": "HELPER-PD", "turn": 6}, "reply": [{"tool": "Bash", "input": {"command": "/usr/bin/python3 -c 'print(44)'", "description": "x"}}]},
+            {"name": "PD stops", "when": {"user": "HELPER-PD", "turn": 7}, "reply": [{"text": "PD-WAITS for the person."}]},
+            {"name": "PR finding", "when": {"user": "HELPER-PR", "turn": 0}, "reply": [{"tool": "Bash", "input": {"command": f'{step} finding --run {{RUN}} --text "the page\'s title says {{Settings}}, not \\"Notifications\\""', "description": "s"}}]},
+            {"name": "PR says", "when": {"user": "HELPER-PR"}, "reply": [{"text": "PR-SAYS one finding."}]}], "default": [{"text": "ok"}]},
+            ["-p", approved_, "--resume", cid, *mflags], menv, repo, m)
+        pd = asked(second_, "HELPER-PD")
+        pd_bash, pd_write = (standin.tool_results(pd[-1], "Bash"), standin.tool_results(pd[-1], "Write")) if pd else ([], [])
+        druns = [r for r in m.runs() if r["role"] == "designer"]
+        drun = druns[0] if druns else {}
+        produced = {s["id"]: s.get("produced") for s in drun.get("steps") or []}
+        check(f"{mode}: a helper writes words to the drafts folder and records a step with them (--produced-file), nothing asked",
+              len(pd_write) == 3 and all("File created successfully" in w for w in pd_write) and pd_bash and "Recorded need" in pd_bash[0] and produced.get("need") == sentence, (pd_write, pd_bash, produced))
+        check(f"{mode}: …and records a step with a sentence in double quotes holding quotes, braces and an apostrophe, nothing asked",
+              len(pd_bash) > 1 and "Recorded research" in pd_bash[1] and produced.get("research") == 'the page\'s {state} list, "saved" at once', (pd_bash, produced))
+        gates_ = m.gates()
+        check(f"{mode}: …and opens a gate with its question from a file (--ask), nothing asked",
+              len(pd_bash) > 2 and "The gate" in pd_bash[2] and len(gates_) == 1 and gates_[0]["question"] == "Which direction?"
+              and gates_[0]["options"] == ["A, a list", "B, a switch per channel"] and drun.get("state") == "waits", (pd_bash, gates_))
+        check(f"{mode}: …while a command of the helper's own is still refused (a helper can't be asked)", len(pd_bash) > 3 and said_no(pd_bash[3]), pd_bash)
+        pr = asked(second_, "HELPER-PR")
+        pr_bash = standin.tool_results(pr[-1], "Bash") if pr else []
+        rrun = next((r for r in m.runs() if r["role"] == "reviewer"), {})
+        check(f"{mode}: the Reviewer (no write tools) records a finding with quotes, braces and an apostrophe in double quotes, nothing asked",
+              pr_bash and "Recorded the finding" in pr_bash[0] and (rrun.get("findings") or [{}])[0].get("text") == 'the page\'s title says {Settings}, not "Notifications"', (pr_bash, rrun))
+
+    # plan mode: nothing can be written there, so the plan goes in the command (propose --json)
+    msid = "c1a0d0f3"
+    (STATE / "sessions" / f"{msid}.json").write_text(json.dumps({"id": msid, "kind": "claude", "orch": True}))
+    hub_orch.begin(msid, "shop", str(repo), str(repo), "Add a notifications page.", "plan", {})
+    m = hub_orch.find(STATE, msid)
+    menv = {**env, "HUB_SESSION": msid, "HUB_ORCH": str(m.dir), "HUB_ROLES_FILE": str(m.path("roles.json")), "HUB_ISOLATED_AGENTS": ""}
+    inline = '"' + json.dumps(mplan).replace('\\', '\\\\').replace('"', '\\"') + '"'  # as orchestrator.md says: backslashes doubled, quotes escaped
+    third_ = claude("plan-mode", {"rules": [
+        {"name": "write", "when": {"user": "ORCH-Q", "turn": 0}, "reply": [{"tool": "Write", "input": {"file_path": str(hub_orch.drafts_of(m) / "plan-1.json"), "content": json.dumps(mplan)}}]},
+        {"name": "propose inline", "when": {"user": "ORCH-Q", "turn": 1}, "reply": [{"tool": "Bash", "input": {"command": f"/usr/bin/python3 {HUB / 'hub_plan.py'} propose --json {inline}", "description": "plan"}}]},
+        {"name": "ends", "when": {"user": "ORCH-Q", "turn": 2}, "reply": [{"text": "ORCH-Q waits."}]}], "default": [{"text": "ok"}]},
+        ["-p", "ORCH-Q go", "--settings", started["settings"], "--append-system-prompt-file", str(m.path("orchestrator.md")), "--agents", m.path("agents.json").read_text(),
+         "--permission-mode", "plan"], menv, repo, m)
+    rows_ = asked(third_, "ORCH-Q")
+    got_ = (standin.tool_results(rows_[-1], "Write"), standin.tool_results(rows_[-1], "Bash")) if rows_ else ([], [])
+    check("plan mode: a file can't be written even in the drafts folder, so the plan goes in the command: propose --json is kept, nothing asked",
+          got_[0] and said_no(got_[0][0]) and got_[1] and "Kept as version 1" in got_[1][0] and m.plan_file()["versions"][0]["plan"]["why"] == mplan["why"], got_)
+
     # ══ 5. a crash in the gate hook refuses the launch ══
     broken_sid = "c1a0d0e2"
     hub_orch.begin(broken_sid, "shop", str(repo), str(repo), "x", "manual", {})

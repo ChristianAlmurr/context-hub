@@ -1,9 +1,14 @@
 #!/usr/bin/env python3
 """A role's steps, recorded as it goes, in a session Context Hub started with an orchestrator:
 
-  hub_step.py done <step> --run <run> [--produced <a path, or a few words>]
-  hub_step.py wait <step> --run <run> --proposal <file> [--question <text>] [--option <text>]...
-  hub_step.py finding --run <the Reviewer's run> --text <the finding> [--file <path>]      (the orchestrator, or the Reviewer)
+  hub_step.py done <step> --run <run> [--produced <a path, or a few words> | --produced-file <file>]
+  hub_step.py wait <step> --run <run> --proposal <file> [--ask <file> | --question <text> [--option <text>]...]
+  hub_step.py finding --run <the Reviewer's run> (--text <the finding> | --text-file <file>) [--file <path>]
+                                                                             (the orchestrator, or the Reviewer)
+
+The -file forms read the words from a file the session wrote (in its drafts folder, hub_orch.drafts_of), so a command
+holds only paths and Claude Code never has quoting to ask about. --ask: the first line is the question, each next line
+one choice.
 
 <run> is the role's own agent id, handed to it at its start by the hub's SubagentStart hook; a PreToolUse hook on Bash
 refuses a --run that isn't the caller's own (hub_gate.py). `wait` records the step and opens a gate with the role's
@@ -32,7 +37,7 @@ def parse(args: list) -> dict:
         if not rest or rest[0].startswith("--"):
             raise Refused(f"Say which step: hub_step.py {out['verb']} <step> --run <run> …")
         out["step"], rest = rest[0], rest[1:]
-    known = {"--run", "--produced", "--proposal", "--question", "--option", "--text", "--file"}
+    known = {"--run", "--produced", "--proposal", "--question", "--option", "--text", "--file", "--produced-file", "--text-file", "--ask"}
     while rest:
         flag = rest[0]
         if flag not in known or len(rest) < 2:
@@ -43,6 +48,23 @@ def parse(args: list) -> dict:
             out[flag[2:]] = rest[1]
         rest = rest[2:]
     return out
+
+
+def from_files(o, a: dict) -> dict:
+    """The words of the -file forms, read from the files they name."""
+    try:
+        if a.get("produced-file"):
+            a["produced"] = hub_orch.read_text_file(o, a["produced-file"], 20_000)
+        if a.get("text-file"):
+            a["text"] = hub_orch.read_text_file(o, a["text-file"], 20_000)
+        if a.get("ask"):
+            said = [x.strip() for x in hub_orch.read_text_file(o, a["ask"], 20_000).splitlines() if x.strip()]
+            if not said:
+                raise Refused(f"{a['ask']} is empty: its first line is your question, each next line one choice.")
+            a["question"], a["options"] = said[0], said[1:]
+    except hub_orch.Unreadable as problem:
+        raise Refused(str(problem))
+    return a
 
 
 def _clean(text, most: int) -> str:
@@ -83,7 +105,7 @@ def done(o, a: dict) -> str:
     left = [s for s in steps if s["id"] not in {x["id"] for x in run["steps"]}]
     said = f"Recorded {a['step']} ({len(run['steps'])} of {len(steps)})."
     if step.get("produces") and not produced:
-        said += f" It should produce {step['produces']}: record it again with --produced."
+        said += f" It should produce {step['produces']}: record it again with --produced (or --produced-file)."
     if left:
         said += f" Next: {left[0]['id']}" + (f" ({left[0].get('name')})" if left[0].get("name") else "") + "."
     else:
@@ -131,7 +153,7 @@ def wait(o, a: dict) -> str:
 def finding(o, a: dict) -> str:
     text = _clean(a.get("text"), 2000)
     if not text:
-        raise Refused("Say the finding: --text '<what is wrong, where>'.")
+        raise Refused('Say the finding: --text "<what is wrong, where>", or --text-file <a file with it>.')
     run = _run_of(o, a.get("run"))
     if not hub_orch.is_reviewer(o.roles().get(run.get("role")) or {"id": run.get("role")}):
         raise Refused(f"Run {run['id']} is the {hub_orch.role_name(o, run.get('role'))}'s, not a Reviewer's.")
@@ -153,7 +175,7 @@ def main(args: list) -> int:
         print("The orchestrator is switched off in Context Hub: nothing was recorded.")
         return 1
     try:
-        a = parse(args)
+        a = from_files(o, parse(args))
         verb = {"done": done, "wait": wait, "finding": finding}.get(a["verb"])
         if verb is None:
             raise Refused("Use done, wait or finding.")

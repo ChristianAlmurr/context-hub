@@ -101,7 +101,8 @@ def send(to, message):
 
 
 ORCHESTRATOR = [  # (name, when, reply); every one answers once, in the order the story reaches it
-    ("propose the plan", {"last": BRIEF}, bash("/usr/bin/python3 {PLAN} propose - <<'PLAN'\n" + json.dumps(PLAN) + "\nPLAN")),
+    ("write the plan", {"last": BRIEF}, [{"tool": "Write", "input": {"file_path": "{DRAFTS}/plan-1.json", "content": json.dumps(PLAN)}}]),
+    ("propose the plan", {"last": "plan-1.json"}, bash("/usr/bin/python3 {PLAN} propose {DRAFTS}/plan-1.json")),
     ("launch before approval", {"last": "Kept as version 1"}, agent("designer", "HELPER-DESIGNER-TOO-SOON")),
     ("wait for the person", {"last": "waits for the person's approval"}, say("ORCH-1 The plan waits for you.")),
     ("launch the Designer", {"last": "the person approved the plan"},
@@ -224,6 +225,9 @@ class Scripted(standin.Standin):
             out = out.replace("{RUN}", told[-1] if told else "NO-RUN-HANDED")
         for key, value in self.paths.items():
             out = out.replace("{%s}" % key, value)
+        if "{DRAFTS}" in out:  # the drafts folder, as the orchestrator's text names it
+            named = re.findall(r"new file in `([^`]+/drafts/[0-9a-f]{8})/`", standin.system_text(body))
+            out = out.replace("{DRAFTS}", named[0] if named else "NO-DRAFTS-NAMED")
         if "{HASH}" in out:
             hashes = re.findall(r"HASH: ([0-9a-f]+|new)", text)
             out = out.replace("{HASH}", hashes[-1] if hashes else "new")
@@ -401,14 +405,21 @@ try:
 
         # ══ 2. the plan, and a launch before approval ══
         needing = wait(lambda: (lambda r: r if r and r.get("state") == "needs" and r["orch"]["line"] == "The plan waits for you" else None)(row(sid)), 45)
-        check("2 the orchestrator proposed a plan and stopped: /api/state says the session needs you, 'The plan waits for you'",
+        check("2 the orchestrator wrote its plan to its drafts folder, proposed it and stopped: /api/state says the session needs you, 'The plan waits for you'",
               bool(needing) and needing.get("why") == "orchestrator: The plan waits for you", row(sid))
+        check("2 …its row's orch: needs [the plan, version 1], and the three roles, each to come, with their step counts",
+              bool(needing) and [(n["kind"], n.get("version")) for n in needing["orch"]["needs"]] == [("plan", 1)]
+              and [(r["id"], r["state"]) for r in needing["orch"]["roles"]] == [("designer", "to come"), ("coder", "to come"), ("reviewer", "to come")]
+              and all(r["steps"] > 0 for r in needing["orch"]["roles"]), (needing or {}).get("orch"))
         orch_rows = requests_of(standin.load(RECORD), system=ORCH_TEXT)
         refused = [t for r in orch_rows[-1:] for t in standin.tool_results(r, "Agent")]
         check("2 a role launched before approval was refused by the hook, and never ran",
               any("waits for the person's approval" in t for t in refused) and not requests_of(standin.load(RECORD), "HELPER-DESIGNER-TOO-SOON"), refused)
         status, page = call("GET", f"/api/orch/{sid}")
         check("2 GET /api/orch/<sid>: plan version 1 waits, with its three rows", status == 200 and page["plan"]["state"] == "waits" and len(page["plan"]["rows"]) == 3, page)
+        designer_steps = next((r["steps"] for r in page.get("roles") or [] if r["id"] == "designer"), []) if status == 200 else []
+        check("2 …and each role's steps from the session's own copy: the Designer's 'directions' waits for the person",
+              any(st["id"] == "directions" and st["gate"] == "wait" for st in designer_steps), designer_steps)
 
         # ══ 3. approve, with one row edited ══
         rows = json.loads(json.dumps(PLAN["roles"]))
@@ -425,7 +436,8 @@ try:
         # ══ 4. the gate ══
         waiting = wait(lambda: (lambda r: r if r and r.get("state") == "needs" and r["orch"]["line"] == "Designer waits for you" else None)(row(sid)), 45)
         check("4 the Designer opened its gate (Offer directions) and stopped: the session needs you, 'Designer waits for you', with its question",
-              bool(waiting) and waiting.get("asking") == "Which direction?", row(sid))
+              bool(waiting) and waiting.get("asking") == "Which direction?" and [(n["kind"], n.get("question")) for n in waiting["orch"]["needs"]] == [("gate", "Which direction?")]
+              and waiting["orch"]["roles"][0]["state"] == "waits", row(sid))
         designer = next((r for r in o.runs() if r["role"] == "designer"), {})
         gates = o.gates()
         check("4 the gate is the Designer's step 'directions', with its proposal copied; the run waits, not 'missing steps'",

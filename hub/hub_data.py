@@ -70,11 +70,12 @@ def prepare():
     # settings come before the project's). Sessions started outside the hub keep the repo's own baseRef.
     tree = {"worktree": {"symlinkDirectories": ["memory"], "baseRef": "head"}}
     # Roles are the person's settings (beside this instance's config): no session the hub starts may change them, by any
-    # tool. Absolute rules start with // (Claude Code reads a single / as relative to the settings file).
+    # tool. Absolute rules start with // (Claude Code reads a single / as relative to the settings file). Edit rules
+    # cover every file-editing tool; Claude Code 2.1.351 ignores Write(path) rules, and warns of each at every start.
     roles_dir = Path(os.path.realpath(CONFIG)).parent / "roles"
-    roles_deny = [f"{tool}(/{roles_dir}/**)" for tool in ("Edit", "Write")]
+    roles_deny = [f"Edit(/{roles_dir}/**)"]
     # The orchestrator's and the roles' own files under the state folder (an approved plan, a role's text) are the hub's.
-    roles_deny += [f"{tool}(/{folder})" for path in dict.fromkeys((str(STATE), os.path.realpath(STATE))) for folder in (f"{path}/orch/**",) for tool in ("Edit", "Write")]
+    roles_deny += [f"Edit(/{path}/orch/**)" for path in dict.fromkeys((str(STATE), os.path.realpath(STATE)))]
     titles["permissions"]["deny"] = roles_deny
     text = json.dumps({**titles, **tree, "hooks": {name: hook for name in names}})
     if not HOOKS.exists() or HOOKS.read_text() != text:  # running sessions read this file, so it is never seen half written

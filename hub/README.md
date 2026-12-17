@@ -1628,13 +1628,26 @@ roles as the session got them), `roles.json` (`{id: {version, name, steps}}`, wh
 skill a role names that isn't installed is in the answer (`missing`) and in the orchestrator's text; a role changed
 outside the hub is said in the answer (`outside`). A plain session is untouched: no flag, no variable, no hook of these.
 
-**The plan gate.** The orchestrator proposes with `hub_plan.py propose` (JSON: summary, why, `alone`, and rows of
-role, does, touches, done, after, worktree). Each proposal is a version. `alone: true` needs nobody's approval. Any other
+**The plan gate.** The orchestrator writes its plan as JSON (summary, why, `alone`, and rows of role, does, touches,
+done, after, worktree) with the Write tool to `<state>/drafts/<sid>/`, and proposes it with `hub_plan.py propose
+<file>`. Each proposal is a version. `alone: true` needs nobody's approval. Any other
 plan waits: the session needs you ("The plan waits for you") and the `PreToolUse` hook on Agent refuses every role
 launch until you approve, change it, say what to change, or ask it to work alone. With **Small plans start by
 themselves** (off by default) a plan of one role besides a Reviewer, touching only inside the session's folder, is
 approved by the hub; "small" is decided in code, never by the plan. After approval only the roles in the approved
 rows launch, one run per row at a time (resume before you relaunch).
+
+**Words go by file, so nothing asks.** Claude Code checks a command's quoting before it runs it and asks when it can't
+(a heredoc with a quote after a brace, a `$`, a backtick); a helper can't be asked at all, so that is a refusal. The
+hub's commands therefore carry only paths, or a few words in double quotes: the plan is a file; a step's words are
+`--produced "<words>"` or `--produced-file <file>`; a question is `--ask <file>` (first line the question, each next
+line a choice; `--question`/`--option` still work); a finding is `--text "<words>"` or `--text-file <file>`. The
+drafts folder is the one place outside a checkout these sessions may write without asking (`Edit(//<state>/drafts/**)`
+in their settings, with `Bash(python3 <hub>/hub_step.py *)` and `hub_plan.py`, nothing wider); the scripts refuse a
+file that leads into the hub's own state. Plan mode can write no file, even there, so there the plan goes in the command:
+`propose --json "<the plan>"`. Tested with the real Claude Code in Ask first (`manual`), acceptEdits and plan mode:
+nothing the hub asks for is asked or refused, and a command of the session's own, a chain after a hub script and the
+hub's files still are. Auto mode can't be tested offline (its classifier is a model); the allow rules hold there too.
 
 **Runs, steps and gates.** `SubagentStart` opens `runs/<agent id>.json` and hands the role its run id (its agent id),
 its steps and the script lines. A role records each step with `hub_step.py done <step> --run <id>`; the Bash hook
@@ -1648,33 +1661,46 @@ allowed with your choice and your own words added to it from the hub's file. A s
 
 **What a session can't write.** Your decisions (the approved plan, gate answers, stops) live in `person.json`, signed
 with a key in `<state>/orch-key` that only the server reads; a file no hub signed approves nothing. The orchestrator
-settings deny Edit/Write on `<state>/orch/**`, `<state>/evidence/**` and the key, and Read of the key; the Bash hook
-refuses commands that name those paths or the variables pointing at them. Every session the hub starts is denied
-Edit/Write on the roles folder beside the config. The scripts write only proposals and step records.
+settings deny Edit (which covers Write; Claude Code ignores `Write(path)` rules) on `<state>/orch/**`,
+`<state>/evidence/**` and the key, and Read of the key; the Bash hook refuses commands that name those paths or the
+variables pointing at them. Every session the hub starts is denied Edit on the roles folder beside the config. The scripts write only proposals and step records.
 
 **Failures.** The session closes while roles work: the next read marks their runs "stopped when the session closed"
-(evidence by hub), keeps everything, and on resume the orchestrator is handed each agent id and where it stood. The
+(evidence by hub), keeps everything, and on resume the orchestrator is handed each agent id and where it stood. That
+read never trusts a stale look: `/api/state` lists tmux panes once per pass, so a session resumed (or a tmux call that
+failed) during the pass reads as closed; the hub then asks tmux about that one session again (`has-session`), ends only
+runs that started or were woken before that moment, and ends nothing when tmux can't say. A start can't hit it (its
+row appears after tmux starts, and it has no runs yet); a resume could, as its orchestrator wakes a role at once. The
 hub restarts: everything is in files. A compaction or a resume: `SessionStart` hands back the plan, the runs and the
 open gates. A role's worktree is removed while it waits: the resumed role and the orchestrator are told, with the
 branch. Two rows that may run at once touch the same files: marked on the plan, and an Edit/Write note tells a role
 when another running role changed that file. Usage runs out: nothing is lost; the plan, runs and gates stay on disk.
 You stop one role or everything: the runs end "stopped", a stopped role's writes and its resume are refused, and
-nothing is deleted.
+nothing is deleted. **Resume one role** that ended not finished or stopped: the orchestrator is told (now, or at its
+next hook if busy) to SendMessage that agent id, with why it stopped; a role you stopped may be woken from then on (signed
+in `person.json`). Refused while the session is closed ("Resume the session first"), while the role works or waits for
+your answer, and once it finished. Only "finished" is ever done: the line says "2 not finished · Coder done", "2 stopped".
 
 **Evidence.** One JSON line per event in `<state>/evidence/<project>.jsonl` (`hub_orch.evidence`): plan-approved,
-plan-changed, plan-refused, gate-answered, step-sent-back, run-not-finished, run-finished, run-stopped, review-finding
+plan-changed, plan-refused, gate-answered, step-sent-back, run-not-finished, run-finished, run-stopped, run-resumed, review-finding
 (the Reviewer's findings, recorded by the orchestrator with `hub_step.py finding`), each with who: person, hub,
 reviewer or outside.
 
 | Method | Path | Body | Answer |
 |---|---|---|---|
 | GET | `/api/orch/check?project=&mode=&roles=` | | the roles and the skills missing, before a start |
-| GET | `/api/orch/<sid>` | | plan (versions, state, rows, overlaps, missing), runs (step in hand, steps, handed over, worktree), gates open and answered, what needs you, the line |
-| POST | `/api/orch/<sid>/plan` | `{action: approve\|alone\|say, version, roles?, words?}` | approved (with what you changed), refused, or your words sent |
+| GET | `/api/orch/<sid>` | | plan (versions, state, rows, overlaps, missing), roles (each with its `steps`: id, name, produces, `gate`, `wait_if`, from the session's own copy), runs (step in hand, steps, handed over, worktree), gates open and answered, `needs`, the line |
+| POST | `/api/orch/<sid>/plan` | `{action: approve\|alone\|say, version, roles?, words?}` | approved (with what you changed), refused, or your words sent; a stale `version` is refused with the current one in `version` |
 | POST | `/api/orch/<sid>/gates/<gate>` | `{choice?, words?}` | the answer kept; the orchestrator told to resume that agent id |
 | POST | `/api/orch/<sid>/runs/<run>/stop`, `/stop` | | one role, or everything, stopped |
+| POST | `/api/orch/<sid>/runs/<run>/resume` | | the orchestrator told to resume that agent id; evidence `run-resumed` |
 
-The `/api/state` row of an orchestrator session carries `orch: {line, plan, needs}`. Off, `/api/orch` answers 404,
+`needs` is every open need of the session, oldest first: `[{kind: "plan"|"gate", since, why, asking, version? | gate,
+role, name, run, step, question, options}]`, `[]` when nothing waits. The `/api/state` row of an orchestrator session
+carries `orch: {line, plan, needs, roles: [{id, name, state, step, steps_done, steps}]}`, one entry per plan row (state:
+to come, working, waits, finished, not finished, stopped, closed). The state loop reads a session's files only when its
+folder, `runs/` or `gates/` changed (every write renames a file into place, so three stats tell): 30 orchestrator
+sessions cost about 12 ms the first time and under 1 ms after (`orch_check.py` prints it). Off, `/api/orch` answers 404,
 the hooks and scripts do nothing, an orchestrator start is refused, and a resume is a plain one.
 
 **Run as a role, and Try it.** `POST /api/sessions` with `role: "<id>"` starts a normal session that is that role,

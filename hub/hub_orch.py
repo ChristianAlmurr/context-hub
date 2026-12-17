@@ -156,6 +156,37 @@ def find(state, sid: str):
     return Orch(folder) if (folder / "meta.json").is_file() else None
 
 
+def drafts_of(o: Orch) -> Path:
+    """<state>/drafts/<sid>/: the one folder outside a checkout that this session and its roles may write without being
+    asked (an allow rule in session_settings). A plan, a sentence or a question goes there as a file, so the command that
+    hands it over carries only a path: Claude Code checks a command's quoting before it runs, and asks (or, for a role,
+    refuses) when it can't, e.g. a quote after a brace in a heredoc."""
+    return o.state / "drafts" / o.sid
+
+
+class Unreadable(ValueError):
+    pass
+
+
+def read_text_file(o: Orch, path: str, most: int) -> str:
+    """A file a session hands a script (--produced-file, --text-file, --ask, a plan): text, at most `most` bytes, and
+    never one of the hub's own files under the state folder (its drafts folder aside), whatever link leads there."""
+    real = os.path.realpath(path or "")
+    state = os.path.realpath(o.state)
+    drafts = os.path.realpath(drafts_of(o))
+    if (real == state or real.startswith(state + "/")) and not real.startswith(drafts + "/"):
+        raise Unreadable(f"{path} is one of Context Hub's own files: hand over a file of yours.")
+    if not os.path.isfile(real):
+        raise Unreadable(f"{path} isn't a file. Write it first, with the Write tool.")
+    if os.path.getsize(real) > most:
+        raise Unreadable(f"{path} is too long: keep it under {most // 1000} KB.")
+    try:
+        with open(real, encoding="utf-8", errors="replace") as f:
+            return f.read()
+    except OSError as error:
+        raise Unreadable(f"Can't read {path}: {error.strerror}.")
+
+
 def from_env():
     """The orchestrator folder a hook or a script runs for: HUB_ORCH, which the hub put in the session's environment."""
     folder = os.environ.get("HUB_ORCH", "")
@@ -266,7 +297,7 @@ def plan_state(o: Orch) -> dict:
     elif o.meta.get("small_plans") and hub_plan.small(latest.get("plan") or {}, o.meta.get("folder", ""), o.roles()):
         out.update(state="approved", by="hub", at=latest.get("at"), small=True)
     else:
-        out["state"] = "waits"
+        out.update(state="waits", at=latest.get("at"))
     if person.get("halted") and out["state"] == "approved" and (decided.get("at") or 0) < person["halted"]:
         out["state"] = "stopped"
     return out
@@ -275,7 +306,7 @@ def plan_state(o: Orch) -> dict:
 # ── evidence for learning (phase 3 reads it) ──
 
 KINDS = ("plan-approved", "plan-changed", "plan-refused", "gate-answered", "step-sent-back", "run-not-finished",
-         "run-finished", "run-stopped", "review-finding")
+         "run-finished", "run-stopped", "run-resumed", "review-finding")
 BY = ("person", "hub", "reviewer", "outside")
 
 
@@ -392,25 +423,79 @@ def line(o: Orch, plan: dict = None, runs: list = None, gates: list = None) -> s
             return "Working alone"
         if plan["state"] == "stopped":
             return "Stopped"
-        unfinished = [r for r in runs if r.get("end") == "not finished"]
-        if unfinished:
-            return f"{role_name(o, unfinished[-1].get('role'))} not finished"
-        if runs and all(r.get("end") for r in runs):
-            return f"{len(runs)} done" if len(runs) > 1 else f"{role_name(o, runs[0].get('role'))} done"
+        # How the runs ended, each kind said for what it is: only "finished" is done. A run that ended not finished,
+        # was stopped, or stopped when the session closed is never counted or worded as done.
+        ended = []
+        for word, ends in (("not finished", ("not finished",)), ("stopped", ("stopped", "stopped when the session closed")), ("done", ("finished",))):
+            group = [r for r in runs if r.get("end") in ends]
+            if group:
+                ended.append(f"{len(group)} {word}" if len(group) > 1 else f"{role_name(o, group[-1].get('role'))} {word}")
+        return " · ".join(ended)
     return " · ".join(parts)
 
 
-def needs(o: Orch, plan: dict = None, gates: list = None):
-    """What the person must answer, first first: the plan, then the oldest open gate. None when nothing waits."""
+def needs(o: Orch, plan: dict = None, gates: list = None) -> list:
+    """Everything the person must answer in this session, oldest first: the plan while it waits, and each open gate.
+    [] when nothing waits. Each: {kind, since, why, asking} and, for a gate, {gate, role, name, run, step, question,
+    options}; for the plan, {version}."""
     plan = plan or plan_state(o)
+    out = []
     if plan["state"] == "waits":
-        return {"kind": "plan", "why": "The plan waits for you", "asking": (plan.get("plan") or {}).get("summary") or "Approve the plan"}
+        summary = (plan.get("plan") or {}).get("summary")
+        out.append({"kind": "plan", "version": plan["version"], "since": plan.get("at"), "why": "The plan waits for you",
+                    "asking": summary or "Approve the plan"})
     answers = o.person().get("answers") or {}
     for gate in o.gates() if gates is None else gates:
         if gate["id"] not in answers:
             name = role_name(o, gate.get("role"))
-            return {"kind": "gate", "gate": gate["id"], "why": f"{name} waits for you", "asking": gate.get("question") or f"{name} waits for your answer"}
-    return None
+            out.append({"kind": "gate", "gate": gate["id"], "role": gate.get("role"), "name": name, "run": gate.get("run"),
+                        "step": gate.get("step"), "question": gate.get("question") or "", "options": gate.get("options") or [],
+                        "since": gate.get("opened"), "why": f"{name} waits for you", "asking": gate.get("question") or f"{name} waits for your answer"})
+    return sorted(out, key=lambda n: n.get("since") or 0)
+
+
+def role_steps(role: dict) -> list:
+    """A role's steps as the session has them (team.json, its copy from the start, never today's role): id, name, what
+    it must produce, and what it waits for: gate "wait" waits for the person, always or only `wait_if`."""
+    return [{"id": s["id"], "name": s.get("name") or s["id"], "produces": s.get("produces") or "", "gate": gate_of(s),
+             "wait_if": (s.get("wait_if") or None) if gate_of(s) == "wait" else None} for s in steps_of(role)]
+
+
+def _run_word(run: dict) -> str:
+    end = run.get("end")
+    if end == "stopped when the session closed":
+        return "closed"
+    if end:
+        return end  # finished, not finished, stopped
+    return "waits" if run.get("state") == "waits" else "working"
+
+
+def roles_line(o: Orch, plan: dict, runs: list) -> list:
+    """For the sidebar and Home: each role of the plan (its rows, in order; a run no row places after them) with where it
+    stands. state: to come, working, waits, finished, not finished, stopped, closed (stopped when the session closed)."""
+    rows = ((plan.get("plan") or {}).get("roles") or []) if plan else []
+    roles = o.roles()
+    out, used = [], set()
+    def entry(rid, run):
+        role = roles.get(rid) or {}
+        total = len(steps_of(role))
+        hand = step_in_hand(o, run) if run and not run.get("end") else None
+        return {"id": rid, "name": role.get("name") or rid, "state": _run_word(run) if run else "to come",
+                "step": hand["name"] if hand else None, "steps_done": len(run.get("steps") or []) if run else 0, "steps": total}
+    for n, row in enumerate(rows, 1):
+        if not isinstance(row, dict):
+            continue
+        rid = row.get("role")
+        mine = [r for r in runs if r["id"] not in used and (r.get("row") == n or (r.get("row") is None and r.get("role") == rid))]
+        mine = [r for r in mine if r.get("role") == rid]
+        run = mine[-1] if mine else None
+        used.update(r["id"] for r in mine)
+        out.append(entry(rid, run))
+    for run in runs:
+        if run["id"] not in used:
+            used.add(run["id"])
+            out.append(entry(run.get("role"), run))
+    return out
 
 
 def overlaps(o: Orch, plan: dict) -> list:
@@ -428,8 +513,8 @@ def view(o: Orch) -> dict:
     shown = plan.get("plan") or (versions[-1]["plan"] if versions else None)
     return {
         "session": o.sid, "project": o.meta.get("project"), "brief": str(o.path("brief.md")), "brief_id": o.meta.get("brief"),
-        "started": o.meta.get("created"), "roles": [{"id": r["id"], "name": r.get("name"), "mark": r.get("mark"), "version": r.get("version")}
-                                                    for r in o.roles().values()],
+        "started": o.meta.get("created"), "roles": [{"id": r["id"], "name": r.get("name"), "mark": r.get("mark"), "version": r.get("version"),
+                                                     "steps": role_steps(r)} for r in o.roles().values()],
         "plan": {"state": plan["state"], "version": plan["version"], "by": plan["by"], "at": plan["at"], "changed": plan["changed"],
                  "rows": (shown or {}).get("roles") or [], "summary": (shown or {}).get("summary"), "why": (shown or {}).get("why"),
                  "alone": bool((shown or {}).get("alone")), "small": bool(plan.get("small")),
@@ -556,6 +641,10 @@ def session_settings(base: dict, state: Path, app: Path = HERE) -> dict:
     deny = list(perms.get("deny") or [])
     for folder in _rule_paths(Path(state)):
         deny += [f"Edit({folder}/orch/**)", f"Edit({folder}/evidence/**)", f"Edit({folder}/orch-key)", f"Read({folder}/orch-key)"]
+        # The drafts folder: where the orchestrator and its roles write a plan, a sentence or a question as a file, so the
+        # commands that hand them to hub_plan.py and hub_step.py carry only paths and never ask (an Edit rule covers every
+        # file-editing tool). Nothing there is trusted: the scripts check what they read, as they would an argument.
+        allow.append(f"Edit({folder}/drafts/**)")
     return {**base, "permissions": {**perms, "allow": list(dict.fromkeys(allow)), "deny": list(dict.fromkeys(deny))}, "hooks": hooks}
 
 
@@ -622,8 +711,8 @@ def compose(o: Orch, snap: dict, wish: str) -> str:
         brief=f"`{o.path('brief.md')}`", roles=roles, missing=_missing_lines(snap.get("missing"), names),
         wish=(("\n" + wish.strip() + "\n") if wish.strip().startswith("The person ticked") else
               f"\nThe person ticked these roles. It is a wish, not a plan: follow it, or say in the plan why not.\n{wish.strip()}\n") if wish and wish.strip() else "",
-        plan_cmd=f"{python} {shlex.quote(str(HERE / 'hub_plan.py'))} propose -",
-        finding_cmd=f"{python} {shlex.quote(str(HERE / 'hub_step.py'))} finding --run <the Reviewer's agent id> --text '<the finding>' [--file <path>]",
+        plan_cmd=f"{python} {shlex.quote(str(HERE / 'hub_plan.py'))} propose", drafts=str(drafts_of(o)),
+        finding_cmd=f"{python} {shlex.quote(str(HERE / 'hub_step.py'))} finding --run <the Reviewer's agent id> --text \"<the finding>\" [--file <path>]",
         small=small, versions=f"the versions this session has: {versions}")
     return text
 
@@ -634,6 +723,7 @@ def begin(sid: str, project: str, repo: str, folder: str, task: str, mode: str, 
     base = _base()
     o = Orch(orch_root() / sid)
     o.dir.mkdir(parents=True, exist_ok=True)
+    drafts_of(o).mkdir(parents=True, exist_ok=True)
     roles = _roles()
     snap = roles.snapshot(project, mode or "")
     ticked = _list(body.get("roles"))
@@ -799,22 +889,31 @@ def role_resume_parts(meta: dict):
     return role_parts(folder)
 
 
-def _alive(sid: str) -> bool:
+def _alive(sid: str):
+    """Is the session's tmux session there, asked now: True, False, or None when tmux couldn't say (a failed call is
+    never taken for "closed")."""
     try:
-        return f"hub-{sid}" in _hub().tmux_sessions()
+        done = _hub().tmux("has-session", "-t", f"=hub-{sid}")
     except Exception:
-        return False
+        return None
+    if done.returncode == 0:
+        return True
+    said = (done.stderr or "").lower()
+    return False if any(w in said for w in ("can't find session", "session not found", "no server running", "error connecting")) else None
 
 
-def sweep(o: Orch, alive: bool) -> list:
+def sweep(o: Orch, alive, checked: float = None) -> list:
     """Runs still marked working in a session that is gone ended when it closed: they say so, their work is kept, and the
-    orchestrator is handed the list with each agent id when it is resumed."""
-    if alive:
+    orchestrator is handed the list with each agent id when it is resumed. `alive` must be False, seen at `checked` (now
+    if not given): a run that started or was woken after that moment isn't judged by it, so a look taken just before a
+    start or a resume never ends a role the new process runs."""
+    if alive is not False:
         return []
+    checked = time.time() if checked is None else checked
     swept = []
     with o.lock():
         for run in o.runs():
-            if run.get("state") == "working":
+            if run.get("state") == "working" and max(run.get("started") or 0, run.get("woken") or 0) < checked:
                 run.update(state="ended", end="stopped when the session closed", ended=time.time())
                 o.save_run(run)
                 swept.append(run)
@@ -827,21 +926,54 @@ def sweep(o: Orch, alive: bool) -> list:
     return swept
 
 
+_SEEN = {}  # sid -> (signature, summary): what overlay() worked out, kept while the session's files stay the same
+
+
+def _signature(o: Orch):
+    """What changes when anything the summary reads changes. Every file that counts is written whole and renamed into
+    place (write_json), which changes its folder's mtime: three stats, not a read of every file."""
+    try:
+        return tuple(os.stat(p).st_mtime_ns for p in (o.dir, o.dir / "runs", o.dir / "gates") if os.path.isdir(p)) + (os.path.getsize(o.dir / "meta.json"),)
+    except OSError:
+        return None
+
+
+def summary(o: Orch) -> dict:
+    """The /api/state row's `orch` for one session, small: {line, plan, needs, roles}, plus whether a run is marked
+    working (for the sweep), kept until the session's files change."""
+    sig = _signature(o)
+    seen = _SEEN.get(o.sid)
+    if sig is not None and seen and seen[0] == sig:
+        return seen[1]
+    plan, runs, gates = plan_state(o), o.runs(), o.gates()
+    out = {"line": line(o, plan, runs, gates), "plan": plan["state"], "needs": needs(o, plan, gates), "roles": roles_line(o, plan, runs),
+           "_working": any(r.get("state") == "working" for r in runs)}
+    if sig is not None and time.time_ns() - max(sig[:-1]) > 2_000_000_000:
+        _SEEN[o.sid] = (sig, out)  # not while a change is under two seconds old: a coarse clock could hide the next one
+    return out
+
+
 def overlay(meta: dict, row: dict):
-    """For hub_data.sessions_state: an orchestrator session's quiet line, and "needs you" while its plan or a role's
-    gate waits for the person. Only for orchestrator sessions, only while the feature is on."""
+    """For hub_data.sessions_state: an orchestrator session's quiet line, what waits for the person, its roles, and
+    "needs you" while its plan or a role's gate waits. Only for orchestrator sessions, only while the feature is on.
+    Reads the session's files only when they changed (summary)."""
     if not meta.get("orch") or not available():
         return
     o = find(_base().STATE, meta.get("id", ""))
     if o is None:
         return
-    sweep(o, bool(row.get("alive")))
-    plan = plan_state(o)
-    gates = o.gates()
-    waiting = needs(o, plan, gates)
-    row["orch"] = {"line": line(o, plan, None, gates), "plan": plan["state"], "needs": bool(waiting)}
+    seen = summary(o)
+    if seen["_working"] and not row.get("alive"):
+        # The row's look at tmux was taken before this, maybe before a start or a resume: ask again, now, and judge
+        # only the runs that were working before this moment. A tmux that can't say ends nothing.
+        checked = time.time()
+        if sweep(o, _alive(o.sid), checked):
+            seen = summary(o)
+    row["orch"] = {k: v for k, v in seen.items() if not k.startswith("_")}
+    waiting = seen["needs"]
     if waiting and row.get("alive") and row.get("state") in ("finished", "working") and (row["state"] == "finished" or (row.get("live") or {}).get("background")):
-        row.update(state="needs", why=f"orchestrator: {waiting['why']}", asking=waiting["asking"][:200], asks=False)
+        first = waiting[0]
+        row.update(state="needs", why=f"orchestrator: {first['why']}", asking=first["asking"][:200], asks=False)
 
 
 def tell(o: Orch, text: str, kind: str = "note"):
@@ -1009,6 +1141,36 @@ def stop_all(sid: str) -> dict:
     return {"ok": True, "stopped": [r["id"] for r in stopped]}
 
 
+def resume_run(sid: str, rid: str) -> dict:
+    """The person asks for one role that ended without finishing, or was stopped, to go on: the orchestrator is told
+    (now if it is idle, at its next hook if busy) to resume that same agent id with SendMessage, and why it stopped. A
+    role the person stopped may be woken again from then on (person.json `resumed`, signed)."""
+    Refused = _base().Refused
+    o = _person(sid, "orchestrator: resume a role", f"{sid} {rid}")
+    run = o.run(rid)
+    if run is None:
+        raise Refused("That role isn't part of this session.")
+    name = role_name(o, run.get("role"))
+    if _alive(sid) is False:
+        raise Refused(f"The session is closed. Resume the session first, then the {name}.")
+    if run.get("end") == "finished":
+        raise Refused(f"The {name} finished: there is nothing to resume.")
+    if not run.get("end"):
+        raise Refused(f"The {name} waits for your answer: answer its question instead." if run.get("state") == "waits"
+                      else f"The {name} is still working: there is nothing to resume.")
+    hand = step_in_hand(o, run)
+    why = {"not finished": "ended not finished" + (f", missing {'; '.join(run.get('missing') or [])}" if run.get("missing") else ""),
+           "stopped": "was stopped by the person", "stopped when the session closed": "stopped when the session closed"}.get(run["end"], run["end"])
+    at = time.time()
+    if run["end"] == "stopped":
+        sign_person(o, lambda p: p.setdefault("resumed", {}).update({rid: at}))
+    evidence_for(o, "run-resumed", "person", run, step=(hand or {}).get("id"), text=why)
+    tell(o, f"Context Hub: the person asks you to resume the {name} (agent id {rid}). It {why}"
+            + (f", at step {hand['id']}" if hand else "") + f". Resume that same {name} now with SendMessage to {rid}: say where it "
+            "stood and ask it to finish its steps. Don't start a new one.", kind="resume")
+    return {"ok": True}
+
+
 def route(method, parts, query, body):
     """Everything under /api/orch. `parts` is the path after it. Nothing answers while the feature is off (a 404)."""
     if not available():
@@ -1023,7 +1185,8 @@ def route(method, parts, query, body):
         o = find(_base().STATE, sid)
         if o is None:
             return None
-        sweep(o, _alive(sid))
+        checked = time.time()
+        sweep(o, _alive(sid), checked)
         return view(o)
     if method != "POST":
         return None
@@ -1033,6 +1196,8 @@ def route(method, parts, query, body):
         return answer_gate(sid, parts[2], body)
     if len(parts) == 4 and parts[1] == "runs" and parts[3] == "stop":
         return stop_run(sid, parts[2])
+    if len(parts) == 4 and parts[1] == "runs" and parts[3] == "resume":
+        return resume_run(sid, parts[2])
     if parts[1:] == ["stop"]:
         return stop_all(sid)
     return None
