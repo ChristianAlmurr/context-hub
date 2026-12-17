@@ -160,6 +160,7 @@ SCHEMA = [
     _s("feature_auto_title", "features", "Titles that follow the work", "switch", True,
        help="Claude titles each session in a few words and changes it when the scope does. A session you rename keeps your name."),
     _s("feature_subagents", "features", "Subagents in the sidebar", "switch", True, help="A session's subagents, nested under its row with their state."),
+    _s("feature_crew", "features", "Crew, Map and your prompt timeline", "switch", True, help="Each session shows what Claude runs beside itself: helpers, workflows, loops, background commands and the goal, with every prompt you sent on a timeline you can go back to."),
     # ── end of features ──
 
     _s("dream_catcher_auto", "catcher", "Act on its verdicts", "switch", False, kept="catcher",

@@ -2745,6 +2745,12 @@ def session_agents(sid: str) -> list:
     return agents.subagents(sid, transcript_of(sid), f"hub-{sid}" in tmux_sessions())
 
 
+def session_crew(sid: str) -> dict:
+    """What Claude runs beside itself in this session, and your prompts in order (hub_agents.crew)."""
+    session_meta(sid)
+    return agents.crew(sid, transcript_of(sid), f"hub-{sid}" in tmux_sessions())
+
+
 def project_agents(name: str) -> list:
     return agents.definitions(repos_of(store_of(name)))
 
