@@ -280,7 +280,7 @@ target it is on with the turn's elapsed time (from `activity` and `turn` in `/ap
 the question it asks, or what a finish you haven't read said. Read, idle and plain terminals are one line, and the rest is
 in the hover card; on a phone, which has none, the line stays. A finished turn you haven't read keeps its orb's top lit; once read it goes
 faint. A project row, and a folder that is shut, show one orb for what is under them: needs you, then a finish you
-haven't read, then working, then dreaming. The tab's title leads with the counts, `(1 waiting, 3 done, 2 working)`,
+haven't read, then working, then dreaming. The tab's title leads with the counts, `(1 waiting, 3 finished, 2 working)`,
 and its icon gains a rose diamond, a blue check or a jade square. The status bar ends with the same numbers as buttons:
 `3 need you` (only with the inbox off: on, the bell carries it) goes to the next of them, `2 working` goes to Working on Home. These count sessions, one stopped by an error
 included; Home's badge and its first line count everything that waits on you, proposals and dream questions too.

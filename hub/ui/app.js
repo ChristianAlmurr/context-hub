@@ -1830,7 +1830,7 @@ const titleNow = () => {
     : "";
   const { needs: waiting, done, working } = attentionCounts();
   // A tab is narrow and cut from the end, so the counts lead: what waits on you first, then what finished unread, then what's at work.
-  const counts = [waiting ? `${waiting} waiting` : "", done ? `${done} done` : "", working ? `${working} working` : ""].filter(Boolean).join(", ");
+  const counts = [waiting ? `${waiting} waiting` : "", done ? `${done} finished` : "", working ? `${working} working` : ""].filter(Boolean).join(", ");
   document.title = `${counts ? `(${counts}) ` : ""}${name ? `${name} · ` : ""}Context Hub`;
   drawFavicon(waiting ? "needs" : done ? "done" : working ? "working" : "");
 };
@@ -2750,7 +2750,7 @@ const playSound = async (name, volume) => {
 window.hubPlaySound = (name, volume) => playSound(name, volume && typeof volume === "object" ? volume.volume : volume);
 window.hubSounds = Object.keys(SOUNDS);
 
-// ── The phone's counts: "2 need you · 3 done · 5 working", each opening that tab on Home ──
+// ── The phone's counts: "2 need you · 3 finished · 5 working", each opening that tab on Home ──
 let homeTabWanted = null;
 const homeTab = (key) => { if (route().name === "now" && pageKeys.tab) { pageKeys.tab(key); return; } homeTabWanted = key; go("#/"); };
 // On a phone's session page, where the chat owns the foot and the bottom bar steps aside, the menu button carries what
@@ -2759,7 +2759,7 @@ const homeTab = (key) => { if (route().name === "now" && pageKeys.tab) { pageKey
 // session keeps two bars above it.
 const menuCounts = () => {
   if (!(phone.matches && hub.ready && route().name === "session")) return null;
-  const c = attentionCounts(), parts = [[c.needs, c.needs === 1 ? "needs you" : "need you"], [c.done, "done"], [c.working, "working"]].filter(([n]) => n);
+  const c = attentionCounts(), parts = [[c.needs, c.needs === 1 ? "needs you" : "need you"], [c.done, "finished"], [c.working, "working"]].filter(([n]) => n);
   return { kind: c.needs ? "needs" : c.done ? "done" : "", label: ["Menu", ...parts.map(([n, word]) => `${n} ${word}`)].join(", ") };
 };
 const markMenu = (button) => {

@@ -48,7 +48,7 @@
     const agents = x.agents || [];
     const done = agents.filter((a) => a.status === "done").length, working = agents.filter((a) => a.status === "running").length;
     const phase = [...agents].reverse().find((a) => a.status === "running");
-    if (x.status === "running") return agents.length ? `${phase && phase.phase ? `${phase.phase}: ` : ""}${working} working, ${done} done` : "Starting";
+    if (x.status === "running") return agents.length ? `${phase && phase.phase ? `${phase.phase}: ` : ""}${working} working, ${done} finished` : "Starting";
     return x.summary ? short(x.summary, 140) : `${countOf(agents.length, "agent")} · ${STATE[x.status]}`;
   };
 
