@@ -288,6 +288,12 @@ try:
     fake(desk, CREW, {"state": "finished", "said": "The brief is redesigned."})
     desk.poll(2)
 
+    # A finished row with helpers: its last line ends, with an ellipsis and its full text, before the helpers' count
+    clear = desk.js(f"""(() => {{ const r = document.querySelector('#side .side-row[data-sid="{CREW}"]'), w = r && r.querySelector('.sub .what'), c = r && r.querySelector(':scope > .crew-fold');
+      if (!w || !c) return null; const a = w.getBoundingClientRect(), b = c.getBoundingClientRect();
+      return {{ gap: Math.round(b.left - a.right), cut: w.scrollWidth > w.clientWidth, ellipsis: getComputedStyle(w).textOverflow === 'ellipsis', full: w.getAttribute('aria-label') === w.textContent }}; }})()""")
+    check("a finished row with helpers: its line stops before their count, cut with an ellipsis, its full text kept", clear and clear["gap"] >= 0 and clear["ellipsis"] and clear["full"], clear)
+
     # ── Mark unread ──
     desk.js(f"setRead([{json.dumps(FIN)}], true)")
     check("a read finish is quiet", waited(lambda: kind(desk, FIN) == "idle", 5), kind(desk, FIN))

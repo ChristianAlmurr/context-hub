@@ -3112,6 +3112,7 @@ dialog.tour.centred .tour-pop { left: 50%; top: 50%; transform: translate(-50%, 
 .side-row > .crew-fold { order: 3; margin-inline-end: 2px; }  /* last, so the row's own buttons come in beside it and it stays where you aimed */
 .side-row.two > .crew-fold { position: absolute; right: 0; bottom: 2px; height: 20px; background: inherit; }
 .side-row.two:has(> .crew-fold) .sub { padding-inline-end: 34px; }
+.side-row.two:has(> .crew-fold .crew-fold-loop) .sub { padding-inline-end: 84px; }  /* a loop's clock makes the count wider: the line still ends, with an ellipsis, before it */
 /* It never moves: the row's own buttons, when a pointer brings them, come in on the line above it. */
 .side-row.two:has(> .crew-fold) > .hover-add { height: 20px; margin-top: 2px; }
 .qrow .q-line .mark { width: 12px !important; height: 12px !important; }

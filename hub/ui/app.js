@@ -2417,10 +2417,10 @@ const sideLines = (s, withProject) => {
   // Listed away from its project, a row leads its second line with it, so the name above has the row's whole width.
   const tag = hubwideTag(s);
   if (tag) tag.removeAttribute("title");  // the row's card says it
-  const what = asks && line === "Asks you" ? "" : line;  // the tag before it says so already
+  const what = asks && line === "Asks you" ? "" : line;  // the tag before it says so already. A cut line keeps its full text as its label: a title would take the row's own card
   const lines = h("span", { class: "lines" }, tag || (withProject && from) ? h("span", { class: "head" }, tag, label, withProject && from ? ticking(from) : null) : label,
     line || from || withProject ? h("span", { class: `sub st-${shownState(s)}` }, withProject ? h("span", { class: "proj" }, p ? mark(p, 12) : null, h("span", { dir: "auto", textContent: p ? p.display : s.project })) : null,
-      asks ? asksTag() : null, what ? h("span", { class: "what", dir: "auto", textContent: what }) : null, from && !withProject ? ticking(from) : null) : null);
+      asks ? asksTag() : null, what ? h("span", { class: "what", dir: "auto", "aria-label": what, textContent: what }) : null, from && !withProject ? ticking(from) : null) : null);
   lines.dataset.sig = linesSig(s, withProject);
   return lines;
 };
