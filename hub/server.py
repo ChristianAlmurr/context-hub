@@ -281,6 +281,8 @@ def route(method, parts, query, body):
                 return hub.session_crew(parts[2])
             if parts[3] == "record":
                 return hub.session_record(parts[2], one("n"), one("have"))
+            if parts[3] == "turn":
+                return hub.session_turn(parts[2], one("n"))
             if parts[3] == "closing":
                 return hub.close_check(parts[2])
             if parts[3] == "deleting":

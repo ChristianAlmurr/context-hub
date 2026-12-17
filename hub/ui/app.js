@@ -47,6 +47,7 @@ const svg = (paths) => {
   return span.firstChild;
 };
 const UI = {
+  diff: '<path d="M5 2.5v6M2 5.5h6"/><path d="M8 12h6"/><path d="M11.5 2.5l-7 11" opacity=".5"/>',  // a plus over a minus: what a prompt changed
   dots: '<g fill="currentColor" stroke="none"><circle cx="3.5" cy="8" r="1.25"/><circle cx="8" cy="8" r="1.25"/><circle cx="12.5" cy="8" r="1.25"/></g>',
   bell: '<path d="M4 11.5V7a4 4 0 0 1 8 0v4.5"/><path d="M2.5 11.5h11"/><path d="M6.8 13.8a1.3 1.3 0 0 0 2.4 0"/>',
   phone: '<path d="M5 1.5h6a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-11a1 1 0 0 1 1-1Z"/><path d="M7 12.5h2"/>',
@@ -5415,6 +5416,70 @@ const flashTurn = (turn) => {
   turn.focus({ preventScroll: true });
   setTimeout(() => turn.classList.remove("crew-found"), 2400);
 };
+// ── What a prompt changed (feature_prompt_changes, hub_turns.py): one quiet line under the prompt, opening its diff ──
+// The line is there only when the prompt's turn edited a file. It opens a sheet over the pane: each file with its counts
+// and every edit as the Changes view draws a diff, built from the transcript (an edit's own patch, or what Claude sent).
+const changedWords = (c) => `${countOf(c.files, "file")} · +${c.added} −${c.removed}${c.shell ? ", and commands" : ""}`;
+const changedLink = (sid, c) => !c || !c.files || !feature("prompt_changes") ? null
+  : h("button", { type: "button", class: "you-changed", "data-key": `changed:${c.n}`, "aria-haspopup": "dialog", title: "What this prompt changed",
+    "aria-label": `What this prompt changed: ${countOf(c.files, "file")}, ${c.added} lines added, ${c.removed} removed${c.shell ? ", and commands" : ""}`,
+    onclick: (e) => { e.stopPropagation(); openTurnChanges(sid, c.n, e.currentTarget); } },
+    uiIcon("diff"), h("span", { textContent: countOf(c.files, "file") }), h("span", { class: "mono" }, counts(c)), c.shell ? h("span", { class: "you-changed-more", textContent: "and commands" }) : null);
+const openTurnChanges = async (sid, n, anchor) => {
+  const pane = anchor.closest(".pane-body") || anchor.closest(".pane") || document.body;  // over the conversation, under the pane's head
+  if (pane.pdiff) pane.pdiff.close(false);
+  const back = () => { const again = anchor.isConnected ? anchor : pane.querySelector(`[data-key="changed:${n}"]`); if (again) again.focus({ preventScroll: true }); };
+  const title = h("h2", { id: `pdiff-${sid}-h`, tabindex: "-1", textContent: `What prompt #${n} changed` });
+  const sub = h("div", { class: "pdiff-sub" });
+  const body = h("div", { class: "pdiff-body" });
+  const box = h("section", { class: "pdiff", role: "dialog", "aria-labelledby": title.id },
+    h("header", { class: "pdiff-top" }, h("div", { class: "pdiff-titles" }, title, sub), h("button", { type: "button", class: "icon", "data-key": "pdiff-close", title: "Close (Esc)", "aria-label": "Close", onclick: () => close() }, uiIcon("close"))), body);
+  const close = (focus = true) => { box.remove(); if (pane.pdiff && pane.pdiff.box === box) pane.pdiff = null; if (focus) back(); };
+  pane.pdiff = { box, close };
+  box.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); } });
+  if (pane === document.body) box.classList.add("whole");
+  pane.append(box);
+  requestAnimationFrame(() => title.focus({ preventScroll: true }));
+  const stop = loadingIn(body, "Reading the changes…", () => box.isConnected);
+  let got;
+  try { got = await api(`/api/sessions/${encodeURIComponent(sid)}/turn?n=${n}`); }
+  catch (error) { stop(); if (box.isConnected) fill(body, retryLine(error.known ? error.message : "The changes didn't load.", () => { close(false); openTurnChanges(sid, n, anchor); })); return; }
+  stop();
+  if (!box.isConnected) return;
+  fill(sub, h("p", { class: "pdiff-said", dir: "auto", title: got.text, textContent: got.text || "" }),
+    h("p", { class: "pdiff-sum" }, h("span", { textContent: countOf(got.files.length, "file") }), " · ", h("span", { class: "mono" }, counts(got))));
+  const esc = (t) => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const rowsHtml = (f) => f.hunks.map((hunk, hi) => {
+    const edit = f.edits > 1 && (hi === 0 || f.hunks[hi - 1].edit !== hunk.edit) ? `edit ${hunk.edit} of ${f.edits}` : "";
+    return `<div class="dh" aria-hidden="true">${hi || hunk.old > 1 || hunk.new > 1 ? "⋯" : ""}${edit ? ` <span>${edit}</span>` : ""}</div>`
+      + hunk.rows.map((r) => `<div class="dl ${r[0] === "+" ? "a" : r[0] === "-" ? "d" : r[0] === "\\" ? "n" : ""}"><span class="ln">${r[1] ?? ""}</span><span class="ln">${r[2] ?? ""}</span>`
+        + `<code>${r[0] === "+" ? '<span class="sr-only">added: </span>' : r[0] === "-" ? '<span class="sr-only">removed: </span>' : ""}${esc(r[3]) || " "}</code></div>`).join("");
+  }).join("");
+  const split = (path) => { const at = path.lastIndexOf("/"); return at < 0 ? ["", path] : [path.slice(0, at + 1), path.slice(at + 1)]; };
+  const folded = phone.matches && got.files.length > 1;  // on a phone the files come folded: their names first, a tap opens one
+  const files = got.files.map((f, i) => {
+    const [dir, name] = split(f.path);
+    const rows = h("div", { class: "review-rows", id: `pdiff-${sid}-${n}-${i}` });
+    const section = h("section", { class: `review-file ${folded ? "viewed" : ""}`, "aria-label": f.path });
+    const fold = h("button", { type: "button", class: "file-fold", "aria-expanded": folded ? "false" : "true", "aria-controls": rows.id, "aria-label": `${folded ? "Show" : "Fold"} ${f.path}`,
+      onclick: () => { const shut = section.classList.toggle("viewed"); fold.setAttribute("aria-expanded", shut ? "false" : "true"); fold.setAttribute("aria-label", `${shut ? "Show" : "Fold"} ${f.path}`); } }, uiIcon("chev"));
+    section.append(h("header", { class: "review-file-top" }, fold,
+      h("span", { class: "file-path", title: f.full || f.path }, dir ? h("span", { class: "faint", textContent: dir }) : null, h("b", { textContent: name })),
+      f.status === "added" ? h("span", { class: "file-tag added", textContent: "New" }) : null,
+      f.helper ? h("span", { class: "pdiff-by", textContent: "helper" }) : null,
+      h("span", { class: "mono file-counts" }, counts(f))), rows);
+    if (f.hidden) fill(rows, h("div", { class: "empty-line", textContent: "Not shown: a file like this can hold keys." }));
+    else if (!f.hunks.length) fill(rows, h("div", { class: "empty-line", textContent: "The transcript doesn't hold this edit's text." }));
+    else {
+      rows.innerHTML = (f.exact ? "" : `<div class="empty-line pdiff-note">Rebuilt from what Claude sent, so line numbers aren't known.</div>`) + rowsHtml(f)
+        + (f.cut ? `<div class="empty-line">More lines than fit here. Open the file to read the rest.</div>` : "");
+    }
+    return section;
+  });
+  fill(body, files,
+    got.shell ? h("p", { class: "pdiff-foot", textContent: "Claude also ran commands in this turn. What they changed isn't in the transcript, so it isn't shown here." }) : null,
+    !got.files.length ? h("div", { class: "empty-line", textContent: "This prompt changed no files." }) : null);
+};
 function pageSession(startLayout) {
   let layout = startLayout, ids = leavesOf(layout);
   const stage = h("div", { class: "stage" });
@@ -5709,7 +5774,7 @@ function pageSession(startLayout) {
   // A file shared through the hub goes in as its path under uploads/: what you said shows it as a picture or its name, not the path.
   const UPLOADED = /(?:^|\s)(\/\S*?\/uploads\/[0-9a-f]{8}\/(?:\\ |\S)+)/g;
   const CARRIED = /^This session is being continued from a previous conversation/;
-  const youTurn = (id, text, media) => {
+  const youTurn = (id, text, media, changed) => {
     if (/^\[Request interrupted by user[^\]]*\]$/.test(text.trim())) return h("div", { class: "turn stopped", textContent: "You stopped Claude" });
     if (CARRIED.test(text)) return h("details", { class: "turn carried" }, h("summary", {}, uiIcon("history"), h("span", { textContent: "Earlier conversation summarised here" }), uiIcon("chev")), markdown(text.replace(/<\/?system-reminder>/g, ""), { sid: id }));
     const shared = [...text.matchAll(UPLOADED)].map((m) => m[1].replace(/\\ /g, " "));
@@ -5722,7 +5787,7 @@ function pageSession(startLayout) {
     const more = long ? h("button", { type: "button", class: "linkish said-more", "aria-expanded": "false", textContent: "Show all",
       onclick: (e) => { const turn = e.currentTarget.closest(".turn"), open = turn.classList.toggle("open"); e.currentTarget.textContent = open ? "Show less" : "Show all"; e.currentTarget.setAttribute("aria-expanded", String(open)); } }) : null;
     return h("div", { class: `turn you ${long ? "long" : ""}`, role: "group", "aria-label": "You said" }, said ? h("div", { class: "said", dir: "auto" }, inline(said, { sid: id })) : null, more,
-      mediaBlock(id, media),
+      mediaBlock(id, media), changedLink(id, changed),
       rest.length ? h("div", { class: "you-files" }, rest.map((path) => {
         const name = path.split("/").pop().replace(/^[0-9a-f]{4}-/, "");
         return kindOf(path) === "image" ? h("button", { type: "button", class: "you-shot", title: name, onclick: () => openPreview({ sid: id, path, name }) }, h("img", { src: thumbUrl(id, { path }), alt: name, loading: "lazy" }))
@@ -5740,7 +5805,7 @@ function pageSession(startLayout) {
     turnKept.set(key, node);
     return node;
   };
-  const drawTurn = (id, item) => item.kind === "you" ? youTurn(id, item.text, item.media)
+  const drawTurn = (id, item) => item.kind === "you" ? youTurn(id, item.text, item.media, item.changed)
     : item.kind === "claude" ? h("div", { class: "turn claude" }, markdown(item.text, { sid: id }), mediaBlock(id, item.media))
     : item.kind === "image" ? h("button", { class: "turn shot", title: "Open this image", onclick: () => openPreview({ sid: id, blob: item.blob, name: "Pasted image" }) }, h("img", { src: thumbUrl(id, item), alt: "Pasted image", loading: "lazy" }))
     : item.kind === "ask" ? askTurn(item)
@@ -11338,7 +11403,7 @@ window.addEventListener("keydown", (e) => {
     return;
   }
   // This listener runs first (capture). Esc inside something that closes itself on Esc is that thing's, not "go up a page".
-  if (key === "Escape" && e.target.closest && e.target.closest(".review, .peek-pop, .line-note-edit, .side-panel, .mem-audit")) return;
+  if (key === "Escape" && e.target.closest && e.target.closest(".review, .peek-pop, .line-note-edit, .side-panel, .mem-audit, .pdiff")) return;
   const crewDetail = key === "Escape" && !isTyping(e.target) && !document.querySelector(".crew-sheet") && document.querySelector(".crew-layer.with-detail:not([hidden])");
   if (crewDetail && crewDetail.crewClose) { e.preventDefault(); crewDetail.crewClose(); return; }  // a helper's detail closes before the page goes up
   const crewIn = key === "Escape" && !isTyping(e.target) && !document.querySelector(".crew-sheet") && e.target.closest && e.target.closest(".crew-layer:not([hidden])");
