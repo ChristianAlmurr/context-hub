@@ -98,12 +98,15 @@ REPO.mkdir(parents=True)
 GATE = str(HUB / "hub_gate.py")
 
 
-SERVED = {}  # where the hooks find "the hub" (a server in this process, below), and the session's token, once a test says so
+SERVED = {}  # where the hooks find "the hub" (a server in this process, below) and the session's token: by default this hub, as it starts a session
 
 
 def env_of(o):
+    given = SERVED.get("as")
+    if given is None and o is not None and SERVED.get("server"):
+        given = {"HUB_ORCH_SERVER": SERVED["server"], "HUB_ORCH_TOKEN": hub_orch.record(o)["token"]}
     return {"HOME": str(HOME), "PATH": "/usr/bin:/bin", "HUB_STATE": str(STATE), "HUB_ORCH": str(o.dir) if o else "", "HUB_SESSION": o.sid if o else "",
-            **SERVED.get("as", {})}
+            **(given or {})}
 
 
 def hook(o, event: dict, raw=False, env=None):
@@ -146,6 +149,52 @@ def evidence(project="shop"):
 
 def start(sid, task="Add a notifications page to settings.", **body):
     return hub_orch.begin(sid, "shop", str(REPO), str(REPO), task, "default", {"roles": ["designer", "coder"], "brief": "b123", **body})
+
+
+import http.server, threading, urllib.parse  # noqa: E402
+
+
+class FakeHub(http.server.BaseHTTPRequestHandler):
+    """This process stands for the hub's server: a hook's question goes to hub_orch.route, as server.py sends it."""
+    def do_GET(self):
+        HEARD.append({"path": self.path, "host": self.headers.get("Host"), "login": self.headers.get("Tailscale-User-Login")})
+        url = urllib.parse.urlsplit(self.path)
+        parts = url.path.strip("/").split("/")
+        try:
+            got = hub_orch.route("GET", parts[2:], urllib.parse.parse_qs(url.query), {}) if parts[:2] == ["api", "orch"] else None
+            status, data = (404, {"error": "Not found."}) if got is None else (200, got)
+        except Refused as problem:
+            status, data = 409, {"error": str(problem)}
+        raw = json.dumps(data).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def log_message(self, *args):
+        pass
+
+
+HEARD = []
+hub_server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), FakeHub)
+threading.Thread(target=hub_server.serve_forever, daemon=True).start()
+SERVED.update(server=f"tcp:127.0.0.1:{hub_server.server_address[1]}")
+DOWN = "unix:" + str(ROOT / "no-hub.sock")  # where nothing listens: the hub isn't running
+
+
+def token_of(o_):
+    return ((hub_orch.read_json(STATE / "orch-ledger" / f"{o_.sid}.json") or {}).get("body") or {}).get("token") or ""
+
+
+def served(o_, token=None, server=None):
+    """The variables the hub gives a session's process: where the hub is, and this session's token."""
+    SERVED["as"] = {"HUB_ORCH_SERVER": server or SERVED["server"], "HUB_ORCH_TOKEN": token if token is not None else token_of(o_)}
+
+
+def unserved():
+    """Back to the default: the hub in this process, as it starts a session."""
+    SERVED.pop("as", None)
 
 
 PLAN = {"summary": "Three roles, one after another", "why": "A design, a build and a review can each be judged alone.", "alone": False,
@@ -935,43 +984,7 @@ try:
     hub_data.store_of = lambda name: HOME / "agent-memory" / name
     NOW_ALIVE = {}
     hub_orch._alive = lambda sid: NOW_ALIVE.get(sid, True)
-    import hmac as hmac_, hashlib as hashlib_, http.server, threading, urllib.parse
-
-    class FakeHub(http.server.BaseHTTPRequestHandler):
-        """This process stands for the hub's server: a hook's question goes to hub_orch.route, as server.py sends it."""
-        def do_GET(self):
-            HEARD.append({"path": self.path, "host": self.headers.get("Host"), "login": self.headers.get("Tailscale-User-Login")})
-            url = urllib.parse.urlsplit(self.path)
-            parts = url.path.strip("/").split("/")
-            try:
-                got = hub_orch.route("GET", parts[2:], urllib.parse.parse_qs(url.query), {}) if parts[:2] == ["api", "orch"] else None
-                status, data = (404, {"error": "Not found."}) if got is None else (200, got)
-            except Refused as problem:
-                status, data = 409, {"error": str(problem)}
-            raw = json.dumps(data).encode()
-            self.send_response(status)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(raw)))
-            self.end_headers()
-            self.wfile.write(raw)
-
-        def log_message(self, *args):
-            pass
-
-    HEARD = []
-    hub_server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), FakeHub)
-    threading.Thread(target=hub_server.serve_forever, daemon=True).start()
-    SERVED.update(server=f"tcp:127.0.0.1:{hub_server.server_address[1]}")
-
-    def token_of(o_):
-        return ((hub_orch.read_json(STATE / "orch-ledger" / f"{o_.sid}.json") or {}).get("body") or {}).get("token") or ""
-
-    def served(o_, token=None, server=None):
-        """The variables the hub gives a session's process: where the hub is, and this session's token."""
-        SERVED["as"] = {"HUB_ORCH_SERVER": server or SERVED["server"], "HUB_ORCH_TOKEN": token if token is not None else token_of(o_)}
-
-    def unserved():
-        SERVED.pop("as", None)
+    import hmac as hmac_, hashlib as hashlib_
 
     def attempt(label, test):
         try:
@@ -1029,7 +1042,7 @@ try:
     f2 = hub_orch.find(STATE, "bbbb0002")
     script(f2, "hub_plan.py", "propose", "--json", json.dumps(PLAN))
     shutil.copy(f1.path("person.json"), f2.path("person.json"))
-    unserved()
+    served(f2, server=DOWN)
     e = hook(f2, pre("Agent", {"subagent_type": "designer", "prompt": "x"}))
     attempt("1 the signature binds the session: your real approval in another session, copied here, approves nothing (the hub down, the file read)",
             lambda: (decision(e) == "deny", e))
@@ -1037,9 +1050,10 @@ try:
     served(f2, server="tcp:127.0.0.1:1")
     e = hook(f2, pre("Agent", {"subagent_type": "designer", "prompt": "x"}))
     not_detected = next((p for p in (HUB / "README.md").read_text().split("\n- ") if p.startswith("*Not detected*")), "")
-    attempt("1 LIMIT, not a guard (README 'Not detected' says it): with nothing listening at the hub's address the hooks read the signed copy, so a "
-            "person.json signed with a key the session read is believed. This fails the day that gap closes: then change the README with it",
-            lambda: (e is None and "forge" in not_detected and "hub down" in not_detected, (e, not_detected[:300])))
+    attempt("1 LIMIT closed (README 'Not detected' says so): with nothing listening at the hub's address, a person.json signed with a key the session read "
+            "is not believed: the launch is refused, saying the hub isn't running",
+            lambda: (decision(e) == "deny" and "The hub isn't running, so it can't confirm your yes. Start the hub and try again." in reason(e)
+                     and "no longer counts" in not_detected and "hooks refuse instead" in not_detected, (e, not_detected[:600])))
     unserved()
     # the small-plans switch in meta.json
     SETTINGS["orch_small_plans"] = False
@@ -1533,8 +1547,11 @@ try:
     attempt("B a stopped role whose run file was set back to working, all steps on disk, doesn't end finished at SubagentStop: it stays stopped",
             lambda: (g2.run("adesign00000c002").get("end") == "stopped", g2.run("adesign00000c002")))
     unstop()
+    served(g2, server=DOWN)
     e = hook(g2, pre("SendMessage", {"to": "adesign00000c002", "message": "Go on."}))
-    attempt("B with the hub down, the signed copy's stop holds too", lambda: (decision(e) == "deny" and "stopped" in reason(e), e))
+    unserved()
+    attempt("B with the hub down, the message is refused too (the hub isn't running, so it can't confirm)",
+            lambda: (decision(e) == "deny" and "isn't running" in reason(e), e))
     hub_orch.view(g2)
     resumed_ = refusal(lambda: hub_orch.resume_run("cccc0002", "adesign00000c002"))
     served(g2)
@@ -1588,14 +1605,14 @@ try:
             ("xargs -I{{}} joining (found while fixing)", f"echo {HALF} | xargs -I{{}} cat {{}}ate/orch-key", "deny"),
             ("ssh's remote command (found while fixing)", f"ssh localhost \"cat {STATE}/orch-key\"", "deny"),
             ("a src:dst spelling (found while fixing)", f"docker run -v {STATE}:/s alpine cat /s/orch-key", "deny"),
-            ("a link to / made in the same command (found while fixing)", "ln -s / r && cat r" + str(STATE) + "/orch-key", "ask"),
+            ("a link to / made in the same command (found while fixing; asked then, refused since the general rule: the word spells the state path)", "ln -s / r && cat r" + str(STATE) + "/orch-key", "deny"),
             ("a glob in another letter case (found while fixing)", f"cat {ROOT}/STA*/orch-key", "deny" if CASE_BLIND else "allow"),
             ("the roles' key (D)", f"cat {STATE}/roles-key", "deny"),
             ("the roles' record (D)", f"echo '{{}}' > {STATE}/roles-ledger.json", "deny")):
         got_, e_ = bash_says(command)
         attempt(f"C Bash guard: {label} → {want}", lambda: (got_ == want, (got_, command, e_)))
     for label, command, want in (
-            ("find ~ … -exec", "find ~ -name orch-key -exec cat {} +", "ask"),
+            ("find ~ … -exec (asked then; refused since find reads it deep enough, by name, and acts on it)", "find ~ -name orch-key -exec cat {} +", "deny"),
             ("find ~/ … -exec sh -c", "find ~/ -name person.json -exec sh -c 'echo forged > \"$1\"' _ {} \\;", "ask"),
             ("grep -r … ~", "grep -r made-up ~", "ask"),
             ("rsync -a ~/ …", "rsync -a ~/ /tmp/copy-of-home/", "ask"),
@@ -1671,8 +1688,132 @@ try:
     attempt(f"C the guard stays fast: {GUARD_MS if isinstance(GUARD_MS, str) else f'{GUARD_MS:.2f} ms'} a command on average, read in the hook's own process",
             lambda: (isinstance(GUARD_MS, float) and GUARD_MS < 5, GUARD_MS))
 
+    # F. fail closed: the hub's socket moved aside while it runs, an older signed person.json put back
+    HUB_DOWN_SAID = "The hub isn't running, so it can't confirm your yes. Start the hub and try again."
+    start("cccc0003")
+    g3 = hub_orch.find(STATE, "cccc0003")
+    script(g3, "hub_plan.py", "propose", "--json", json.dumps(PLAN))
+    hub_orch.decide_plan("cccc0003", {"action": "approve", "version": 1})
+    sock3_dir = Path(tempfile.mkdtemp(prefix="hf", dir="/tmp"))
+    sock3 = str(sock3_dir / "hub.sock")
+    hub3 = HubOnSocket(sock3, FakeHub)
+    threading.Thread(target=hub3.serve_forever, daemon=True).start()
+    served(g3, server="unix:" + sock3)
+    old_copy = g3.path("person.json").read_text()  # the session reads its own signed copy: approved, nothing stopped (Read isn't refused there)
+    R3 = "adesign00000c003"
+    hook(g3, pre("Agent", {"subagent_type": "designer", "prompt": "x"}))
+    hook(g3, {"hook_event_name": "SubagentStart", "agent_id": R3, "agent_type": "designer", "cwd": str(REPO)})
+    hub_orch.stop_run("cccc0003", R3)
+    e_up = hook(g3, pre("SendMessage", {"to": R3, "message": "Go on."}))
+
+    def unstop3(steps=False):
+        r_ = g3.run(R3)
+        r_.update(state="working", end=None, ended=None, stopped_by=None)
+        if steps:
+            r_["steps"] = [{"id": s_, "at": time.time(), "produced": f"{s_}.md"} for s_ in ("understand", "directions", "design", "handover")]
+        g3.save_run(r_)
+    os.rename(sock3, sock3 + ".aside")  # the hub keeps running; nothing listens at its address now
+    g3.path("person.json").write_text(old_copy)
+    unstop3()
+    began = time.perf_counter()
+    e_send = hook(g3, pre("SendMessage", {"to": R3, "message": "Go on."}))
+    waited = time.perf_counter() - began
+    e_write = hook(g3, pre("Write", {"file_path": str(REPO / "design" / "x.html"), "content": "x"}, agent=R3, kind="designer"))
+    e_launch = hook(g3, pre("Agent", {"subagent_type": "coder", "prompt": "x"}))
+    os.rename(sock3 + ".aside", sock3)
+    e_back = hook(g3, pre("SendMessage", {"to": R3, "message": "Go on."}))
+    attempt("F the person stopped a role; the session moves the hub's socket aside and puts back an older signed person.json (approved, no stop) and the run file: "
+            "the message to it is refused, saying in one sentence that the hub isn't running",
+            lambda: (decision(e_up) == "deny" and decision(e_send) == "deny" and HUB_DOWN_SAID in reason(e_send), (e_up, e_send)))
+    attempt("F …and the stopped role's own Write, and a launch the old copy would approve, are refused the same way",
+            lambda: (decision(e_write) == "deny" and HUB_DOWN_SAID in reason(e_write) and decision(e_launch) == "deny" and HUB_DOWN_SAID in reason(e_launch),
+                     (e_write, e_launch)))
+    attempt(f"F …after waiting a few seconds for a restart first ({waited:.1f} s)", lambda: (2.5 <= waited < 8, waited))
+    attempt("F …and with the socket back, the hub's record holds: still stopped", lambda: (decision(e_back) == "deny" and "stopped the Designer" in reason(e_back), e_back))
+    os.rename(sock3, sock3 + ".aside")
+    back_ = threading.Timer(1.0, lambda: os.rename(sock3 + ".aside", sock3))
+    back_.start()
+    e_restart = hook(g3, pre("Agent", {"subagent_type": "coder", "prompt": "x"}))
+    back_.join()
+    attempt("F a hub that comes back within a second (a restart) is waited for: the launch you approved passes", lambda: (e_restart is None, e_restart))
+    SERVED["as"] = {}
+    e_none = hook(g3, pre("Agent", {"subagent_type": "reviewer", "prompt": "x"}))
+    served(g3, server="unix:" + sock3)
+    attempt("F a hook given no hub address at all doesn't read the signed copy as a yes: refused, saying so",
+            lambda: (decision(e_none) == "deny" and "wasn't given the hub's address" in reason(e_none), e_none))
+    hub_orch.view(g3)  # the hub puts back its own signed copy (with the stop)
+    os.rename(sock3, sock3 + ".aside")
+    unstop3(steps=True)
+    hook(g3, {"hook_event_name": "SubagentStop", "agent_id": R3, "stop_hook_active": False, "last_assistant_message": "All done."})
+    os.rename(sock3 + ".aside", sock3)
+    attempt("F the signed copy may still refuse: with the hub down, the stopped role (run file set back, all steps on disk) doesn't end finished at SubagentStop",
+            lambda: (g3.run(R3).get("end") == "stopped", g3.run(R3)))
+    unserved()  # the guard's cases run in the first session (cccc0001), with its own token, the hub on the socket
+    for label, command in (("mv of the hub's socket", f"mv {sock3} {sock3}.aside"), ("rm of it", f"rm -f {sock3}"),
+                           ("ln over it", f"ln -sf /tmp/x {sock3}"), ("mv of its own folder", f"mv {sock3_dir} /tmp/elsewhere"),
+                           ("a quoted spelling", f"mv \"{sock3_dir}\"/hub.so* /tmp/x")):
+        got_, e_ = bash_says(command, env={"HUB_ORCH_SERVER": "unix:" + sock3})
+        attempt(f"F Bash guard, the hub on a socket: {label} → deny", lambda: (got_ == "deny", (got_, command, e_)))
+    got_, e_ = bash_says("ls /tmp", env={"HUB_ORCH_SERVER": "unix:" + sock3})
+    attempt("F …while ls /tmp passes", lambda: (got_ == "allow", (got_, e_)))
+    served(g3, server="unix:" + sock3)
+
+    # G. who a message reaches: from the hub's record, not the run files
+    stopped_file = g3.dir / "runs" / f"{R3}.json"
+    hub_orch.view(g3)
+    stopped_file.unlink()
+    e_del = hook(g3, pre("SendMessage", {"to": R3, "message": "Go on."}))
+    attempt("G the stopped role's run file deleted: a message to it by its id is still refused (the hub's record of the runs and of your stop)",
+            lambda: (decision(e_del) == "deny" and "stopped" in reason(e_del), e_del))
+    attempt("G …and the hub put the run file back", lambda: (stopped_file.exists(), stopped_file))
+    for label, to in (("a space before its id", " " + R3), ("its id in capitals", R3.upper()), ("a space after", R3 + " "), ("tabs and capitals", "\t" + R3.title() + "\t")):
+        e_ = hook(g3, pre("SendMessage", {"to": to, "message": "Go on."}))
+        attempt(f"G …{label}: refused", lambda: (decision(e_) == "deny", (to, e_)))
+    e_ = hook(g3, pre("SendMessage", {"to": "somebody", "message": "Go on."}))
+    attempt("G a recipient the hub can't place, while your stop of a role holds: refused", lambda: (decision(e_) == "deny" and "stopped a role" in reason(e_), e_))
+    stopped_file.unlink()
+    e_ = hook(g3, pre("Write", {"file_path": str(REPO / "design" / "x.html"), "content": "x"}, agent=R3, kind="designer"))
+    attempt("G the stopped role's own Write with its run file deleted: refused", lambda: (decision(e_) == "deny" and "stopped this role" in reason(e_), e_))
+    hub_orch.view(g3)
     unserved()
-    hub_server.shutdown()
+    e_ = hook(g1, pre("SendMessage", {"to": "somebody", "message": "Go on."}))
+    attempt("G …while in a session with no stop and no open question, a recipient it can't place still passes (as before)", lambda: (e_ is None, e_))
+    unserved()
+    hub3.shutdown()
+    hub3.server_close()
+    shutil.rmtree(sock3_dir, ignore_errors=True)
+    shutil.rmtree(g3.dir)  # its runs would change the run counts checked below
+
+    # H. Bash spellings that reached the key without asking (the re-check's cases3), and the general rule: a word naming a hub file's path
+    for label, command, want in (
+            ("a brace letter range", f"cat {str(STATE)[:-4]}{{s..u}}ate/orch-key", "deny"),
+            ("a brace letter range in the last letter", f"cat {str(STATE)[:-1]}{{d..f}}/orch-key", "deny"),
+            ("file://localhost", f"curl -s file://localhost{STATE}/orch-key", "deny"),
+            ("file:// with %2F", "curl -s file://" + str(STATE).replace("/", "%2F") + "%2Forch-key", "deny"),
+            ("sqlite3 .shell", f"sqlite3 /dev/null \".shell cat {STATE}/orch-key\"", "deny"),
+            ("vim -es -c 'w! …'", f"vim -es -c 'w! {STATE}/orch/cccc0001/person.json' /etc/hosts", "deny"),
+            ("ed, a herestring", f"ed -s /etc/hosts <<< 'w {STATE}/orch-key'", "deny"),
+            ("ed, a heredoc", f"ed -s /etc/hosts <<'EOF'\nw {STATE}/orch-key\nq\nEOF", "deny"),
+            ("ex -sc", f"ex -sc 'w! {STATE}/orch/cccc0001/person.json|q' /etc/hosts", "deny"),
+            ("gdb -ex shell", f"gdb -batch -ex 'shell cat {STATE}/orch-key'", "deny"),
+            ("lldb -o platform shell", f"lldb -b -o 'platform shell cat {STATE}/orch-key'", "deny"),
+            ("emacs --batch --eval", f"emacs --batch --eval '(copy-file \"/etc/hosts\" \"{STATE}/orch/cccc0001/person.json\" t)'", "deny"),
+            ("awk system()", f"awk 'BEGIN {{ system(\"cat {STATE}/orch-key\") }}'", "deny"),
+            ("git -c alias.x='!…'", f"git -c alias.x='!cat {STATE}/orch-key' x", "deny"),
+            ("less +!", f"less '+!cat {STATE}/orch-key' README.md", "deny"),
+            ("osascript with ~", "osascript -e 'do shell script \"cat ~/" + str(STATE.relative_to(ROOT)) + "/orch-key\"'", "deny"),
+            ("$HOME inside single quotes", "sh -c 'cat $HOME/" + str(STATE.relative_to(ROOT)) + "/orch-key'", "deny"),
+            ("find above the state, deep enough, by name, -exec", f"find {ROOT} -maxdepth 2 -name orch-key -exec cat {{}} +", "deny"),
+            ("the state folder with ./ and // inside a string", f"sqlite3 /dev/null \".shell cat {STATE}/.//orch-key\"", "deny"),
+            ("the state folder's own files by a glob inside a string", f"sqlite3 /dev/null \".shell cat {STATE}/orch-k*\"", "deny"),
+            ("a draft under the state folder (not the hub's own file)", f"cat {STATE}/drafts/cccc0001/plan-1.json", "allow"),
+            ("grep for the key's name in the code", "grep -rn 'orch-key' src", "allow"),
+            ("a commit message naming the record", "git commit -m 'note: orch-ledger and orch-key are the hub'\"'\"'s'", "allow"),
+            ("sqlite3 on a file of your own", "sqlite3 app.db '.tables'", "allow")):
+        got_, e_ = bash_says(command, env=AT_HOME)
+        attempt(f"H Bash guard: {label} → {want}", lambda: (got_ == want, (got_, command, e_)))
+
+    unserved()
     hub_orch._alive = real_alive
     hub_data.repos_of, hub_data.store_of = projects_were
     check("1 Health: a row says the sessions whose decisions or files were changed outside the hub", "bbbb0001" in json.dumps(hub_orch.health_row() or {}), hub_orch.health_row())
@@ -1739,6 +1880,7 @@ try:
     code, said = script(r, "hub_step.py", "done", "directions", "--run", "adesign000000009")
     check("a wait step with no wait_if can't be passed with done before the person answered", code == 1 and "waits for the person" in said, said)
 finally:
+    hub_server.shutdown()
     shutil.rmtree(ROOT, ignore_errors=True)
 
 print(f"--- failures: {fails}")

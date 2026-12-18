@@ -54,6 +54,40 @@ import hub_orch  # noqa: E402
 PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
 fails = 0
 
+import http.server, threading, urllib.parse  # noqa: E402
+import hub_base  # noqa: E402
+
+
+class HubAnswers(http.server.BaseHTTPRequestHandler):
+    """This process stands for the hub's server where the hooks ask it (GET /api/orch/<sid>/person), as server.py sends it
+    to hub_orch.route: the hooks refuse whatever needs the person's yes without its proven answer."""
+    def do_GET(self):
+        url = urllib.parse.urlsplit(self.path)
+        parts = url.path.strip("/").split("/")
+        try:
+            got = hub_orch.route("GET", parts[2:], urllib.parse.parse_qs(url.query), {}) if parts[:2] == ["api", "orch"] else None
+            status, data = (404, {"error": "Not found."}) if got is None else (200, got)
+        except hub_base.Refused as problem:
+            status, data = 409, {"error": str(problem)}
+        raw = json.dumps(data).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def log_message(self, *args):
+        pass
+
+
+HUB_SERVER = http.server.ThreadingHTTPServer(("127.0.0.1", 0), HubAnswers)
+threading.Thread(target=HUB_SERVER.serve_forever, daemon=True).start()
+
+
+def hub_vars(orch) -> dict:
+    """The variables the hub gives a session it starts: where it listens (here, this process) and the session's token."""
+    return {"HUB_ORCH_SERVER": f"tcp:127.0.0.1:{HUB_SERVER.server_address[1]}", "HUB_ORCH_TOKEN": hub_orch.record(orch)["token"]}
+
 
 def check(label, ok, extra=""):
     global fails
@@ -145,7 +179,7 @@ try:
     o = hub_orch.find(STATE, sid)
     claude_id = str(uuid.uuid4())
     env = {"HUB_SESSION": sid, "HUB_STATE": str(STATE), "HUB_ORCH": str(o.dir), "HUB_ROLES_FILE": str(o.path("roles.json")),
-           "HUB_ISOLATED_AGENTS": ",".join(o.team().get("isolated") or []), "HUB_WORKTREE_BASE": "head", "AGENT_KIT_NO_SCHEDULE": "1"}
+           "HUB_ISOLATED_AGENTS": ",".join(o.team().get("isolated") or []), "HUB_WORKTREE_BASE": "head", "AGENT_KIT_NO_SCHEDULE": "1", **hub_vars(o)}
     check("the start's variables are the ones the hub's command gives (HUB_ORCH, HUB_ROLES_FILE, HUB_ISOLATED_AGENTS=coder)",
           started["env"][:6] == ["-e", f"HUB_ORCH={o.dir}", "-e", f"HUB_ROLES_FILE={o.path('roles.json')}", "-e", "HUB_ISOLATED_AGENTS=coder"], started["env"])
 
@@ -308,7 +342,7 @@ try:
         mstarted = hub_orch.begin(msid, "shop", str(repo), str(repo), "Add a notifications page.", mode, {})
         m = hub_orch.find(STATE, msid)
         d = hub_orch.drafts_of(m)
-        menv = {**env, "HUB_SESSION": msid, "HUB_ORCH": str(m.dir), "HUB_ROLES_FILE": str(m.path("roles.json")), "HUB_ISOLATED_AGENTS": ""}
+        menv = {**env, "HUB_SESSION": msid, "HUB_ORCH": str(m.dir), "HUB_ROLES_FILE": str(m.path("roles.json")), "HUB_ISOLATED_AGENTS": "", **hub_vars(m)}
         mflags = ["--settings", mstarted["settings"], "--append-system-prompt-file", str(m.path("orchestrator.md")), "--agents", m.path("agents.json").read_text(),
                   "--permission-mode", mode]
         cid = str(uuid.uuid4())
@@ -375,7 +409,7 @@ try:
     (STATE / "sessions" / f"{msid}.json").write_text(json.dumps({"id": msid, "kind": "claude", "orch": True}))
     mstarted = hub_orch.begin(msid, "shop", str(repo), str(repo), "Add a notifications page.", "plan", {})
     m = hub_orch.find(STATE, msid)
-    menv = {**env, "HUB_SESSION": msid, "HUB_ORCH": str(m.dir), "HUB_ROLES_FILE": str(m.path("roles.json")), "HUB_ISOLATED_AGENTS": ""}
+    menv = {**env, "HUB_SESSION": msid, "HUB_ORCH": str(m.dir), "HUB_ROLES_FILE": str(m.path("roles.json")), "HUB_ISOLATED_AGENTS": "", **hub_vars(m)}
     inline = '"' + json.dumps(mplan).replace('\\', '\\\\').replace('"', '\\"') + '"'  # as orchestrator.md says: backslashes doubled, quotes escaped
     third_ = claude("plan-mode", {"rules": [
         {"name": "write", "when": {"user": "ORCH-Q", "turn": 0}, "reply": [{"tool": "Write", "input": {"file_path": str(hub_orch.drafts_of(m) / "plan-1.json"), "content": json.dumps(mplan)}}]},
@@ -396,7 +430,7 @@ try:
     crash = claude("crash", {"rules": [
         {"name": "launch", "when": {"user": "ORCH-X", "turn": 0}, "reply": [{"tool": "Agent", "input": {"description": "x", "prompt": "HELPER-X go", "subagent_type": "designer", "run_in_background": False}}]},
         {"name": "ends", "when": {"user": "ORCH-X", "turn": 1}, "reply": [{"text": "done"}]}], "default": [{"text": "ok"}]},
-        ["-p", "ORCH-X go", "--settings", started["settings"], "--agents", b.path("agents.json").read_text()], {**env, "HUB_ORCH": str(b.dir)}, repo)
+        ["-p", "ORCH-X go", "--settings", started["settings"], "--agents", b.path("agents.json").read_text()], {**env, "HUB_ORCH": str(b.dir), "HUB_SESSION": broken_sid, **hub_vars(b)}, repo)
     said = standin.tool_results(asked(crash, "ORCH-X")[-1], "Agent") if asked(crash, "ORCH-X") else []
     check(f"a crash in the Agent hook refuses the launch: onFailure 'block' is honoured by Claude Code {VERSION.split()[0] if VERSION else ''}",
           said and "onFailure" in said[0] and not asked(crash, "HELPER-X"), said)

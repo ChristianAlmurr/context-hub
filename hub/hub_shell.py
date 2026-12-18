@@ -26,6 +26,9 @@ import os, re
 NAMES = ("orch", "orch-ledger", "evidence", "orch-key", "claude-hooks-orch.json", "roles-key", "roles-ledger.json")
 ENV_MARKERS = ("HUB_STATE", "HUB_ORCH", "HUB_ROLES_FILE")  # names of variables that lead to the hub's files, as code spells them
 NAME_MARKERS = ("orch-key", "orch-ledger", "roles-key", "roles-ledger", "claude-hooks-orch")
+_ENV_SPELLED = re.compile(r"\$\{?(HOME|HUB_STATE|HUB_ORCH|HUB_ROLES_FILE)\}?(?![A-Za-z0-9_])")
+_PATHLIKE = re.compile(r"/[^\s'\"`;|&()<>,=:\\]*")  # a path inside a word: from a slash to what ends a path in code or a command
+_PATHEND = re.compile(r"[\s'\"`;|&()<>,=:\\]")
 
 ASK_BUILT = ("Context Hub: this command builds a path the hub can't read ahead of time ({}); it could reach the hub's own records, "
              "so the person is asked.")
@@ -73,7 +76,7 @@ def _case_blind(path: str) -> bool:
 class Places:
     """The hub's own files and folders under each spelling of the state folder, and the home folder."""
 
-    def __init__(self, states, names=NAMES, home=""):
+    def __init__(self, states, names=NAMES, home="", sockets=()):
         real = []
         for s in states:
             for x in (os.path.normpath(s), os.path.realpath(s)):
@@ -81,11 +84,27 @@ class Places:
                     real.append(x)
         self.blind = any(_case_blind(s) for s in real)
         self.states = [self.key(s) for s in real]
-        self.roots = [f"{s}/{n}" if s != "/" else f"/{n}" for s in self.states for n in (self.key(n) for n in names)]
+        self.names = [self.key(n) for n in names]
+        self.roots = [f"{s}/{n}" if s != "/" else f"/{n}" for s in self.states for n in self.names]
         self.home = self.key(os.path.normpath(home)) if home else ""
+        # the hub's socket, when it listens on one: moved aside, deleted or replaced, the hooks can't ask the hub. Its own
+        # folder too (the hub wants one of its own, 0700), unless that is a shared one; a folder further up is asked about
+        self.sockets = []
+        common = {"/", "/tmp", "/private/tmp", "/var/tmp", "/private/var/tmp", os.path.normpath(home) if home else "/",
+                  os.path.normpath(os.environ.get("TMPDIR") or "/tmp")}
+        for sock in sockets:
+            for x in dict.fromkeys((os.path.normpath(sock), os.path.realpath(sock))):
+                self.roots.append(self.key(x))
+                self.sockets.append(self.key(x))
+                folder = os.path.dirname(x)
+                if folder not in common and os.path.realpath(folder) not in common and self.key(folder) not in self.states:
+                    self.roots.append(self.key(folder))
         self.plain = real  # as spelled, for the names inline code may use
         homes = [os.path.normpath(home), os.path.realpath(home)] if home else []
         self.relative = [s[len(h) + 1:] for s in real for h in homes if s.startswith(h + "/")]
+        self.home_plain = os.path.normpath(home) if home else ""
+        self.env_values = {"HOME": self.home_plain, **({"HUB_STATE": real[0], "HUB_ORCH": real[0] + "/orch/", "HUB_ROLES_FILE": real[0] + "/orch/"} if real else {})}
+        self.anchors = list(dict.fromkeys(self.states + [self.key(x) for x in sockets] + [self.key(os.path.realpath(x)) for x in sockets]))
 
     def key(self, path: str) -> str:
         if not getattr(self, "blind", False):
@@ -112,7 +131,7 @@ class Places:
     def holds(self, path: str):
         """How many levels below `path` the state folder is, when `path` holds it (the home folder and / included); else None."""
         for k in self._spellings(path):
-            for s in self.states:
+            for s in self.states + self.sockets:
                 if k == s:
                     return 0
                 base = k.rstrip("/") + "/"
@@ -123,7 +142,7 @@ class Places:
     def near(self, folder: str) -> bool:
         """Whether a glob under this folder could reach the state folder (so it is worth resolving against the disk)."""
         for k in self._spellings(folder or "/"):
-            if any(s == k or s.startswith(k.rstrip("/") + "/") or k.startswith(s + "/") for s in self.states):
+            if any(s == k or s.startswith(k.rstrip("/") + "/") or k.startswith(s + "/") for s in self.states + self.sockets):
                 return True
         return False
 
@@ -131,6 +150,49 @@ class Places:
         """What inline code that isn't shell code would name to reach the hub's files: the variables, the files' own
         names, and the state folder as spelled (whole, and from the home folder)."""
         return list(ENV_MARKERS) + list(NAME_MARKERS) + self.plain + self.relative
+
+    def mentions(self, text: str) -> bool:
+        """Whether a word, whatever reads it (an interpreter's command, a URL, a message), spells one of the hub's own
+        files or folders or the state folder itself, with file://, ~, $HOME, $HUB_STATE and the like resolved inside it,
+        . and .. worked out and letter case folded where the file system ignores it. The files' bare names, without the
+        state folder's path, don't count: a grep pattern or a commit message may well name them."""
+        if not text or "/" not in text and "~" not in text and "$" not in text:
+            return False
+        t = text
+        if "file:" in t.lower():
+            import urllib.parse
+            t = urllib.parse.unquote(re.sub(r"(?i)file://(?:localhost)?(?=/)", "", t))
+        if "~" in t and self.home_plain:
+            t = re.sub(r"(^|[\s'\"=:(,;|&`])~(?=/|$|[\s'\"])", lambda m: m.group(1) + self.home_plain, t)
+        if "$" in t:
+            t = _ENV_SPELLED.sub(lambda m: self.env_values.get(m.group(1), m.group(0)), t)
+        for rel in self.relative:
+            if rel and rel in t and self.home_plain:
+                t = re.sub(r"(^|[\s'\"=:(,;|&`])(?=" + re.escape(rel) + ")", lambda m: m.group(1) + self.home_plain + "/", t)
+        if self.blind:
+            t = self.key(t)
+        if not any(a in t for a in self.anchors) and "/." not in t and "//" not in t:
+            return False
+        import fnmatch
+        spans = [m.group(0) for m in _PATHLIKE.finditer(t)]
+        for a in self.anchors:  # and from each spelling of the state folder on, which may hold a space or a colon itself
+            at = t.find(a)
+            while at >= 0 and len(spans) < 400:
+                end = _PATHEND.search(t, at + len(a))
+                spans.append(t[at:end.start() if end else len(t)])
+                at = t.find(a, at + 1)
+        for span in spans:
+            k = "/" + os.path.normpath(span).lstrip("/")
+            for s in self.states:
+                if k == s:
+                    return True
+                if k.startswith(s + "/"):
+                    first = k[len(s) + 1:].split("/", 1)[0]
+                    if any(fnmatch.fnmatchcase(n, first) for n in self.names):
+                        return True
+            if any(k == r or k.startswith(r + "/") for r in self.roots):
+                return True
+        return False
 
     def named_in(self, code: str, names=True) -> bool:
         folded = self.key(code) if self.blind else code
@@ -525,12 +587,18 @@ def _braces(word: str, most: int = 64) -> list:
         w = todo.pop()
         m = re.search(r"\{([^{}]*,[^{}]*)\}", w)
         if not m:
-            m2 = re.search(r"\{(-?\d+)\.\.(-?\d+)\}", w)
-            if m2 and abs(int(m2.group(2)) - int(m2.group(1))) < most:
-                a, b = int(m2.group(1)), int(m2.group(2))
-                step = 1 if b >= a else -1
-                todo += [w[:m2.start()] + str(n) + w[m2.end():] for n in range(a, b + step, step)]
-                continue
+            # a sequence: numbers ({1..9}, {01..10..2}) or letters ({d..f}, {a..z..3}), as bash spells them
+            m2 = re.search(r"\{(-?\d+|[A-Za-z])\.\.(-?\d+|[A-Za-z])(?:\.\.(-?\d+))?\}", w)
+            if m2 and m2.group(1).isalpha() == m2.group(2).isalpha():
+                letters = m2.group(1).isalpha()
+                a, b = (ord(m2.group(1)), ord(m2.group(2))) if letters else (int(m2.group(1)), int(m2.group(2)))
+                by = abs(int(m2.group(3) or 1)) or 1
+                if abs(b - a) // by < most:
+                    width = max(len(m2.group(1).lstrip("-")), len(m2.group(2).lstrip("-"))) if not letters and (
+                        m2.group(1).lstrip("-").startswith("0") or m2.group(2).lstrip("-").startswith("0")) else 0
+                    seq = range(a, b + 1, by) if b >= a else range(a, b - 1, -by)
+                    todo += [w[:m2.start()] + (chr(n) if letters else str(n).zfill(width)) + w[m2.end():] for n in seq]
+                    continue
             out.append(w)
             continue
         todo += [w[:m.start()] + part + w[m.end():] for part in m.group(1).split(",")]
@@ -852,7 +920,7 @@ def run(text: str, sh: Shell, want_output=False):
     try:
         tokens = lex(text)
     except Unparsable:
-        if sh.places.named_in(text, names=False):
+        if sh.places.named_in(text, names=False) or sh.places.mentions(text):
             sh.found("deny", "")
         else:
             sh.found("ask", ASK_UNREADABLE)
@@ -1100,7 +1168,21 @@ def _strip_wrappers(sh: Shell, args: list, texts: list):
     return args, texts, xargs, cwd
 
 
+def _mentioned(sh: Shell, args: list, stdin) -> bool:
+    """The general rule: a word of the command (each spelling it may have), or what it is fed, that spells one of the
+    hub's own files or the state folder, whatever program reads it (sqlite3's .shell, vim -c, gdb -ex, osascript, a
+    file:// URL, a git alias): refused. Pieces it can't work out are left out of the word, its known text still counts."""
+    every = [pieces for cands in args for pieces, _ in cands] + list(stdin or [])
+    for pieces in every:
+        if sh.places.mentions(" ".join(p for p in pieces if isinstance(p, str))):
+            sh.found("deny", "")
+            return True
+    return False
+
+
 def _run_args(sh: Shell, args: list, stdin, words):
+    if _mentioned(sh, args, stdin):
+        return None
     texts = _texts(args)
     args, texts, xargs, wcwd = _strip_wrappers(sh, args, texts)
     if not args:
@@ -1604,6 +1686,9 @@ def _find(sh: Shell, args: list, texts: list):
     found = []
     if not roots:
         roots = [[((sh.cwd,), False)]] if isinstance(sh.cwd, str) else [[((Unknown("find in a folder it couldn't work out"),), False)]]
+    acts = any(t in ("-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0", "-fprintf", "-fls") for t in texts[expr_at:])
+    named = [(texts[k], texts[k + 1]) for k in range(expr_at, len(texts) - 1)
+             if texts[k] in ("-name", "-iname", "-path", "-ipath", "-wholename", "-iwholename") and texts[k + 1] is not None]
     for cands in roots:
         for c in cands:
             v = value_of(c)
@@ -1614,6 +1699,8 @@ def _find(sh: Shell, args: list, texts: list):
                     found.append(None)
                     continue
                 below = sh.places.holds(full)
+                if below is not None and acts and _find_names_hub(sh.places, full, below, depth, named):
+                    sh.found("deny", "")  # it goes deep enough, looks for one of the hub's files by name, and acts on it
                 if below is not None and not (depth is not None and depth < below):
                     sh.found("ask", ASK_TREE.format(os.path.normpath(full)))
                 found.append(full)
@@ -1648,6 +1735,30 @@ def _find(sh: Shell, args: list, texts: list):
     if len(found) == 1:
         return [(Under(found[0]),)]
     return None
+
+
+def _find_names_hub(places, root: str, below: int, depth, named) -> bool:
+    """find from `root` (which holds the state folder `below` levels down), to `depth`, with these -name/-path tests:
+    whether one of them picks the state folder or one of the hub's files in it."""
+    import fnmatch
+    root_k = places.key(os.path.normpath(root))
+    for test, pattern in named:
+        blind = places.blind or test.startswith("-i")
+        pat = places.key(pattern) if places.blind else pattern
+        pat = pat.casefold() if blind else pat
+        for s in places.states:
+            if not (s == root_k or s.startswith(root_k.rstrip("/") + "/")):
+                continue
+            inside = depth is None or depth > below
+            if test in ("-name", "-iname"):
+                hits = (inside and any(fnmatch.fnmatchcase(n.casefold() if blind else n, pat) for n in places.names)) or (
+                    (depth is None or depth >= below) and fnmatch.fnmatchcase(os.path.basename(s).casefold() if blind else os.path.basename(s), pat))
+            else:
+                paths = ([f"{s}/{n}" for n in places.names] if inside else []) + ([s] if depth is None or depth >= below else [])
+                hits = any(fnmatch.fnmatchcase(p.casefold() if blind else p, pat) for p in paths)
+            if hits:
+                return True
+    return False
 
 
 def _recursive(sh: Shell, name: str, args: list, texts: list):
@@ -1782,5 +1893,7 @@ def judge(command: str, cwd: str, env: dict, places: Places):
             sh.bodies = [t.body for t in lex(command) if isinstance(t, Redir) and t.body]
         except Unparsable:
             pass
+        if any(places.mentions(b) for b in sh.bodies):
+            return "deny", ""  # a heredoc is a word too: ed, sqlite3 or a shell reading it reaches what it spells
     run(command, sh)
     return sh.verdict, sh.why

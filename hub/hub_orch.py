@@ -246,11 +246,11 @@ SWITCHED_OFF = "Context Hub: the Orchestrator is switched off, so nothing can an
 # ── the person's decisions ──
 # The hub server is their source of truth: it keeps its own record of every decision it made, in memory and in
 # <state>/orch-ledger/<sid>.json (signed), and the pages, the state row and evidence are read from that. person.json is
-# a signed copy, bound to the session, which the hooks ask the running hub instead of (ask_hub) and read only while the
-# hub isn't running. A program that runs as the person (a session's own Bash among them, when it may run commands
-# without asking) can read the key and write both files: while the hub runs that is seen, put back and said as
-# "Changed outside the hub" (audit); while it doesn't, nothing tells it apart (hub/README.md, Orchestrator, what this
-# can't prevent).
+# a signed copy, bound to the session, which the hooks ask the running hub instead of (ask_hub); while the hub isn't
+# running they read only what in it can refuse (a stop), and refuse whatever needs the person's yes. A program that runs
+# as the person (a session's own Bash among them, when it may run commands without asking) can read the key and write
+# both files: while the hub runs that is seen, put back and said as "Changed outside the hub" (audit); while it doesn't,
+# nothing is let through on the strength of them (hub/README.md, Orchestrator, what this can't prevent).
 
 def key_path(state) -> Path:
     return Path(state) / "orch-key"
@@ -303,9 +303,23 @@ def decisions(o: Orch) -> dict:
 
 
 def person_now(o: Orch) -> dict:
-    """The person's decisions as ask_hub has them, or {} (nothing decided) when the hub couldn't confirm."""
+    """The person's decisions as ask_hub has them: from the hub; with the hub down, only what refuses (refusing_only);
+    {} (nothing decided) when the hub is there but couldn't confirm."""
     source, person, _ = ask_hub(o)
-    return person if source else {}
+    return person if source in ("hub", "down") else {}
+
+
+def refusing_only(person: dict) -> dict:
+    """Of the signed copy, only what can refuse: the person's stops (a role's, and stop everything). Their approval,
+    answers and resumes are left out, so nothing read from it lets a role start, wake or finish past a gate; a stop
+    in it holds, and an unanswered gate stays shut."""
+    return {k: person[k] for k in ("stopped", "halted") if k in person}
+
+
+HUB_DOWN = "The hub isn't running, so it can't confirm your yes. Start the hub and try again."
+NO_ADDRESS = ("This session wasn't given the hub's address, so the hub can't confirm your yes. Start the session again from "
+              "the hub.")
+PATIENCE = 3.0  # seconds a hook waits for a hub that is restarting (its address answers nothing) before it refuses
 
 
 NONCE = re.compile(r"^[a-f0-9]{32,128}\Z")
@@ -318,53 +332,72 @@ def answer_proof(key: bytes, sid: str, nonce: str, answer: str) -> str:
     return hmac.new(key, b"\n".join((b"context-hub orchestrator answer", sid.encode(), nonce.encode(), answer.encode())), hashlib.sha256).hexdigest()
 
 
-def ask_hub(o: Orch, timeout: float = 4.0):
+def ask_hub(o: Orch, timeout: float = 4.0, patience: float = None):
     """For a hook or a script: the person's decisions as the running hub holds them. Returns (source, person, why):
-    ("hub", {...}) from the hub; ("file", {...}) from the signed copy, only when nothing listens at the hub's address (it
-    isn't running) or the session predates this; (None, None, why) when the hub is there but couldn't confirm (a wrong
-    token, an error, too slow), or what answered couldn't prove it is the hub: then nothing is let through. The question
-    carries the session's own token (HUB_ORCH_TOKEN), which the session can read too: replayed, it gets that session's
-    decisions and nothing else. And a fresh nonce: the hub's answer comes with answer_proof over it, checked here with
-    the key before a word of it is believed, so a listener the session started at the hub's address (its socket file
-    deleted and bound again, or its port while the hub is down) or an answer played back is refused."""
+    ("hub", {...}) from the hub, proven; ("down", {...}, why) when nothing listens at the hub's address after waiting
+    `patience` seconds for a restart (or the session was given no address): then the person is only what of the signed
+    copy can refuse (refusing_only), and the hooks refuse whatever needs a yes; (None, None, why) when the hub is there
+    but couldn't confirm (a wrong token, an error, too slow), or what answered couldn't prove it is the hub: then nothing
+    is let through. The signed copy never lets anything through: a session that read the key can sign one, and an
+    older one put back (with the hub's socket moved aside) carries an older yes. The question carries the session's
+    own token (HUB_ORCH_TOKEN), which the session can read too: replayed, it gets that session's decisions and nothing
+    else. And a fresh nonce: the hub's answer comes with answer_proof over it, checked here with the key before a word
+    of it is believed, so a listener the session started at the hub's address (its socket file deleted and bound
+    again, or its port while the hub is down) or an answer played back is refused."""
     if _server():
         return "hub", server_person(o), ""
     where, token = os.environ.get("HUB_ORCH_SERVER", ""), os.environ.get("HUB_ORCH_TOKEN", "")
     if not where:
-        return "file", decisions(o), ""
+        return "down", refusing_only(decisions(o)), NO_ADDRESS
     import socket
     config = read_json(o.meta.get("config") or "", {}) or {}
     origin = str(config.get("origin") or "")
     host = origin.split("://", 1)[-1].split("/", 1)[0]
-    nonce = os.urandom(16).hex()
-    head = [f"GET /api/orch/{o.sid}/person?token={token}&nonce={nonce} HTTP/1.1", f"Host: {host}", "Connection: close"]
+    head = [None, f"Host: {host}", "Connection: close"]
     if config.get("login"):
         head.append(f"Tailscale-User-Login: {config['login']}")
     elif config.get("key"):
         head.append(f"Cookie: hub_key={config['key']}")
-    try:
-        if where.startswith("unix:"):
-            conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-            conn.settimeout(timeout)
-            conn.connect(where[5:])
-        else:
-            addr, _, port = where[4:].rpartition(":")
-            conn = socket.create_connection((addr, int(port)), timeout=timeout)
-    except (ConnectionRefusedError, FileNotFoundError):
-        return "file", decisions(o), ""  # nothing listens there: the hub isn't running
-    except (OSError, ValueError) as error:
-        return None, None, f"the hub didn't answer ({type(error).__name__})"
-    try:
-        with conn:
-            conn.sendall(("\r\n".join(head) + "\r\n\r\n").encode())
-            raw = b""
-            while len(raw) < 2_000_000:
-                got = conn.recv(65536)
-                if not got:
-                    break
-                raw += got
-    except OSError as error:
-        return None, None, f"the hub didn't answer ({type(error).__name__})"
+    until = time.time() + (PATIENCE if patience is None else patience)
+    while True:
+        nonce = os.urandom(16).hex()
+        head[0] = f"GET /api/orch/{o.sid}/person?token={token}&nonce={nonce} HTTP/1.1"
+        raw = b""
+        try:
+            if where.startswith("unix:"):
+                conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                conn.settimeout(timeout)
+                try:
+                    conn.connect(where[5:])
+                except OSError:
+                    conn.close()
+                    raise
+            else:
+                addr, _, port = where[4:].rpartition(":")
+                conn = socket.create_connection((addr, int(port)), timeout=timeout)
+        except (ConnectionRefusedError, FileNotFoundError, ConnectionResetError):
+            raw = None  # nothing listens there: the hub isn't running, or is restarting
+        except (OSError, ValueError) as error:
+            return None, None, f"the hub didn't answer ({type(error).__name__})"
+        if raw is not None:
+            try:
+                with conn:
+                    conn.sendall(("\r\n".join(head) + "\r\n\r\n").encode())
+                    while len(raw) < 2_000_000:
+                        got = conn.recv(65536)
+                        if not got:
+                            break
+                        raw += got
+            except (ConnectionResetError, BrokenPipeError):
+                raw = b""
+            except OSError as error:
+                return None, None, f"the hub didn't answer ({type(error).__name__})"
+            if raw:
+                break
+            raw = None  # it closed without a word: a hub going down
+        if time.time() >= until:
+            return "down", refusing_only(decisions(o)), HUB_DOWN
+        time.sleep(0.2)
     top, _, body = raw.partition(b"\r\n\r\n")
     status = top.split(b" ", 2)[1:2]
     try:
@@ -386,6 +419,7 @@ def ask_hub(o: Orch, timeout: float = 4.0):
     person = data["person"]
     if isinstance(data.get("gates"), list):
         person["_gates"] = [g for g in data["gates"] if isinstance(g, dict) and g.get("id")]  # the open questions as the hub holds them
+    person["_runs"] = [r for r in data.get("runs") or [] if isinstance(r, dict) and isinstance(r.get("id"), str)]  # the runs the hub knows
     return "hub", person, ""
 
 
@@ -1750,7 +1784,9 @@ def route(method, parts, query, body):
         if not NONCE.match(nonce):
             raise _base().Refused("Ask with a fresh nonce: the hub proves its answer with it.")
         person = server_person(o)
-        answer = json.dumps({"person": person, "gates": list((record(o).get("gates") or {}).values())}, sort_keys=True)
+        rec = record(o)
+        runs = [{k: r.get(k) for k in ("id", "role", "called", "state", "end", "stopped_by")} for r in (rec.get("runs") or {}).values()]
+        answer = json.dumps({"person": person, "gates": list((rec.get("gates") or {}).values()), "runs": runs}, sort_keys=True)
         return {"answer": answer, "nonce": nonce, "proof": answer_proof(_key(o.state, make=True), sid, nonce, answer)}
     if method != "POST":
         return None

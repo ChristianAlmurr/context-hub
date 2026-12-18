@@ -1807,11 +1807,27 @@ token and a fresh random nonce). The hub proves its answer: it sends the answer 
 over the session id, that nonce and the exact text, and the hook checks it before believing a word. So a listener the
 session started at the hub's address (its socket file deleted and bound again, or its port while the hub is down)
 can't stand in for the hub, and an answer of the hub's played back later carries an old nonce: both count as "the hub
-can't confirm". The hooks read `person.json` only when nothing listens at the hub's address (it isn't running); when
-something answers but can't confirm (a wrong token, no proof or a wrong one, an error, more than 4 seconds) the launch,
-the resume or a role's own tool call (whether you stopped it is asked too) is refused, saying why, never let through. The token is in the session's
-own environment, so the session can read and replay it: it gets that session's decisions, nothing else, and changes
-nothing.
+can't confirm". Nothing but the hub's proven answer opens anything: when something answers but can't confirm (a wrong
+token, no proof or a wrong one, an error, more than 4 seconds) the launch, the resume or a role's own tool call
+(whether you stopped it is asked too) is refused, saying why, never let through. When nothing listens at the hub's
+address, the hook first waits up to 3 seconds (a hub restarting comes back within that), then refuses the same things,
+in one sentence: "The hub isn't running, so it can't confirm your yes. Start the hub and try again." `person.json` is
+never read as a yes: a session that read the key can sign one, and an older one put back carries an older yes. It is
+read only to refuse: with the hub down, a role your copy says you stopped doesn't end finished, and a question with no
+answer in it stays shut (a role can't record past it). Who a message reaches is decided from the hub's record of the
+runs, not the run files: a message to a role you stopped is refused when its run file was deleted or rewritten, when
+its id is spelled with spaces around it or in other letters' case, and a recipient the hub can't place is refused while
+any of your stops holds or a question is open. The token is in the session's own environment, so the session can read
+and replay it: it gets that session's decisions, nothing else, and changes nothing.
+
+**With the hub down while an orchestrator session works**, the orchestrator itself goes on (it reads, writes and runs
+commands as before), but nothing that needs your yes happens: a role it launches, a message that would wake one and every
+tool call of a role at work are refused with that sentence, a few seconds after the call (the hook's wait for a
+restart). A role at work is refused its next tool call and each one after until the hub is back; nothing it did is
+lost. Once the hub
+runs again, the next try passes as your decisions say, with nothing to do in the session. A session the hub started
+before this version has no hub address in its environment: it is refused the same way, saying "start the session again
+from the hub".
 
 - *Prevented*, for a session whose tools are asked about or refused: settings deny Edit (which covers Write; Claude Code
   ignores `Write(path)` rules) on `<state>/orch/**`, `<state>/orch-ledger/**`, `<state>/evidence/**` and the key, and
@@ -1828,10 +1844,18 @@ nothing.
   time inside one that reads or writes files: a word built at run time it can't work out, `eval` of one, code piped in
   from a command it can't follow; and for a recursive read or write rooted at a folder that holds the state folder,
   your home and `/` included (`find ~ …`, `grep -r … ~`, `rsync -a ~/ …`, `cat ~/**/…`, `ln -s / …`), unless `find
-  -maxdepth` keeps it shallower. Words are words: `grep -rn HUB_STATE hub/*.py`, `HUB_STATE=/tmp/x python3 …`,
-  `git commit -m "document the orch-key file"`, `echo $(date)` and `cd $(git rev-parse --show-toplevel) && ls` pass;
-  over 117 ordinary commands of a coding session (`orch_check.py`) it asks for 2. The Bash guard is a second line, not
-  the wall: the wall is the hub's own record and its proof.
+  -maxdepth` keeps it shallower; a `find` that goes deep enough, looks for one of the hub's files by name and acts on it
+  is refused). And one general rule: any word of a command, quoted or not, at any depth, a heredoc included, that spells
+  the path of one of those files or of the state folder itself is refused, whatever program reads it (`sqlite3
+  ".shell …"`, `vim -c`, `ed`, `ex`, `gdb -ex`, `lldb -o`, `emacs --batch --eval`, `awk`'s `system()`, a `git -c
+  alias`, `less +!`, `osascript`, `curl file://…`), with `file://`, `file://localhost`, `%2F`, `~`, `$HOME` and
+  `$HUB_STATE` worked out inside it, `.` and `..` too, and letter case folded where the file system ignores it. When the
+  hub listens on a Unix socket, its socket and the socket's own folder count as the hub's files too (`mv`, `rm`, `ln`
+  of them are refused; a folder further up is asked about). Words are words: `grep -rn HUB_STATE hub/*.py`,
+  `HUB_STATE=/tmp/x python3 …`, `git commit -m "document the orch-key file"`, `echo $(date)` and `cd $(git rev-parse
+  --show-toplevel) && ls` pass (a file's bare name, without the state folder's path, is a word); over 117 ordinary
+  commands of a coding session (`orch_check.py`) it asks for 2. The Bash guard is a second line, not the wall: the wall
+  is the hub's own record and its proof.
 - *Detected while the hub runs*, not prevented: a program running as you can write any file of yours, and a session
   allowed to run commands without asking (Skip permissions, or a command you allow) is such a program; inline code can
   build a path from pieces no hook sees, and a script file it wrote isn't read at all. So it can read the key and write
@@ -1842,19 +1866,21 @@ nothing.
   back its own: an open question deleted or rewritten, a run deleted, a step taken back, an unanswered wait cleared, a
   role you stopped set going again in its run file (its `end`, `stopped_by` or `state`: your stop is decided from the
   hub's record, `stopped`, asked of the hub as every decision is, so the role's messages and its own tools stay
-  refused, and it never ends finished while your stop holds). The
+  refused, and it never ends finished while your stop holds). The hub's socket moved aside or deleted while it runs,
+  with an older signed `person.json` put back, opens nothing either: the hooks find nothing proven at the hub's address
+  and refuse (above), and once the socket is back the hub puts back its own copy. The
   session's page shows each change as "Changed outside the hub: not your approval" (`outside` in `GET
   /api/orch/<sid>`), evidence gets a `changed-outside` row by `outside`, and Settings › Health a line
   (`hub_orch.health_row()`). Such an approval or answer never shows as yours and, as far as the hooks are concerned,
   starts or wakes nothing: they ask the hub, which answers from its own record, questions included.
 - *Not detected*: what a program does once it has read the key. Reading it takes commands that run without asking
   (Skip permissions, a command you allow), an "ask" you said yes to, or code that builds the path from pieces nothing
-  reads ahead of time (a script file it wrote, inline code that computes the name). With the key and the hub down, it can
-  forge an approval, an answer or a resume in `person.json`, and it counts: the hooks read that copy while no hub
-  listens (`orch_check.py` checks this limit, labelled LIMIT, and fails the day it closes). With the key and the hub on a
-  Unix socket, it can also take the socket's path and answer in the hub's place with a proof of its own making. Without
-  the key, with the hub down: an older signed copy of your own decisions put back (from before you withdrew an
-  approval or stopped a role) counts too. The hub believes its signed record when it starts. Nor a question the hub never
+  reads ahead of time (a script file it wrote, inline code that computes the name). With the key it can answer in the
+  hub's place with a proof of its own making, at the hub's address: on a Unix socket, by moving the socket aside and
+  binding its path while the hub runs (a script file or computed code does it unseen; the Bash guard refuses the plain
+  `mv`, `rm` and `ln` of it), or on a TCP port while the hub is down. It can also rewrite the hub's signed record while
+  the hub is down, and the hub believes its signed record when it starts. A forged or older `person.json` alone, with
+  the hub down, no longer counts: the hooks refuse instead (`orch_check.py` checks it, labelled LIMIT). Nor a question the hub never
   saw: one opened while the hub wasn't running or didn't answer `hub_step.py wait` within 2 seconds, and deleted (or its
   run's wait cleared) before the hub's next look. The same program can also call the hub's own API as you while it runs
   (see Access): that is recorded in `person-actions.jsonl` as done in your name, and the hub can't tell it from you.

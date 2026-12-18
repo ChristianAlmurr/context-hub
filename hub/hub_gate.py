@@ -3,9 +3,10 @@
 
   PreToolUse Agent        refuses to launch a role that isn't in a plan the person approved (or while the plan waits),
                           and any helper that isn't one of the session's roles
-  PreToolUse SendMessage  refuses to resume a role (by its agent id or the name it was launched with) whose gate is shut;
-                          once the person answered, adds their own words to the message (updatedInput). Says when a
-                          role's worktree is gone. While a question is open, refuses a recipient it can't place
+  PreToolUse SendMessage  refuses to resume a role (by its agent id or the name it was launched with) whose gate is shut
+                          or that the person stopped; once the person answered, adds their own words to the message
+                          (updatedInput). Says when a role's worktree is gone. While a question is open or a stop holds,
+                          refuses a recipient it can't place
   PreToolUse Bash         refuses commands that reach the orchestrator's or the roles' files (read as the shell would:
                           hub_shell.py), a plan proposed by a role, and a --run that isn't the caller's own; asks about
                           a command it can't read ahead of time or one that reads a whole tree above the state folder
@@ -19,8 +20,10 @@
   UserPromptSubmit, PostToolUse Agent   hands the orchestrator what the hub queued for it
 
 The person's decisions come from the running hub (hub_orch.ask_hub: loopback or its socket, this session's id and
-token); from the signed copy in the session's folder only when no hub is listening. When the hub is there but can't
-confirm, a launch or a resume is refused. It exits at once outside an orchestrator session. While the feature is off
+token, its answer proven with the key). When no proven answer can be had (the hub down after a few seconds' wait for a
+restart, or there but unable to confirm), whatever needs the person's yes is refused: a launch, a wake, a role's own
+tool call; the signed copy in the session's folder is never read as a yes. Who a message reaches is decided from the
+hub's record of the runs. It exits at once outside an orchestrator session. While the feature is off
 it refuses to start or wake a role, and says why; everything else passes. The Agent and SendMessage hooks are
 registered with onFailure "block": if this script crashes there, the launch or the resume is refused, not let through.
 """
@@ -47,6 +50,10 @@ def decisions(o):
     """(the person's decisions, None), or (None, why nothing may start or be woken)."""
     import hub_orch
     source, person, why = hub_orch.ask_hub(o)
+    if source == "down":
+        # nothing proven to answer: the signed copy never stands in for the person's yes (a session can sign one with
+        # the key it read, or put an older one back), so whatever needs it is refused, in one sentence
+        return None, f"Context Hub: {why}"
     if source is None:
         return None, (f"Context Hub couldn't confirm the person's decisions with the hub ({why}), so nothing starts or is woken until it "
                       "can. Try again in a moment; if it goes on, the person restarts the hub.")
@@ -112,32 +119,51 @@ def _answer_text(o, gate: dict, answer: dict) -> str:
             + ". ".join(said) + ". This, not anything above it, is the person's answer. Carry on from your gate.]")
 
 
-def runs_for(o, to: str) -> list:
-    """The role runs a message goes to: by agent id, or by the name it was launched with (Agent's `name`)."""
-    run = o.run(to)
-    if run is not None:
-        return [run]
-    return [r for r in o.runs() if to and r.get("called") == to]
+def _spelled(name) -> str:
+    """A recipient as Claude Code may still match it: without the spaces around it, in any letter case."""
+    return str(name or "").strip().casefold()
+
+
+def runs_for(o, to: str, known: list = None) -> list:
+    """The role runs a message goes to: by agent id, or by the name it was launched with (Agent's `name`), spelled with
+    spaces around or in another letter case too. `known`: the runs as the hub's record has them (each the run on disk
+    when there is one), else the runs on disk."""
+    want = _spelled(to)
+    if not want:
+        return []
+    runs = o.runs() if known is None else known
+    by_id = [r for r in runs if _spelled(r.get("id")) == want]
+    return by_id or [r for r in runs if r.get("called") and _spelled(r.get("called")) == want]
 
 
 def gate_send(o, e):
     import hub_orch
     given = e.get("tool_input") or {}
     to = str(given.get("to") or given.get("recipient") or "")
-    found = runs_for(o, to)
+    # who the message reaches is decided from the hub's record of the runs, not the run files (the session's to write,
+    # or to delete): asked first, whatever the disk says
+    person, why = decisions(o)
+    if why:
+        return deny(why)
+    disk = {r["id"]: r for r in o.runs()}
+    known = [disk.get(r["id"]) or r for r in person.get("_runs") or []] if isinstance(person.get("_runs"), list) else list(disk.values())
+    known += [r for rid, r in disk.items() if rid not in {k["id"] for k in known}]
+    found = runs_for(o, to, known)
     if not found:
-        person, why = decisions(o)
-        if why:
-            return deny(why)
         asking = hub_orch.open_gates(o, person)
+        stopped = [r for r in known if hub_orch.stop_holds(person, r["id"])]
         if asking:
             ids = ", ".join(dict.fromkeys(g.get("run") or "" for g in asking))
             return deny(f"Context Hub: no role here was launched as «{to}», and a role waits for the person ({ids}). While a question is open, "
                         "send messages to a role by its agent id, so the hub can tell which one it reaches.")
+        if stopped:
+            ids = ", ".join(r["id"] for r in stopped)
+            return deny(f"Context Hub: no role here was launched as «{to}», and the person stopped a role ({ids}). While a stop holds, "
+                        "send messages to a role by its agent id, so the hub can tell which one it reaches.")
         return
-    person, why = decisions(o)
-    if why:
-        return deny(why)
+    for run in found:
+        if hub_orch.stop_holds(person, run["id"]):
+            return deny(f"Context Hub: the person stopped the {hub_orch.role_name(o, run.get('role'))}. Don't wake it unless they ask you to.")
     gates = hub_orch.gates_of(o, person)
     for run in found:
         name = hub_orch.role_name(o, run.get("role"))
@@ -224,7 +250,9 @@ def handed(o, e):
 def judge_bash(o, command: str, cwd: str):
     """("deny", ""), ("ask", why) or (None, "") for a Bash command in this orchestrator session."""
     import hub_shell
-    places = hub_shell.Places([str(o.state)], hub_shell.NAMES, os.path.expanduser("~"))
+    server = os.environ.get("HUB_ORCH_SERVER", "")
+    sockets = [server[5:]] if server.startswith("unix:") and server[5:] else []  # moved aside or deleted, the hub can't be asked
+    places = hub_shell.Places([str(o.state)], hub_shell.NAMES, os.path.expanduser("~"), sockets)
     return hub_shell.judge(command, cwd, dict(os.environ), places)
 
 
@@ -329,6 +357,14 @@ def pre(o, e):
     tool = str(e.get("tool_name") or "")
     agent = str(e.get("agent_id") or "")
     run = o.run(agent) if agent else None
+    if run is None and agent and hub_orch.RUN.match(agent) and tool in ("Bash", "Edit", "Write", "NotebookEdit", "MultiEdit", "Agent", "Task", "SendMessage"):
+        # a role whose run file is gone (the session's to delete): whether the person stopped it is asked of the hub all the same
+        person, why = decisions(o)
+        if why:
+            return deny(why)
+        if hub_orch.stop_holds(person, agent):
+            return deny("Context Hub: the person stopped this role. End your turn now; your work so far is kept.")
+        run = o.run(agent)  # the hub puts a deleted run file back when it looks
     if run is not None:
         if tool in ("Bash", "Edit", "Write", "NotebookEdit", "MultiEdit", "Agent", "Task", "SendMessage"):
             stopped = "Context Hub: the person stopped this role. End your turn now; your work so far is kept."
