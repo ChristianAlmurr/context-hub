@@ -493,6 +493,8 @@ try:
     shared(c, "Pair another device at 1440")
     s, done, phone = api("POST", "/api/access/pair/finish", {"code": given}, ua="Mozilla/5.0 (Linux; Android 16) Chrome/140.0 Mobile")
     check("…typed on the other device, it is paired; the block says so and the list has it", s == 200 and c.wait("(document.querySelector('.pd-give')?.innerText || '').startsWith('Paired: \u201c')", 5) and c.wait("document.querySelectorAll('.pd-dev').length === 4", 4), (s, done))
+    time.sleep(1.0)
+    check("…while that line shows, the focus is on it and not on the page's body", c.js("document.activeElement?.classList?.contains('pd-done') || !!document.activeElement?.closest?.('.pd-give')"), c.js("document.activeElement?.tagName"))
     check("…the \"Paired: …\" line goes after a few seconds and the focus is back on Pair another device", c.wait("!document.querySelector('.pd-give') && document.activeElement?.dataset?.key === 'pd-this'", 9), focus_key(c))
     pid = next(d["id"] for d in access(phone)["devices"] if d["this"])
     api("DELETE", f"/api/access/devices/{pid}", {}, cookie=mine)

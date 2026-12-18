@@ -404,11 +404,12 @@
       clearInterval(G.poll);
       G.state = s.state;
       if (s.state === "paired") {
-        const had = G.el.contains(document.activeElement);
+        const had = G.el.contains(document.activeElement) || document.activeElement === document.body;
         G.body.replaceChildren(hk("p", { class: "pd-done", role: "status", tabindex: "-1", textContent: `Paired: ${q(s.name)}.` }));
         G.title.hidden = true;
         if (had) G.body.firstChild.focus({ preventScroll: true });  // the code it had is gone: the focus stays in the block
         fresh(true);
+        setTimeout(() => { if (A.give === G && had && document.activeElement === document.body && G.body.firstChild) G.body.firstChild.focus({ preventScroll: true }); }, 400);  // the list's redraw is over
         setTimeout(() => { if (A.give !== G) return; const had = G.el.contains(document.activeElement) || document.activeElement === document.body; closeGive(false, false); if (had) setTimeout(() => focusLater("pd-this"), 170); }, 6000);
       } else {
         const b = hk("button", { type: "button", class: "btn", "data-key": "pd-again" }, "Show a new code");
