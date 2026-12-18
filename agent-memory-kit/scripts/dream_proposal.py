@@ -139,6 +139,38 @@ def key(item: str) -> str:
     return " ".join(f"{parts[0]} — {parts[1]} — {claim(parts[2])}".casefold().split())
 
 
+def role_key(item: str, details: list) -> str:
+    """What a role item is about: its role, the kind of change, the step, and the new words in letters and digits only.
+    Two noes hold against the change itself, so a title written another way doesn't bring it back."""
+    target = item.split(" — ", 1)[0].strip().casefold()
+    change = next((d.split(":", 1)[1].strip() for d in details if d.strip().startswith("change:")), "")
+    try:
+        parsed = json.loads(change)
+    except ValueError:
+        parsed = None
+    if not isinstance(parsed, dict):
+        return key(item)
+    words = []
+
+    def walk(value):
+        if isinstance(value, str):
+            words.append(value)
+        elif isinstance(value, list):
+            for v in value:
+                walk(v)
+        elif isinstance(value, dict):
+            for k in sorted(value):
+                walk(value[k])
+    walk({k: v for k, v in parsed.items() if k not in ("op", "step", "also", "after")})
+    step = parsed.get("step")
+    if isinstance(step, dict):
+        walk({k: v for k, v in step.items() if k != "id"})
+        step = step.get("id")
+    import unicodedata
+    flat = "".join(ch for ch in unicodedata.normalize("NFKC", " ".join(words)).casefold() if ch.isalnum())
+    return f"{target} — {parsed.get('op')} — {step if isinstance(step, str) else ''} — {flat}"
+
+
 def before_ledger(mem: Path) -> dict:
     """A store with no ledger yet: its newest committed proposal, applied if the history after it shows the old kit's apply, else open."""
     r = memcheck.git(mem, "log", "-1", "--format=%H%x09%ct%x09%s", "--grep", DREAM_COMMIT)
@@ -441,7 +473,7 @@ def close(mem: Path, name, state: str, failed=()) -> dict:
                 said = next((d[len(ANSWERED):].strip() for d in found["detail"] if d.startswith(ANSWERED)), "")
                 if said.startswith("yes"):
                     continue
-                same = key(found["item"])
+                same = role_key(found["item"], found["detail"])
                 noes = max([int(LEFT.match(d)[1]) for d in found["detail"] if LEFT.match(d)] + [before[same]["left"] if same in before else 0])
                 kept[same] = {"item": found["item"], "key": same, "id": found["id"], "detail": [d for d in found["detail"] if not LEFT.match(d) and not d.startswith(ANSWERED)],
                               "left": noes + 1 if said.startswith("no") else noes, "ticked": False, "from": record["name"], "number": found["number"], "at": int(at), "waiting": None}

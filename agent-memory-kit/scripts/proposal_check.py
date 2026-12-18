@@ -430,14 +430,15 @@ def pathing(where: str, item, section: str) -> list:
 
 
 ROLE_TARGET = re.compile(r"^role:([a-z][a-z0-9-]{0,38}[a-z0-9])$")
-SEEN = re.compile(r"(?:^|·)\s*seen:\s*(\d+)\s*/")
-SAID_SO = re.compile(r"\bsevere\b|\bcorrect(?:ed|ion|s)\b", re.I)  # once is enough when it was severe, or the person corrected it
+SEEN = re.compile(r"(?:^|·)\s*seen:\s*(\d+)\s*/\s*(\d+)")
+QUOTED = re.compile(r'^(["“]).+(["”])$')  # the person's own words, quoted
 
 
 def role_item(where: str, item, section: str) -> list:
     """What is wrong with an item of `## Roles`: a change to one of Context Hub's roles that the person answers in the hub.
-    Its change must parse and fit the role and its steps as they are now, it must have been seen twice (or be severe, or
-    corrected by the person), and a role it would take past its limit must say what it merges or removes (`also`)."""
+    Its change must parse and fit the role and its steps as they are now, it must have been seen twice (or once, with a
+    `corrected: "<the person's words>"` or `severe: <why>` line of its own), and a role it would take past its limit
+    must say what it merges or removes (`also`)."""
     form = "`role:<id> — change — \"<what would change>\"`, then why:, row:, change: and watch: lines"
     if not section.startswith(ROLES):
         return [(where, f"is a change to a role outside `## {ROLES} …`: it goes in that section")]
@@ -453,8 +454,14 @@ def role_item(where: str, item, section: str) -> list:
     if row not in role_evidence.ROWS:
         found.append((where, f"says which row it is with `row: <{' | '.join(role_evidence.ROWS)}>`, and it doesn't"))
     seen = SEEN.search(why or "")
-    if not (seen and int(seen[1]) >= 2) and not SAID_SO.search(why or ""):
-        found.append((where, "was seen once: a role changes for a mistake seen twice, or once when its why says it was severe or the person corrected it"))
+    corrected, severe = item.detail("corrected"), item.detail("severe")
+    if seen and int(seen[1]) > int(seen[2]):
+        found.append((where, f"says it was seen in {seen[1]} of {seen[2]} sessions, more than there were"))
+    elif not seen:
+        found.append((where, "says how often it was seen with `seen: k/N sessions` in its why, and it doesn't"))
+    elif int(seen[1]) < 2 and not ((corrected and QUOTED.match(corrected)) or (severe and severe.strip())):
+        found.append((where, "was seen once: a role changes for a mistake seen twice, or once with a line of its own under it: "
+                             "`corrected: \"<the person's words, quoted>\"` or `severe: <why>`"))
     try:
         watched = json.loads(watch) if watch is not None else None
     except ValueError:
@@ -621,6 +628,10 @@ def problems(proposal: Path) -> tuple:
                                               "(only the person can allow it again, with `python3 scripts/dream_proposal.py forget`)"))
         elif refused(line):
             content.append((f"line {number}", refused(line)))
+    for item in dream_apply.items(text):  # a role item is declined by its change, however its title is written
+        if ROLE_TARGET.match(item.target) and dream_proposal.role_key(f"{item.target} — {item.said} — {item.rest}", item.details) in no:
+            content.append((f"line {item.line + 1}", "is a change to a role the person said no to twice in the hub, so it is declined: take the item out "
+                                                     "(only the person can allow it again, with `python3 scripts/dream_proposal.py forget`)"))
     own = mine(proposal)
     side, shape, _ = beside(proposal, text, own)
     return content + side, layout(text, own) + shape

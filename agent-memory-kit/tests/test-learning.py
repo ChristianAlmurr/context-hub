@@ -105,6 +105,9 @@ got = py(WRITE + f"print(role_evidence.write(Path({str(batch)!r}), MEM.name, 0, 
 check("with the project kept out of learning, no file", got.stdout.strip() == "False" and not (batch / "_roles.md").exists(), got.stdout)
 got = py(WRITE + f"print(role_evidence.write(Path({str(batch)!r}), MEM.name, 0, lambda t: t))", env={"HUB_CONFIG": str(BASE / "nowhere.json")})
 check("without a hub, no file", got.stdout.strip() == "False" and not (batch / "_roles.md").exists(), got.stdout)
+settings(feature_orchestrator=False)
+got = py(WRITE + f"print(role_evidence.write(Path({str(batch)!r}), MEM.name, 0, lambda t: t))")
+check("with Orchestrator and roles off (the hub's Learning is off then too), no file", got.stdout.strip() == "False" and not (batch / "_roles.md").exists(), got.stdout + got.stderr[-300:])
 settings()
 
 # ── the counter ──
@@ -122,6 +125,16 @@ older = [{"at": "2026-12-01T10:00:00Z", "kind": "run-finished", "project": "tide
 print(json.dumps([role_evidence.since(base, rs)["runs"] for rs in (runs(0), runs(8), runs(12))] + [role_evidence.since(base, runs(8, (2, 5)))["came_back"],
       role_evidence.since(base, other)["came_back"], role_evidence.since(base, older)["runs"]]))""")
 check("the counter: 0, 8 and 12 runs; two returns in 8; another finding's words don't count; an older version isn't counted", got.stdout.strip() == "[0, 8, 12, 2, 0, 0]", got.stdout + got.stderr[-400:])
+got = py("""import role_evidence, json, calendar, time
+yes_at = calendar.timegm(time.strptime("2026-12-10T12:00:00Z", "%Y-%m-%dT%H:%M:%SZ"))
+lesson = {"role": "designer", "version": 3, "scope": "project", "project": "tidepool", "from": {"at": yes_at}, "watch": {"kinds": ["review-finding"]}}
+under_way = [{"at": "2026-12-10T11:00:00Z", "kind": "step-done", "project": "tidepool", "role": "designer", "version": 3, "run": "early"},
+             {"at": "2026-12-10T13:00:00Z", "kind": "review-finding", "project": "tidepool", "role": "designer", "version": 3, "run": "early", "text": "x"},
+             {"at": "2026-12-10T13:05:00Z", "kind": "run-finished", "project": "tidepool", "role": "designer", "version": 3, "run": "early"},
+             {"at": "2026-12-11T10:00:00Z", "kind": "run-finished", "project": "tidepool", "role": "designer", "version": 3, "run": "late"}]
+count = role_evidence.since(lesson, under_way)
+print(json.dumps([count["runs"], count["came_back"]]))""")
+check("the counter: a run that started before the yes isn't counted, though it ended after", got.stdout.strip() == "[1, 0]", got.stdout + got.stderr[-400:])
 
 # ── proposal_check: the Roles section ──
 TEMPLATE = py("import proposal_check; print(proposal_check.proposal_template('2026-12-18-proposal.md', roles=True))").stdout
@@ -161,9 +174,17 @@ check("…and a step it has now", "has no step 'gone' now" in said, said)
 said = refusal(proposal(item(seen="1/3 sessions")))
 check("…seen once is refused", "was seen once" in said, said)
 said = refusal(proposal(item(seen="1/3 sessions", why="The person corrected it in the session.")))
-check("…unless the person corrected it", said == "FINE", said)
+check("…and a why that only says corrected or severe doesn't make it fine: it needs a line of its own", "was seen once" in said, said)
 said = refusal(proposal(item(seen="1/3 sessions", why="Severe: it shipped a page with no empty state.")))
-check("…or it was severe", said == "FINE", said)
+check("…(severe in the why is not enough either)", "was seen once" in said, said)
+said = refusal(proposal(item(seen="1/3 sessions", more='corrected: "Always design the empty state first."')))
+check("…unless the person corrected it, in their words, quoted, on a corrected: line", said == "FINE", said)
+said = refusal(proposal(item(seen="1/3 sessions", more="corrected: design the empty state")))
+check("…(a corrected: line without the person's quoted words is not enough)", "was seen once" in said, said)
+said = refusal(proposal(item(seen="1/3 sessions", more="severe: it shipped a page with no empty state")))
+check("…or it was severe, on a severe: line", said == "FINE", said)
+said = refusal(proposal(item(seen="4/3 sessions")))
+check("…seen in more sessions than there were is refused", "more than there were" in said, said)
 said = refusal(proposal(item(watch="none")))
 check("…it needs a watch: line", "no watch: line" in said, said)
 said = refusal(proposal(item(tick="x")))
@@ -216,6 +237,10 @@ subprocess.run(["git", "commit", "-qm", "dream: 2026-12-19-proposal.md"], cwd=S,
 py("import dream_proposal; dream_proposal.dismiss(dream_proposal.MEM, '2026-12-19-proposal.md')")
 said = refusal(proposal(item(1, change='{"op":"done-add","text":"Every state is in the mock-up"}', title="Add a proof to done means"), name="2026-12-20-proposal.md"))
 check("two noes in the hub: the role item is declined, and proposing it again is refused", "declined" in said, said)
+said = refusal(proposal(item(1, change='{"op":"done-add","text":"Every  state is in the MOCK-UP"}', title="Say done means the mock-up has every state"), name="2026-12-20-proposal.md"))
+check("…with its title written another way (and its words spaced and cased another way), it is still declined", "declined" in said, said)
+said = refusal(proposal(item(1, change='{"op":"done-add","text":"Every state is named as the list names it"}', title="Add a proof to done means"), name="2026-12-20-proposal.md"))
+check("…while another change under the same title is not", "declined" not in said, said)
 
 print(f"--- learning: {checks} checks, failures: {fails}")
 sys.exit(1 if fails else 0)
