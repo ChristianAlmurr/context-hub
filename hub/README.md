@@ -2061,6 +2061,56 @@ folder first on the lab's `PATH` and give the lab a throwaway `HOME`.
 `tests/prs_claude_check.py` is the ask-rule table above. `tests/orch_story_check.py` follows one pull request from the
 Coder's `gh pr create` to its merge.
 
+## Learning
+
+A role gets better the way a person's notes do: what went wrong is written down, a change is proposed, you say yes or
+no, and the hub counts whether the mistake stopped. The model doesn't change; what a role is given does.
+`hub_learn.py`; the pages are `ui/learn.js` and `ui/learn.css`. Switched by Settings › Features › **Learning** (on;
+off as well while Orchestrator and roles is off). Off: every `/api/learn` route answers 404, no page asks, a dream is
+given no evidence and proposes no role change. **Projects kept out of learning** (`learning_skip`, set by the switch
+on a project's Dreams page): no evidence of that project reaches a dream, and nothing from it is counted. Design and
+the shared contract: `docs/design/orchestrator-prs-templates.md`, "Phase 3".
+
+**To the dream.** The kit's collector writes `_roles.md` into a dream's batch (`agent-memory-kit/scripts/role_evidence.py`)
+from the evidence the orchestrator already writes (`<state>/evidence/<project>.jsonl`): each role that worked in the
+project with its version, size and steps, what happened since the last dream, what worked, and the lessons being
+watched, all through the store's redaction, words from outside fenced as data. The file says what to do with it. A
+change the dream proposes is an item of a new section, `## Roles`, with `change:` (one of seven shapes, as JSON) and
+`watch:` (what counts as the mistake coming back). `proposal_check.py` refuses one that doesn't parse, names no known
+role or step, was declined twice, was seen once without being severe or corrected, or would take the role past its
+limit without saying what it merges or removes. `dream_apply.py` never applies one.
+
+**Your answer.** A proposal is a sheet at the top of the role's page (Settings › Roles), one Home row "Role proposal"
+opens it, the roles list says "1 proposal" and the Settings nav counts them. The old and new words are the hub's own,
+made from the role as it is now and the change applied to it, never the dream's text; when the change no longer fits
+(its step is gone, it would overrun the limit) the sheet says why and Yes can't be pressed. **Yes, change it in
+`<project>`** (`y`) makes a version of that project's own role through `hub_roles.set_project`; **Everywhere** makes a
+new version of the role through `hub_roles.save`, refused when the new words name a hub project. Either is the
+person's write (`hub.the_person`), with the source "dream" and the proposal as its why, so History shows it, running
+sessions keep theirs, and **Undo** (until you leave the page; History after) goes back as a new version. **No** (`n`)
+is the dream's own no: two, and the same change isn't proposed again. The hub writes the answer into the proposal
+under the item (`answered: yes in the hub, …`, ticked; `answered: no in the hub`, unticked); when the proposal is
+applied or dismissed the kit drops an answered yes, counts a no, and carries an item nobody answered without a no. The
+Dreams page shows a role item as one card that opens the role's page, and its own tick refuses one.
+
+**Did it help.** A yes writes `<state>/learning/lessons/<id>.json`. On the role's page, **How it is doing**
+(`#/settings/roles/<id>/doing`) lists each run of the role from evidence, newest first: accepted the first time, sent
+back, changed by you (a gate answered in your own words), not finished. Under ten runs it says that is too few for a
+percentage; it never gives one. **What it learned** shows each lesson with **Did it help?**: "Too early to say", "It
+hasn't come back in 8 runs" or "It came back twice in 8 runs", a square per run (the last 20), and **Go back to version
+n**. All of it is counted when asked, never stored. It counts what the hub saw: a mistake nobody caught isn't counted.
+
+| Method | Path | Body | Answer |
+|---|---|---|---|
+| GET | `/api/learn` | | `{proposals: [p], waiting}` from every project's open proposal |
+| GET | `/api/learn/role/<id>` | | `{proposals, doing: {runs, cases, words}, lessons}`; 404 for no such role |
+| POST | `/api/learn/<project>/<item>/yes` | `{scope: project\|everywhere, stamp}` | `{role, version, lesson, said}`; 409 `reason: stale` (with the stamp now) when the role or proposal changed since the page read it, `scope` when Everywhere is refused |
+| POST | `/api/learn/<project>/<item>/no` | | `{said}` |
+| POST | `/api/learn/lessons/<id>/undo` | | `{said, role, version}`; 409 `moved` when the role changed since |
+
+`tests/learn_check.py` checks all of it offline with made-up stores and data. `tests/learn_browser_check.py` is the
+pages in a lab (`--seed` leaves a gallery of every state). The kit's half is in `agent-memory-kit/tests/test-learning.py`.
+
 ## Sync between devices
 
 Sync keeps memory stores the same on each of your Macs. It goes through a place none of them trusts: a private GitHub
