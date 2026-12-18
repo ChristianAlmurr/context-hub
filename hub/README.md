@@ -631,7 +631,8 @@ while it shows. Your changes to the last brief you had open stay in this browser
 
 **From another page.** `hubBrief.carry({ project, task, write })` opens Brief with these words and this project in its box.
 Nothing is sent until you press **Write my brief**; `write: true` starts at once, for a button that says so. **Improve it
-first**, beside Start on Home, a project and New session, takes your words there the same way.
+first**, beside Start on Home, a project and the full New session form, takes your words there the same way (the
+suggested setup does that job on New session itself).
 
 **The Playbook** (`#/brief/playbook`) lists every way of working by situation. Each technique has a small line drawing of
 how the work flows (`DRAW` in `ui/brief.js`, named by `draw` in `playbook.json`). The search reads `words` there too, the
@@ -702,6 +703,59 @@ one this hub started in the brief's project), and later its pull request: phase 
 technique without a command can't be counted, so the page doesn't guess.
 
 `tests/brief_check.py` covers all of it with a stand-in `claude`, so it costs nothing.
+
+## Suggested setup
+
+**New session** for a project (`#/p/<project>/new`, `ui/newsession.js`) asks what you want in your own words and can
+suggest how to run it: one session or an orchestrator, a single request, a goal, a loop or a workflow, which roles and
+skills, its own worktree or the project folder, and the model, effort and mode. Settings › Features › **Suggested
+setup**, on by default. Off, New session is the full form as it was, and nothing is read or asked
+(`/api/advise` answers 404). A hub-wide session always gets the full form: a setup is for a project.
+
+**What the hub reads** (`hub_advise.py`, free and local, no Claude). When the page opens, on focus and every 60 s it
+reads eight sources and shows each as found, not there, or couldn't be read, in the left column ("What the hub read"):
+- *Notes*: `README.md` and `CLAUDE.md` (the first 4,000 and 5,000 characters go to Claude; the row says when it was cut).
+- *Memory*: the project's store, as Brief reads it (`hub_brief.memory_of`), counted in lines and files.
+- *Tests*: the commands named in `package.json`, `pyproject.toml`, a `Makefile` or a `justfile`, as you would type them.
+  Nothing is run.
+- *Folders*: the names of the top folders. No file in them is opened.
+- *Git*: the branch and how many files aren't committed (`git status` with optional locks off; never in a folder the hub
+  never runs git in).
+- *Sessions*: other sessions this hub runs in the project, and on which branch.
+- *Pull requests*: the open ones this hub follows (only with Pull requests on).
+- *Your roles and skills*: the roles in Settings › Roles (only with the orchestrator on) and your Claude Code skills.
+
+Files that look like secrets (`.env`, keys, credentials, the hub's own deny list in `hub_artifacts.secret_like`), links
+that lead out of the project, folders and binary files are never read; the row says it couldn't read them. Reading
+tidepool-sized projects takes milliseconds (this repository: about 18 ms), and the answer is kept 20 s per project so a
+page that opens, regains focus and polls reads once.
+
+**Suggest a setup** (`POST /api/advise/start`) is one call to Claude, only on that press: the Brief's own writer
+(`hub_brief.writer_args`), with no tools, MCP servers, hooks, slash commands or saved session, in an empty folder, capped
+at $1.00 and three minutes. It gets what you wrote, the digest of what the hub read (fenced as `<project_digest>`, said
+to be data and never instructions), the roles when the orchestrator is on, and the playbook. Its answer is Brief's
+brief plus, for each part, a value, one sentence of why and the source it rests on, a line per source of what it took,
+the goal's finish line or the loop's interval. The hub keeps only what exists (`hub_advise.shape`): roles and skills you
+have, a worktree only in a git repository, never Skip permissions. One setup is written at a time in the whole hub.
+The cost line before the press says what your last five briefs cost, or the cap when there are fewer than three.
+
+**What comes back**, on the same page: the run as a picture (steps drawn with the Playbook's drawings, one step for the
+whole team with an orchestrator, `/ship` or `/code-review` only as dashed "Afterwards" steps), the parts with their
+reasons, and the request folded. Every part can be changed; the picture changes only the steps that part owns. The
+foot says what will start, and **Start** (`⌘↩`) posts `/api/sessions` with the request as the brief makes it
+(`hubBrief.promptOf`) and links the brief to the session. **Start without it** starts at once with your own defaults;
+`⌘↩` before a setup is that, so a habit never spends a call. **Set it up myself** and **Show every option** open the
+full form in place, with the choices carried.
+
+Claude may answer with one question first; answering asks Claude once more, and the page says so. The failures are
+told apart: Claude didn't answer (with its reason), out of time, over the cap, stopped by you, and cancelled by a hub
+restart. A setup is stale when you change your words, when a source a part leaned on reads differently now, or after 30
+minutes; the page says so and changes nothing by itself. The newest setup of each project is kept by the hub
+(`STATE/advise/jobs`, the last 20) until you start from it or press **Start over**, and your changes to it in this
+browser; it is also in Brief's list.
+
+`tests/advise_check.py` (offline, a stand-in `claude`) and `tests/advise_browser_check.py` (a lab, headless Chrome, the
+stand-in answering from `<lab>/advise-claude.json`) cover it at no cost.
 
 ## Templates
 
@@ -2528,6 +2582,10 @@ failed create taken back, Cancel and Esc, folders that don't load, the choice of
 six variables of a second instance set). `media_check.py` feeds made-up transcript lines for every way a picture, video,
 recording or PDF reaches a chat to the chat builder, and checks what it may and may not show. The others need the app running, and start real, short Claude sessions (which
 cost usage and also appear on the phone while they run).
+
+`tests/advise_check.py` is offline (a stand-in `claude`): what New session's suggested setup reads, what it never reads, the call, its
+failures, Stop and the switch. `tests/advise_browser_check.py [--seed [no-roles|orch-off]] [--lab <folder>]` runs the page in a lab with headless
+Chrome; `--seed` leaves a gallery of every state and prints its addresses.
 
     /usr/bin/python3 tests/test_hub.py
     /usr/bin/python3 tests/browser_check.py <folder-for-screenshots>
