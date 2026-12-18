@@ -1023,6 +1023,24 @@ Shown as a sheet on Home (kind "Role proposal") and at the top of the role's pag
 | Feature off | never shown; dreams aren't given the evidence |
 
 It also counts in Home's line and in the Settings nav (a count on Roles) and as `.tag.warn` "1 proposal" in the list.
+The count beside Home in the sidebar includes it from the first draw, on every page [153].
+
+**As built in phase 3** (after the one pass, 18 Dec; decisions 150 to 155). On Home a role proposal is a row
+("Role proposal · Designer", Open) that opens the role's page; it is answered there, not on Home. What differs from
+the table above:
+
+| State | What shows |
+|---|---|
+| Every proposal | The primary is "Yes, change it in tidepool" `y`, then No `n`, then the quiet "Everywhere" (its accessible name: "Yes, change it everywhere") [155]. `.dr-why`: `b` "Seen in 2 of 3 sessions" + "so it would change the Designer in tidepool only." |
+| Yes, in one project | `.or-said`: "In tidepool the Designer has the change now. New sessions there use it; running ones keep theirs. Undo · How it is doing" [154]. Under the role's head the band "In tidepool this role differs in 2 places…" shows the words |
+| Yes, everywhere | "The Designer is at version 4. New sessions use it; running ones keep theirs. Undo · How it is doing" |
+| Undo (in that line, until the page is left) | Everything is as before the press [150]: the proposal's sheet is back with focus on its Yes, the counts go up again, the Dreams card offers "Open the Designer" again, nothing is under "What it learned". One `role="status"` line: "Taken back. The Designer is as it was." |
+| It no longer fits the role | `.or-warn` in the sheet: "The Researcher has changed since this was proposed: the step it changes isn't in the role any more. So this can't be said yes to." Yes is disabled, No works, there is no Everywhere, and the foot's key hints name only `n` |
+| The hub refuses, or doesn't answer | `.or-warn` above the buttons with the hub's sentence, or "The hub didn't answer. Check the connection and try again."; the sheet stays |
+
+**The Dreams page** shows a role item as one card under the memory changes: "Role proposal · Designer", its title,
+"A change to a role is answered on the role's page." and **Open the Designer**. Answered: "You said yes on 18 Dec."
+or "You said no on 18 Dec.", still with the link. The side has the switch "Roles learn from this project".
 
 **Motion.** Moment 5: on Yes on the role's page, or the first time the page is opened after a Yes elsewhere, the new
 `li.ro-gate.check` comes down into the line (`.m-settle`) and the page scrolls it to the middle.
@@ -1052,6 +1070,13 @@ It also counts in Home's line and in the Settings nav (a count on Roles) and as 
 - Hasn't run: see 1.5's states.
 
 `.lp-runs` is `role="img"` with the count in words ("8 runs since, none with a missing state").
+
+**As built in phase 3** [151, 152]. A row's name is the session's title; when the hub no longer has the session it
+reads "**A run** in tidepool. Accepted the first time." A lesson's line of origin reads "A dream proposed it in
+tidepool. You said yes on 17 Dec, in tidepool only. Version 4." **Go back to version n** is one press: a toast says
+"The Migrator is back to version 1, as version 3. Nothing is lost.", the lesson keeps its count and gains "You took
+it back on 18 Dec." in place of the link, and focus goes to that line. A lesson taken back with Undo right after
+the Yes is not listed at all [150].
 
 ### 3.3 Home's story
 

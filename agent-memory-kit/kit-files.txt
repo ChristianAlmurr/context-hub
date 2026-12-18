@@ -7,6 +7,7 @@ scripts/slim.py
 scripts/archive.py
 scripts/redact.py
 scripts/roles.py
+scripts/role_evidence.py
 scripts/past.py
 scripts/build_index.py
 scripts/check_stale.py

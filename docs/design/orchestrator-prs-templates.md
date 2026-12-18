@@ -17,7 +17,7 @@ Updated at the end of each phase. A fresh session reads this section first.
 | 0 | Helpers in worktrees reach memory and start from the orchestrator's commit | `feat/orch-0-worktrees` | built, pull request open |
 | 1 | Orchestrator, roles, Settings › Roles, Brief, evidence | `feat/orch-1-roles` | built, pull request open (on phase 0's branch) |
 | 2 | Pull request tracker | `feat/orch-2-prs` | built, pull request open (on phase 1's branch) |
-| 3 | Learning: evidence → proposals → did it help | `feat/orch-3-learning` | designed below |
+| 3 | Learning: evidence → proposals → did it help | `feat/orch-3-learning` | built, pull request open (on phase 2's branch) |
 | 4 | Templates | `feat/orch-4-templates` | designed below |
 | 5 | Roles as full sessions; a role's view of memory | not in this build | see "Phase 5" |
 
@@ -66,6 +66,26 @@ merged to `main` by an agent.
 - An older weakness left as it is, for the owner to decide: `hub_data.live_claude` checks only that the tmux session
   exists, so "send review comments to a session" (`hub_diff.review`) can paste into a shell. The tracker's own sends
   check that Claude runs and is ready.
+
+**What comes after phase 3** (details in `hub/README.md`, "Learning", and this phase's contract below).
+- Phases 3 and 4 were built side by side from phase 2's branch, each by one builder, with one independent review and
+  one designer pass each (the owner asked for speed: one or two QA rounds at most). Phase 4's branch has phase 3 merged in.
+- A role changes only by the person's press: the hub makes the old and new words from the role as it is, refuses a
+  change that would write a word it didn't show, and refuses a stale one. The hub's record of an answer is its own file
+  under `<state>/learning/`; an `answered:` line in a proposal is a copy an agent could write and proves nothing.
+- `hub_orch.lines_of` now skips a bad evidence line by itself, and the writer starts on a fresh line after a cut-off one.
+- Page keys (`y`, `n`) that answer something must check the thing is in view and ignore a held key: `learn.js` does;
+  `app.js` runs page keys on auto-repeat unless the page guards it.
+- A browser check must never type into a role's own fields in a lab: the draft stays in the lab Chrome's storage
+  across seeds. A step list must not end with a stray `y` on a Dreams page: it answers a memory change.
+- `worktree_health_check.py` depended on the Claude Code installed that day; it now asks only for the proven version.
+- Not done, by decision 12 or left for the polish pull request: a lesson spreading by itself once seen in two projects
+  (Everywhere is the person's press), Home's "What happened" lines for learning, the lesson's motion moment, a
+  taken-back lesson keeping its counts in the soft colour, the designer's notes (`orchestrator/decisions.md`, 150–155).
+- Left as it is: the kit's reader splits a proposal on `\n` only; a project's lesson is counted from the time of the
+  yes, since evidence rows carry only the role's overall version.
+- Not proven: a real dream on the real model writing a `## Roles` section (it costs; the dream's side is tested through
+  its files and checks); a running session keeping its role version across a yes on the real model.
 
 ## What Claude Code already does, and what the hub adds
 
@@ -656,6 +676,55 @@ help?" and "Go back to version n". Spec: `orchestrator/spec.md`, "Phase 3".
 
 **Not in this phase** (decision 12): answering on Home, a lesson changing a role everywhere by itself once seen in
 two projects, the lesson's motion moment, Home's "What happened" lines.
+
+**Where the contract was silent (as built, by the builder of phase 3).** The simplest thing in each case:
+
+- **On.** Learning is on when `feature_learning` and `feature_orchestrator` are both on; without roles nothing can
+  change. `learning_skip` is a `projects` setting in group "team" under the switch; the Dreams page's switch sets it.
+  The kit reads both from the hub's `config.json` (`HUB_CONFIG`, else `~/.config/agent-hub/config.json`); a store with
+  no hub config gets no `_roles.md`.
+- **The template.** The proposal template shows `## Roles …` only when the batch holds `_roles.md`; the items after it
+  are numbered on. Without it the template is byte for byte as before. The instructions for using `_roles.md` are at its
+  own head, and `dream.md` points at it in one sentence (it is held under 19,000 bytes). `_roles.md` also carries rows of
+  no role (a pull request's) under "Not tied to a role".
+- **More of `p`.** `stamp` (a hash of the item, the role's version, the old and new words, `also`, `weaker`, the
+  change itself and the project's own version; the yes applies that very change, from the same read), `weaker` (what
+  the change takes away from the role's checks, or ""), `plain` (the title and why pass the everywhere check), `stale_why`, `can.why_not`, `changed_since` (the role's `changed` is after the proposal's `written`),
+  `version`, `written`, `watch`. `also[]` is `[{old, new}]` per extra change. `evidence[]` is `[{text, at, session,
+  link}]`, made by the hub from its own evidence rows matched by the item's session ids, dates or run ids; never the
+  dream's words. A token it can't find is said so. `link` is `#/s/<session>` only when that session is known here.
+- **The yes** carries `stamp`; a different one is refused 409 with `reason: "stale"` and the stamp as it is now. A stale
+  item, an answered one (`reason: "answered"`), one whose proposal closed (`"gone"`) and one of a project in
+  `learning_skip` are refused. **Everywhere** is refused (`reason: "scope"`) when the change doesn't fit the role as it is
+  everywhere (it fits only that project's own version) or its new words name a hub project.
+- **The person's answers** are the hub's own file, `<state>/learning/answers.json`: `{"<project>/<proposal>/<item>":
+  {said, at}}`. `p.said` comes from it alone. Undo of a yes while that proposal is open removes the answer, unticks the
+  item and takes the `answered:` copy out (`reopened: true` in its answer, and the lesson, marked `reopened`, is no
+  longer listed); once the proposal is applied or dismissed it can't reopen (`reopened: false`).
+- **The dream's ledger** reads a copy in the proposal: the hub writes `      answered: yes in the hub, <where>, version <n>`
+  under the item and ticks it, or `      answered: no in the hub` and leaves it unticked (under the store's write lock,
+  open proposals only). `answered:` lines are left out of the kit's and the hub's item ids. When the proposal is
+  applied or dismissed, the kit's record drops an answered yes, counts an answered no as one of the item's noes, and
+  carries an unanswered role item to the next dream without a no (it isn't the person's no); none of them waits in the
+  record. A role item's noes are held against `dream_proposal.role_key` (role, op, step, and the change's words in
+  letters and digits), not its title. The Dreams page's tick refuses a line under `## Roles`. A dream's own
+  `answered:` line is replaced by the hub's when the person answers. The hub reads a proposal's lines with
+  `splitlines()`, as `hub_data.parse_proposal` counts them.
+- **Seen once** passes `proposal_check` only with `seen: 1/N` and a line of its own: `corrected: "<the person's words,
+  quoted>"` or `severe: <why>`.
+- **Lesson `l`** also holds `name`, and for a project's change `own_version` and `own_before`. **Undo** of a project's
+  change goes back to `own_before` through `hub_roles.project_back`, or clears the project's version
+  (`hub_roles.clear_project`) when there was none; of an everywhere change through `hub_roles.back` to `before`. Either is
+  refused (`reason: "moved"`) when the role changed since; History still has it. `undone` is the time.
+- **Counting.** A run is the evidence rows of one `run` id. Its end, in this order: changed by you (a `gate-answered`
+  whose text isn't the option as it was, `more.choice`), sent back (`step-sent-back` or `review-finding`), not finished
+  (`run-not-finished`, `run-stopped`), accepted the first time (`run-finished`). A run with none of those is not counted.
+  `since.runs` isn't capped at ten: the sentence goes on counting ("It hasn't come back in 12 runs"), the squares show
+  the last 20. Ten runs or more: "14 runs. 9 were accepted the first time, 3 were sent back, 2 you changed." Rows of a
+  project in `learning_skip` are never read. A lesson counts a run only when the run's first row is after the yes and
+  each of its rows is at the lesson's version or later (evidence rows carry the role's version, not a project's own,
+  so a project's lesson is held to the time of the yes). A bad line in an evidence file is skipped alone
+  (`hub_orch.lines_of`), and `hub_orch.append_line` starts on a fresh line after a file cut off mid-line.
 
 ## Phase 4. Templates
 

@@ -99,6 +99,8 @@ APPLIED_BEFORE = re.compile(r"^memory\(dreamer\): |^dream\b.*approv", re.I)  # h
 # Results in an apply record that mean the tick was dealt with. The others (`refused`, `needs a session`, and `yours`: an ORG.md or
 # Steering change the person has still to make themselves) are carried as ticked items, without a no, until item_done() says otherwise.
 DONE = ("applied", "already applied")
+ROLES = "Roles"  # the section of changes to Context Hub's roles (proposal_check.ROLES): answered in the hub, never applied here
+ANSWERED = "answered:"  # the line the hub puts under a role item when the person answers it: `answered: yes …` or `answered: no …`
 ENTRY = ("item", "key", "id", "detail", "left", "ticked", "from", "number", "at", "waiting")
 ANY = re.compile(r"^- \[([ xX])\] (.*)$")  # any tick line; one with a number is `<n>. <item>`
 NUMBERED = re.compile(r"^(\d+)\.\s+(.*)$")
@@ -135,6 +137,38 @@ def key(item: str) -> str:
     if parts[1].strip() == CARRY:  # one note's checked facts: the note, however many facts the item now counts
         return " ".join(f"{parts[0]} — {CARRY}".casefold().split())
     return " ".join(f"{parts[0]} — {parts[1]} — {claim(parts[2])}".casefold().split())
+
+
+def role_key(item: str, details: list) -> str:
+    """What a role item is about: its role, the kind of change, the step, and the new words in letters and digits only.
+    Two noes hold against the change itself, so a title written another way doesn't bring it back."""
+    target = item.split(" — ", 1)[0].strip().casefold()
+    change = next((d.split(":", 1)[1].strip() for d in details if d.strip().startswith("change:")), "")
+    try:
+        parsed = json.loads(change)
+    except ValueError:
+        parsed = None
+    if not isinstance(parsed, dict):
+        return key(item)
+    words = []
+
+    def walk(value):
+        if isinstance(value, str):
+            words.append(value)
+        elif isinstance(value, list):
+            for v in value:
+                walk(v)
+        elif isinstance(value, dict):
+            for k in sorted(value):
+                walk(value[k])
+    walk({k: v for k, v in parsed.items() if k not in ("op", "step", "also", "after")})
+    step = parsed.get("step")
+    if isinstance(step, dict):
+        walk({k: v for k, v in step.items() if k != "id"})
+        step = step.get("id")
+    import unicodedata
+    flat = "".join(ch for ch in unicodedata.normalize("NFKC", " ".join(words)).casefold() if ch.isalnum())
+    return f"{target} — {parsed.get('op')} — {step if isinstance(step, str) else ''} — {flat}"
 
 
 def before_ledger(mem: Path) -> dict:
@@ -259,6 +293,7 @@ def item_id(text: str, details: list) -> str:
     """
     if f" — {CARRY} — " in text:  # the person turns a + into a - to leave a fact out: still the item the dream wrote
         details = [("+" + row[1:]) if FACT.match(row) else row for row in details]
+    details = [row for row in details if not row.strip().startswith(ANSWERED)]  # the hub's mark of the person's answer to a role item: still that item
     return hashlib.sha256("\n".join([text] + details).encode()).hexdigest()[:12]
 
 
@@ -341,8 +376,8 @@ def waits(row):
     by the store, or has no row: nobody can do that as written, so it does not wait; it goes to the next
     dream once, which may propose it in a form that can be applied.
     """
-    if row is None or row["result"] in DONE:
-        return None
+    if row is None or row["result"] in DONE or row.get("kind") == "role":
+        return None  # a role item was decided in the hub: nobody waits for it here
     if row["result"] == "yours" or row.get("kind") in ("org", "steering"):
         return "you"
     return "a session" if row["result"] == "needs a session" else None
@@ -434,6 +469,15 @@ def close(mem: Path, name, state: str, failed=()) -> dict:
             wait = waits(row) if state == "applied" and found["ticked"] else None
             if found["number"] is None and not wait:
                 continue  # an item without a number is carried only when the person approved it and it waits for someone
+            if found["section"].startswith(ROLES):  # answered in the hub: a yes is done, a no is a no, unanswered goes on without one
+                said = next((d[len(ANSWERED):].strip() for d in found["detail"] if d.startswith(ANSWERED)), "")
+                if said.startswith("yes"):
+                    continue
+                same = role_key(found["item"], found["detail"])
+                noes = max([int(LEFT.match(d)[1]) for d in found["detail"] if LEFT.match(d)] + [before[same]["left"] if same in before else 0])
+                kept[same] = {"item": found["item"], "key": same, "id": found["id"], "detail": [d for d in found["detail"] if not LEFT.match(d) and not d.startswith(ANSWERED)],
+                              "left": noes + 1 if said.startswith("no") else noes, "ticked": False, "from": record["name"], "number": found["number"], "at": int(at), "waiting": None}
+                continue
             if found["section"].startswith(UNCHECKED) and not found["ticked"]:
                 unasked += 1
                 continue  # a fact nothing could check, and the person did not vouch for: asked once, and its note says so in the side file
