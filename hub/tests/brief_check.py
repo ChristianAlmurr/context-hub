@@ -496,7 +496,8 @@ try:
     count = c.js("(document.querySelector('#br-book nav button').textContent.match(/[0-9]+$/) || [''])[0]")
     check("one plain line says how many ways there are, with Refresh beside it", text(".br-fresh").startswith(f"{count} ways to work, for your version of Claude Code.") and seen("[data-key=book-refresh]"), [count, text(".br-fresh")])
     check("the version and when the list was read stand at the foot", "9.9.2" in text(".br-read"), text(".br-read"))
-    check("the two tabs stand in the top bar", c.js("[...document.querySelectorAll('#top [role=tab]')].map(e => e.id)") == ["br-t-write", "br-t-book"] and not c.js("!!document.querySelector('#view [role=tablist]')"))
+    # Templates (on by default) adds a third tab after these two; with it off there are exactly two.
+    check("the two tabs stand in the top bar", c.js("[...document.querySelectorAll('#top [role=tab]')].map(e => e.id)") in (["br-t-write", "br-t-book"], ["br-t-write", "br-t-book", "br-t-tpl"]) and not c.js("!!document.querySelector('#view [role=tablist]')"))
     c.js("document.querySelector('#br-t-book').focus()"); c.press("ArrowLeft"); time.sleep(0.3)
     check("and the arrow keys move between them", c.hash() != "#/brief/playbook" and c.js("document.activeElement.id") == "br-t-write", [c.hash(), c.js("document.activeElement.id")])
     c.press("ArrowRight"); time.sleep(0.3)
