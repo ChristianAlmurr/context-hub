@@ -820,6 +820,13 @@ version 3" (a link to the role); a session run from an agent file says "Run as �
 The Home section is absent when nothing is followed: no heading, no "none yet" line, and key `4` does nothing. The
 same on a project's page. This is the default state of a new install, since the switch ships on. No sidebar row [3].
 
+**As built in phase 2** [124]. On Home a pull request that waits for you is a Needs-you row (title; project · "PR
+#128" · why; time; "Open") that opens its page: nothing is answered in place. Not in this phase, so read past them
+below: the `#/s/<id>/pr` address, the "nothing has moved for a week" line and its sheet, moment 4 on a merge, the
+letter keys on the page (`f` `c` `v` `o` `x`; `⌘↵` and Esc stay), and "Remove the checkout" on a merged page (it
+links to the project). The sidebar line reads "Done · PR #128: a check failed", "… merged", "… closed", "… open".
+Home's key hint names `4` when the section is there.
+
 ### 2.2 A row (`a.rv-row.qrow.pr-row`)
 
 Grid `16px 1fr auto auto`, gap 12. Mark: a working orb when an agent or a check is at work; a needs orb when it waits
@@ -828,6 +835,12 @@ for you; else `.pr-sq` 8 px (open: hollow; draft: hollow at 70%; merged: `--done
 Then `.pr-waits` 13 px, always starting "Waits for": "Waits for you: a check failed" (`--trouble`), "Waits for a
 reviewer", "Waits for checks" (`--go`), "Waits for an agent at work" (`--go`), or "Draft", "Merged", "Closed: done
 another way". Then `time` since that began. Phone: the "waits" line drops under the title (row gap 2).
+
+The mark's column never shrinks, whatever lays the row out (`.pr-sq`, `.row-orb`: `flex: none`); a long title
+clamps, it doesn't squeeze the mark. The words when it isn't a wait [121, 122]: "Not checked yet" (GitHub hasn't
+answered about it once), "Not on GitHub any more", "GitHub won't show it", "Not tracked", "Draft", "Merged", "Closed
+without merging", and "Closed: done another way" once you said why. Never a wait GitHub hasn't confirmed, and never
+the state twice.
 
 Screen-reader name: "Add a notifications page to settings, tidepool, number 128. Waits for you: a check failed. 5
 minutes."
@@ -843,7 +856,7 @@ requests only, less often when they are quiet, also while this page is closed. L
 |---|---|
 | Empty (where everyone starts) | `.empty`: **No pull request is being followed** "When a session opens one, it shows here and stays until it is merged or closed, whatever happens to the session. You can also add one that no agent opened." The side keeps "Follow one more"; "How it stays up to date" says "Nothing is asked of GitHub while none is followed." |
 | One | Open with one row; no History heading until there is history |
-| Very many, long names | titles clamp to 2 lines; Open lists all, waiting-for-you first, then by time; History shows 20 and "Older" |
+| Very many, long names | titles clamp to 2 lines; Open lists all, waiting-for-you first, then by time; History shows 20 and "Older: 11 more"; pressing it puts the focus on the first row it added |
 | Loading | three `.skel` |
 | Offline | `.fail-line.calm` on top: "GitHub can't be reached. This is what it said at 14:02; nothing is guessed since." + Check now. Rows stay, as last known |
 | `gh` isn't signed in | `.fail-line`: "The GitHub command line isn't signed in, so pull requests can't be followed. In a terminal: `gh auth login`" + Check again |
@@ -900,7 +913,10 @@ isn't followed here." + "Follow it" when the address is whole, "All pull request
     and the 7 lines of its log shown above." [41]
   - primary **Send to the Coder** `⌘↵` (or "Start a new Coder") · Cancel (Esc; focus returns to Fix checks).
 - **Sent.** `.or-said`: "Sent 14:07. The same Coder was woken and is working. Open session". Busy: "Sent 14:07. The
-  session is busy with another request: yours is next in line."
+  session is busy with another request: yours is next in line." "Open session" is in the line as soon as the hub
+  knows the session, without a reload. The buttons are away only while the request is in hand (waiting to send, or
+  its session at work). Once the line above says "It waits for you" again, the Sent line stays as what was done and
+  the buttons are back under it [120]. The session panel's tab offers the same as the page, never more.
 - **Comments to address.** `.k` "3 open comments · tick the ones to send"; `h2` "Address the comments you tick"; each
   comment a `label.pr-cm`: a checkbox, who (`b`) and `file:line` (mono), the words, the code it is on (`pre.txt`). A
   comment from someone without write access is **unticked**, tagged `.tag.warn` "No write access", with "From someone
@@ -929,10 +945,15 @@ stretch is one row: "Nothing for 7 days" (hollow square). Newest last.
 | Loading | the line as a `.skel` 28 high, the sheet as one 180 high |
 | Offline | `.fail-line.calm` under the title; the page as last known; Fix checks still opens the message, Send says "It will be sent when the hub can reach the session." |
 | Nothing for a week | the line says so; the sheet offers "Ask the reviewer again on GitHub" as a link out, never a hub action |
-| Not found any more | "This pull request can't be found on GitHub any more. It stays in History." |
+| Not found any more | "This pull request can't be found on GitHub any more. It stays in History." No "Stop tracking" (nothing is asked about it); its row says "Not on GitHub any more" |
+| Not checked yet [121] | line "Not checked yet."; sheet `h2` "GitHub hasn't answered about this pull request yet", "It was added at 06:29. Nothing is known about it until GitHub answers." + Check now and "Open on GitHub". No wait is named, no Review |
+| GitHub won't show it [121] | the line and the fail line as built; the sheet says what was last known as last known: `.k` "Last known, 14 Dec 09:10", `h2` "It waited for a reviewer", then "Open on GitHub". One name for the action, "Check now", here and in the side |
 
 **Phone.** One column; the side facts go under "What happened". The sheet is full-bleed; its buttons are full width,
-one per row; reason chips 44 px, two per row; checkboxes 20 px with the whole comment as the target.
+one per row; reason chips 44 px, two per row; checkboxes 20 px with the whole comment as the target. The top bar's
+"Open on GitHub" is a plain icon button like Search beside it: 44 px, no box, the words as its name [123]. The
+message field grows to show the whole message, up to half the screen's height, and the caret starts at the end
+[125].
 
 **Keys.** `f` fix checks · `c` address comments · `v` review · `o` open on GitHub · `x` tick the comment in focus ·
 `j` `k` between comments · `⌘↵` send · Esc cancel.

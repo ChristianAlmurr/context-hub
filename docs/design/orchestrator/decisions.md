@@ -401,6 +401,32 @@ Each of these was wrong in a PNG and is fixed in the mock-up and the spec.
 119. **With the switch off the Roles address shows what any unknown Settings address shows (Appearance).** Agreed
      with the lead's wording of "Off means no trace": a page saying "Roles is off" would be a trace.
 
+### After the first pass on phase 2 (the pull request tracker), 18 Dec
+
+120. **When the line says "It waits for you", the sheet offers the thing to do, also after a request was sent.**
+     The Sent line stays above the buttons as what was done ("Sent 06:25. A new session started… Open session").
+     The buttons are away only while the request is in hand: waiting to send, or its session at work. Why: seen on
+     the running page, #128 after a real send read "A check failed. It waits for you." over a sheet with no button,
+     while the session panel still offered Fix checks. A page that says it waits for you and gives you nothing to
+     press is a dead end; two places that disagree is worse.
+121. **A state GitHub has not confirmed never reads as the present.** Not checked yet, no access and not found each
+     get their own line, sheet and row word (2.2, 2.4); what was last known is said as last known, with its time.
+     Why: a link added by hand read "It waits for a reviewer" before GitHub had answered once, and a pull request
+     GitHub no longer knows sat in History as "Waits for a reviewer". True data only.
+122. **A closed row says "Closed without merging", or "Closed: done another way" once you said why.** Never the
+     state twice ("Closed: closed without merging", seen on every closed row).
+123. **On a phone the top bar's "Open on GitHub" is a plain icon button**, like Search beside it: 44 px, no box.
+     Why: the boxed icon next to an unboxed one reads as a different kind of control. The words stay as its name.
+124. **The spec's phase 2 now says what was built**, after the lead's decision 12 with the owner: on Home a pull
+     request that waits for you is a row that opens its page (no sheet answered in place), no "nothing moved for a
+     week" line, no merge moment, no letter keys on the page, no `#/s/<id>/pr` address. My call on the three
+     things the builder left out: none blocks this phase. The panel's address can wait (the tab is one press
+     away); removing a merged checkout stays a link to the project until worktree removal has its own confirm;
+     Home's key hint should name `4` when the section is there (the key already works), as polish.
+125. **The message field shows the whole message, and the caret starts at its end.** It grows to its text up to
+     half the screen's height. Why: the promise is "you read the message before it goes"; at 390 the sixth line
+     was cut in half, and typing landed in front of the first word.
+
 ### Open, with the default taken
 
 - Does the merge (moment 4) read at 460 ms? Three beats, timed but never watched at speed; if not, drop a beat or allow it 600 ms. Default: 460 ms.
