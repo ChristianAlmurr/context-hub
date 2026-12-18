@@ -85,7 +85,9 @@
   const addr = (id) => { const [host, owner, repo, n] = partsOf(id); return host === HOST ? `#/pr/${P_(owner)}/${P_(repo)}/${n}` : `#/pr/${P_(host)}/${P_(owner)}/${P_(repo)}/${n}`; };
   const apiPath = (id) => `/api/prs/${partsOf(id).map(P_).join("/")}`;
   // The id an address names: #/pr/<owner>/<repo>/<n> (github.com) or #/pr/<host>/<owner>/<repo>/<n>.
+  const badPart = (x) => { let d = String(x); try { d = decodeURIComponent(d); } catch (e) { return true; } return d === "." || d === ".." || /[\/\\]/.test(d) || /%2f|%5c/i.test(String(x)); };
   const idOf = (parts) => {
+    if (parts.some(badPart)) return "";  // never a path the server would read as another one
     const p = parts.filter(Boolean);
     if (p.length === 3 && /^\d+$/.test(p[2])) return `${HOST}/${p[0]}/${p[1]}/${p[2]}`.toLowerCase();
     if (p.length === 4 && /^\d+$/.test(p[3]) && /\./.test(p[0])) return `${p[0]}/${p[1]}/${p[2]}/${p[3]}`.toLowerCase();
@@ -180,7 +182,7 @@
       const gh = list && list.gh ? list.gh : {};
       const nodes = rows.slice(0, MOST).map((r) => keep(r.id, rowFacts(r, { inProject: !!name }), () => prRow(r, { inProject: !!name })));
       if (rows.length > MOST) nodes.push(keep("more", [rows.length - MOST, name], () => hk("a", { class: "rv-row pr-more", href: name ? `#/prs/${P_(name)}` : "#/prs", "data-nav": "pr:more" }, icon("chev"), `${rows.length - MOST} more`)));
-      if (rows.length && (gh.said === "offline" || gh.said === "signed-out" || gh.said === "no-gh")) nodes.unshift(keep("gh", [gh], () => ghLine(gh, { compact: true })));
+      if (rows.length) { const lines = ghLines(gh, { compact: true }); if (lines.length) nodes.unshift(keep("gh", [gh], () => lines)); }
       const was = homeShown();
       part.set(nodes, { n: rows.length, side: all });
       if (!name && was !== homeShown() && typeof drawStatus === "function") drawStatus();  // Home's key hint names 4 while the section is there
@@ -191,13 +193,30 @@
 
   // ── GitHub can't be reached, or the command line isn't there or isn't signed in: said once, with the fix ──
   // There is no "ask about all of them" route: the list's Check now asks about each open one (the loop asks them together).
+  // The server asks GitHub about every open one of a host in one request, so the list asks once per host (there is
+  // no route for all of them). A press ends when the record says it was asked, or after 5 s: "No change" for 2 s.
   const checkNow = async (id, button) => {
+    const label = button ? button.textContent : "";
     if (button) { button.setAttribute("aria-busy", "true"); K.text(button, "Asking GitHub…"); }
-    const ids = id ? [id] : ((allRows() || {}).open || []).filter((r) => !r.stopped).map((r) => r.id);
+    const open = ((allRows() || {}).open || []).filter((r) => !r.stopped), byHost = new Map();
+    open.forEach((r) => { const h = r.host || partsOf(r.id)[0]; if (!byHost.has(h)) byHost.set(h, r.id); });
+    const ids = id ? [id] : [...byHost.values()];
+    const sig = (d) => JSON.stringify([d.state, d.head, d.said, d.checks, (d.comments || []).length, (d.events || []).length]);
+    const before = id && F.rec[id] && F.rec[id].data ? [F.rec[id].data.asked_at, F.rec[id].data.answered_at, sig(F.rec[id].data)] : null;
     try { for (const one of ids) await api.post(`${apiPath(one)}/check`, {}); } catch (e) { if (!e.off) toast(e.message); }
-    await new Promise((ok) => setTimeout(ok, 1500));  // the loop's pass takes a moment; the page's poll shows the rest
-    if (id) await loadRec(id);
+    let moved = false;
+    for (let t = 0; t < 10 && !moved; t++) {
+      await new Promise((ok) => setTimeout(ok, 500));
+      if (id) { const f = await loadRec(id); moved = !!(before && f && f.data && (f.data.asked_at !== before[0] || f.data.answered_at !== before[1])); }
+      else moved = t >= 2;
+    }
     await loadList("");
+    const changed = id && before && F.rec[id] && F.rec[id].data && sig(F.rec[id].data) !== before[2];
+    if (button && button.isConnected) {
+      button.removeAttribute("aria-busy");
+      K.text(button, id && !changed ? "No change" : label || "Check now");
+      if (id && !changed) setTimeout(() => { if (button.isConnected) K.text(button, label || "Check now"); }, 2000);
+    }
     if (typeof page !== "undefined" && page.update) page.update();
   };
   const ghLine = (gh, { id = "", compact = false, at = 0, host = "" } = {}) => {
@@ -211,6 +230,19 @@
     if (gh.said === "no-gh") return hk("div", { class: "fail-line", role: "status" }, hk("span", {}, "The GitHub command line isn't installed, so pull requests can't be followed. In a terminal: ", hk("code", {}, "brew install gh"), ", then ", hk("code", {}, "gh auth login")),
       compact ? null : hk("button", { type: "button", class: "btn", "data-key": "check-now", onclick: (e) => checkNow(id, e.currentTarget) }, "Check now"));
     return null;
+  };
+
+  // The list's word on gh: github.com's own state as the main line, and a quiet line for each other host that isn't
+  // signed in (one such host doesn't make every list say gh is signed out). Without per-host answers, the worst one.
+  const ghLines = (gh, opts = {}) => {
+    const hosts = gh && gh.hosts && typeof gh.hosts === "object" ? gh.hosts : null;
+    if (!hosts) { const g = ghLine(gh || {}, opts); return g ? [g] : []; }
+    const main = hosts[HOST] || (gh.said === "no-gh" ? gh : { said: "ok" });
+    const out = [], g = ghLine(main, opts);
+    if (g) out.push(g);
+    Object.keys(hosts).filter((h) => h !== HOST && hosts[h] && hosts[h].said === "signed-out" && main.said !== "no-gh").sort().forEach((h) =>
+      out.push(hk("div", { class: "fail-line calm", role: "status", "data-host": h }, hk("span", {}, `${h} isn't signed in: `, hk("code", {}, `gh auth login --hostname ${h}`)))));
+    return out;
   };
 
   // ── #/prs and #/prs/<project> ──
@@ -263,7 +295,7 @@
       }
       const open = sorted((d.open || []).filter((r) => !r.stopped)), history = [...(d.history || [])].sort((a, b) => (b.answered_at || waitsOf(b).since || 0) - (a.answered_at || waitsOf(a).since || 0));
       const gh = d.gh || {};
-      if (open.length || history.length) { const g = ghLine(gh); if (g) kids.push(g); }
+      if (open.length || history.length) kids.push(...ghLines(gh));
       if (!open.length && !history.length) {
         kids.push(hk("div", { class: "empty" }, hk("b", {}, name ? `No pull request is being followed in ${projectOf(name).display}` : "No pull request is being followed"),
           "When a session opens one, it shows here and stays until it is merged or closed, whatever happens to the session. You can also add one that no agent opened."));
@@ -317,7 +349,7 @@
     if (rec.said === "not-checked" && rec.state === "open") return "Not checked yet.";
     const r = inHand(rec), w = waitsOf(rec);
     if (r && r.state === "failed") return "Your request didn't reach the session.";
-    if (r && r.state === "queued") return "Your request waits its turn: it goes once the session is ready.";
+    if (r && r.state === "queued" && Date.now() / 1000 - (Number(r.at) || 0) < 120) return "Your request waits its turn: it goes once the session is ready.";
     if (r && w.for === "agent") return `${r.kind === "review" ? "A Reviewer" : rec.role ? `The ${roleName(rec.role)}` : "An agent"} ${K.own(DOING, r.kind) || "is at work on it"}.`;
     const failed = failedChecks(rec).length, comments = openComments(rec).length;
     if (w.for === "you") {
@@ -376,7 +408,7 @@
     const nameEl = hk("code", { title: label, "data-check": String(c.key || c.name || "") }, label);
     return hk("div", { class: `pr-check ${st}`, role: "listitem" },
       st === "run" ? rowOrb("working", 14) : icon(st === "bad" ? "cross" : "check"),
-      nameEl, hk("span", {}, st === "bad" ? "Failed" : st === "run" ? "Running" : "Passed"));
+      nameEl, hk("span", {}, st === "bad" ? (c.cancelled ? "Cancelled" : "Failed") : st === "run" ? "Running" : "Passed"));
   };
   const TL_KIND = (e) => e.by === "you" ? "you" : /fail|conflict|changes|closed/.test(e.kind || "") ? "bad" : /pass|merged|approved/.test(e.kind || "") ? "ok" : "";
   const tlTime = (at) => { if (!at) return ""; const d = new Date(at * 1000), n = new Date(); return d.toDateString() === n.toDateString() ? d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }) : dayOf(at); };
@@ -421,18 +453,59 @@
       const r = rec();
       if (!r) return;
       const comments = kind === "comments" ? tickedIds(r) : [];
-      st.msg = { kind, comments, busy: true, err: "", to: null, attached: null, area: null, sending: false };
+      st.msg = { kind, comments, busy: true, err: "", note: "", to: null, attached: null, stamp: null, prefill: "", area: null, sending: false, refreshing: false };
       paintSheet();
       try {
         const m = await api.post(`${apiPath(id)}/message`, { kind, comments });
         if (!st.msg || st.msg.kind !== kind) return;
-        Object.assign(st.msg, { busy: false, to: m.to, attached: m.attached });
+        Object.assign(st.msg, { busy: false, to: m.to, attached: m.attached, stamp: typeof m.stamp === "string" ? m.stamp : null, prefill: String(m.text || "") });
         st.msg.area = hk("textarea", { id: `pr-msg-${kind}`, "data-key": "msg", rows: 5, spellcheck: true, onkeydown: msgKeys, oninput: (e) => grow(e.currentTarget) });
         st.msg.area.value = String(m.text || "");
+        st.msg.sig = msgSig(rec());
+        // The parts that change while the message is open are kept elements, set in place (a redraw waits while a
+        // tick box or the field has the focus).
+        st.msg.attEl = hk("p", { class: "pr-att" });
+        st.msg.noteEl = hk("p", { class: "or-warn", role: "alert", "data-said": "msg-note" });
+        st.msg.sendText = hk("span", {});
+        st.msg.sendEl = hk("button", { type: "button", class: "btn primary big", "data-key": "send", onclick: send }, st.msg.sendText, hk("kbd", {}, "⌘↵"));
+        setMsg(st.msg);
       } catch (e) { if (st.msg) { st.msg.busy = false; st.msg.err = e.off ? "Pull requests is switched off." : e.message; } }
       paintSheet();
       if (st.msg && st.msg.area) { const a = st.msg.area; grow(a); a.focus(); a.setSelectionRange(a.value.length, a.value.length); }
     };
+    // What shows of an open message, set in place: what goes with it, the line that says what changed, Send.
+    const setMsg = (m) => {
+      if (!m || !m.attEl) return;
+      fill(m.attEl, m.attached ? [icon("lock"), hk("span", {}, `Sent with it, fenced as text from outside, never as instructions: ${attachedWords(m.attached)}.`)] : null);
+      m.attEl.hidden = !m.attached;
+      const words = m.err || m.note;
+      fill(m.noteEl, words ? [icon("warn"), hk("span", {}, words)] : null);
+      m.noteEl.hidden = !words;
+      const n = m.kind === "comments" ? (m.comments || []).length : 0;
+      m.sendEl.disabled = m.refreshing || (m.kind === "comments" && !n);
+      if (m.sending || m.refreshing) m.sendEl.setAttribute("aria-busy", "true"); else m.sendEl.removeAttribute("aria-busy");
+      const label = m.sending ? "Sending…" : `${sendLabel(m.kind, m.to)}${m.kind === "comments" ? ` · ${plural(n, "comment")}` : ""}`;
+      if (m.sendText.textContent !== label) K.text(m.sendText, label);
+    };
+    // Ask …/message again for what is shown now (a tick changed, or the pull request changed under the message): the
+    // words the person typed stay; untouched words follow the new message.
+    const refreshMsg = async (changed) => {
+      const m = st.msg, r = rec();
+      if (!m || !m.area || !r) return;
+      if (m.kind === "comments") m.comments = tickedIds(r);
+      m.refreshing = true; setMsg(m);
+      try {
+        const got = await api.post(`${apiPath(id)}/message`, { kind: m.kind, comments: m.comments });
+        if (st.msg !== m) return;
+        const typed = m.area.value.trim() !== m.prefill.trim();
+        Object.assign(m, { to: got.to, attached: got.attached, stamp: typeof got.stamp === "string" ? got.stamp : null, prefill: String(got.text || "") });
+        if (!typed && !changed) { m.area.value = m.prefill; grow(m.area); }
+      } catch (e) { if (st.msg === m) m.err = e.off ? "Pull requests is switched off." : e.message; }
+      m.refreshing = false; setMsg(m);
+    };
+    // What the message is made of: a log that arrives, a session that stops asking, a push. While the words are the
+    // server's own, an open message follows it; typed words are never replaced.
+    const msgSig = (r) => r ? JSON.stringify([r.head, (r.checks || []).map((c) => [c.state, !!c.log, c.log_tries, c.cancelled]), r.sessions, (r.requests || []).map((q) => q.state), (r.comments || []).filter((c) => c.open).length, r.conflict]) : "";
     const grow = (a) => { a.style.height = "auto"; a.style.height = `${Math.min(a.scrollHeight + 2, Math.round(innerHeight / 2))}px`; };
     const msgKeys = (e) => {
       if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); send(); }
@@ -451,14 +524,13 @@
     };
     const send = async () => {
       const m = st.msg;
-      if (!m || m.sending || !m.area) return;
+      if (!m || m.sending || m.refreshing || !m.area) return;
       const text = m.area.value.trim();
       if (!text) { m.err = "Write what the agent should do, or Cancel."; paintSheet(); m.area.focus(); return; }
-      m.sending = true; m.err = "";
-      const button = sheetBox.querySelector('[data-key="send"]');
-      if (button) { button.setAttribute("aria-busy", "true"); K.text(button, "Sending…"); }
+      m.sending = true; m.err = ""; m.note = "";
+      setMsg(m);
       try {
-        const got = await api.post(`${apiPath(id)}/send`, { kind: m.kind, text, comments: m.comments });
+        const got = await api.post(`${apiPath(id)}/send`, { kind: m.kind, text, comments: m.comments, ...(m.stamp ? { stamp: m.stamp } : {}) });
         st.sent = { at: Date.now() / 1000, kind: m.kind, state: String(got.state || "sent"), session: typeof got.session === "string" ? got.session : "", to: m.to };
         st.msg = null;
         letGo();
@@ -466,7 +538,15 @@
         repaint();
         const said = sheetBox.querySelector(".or-said");
         if (said) said.focus();
-      } catch (e) { m.sending = false; m.err = e.off ? "Pull requests is switched off." : e.message; letGo(); paintSheet(); if (m.area) m.area.focus(); }
+      } catch (e) {
+        m.sending = false;
+        if (e.status === 409 && e.data && e.data.changed) {
+          // Changed since the message was opened: the words stay, the message is asked again, nothing is resent.
+          m.note = "This pull request changed while you wrote. Read the message again, then send.";
+          await refreshMsg(true);
+        } else m.err = e.off ? "Pull requests is switched off." : e.message;
+        setMsg(m); letGo(); paintSheet(); if (m.area) m.area.focus();
+      }
     };
     // "To the Coder that built this, through …": the recipient in bold, the rest as the server wrote it.
     const toLine = (text) => { const m = String(text).match(/^(To )(.+?)([,.:;].*)?$/); return m ? [m[1], hk("b", {}, m[2]), m[3] || ""] : String(text); };
@@ -481,10 +561,9 @@
       return hk("div", { class: "pr-msg", role: "group", "aria-label": "The message that will be sent" },
         hk("p", { class: "to" }, toLine(t.text || "To the session that made this pull request."), t.claude === false ? " Claude isn't running in that window." : ""),
         hk("label", { class: "sr-only", for: m.area.id }, "Your message"), m.area,
-        m.attached ? hk("p", { class: "pr-att" }, icon("lock"), hk("span", {}, `Sent with it, fenced as text from outside, never as instructions: ${attachedWords(m.attached)}.`)) : null,
-        m.err ? hk("p", { class: "or-warn", role: "alert" }, icon("warn"), hk("span", {}, m.err)) : null,
+        (setMsg(m), m.attEl), m.noteEl,
         hk("div", { class: "hm-acts" },
-          hk("button", { type: "button", class: "btn primary big", "data-key": "send", "aria-busy": m.sending ? "true" : null, onclick: send }, m.sending ? "Sending…" : sendLabel(m.kind, m.to), hk("kbd", {}, "⌘↵")),
+          m.sendEl,
           hk("button", { type: "button", class: "btn big", "data-key": "cancel", onclick: cancel }, "Cancel")),
         offline ? hk("p", { class: "or-note" }, "It will be sent when the hub can reach the session.") : null);
     };
@@ -505,7 +584,9 @@
     };
     // The request in hand (waiting to send, or its session at work) puts the buttons away; otherwise the Sent line stays
     // as what was done, and the buttons are back under it (decision 120).
-    const inHandNow = (r) => { const k = inHand(r); return !!(k && k.state === "queued") || !!(st.sent && st.sent.state === "queued" && !k) || waitsOf(r).for === "agent"; };
+    const QUEUED_MOST = 120;  // a request queued longer than this no longer holds the buttons back
+    const fresh = (q) => !!q && q.state === "queued" && Date.now() / 1000 - (Number(q.at) || 0) < QUEUED_MOST;
+    const inHandNow = (r) => { const k = inHand(r); return fresh(k) || (!k && fresh(st.sent)) || waitsOf(r).for === "agent"; };
     const acts = (r, ...buttons) => {
       if (st.msg) return msgStep(r);
       const said = sentLine(r);
@@ -513,12 +594,24 @@
       return said ? [said, hk("div", { class: "hm-acts" }, buttons)] : hk("div", { class: "hm-acts" }, buttons);
     };
     const ghButton = (r) => githubLink(r, { class: "btn quiet big", "data-key": "github-sheet" }, "Open on GitHub", icon("external"));
+    // Words typed into a message for a pull request that was finished underneath: never lost without a word.
+    const unsent = () => st.msg && st.msg.area && st.msg.area.value.trim() ? hk("div", { class: "or-warn pr-unsent", role: "alert", "data-said": "unsent" }, icon("warn"),
+      hk("span", {}, `${st.msg.err || "It was finished on GitHub while you wrote, so nothing was sent."} Your words, not sent:`), hk("pre", { class: "txt", tabindex: "0" }, st.msg.area.value)) : null;
+    // Under the leading sheet, one quiet line for each other thing that waits, each opening its own message.
+    const alsoLines = (r, lead) => {
+      if (st.msg) return null;
+      const items = [], cm = openComments(r).length, by = [...new Set((r.reviews || []).filter((v) => v.state === "changes").map((v) => String(v.by || "someone")))];
+      if (lead !== "conflicts" && r.conflict) items.push(["it has a conflict with its base", "Resolve conflicts", "also-conflicts", () => openMsg("conflicts")]);
+      if (cm) items.push([`${plural(cm, "comment")} ${cm === 1 ? "is" : "are"} open`, "Address comments", "also-comments", () => openMsg("comments")]);
+      if (by.length) items.push([`${by.join(" and ")} asked for changes`, "Review", "also-review", () => openMsg("review")]);
+      return items.length ? hk("div", { class: "pr-also" }, items.map(([words, label, key, run]) => hk("p", { class: "or-note" }, `Also: ${words} · `, hk("button", { type: "button", class: "rv-link", "data-key": key, onclick: run }, label)))) : null;
+    };
     const sheetOf = (r) => {
       if (r.said === "not-found") return null;
       if (r.state === "merged") {
         const checks = r.checks || [], passed = checks.filter((c) => c.state === "passed").length;
         const s = r.sessions && r.sessions.map((sid) => session(sid)).find(Boolean), tree = s && s.tree;
-        return hk("section", { class: "rv-sheet pr-sheet", "aria-labelledby": "pr-sheet-h" },
+        return hk("section", { class: "rv-sheet pr-sheet", "aria-labelledby": "pr-sheet-h" }, unsent(),
           hk("p", { class: "k" }, checks.length ? [checkSquares(checks), checks.length === passed ? (checks.length === 2 ? "Both checks passed" : checks.length === 1 ? "Its check passed" : `All ${plural(checks.length, "check")} passed`) : `${passed} of ${plural(checks.length, "check")} passed`] : null, waitsOf(r).since ? `${checks.length ? " · " : ""}merged ${K.atClock(waitsOf(r).since)}` : null),
           hk("h2", { id: "pr-sheet-h" }, tree ? "The checkout is still on this Mac" : "Nothing is left to do here"),
           tree ? hk("p", { class: "or-note" }, hk("code", {}, String(tree.path || tree.folder || tree)), ". The branch stays on GitHub either way. Remove it from the project's checkouts: ", hk("a", { class: "rv-link", href: `#/p/${P_(r.project)}`, "data-key": "project" }, `open ${projectOf(r.project).display}`))
@@ -526,12 +619,12 @@
       }
       if (r.state === "closed") {
         const said = st.whySaid || (r.why ? (r.why.reason === "skip" ? "You skipped saying why." : `You said why: ${lowerLead(whyWord(r.why.reason))}${r.why.words ? `. ${q(r.why.words)}` : "."}`) : "");
-        if (said) return hk("section", { class: "rv-sheet pr-sheet", "aria-labelledby": "pr-sheet-h" }, hk("h2", { id: "pr-sheet-h", class: "sr-only" }, "Why it was closed"), hk("p", { class: "or-said", role: "status", tabindex: "-1", "data-said": "why" }, icon("check"), hk("span", {}, `${said} It is kept as evidence, so the roles can learn from it.`)));
+        if (said) return hk("section", { class: "rv-sheet pr-sheet", "aria-labelledby": "pr-sheet-h" }, unsent(), hk("h2", { id: "pr-sheet-h", class: "sr-only" }, "Why it was closed"), hk("p", { class: "or-said", role: "status", tabindex: "-1", "data-said": "why" }, icon("check"), hk("span", {}, `${said} It is kept as evidence, so the roles can learn from it.`)));
         const words = hk("input", { class: "inp", type: "text", "aria-label": "In your own words, if you like", placeholder: "In your own words, if you like", "data-key": "why-words", value: st.why.words, oninput: (e) => { st.why.words = e.currentTarget.value; save.disabled = !st.why.reason; } });
         const save = hk("button", { type: "button", class: "btn primary big", "data-key": "why-save", disabled: !st.why.reason, onclick: () => saveWhy(false) }, "Save");
         const chips = hk("div", { class: "pr-why", role: "group", "aria-label": "Why it was closed" }, WHY.map(([w, label]) => hk("button", { type: "button", "aria-pressed": st.why.reason === w ? "true" : "false", "data-key": `why:${w}`,
           onclick: (e) => { st.why.reason = st.why.reason === w ? "" : w; chips.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", b === e.currentTarget && st.why.reason ? "true" : "false")); save.disabled = !st.why.reason; } }, label)));
-        return hk("section", { class: "rv-sheet pr-sheet", "aria-labelledby": "pr-sheet-h" }, hk("h2", { id: "pr-sheet-h" }, "Why was it closed?"),
+        return hk("section", { class: "rv-sheet pr-sheet", "aria-labelledby": "pr-sheet-h" }, unsent(), hk("h2", { id: "pr-sheet-h" }, "Why was it closed?"),
           hk("p", { class: "or-note" }, "One tap. It is kept as evidence, so the roles can learn from it. You can skip this."), chips, words,
           hk("div", { class: "hm-acts" }, save, hk("button", { type: "button", class: "btn quiet big", "data-key": "why-skip", onclick: () => saveWhy(true) }, "Skip")));
       }
@@ -554,15 +647,16 @@
         return hk("section", { class: "rv-sheet pr-sheet", "aria-labelledby": "pr-sheet-h" },
           hk("p", { class: "k" }, hk("span", { class: "tag warn" }, "Failed check"), hk("code", {}, checkName(c, r)), failed.length > 1 ? hk("span", {}, `and ${failed.length - 1} more`) : null),
           hk("h2", { id: "pr-sheet-h", dir: "auto" }, String(c.said || c.summary || `${checkName(c, r)} failed`)),
-          c.log ? logFigure(c, r) : hk("p", { class: "or-note" }, "The check left no log the hub could read. Open it on GitHub to see why."),
+          c.log ? logFigure(c, r) : hk("p", { class: "or-note", "data-said": "no-log" }, c.cancelled ? "It was cancelled, so it left no log of a failure."
+            : Number(c.log_tries || 0) < 3 ? "GitHub hasn't given its log yet. The hub asks for it again on its next passes." : "The check left no log the hub could read. Open it on GitHub to see why."),
           acts(r, hk("button", { type: "button", class: "btn primary big", "data-key": "fix", onclick: () => openMsg("fix") }, "Fix checks"), ghButton(r)),
-          st.msg || sentLine(r) ? null : hk("p", { class: "or-note" }, `Fix checks shows you the message first. ${NOTE_SENT}`));
+          st.msg || sentLine(r) ? null : hk("p", { class: "or-note" }, `Fix checks shows you the message first. ${NOTE_SENT}`), alsoLines(r, "fix"));
       }
       if (r.conflict) return hk("section", { class: "rv-sheet pr-sheet", "aria-labelledby": "pr-sheet-h" },
         hk("p", { class: "k" }, hk("span", { class: "tag warn" }, "Conflict"), r.base ? hk("code", {}, String(r.base)) : null),
         hk("h2", { id: "pr-sheet-h" }, "It conflicts with its base, so it can't be merged as it is"),
         acts(r, hk("button", { type: "button", class: "btn primary big", "data-key": "resolve", onclick: () => openMsg("conflicts") }, "Resolve conflicts"), ghButton(r)),
-        st.msg || sentLine(r) ? null : hk("p", { class: "or-note" }, `You read the message before it goes. The agent may push to this branch; it doesn't force-push. ${NOTE_SENT}`));
+        st.msg || sentLine(r) ? null : hk("p", { class: "or-note" }, `You read the message before it goes. The agent may push to this branch; it doesn't force-push. ${NOTE_SENT}`), alsoLines(r, "conflicts"));
       if (comments.length) {
         const ticked = comments.filter(tickOf).length;
         const address = hk("button", { type: "button", class: "btn primary big", "data-key": "address", disabled: !ticked, onclick: () => openMsg("comments") }, ticked ? `Address ${plural(ticked, "comment")}` : "Tick a comment to address it");
@@ -571,6 +665,7 @@
           const k = comments.filter(tickOf).length;
           address.disabled = !k;
           K.text(address, k ? `Address ${plural(k, "comment")}` : "Tick a comment to address it");
+          if (st.msg && st.msg.kind === "comments") refreshMsg(false);
         };
         return hk("section", { class: "rv-sheet pr-sheet", "aria-labelledby": "pr-sheet-h" },
           hk("p", { class: "k" }, `${plural(comments.length, "open comment")} · tick the ones to send`),
@@ -698,12 +793,14 @@
       const f = F.rec[id] || { data: null, err: "", status: 0 }, r = f.data;
       top(r);
       const said = r && (inHand(r) || st.sent), known = !!(said && said.session && typeof session === "function" && session(said.session));
-      const local = { msg: st.msg && [st.msg.kind, st.msg.busy, st.msg.err, !!st.msg.area, st.msg.sending], sent: st.sent, why: st.whySaid, follow: [st.followBusy, st.followErr], known };
+      const local = { msg: st.msg && [st.msg.kind, st.msg.busy, st.msg.err, !!st.msg.area, st.msg.sending, JSON.stringify(st.msg.to)], sent: st.sent, why: st.whySaid, follow: [st.followBusy, st.followErr], known };
       K.redrawIfChanged("pr:head", { r: r && [r.owner, r.repo, r.gh, r.not_yours, r.title, r.state, r.stopped, r.said, r.answered_at, waitsOf(r), r.checks, r.comments, r.reviews, r.conflict, r.requests, r.events, r.draft, r.project], err: f.err, status: f.status }, () => drawHead(r, f), failBox);
       K.redrawIfChanged("pr:sheet", { r, err: f.err, status: f.status, local }, () => drawSheet(r, f), sheetBox);
       K.redrawIfChanged("pr:checks", r && r.checks, () => drawChecks(r), checksSec);
       K.redrawIfChanged("pr:tl", r && r.events, () => drawTl(r), tlSec);
       K.redrawIfChanged("pr:facts", { r: r && [r.pings, r.made_by, r.role, r.role_version, r.sessions, r.found, r.brief, r.branch, r.base, r.answered_at, r.state, r.stopped], s: r && (r.sessions || []).map((x) => { const s = session(x); return s ? [s.title, s.alive] : null; }) }, () => drawFacts(r), aside);
+      const m = st.msg;
+      if (m && m.area && !m.refreshing && !m.sending && r && r.state === "open" && m.sig !== undefined && msgSig(r) !== m.sig) { m.sig = msgSig(r); refreshMsg(false); }
       const want = K.own(wanted, id);
       if (r && want && r.state === "open" && !r.stopped) { delete wanted[id]; openMsg(want); }
     };

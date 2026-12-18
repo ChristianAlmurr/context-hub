@@ -97,6 +97,13 @@ def seed_all():
                     "why": "Claude wasn't ready in that session within 90 seconds, so nothing was sent. Try again once it is open."}])
     copy("tidepool", 146, "tidepool", title="A request that waits for its session", checks=failed, waits={"for": "you", "why": "a check failed", "since": now - 800},
          requests=[{"at": now - 30, "kind": "fix", "to": "To the session that made it, resumed for this.", "how": "session", "state": "queued", "session": "5eed0146", "head": "0146cafe"}])
+    copy("tidepool", 148, "tidepool", title="A request queued since yesterday", checks=failed, waits={"for": "you", "why": "a check failed", "since": now - 86400 * 2},
+         requests=[{"at": now - 26 * 3600, "kind": "fix", "to": "To the session that made it.", "how": "session", "state": "queued", "session": "5eed0148", "head": "0148cafe"}])
+    many = [{"id": f"r8{i:02d}", "by": "tomas", "can_write": True, "file": f"src/part{i}.js", "line": i + 1, "words": f"Rename this, part {i}.", "code": "", "at": "2026-12-18T09:00:00Z", "open": True} for i in range(11)]
+    copy("harbor-api", 149, "harbor-api", title="Everything waits at once", checks=failed, conflict=True, comments=many, waits={"for": "you", "why": "a check failed", "since": now - 500},
+         reviews=[{"id": "v801", "by": "tomas", "can_write": True, "state": "changes", "at": "2026-12-18T09:00:00Z"}])
+    nolog = [{"name": "build", "state": "failed", "at": "2026-12-18T09:00:00Z", "link": "", "key": "actions:ci:build", "workflow": "ci", "job": 71500, "log_tries": 0}]
+    copy("harbor-api", 150, "harbor-api", title="A failed check with no log yet", checks=nolog, waits={"for": "you", "why": "a check failed", "since": now - 300})
     copy("atlas-notes", 147, "atlas-notes", title="Two checks with one name", waits={"for": "you", "why": "a check failed", "since": now - 400},
          checks=[{"name": "test", "workflow": "CI", "state": "failed", "at": "2026-12-18T09:00:00Z", "link": "", "log": "E   AssertionError: page 2 missing"},
                  {"name": "test", "workflow": "Nightly", "state": "passed", "at": "2026-12-18T09:00:00Z", "link": ""}])
@@ -152,7 +159,7 @@ def as_pr(r):
                          checks=checks, reviews=reviews, threads=threads, comments=plain)
 
 
-def mirror(mode="ok", extra=None):
+def mirror(mode="ok", extra=None, hosts=None):
     """The stand-in gh's scenario from the records on disk (not the one GitHub no longer has), in `mode`."""
     prs, forbidden, logs = {}, [], {}
     for path in (LAB.state / "prs").glob("*__*__*__*.json"):
@@ -163,7 +170,7 @@ def mirror(mode="ok", extra=None):
             prs[r["id"]] = as_pr(r)
             logs.update({str(job_of(r, i)): log_lines(c["name"], c["log"]) for i, c in enumerate(r.get("checks") or []) if c.get("log")})  # gh run view --log-failed
     prs.update(extra or {})
-    LAB.gh({**standin_gh.scenario(prs, login="mira", mode=mode, logs=logs), "forbidden": forbidden})
+    LAB.gh({**standin_gh.scenario(prs, login="mira", mode=mode, logs=logs), "forbidden": forbidden, "hosts": hosts or {}})
 
 
 GALLERY = [
@@ -177,7 +184,7 @@ GALLERY = [
     ("Gone from GitHub", "#/pr/saltmarsh/harbor-api/4"), ("Hostile names", "#/pr/saltmarsh/tidepool/140"), ("Not followed here", "#/pr/saltmarsh/tidepool/999"),
     ("No such address", "#/pr/nothing"), ("No access", "#/pr/saltmarsh/atlas-notes/17"), ("Set aside: not yours", "#/pr/saltmarsh/tidepool/143"),
     ("No project here", "#/pr/saltmarsh/harbor-api/144"), ("A request that failed", "#/pr/saltmarsh/tidepool/145"), ("A request waiting", "#/pr/saltmarsh/tidepool/146"),
-    ("Two checks, one name", "#/pr/saltmarsh/atlas-notes/147"), ("GitHub's own spelling", "#/pr/SaltMarsh/TidePool/142"),
+    ("Two checks, one name", "#/pr/saltmarsh/atlas-notes/147"), ("Queued since yesterday", "#/pr/saltmarsh/tidepool/148"), ("Everything waits", "#/pr/saltmarsh/harbor-api/149"), ("No log yet", "#/pr/saltmarsh/harbor-api/150"), ("GitHub's own spelling", "#/pr/SaltMarsh/TidePool/142"),
 ]
 
 
@@ -225,6 +232,21 @@ def put(values):
     s, d = api("PUT", "/api/settings", values)
     time.sleep(0.4)
     return s
+
+
+def REQ_INIT(req):
+    """An init script: one record's last request reads as window.__req says ({state, ago} in seconds, or null), set in
+    what the page is answered, so a state the tracker ends by itself within a minute can be looked at."""
+    return """window.__req = %s; (() => { const real = window.fetch;
+      window.fetch = async (u, o) => {
+        const got = await real(u, o), url = String(u);
+        if (window.__req && /\/api\/prs\/.+\/\d+$/.test(url) && (!o || !o.method || o.method === 'GET') && got.ok) {
+          const d = await got.clone().json(), r = d.requests || [];
+          if (r.length) Object.assign(r[r.length - 1], { state: window.__req.state, at: Date.now() / 1000 - window.__req.ago });
+          return new Response(JSON.stringify(d), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        }
+        return got;
+      }; })();""" % req
 
 
 def tab(width=1440, mobile=False, **kw):
@@ -333,7 +355,7 @@ try:
         "#/pr/saltmarsh/tidepool/143": ("Someone else opened this pull request.", "Opened by drive-by-dev, not by you: the session only looked at it"),
         "#/pr/saltmarsh/harbor-api/144": ("It waits for a reviewer.", "No project here"),
         "#/pr/saltmarsh/tidepool/145": ("Your request didn't reach the session.", "Claude wasn't ready in that session within 90 seconds"),
-        "#/pr/saltmarsh/tidepool/146": ("Your request waits its turn", "Waiting to send"),
+        "#/pr/saltmarsh/tidepool/146": ("", "A request that waits for its session"),  # the tracker ends a queued request by itself: sent or failed by now
         "#/pr/saltmarsh/atlas-notes/147": ("A check failed. It waits for you.", "test · CI"),
         "#/pr/SaltMarsh/TidePool/142": ("It waits for a reviewer.", "SaltMarsh/TidePool #142"),
         "#/pr/SALTMARSH/TIDEPOOL/128": ("A check failed. It waits for you.", "Fix checks"),
@@ -541,12 +563,13 @@ try:
     c.click("[data-key=try-again]")
     check("…Try again opens the message again", c.wait("document.querySelector('.pr-msg textarea')?.value.length > 10", 5))
     br.close(c)
-    c = look("#/pr/saltmarsh/tidepool/146", "document.querySelector('[data-said=queued]')")
+    # The tracker ends a queued request by itself within a minute when its session doesn't take the words, so the
+    # record's last request is set as the page reads it (window.__req: the state and age of the last request).
+    c = tab(init=REQ_INIT("{ state: 'queued', ago: 5 }"))
+    br.load(c, "#/pr/saltmarsh/tidepool/146", "document.querySelector('[data-said=queued]')")
     check("a request waiting for a resumed session: 'Waiting to send', not 'Sent'", "Waiting to send" in (c.js("document.querySelector('[data-said=queued]').textContent") or ""))
-    path = LAB.state / "prs" / "github.com__saltmarsh__tidepool__146.json"
-    r = json.loads(path.read_text())
-    r["requests"][-1].update(state="sent", at=time.time())  # pressed after GitHub's last word (the seed's press predates the loop's first answer)
-    path.write_text(json.dumps(r, indent=1))
+    check("…its buttons away while it waits to send", not c.js("!!document.querySelector('.pr-sheet [data-key=fix]')"))
+    c.js("window.__req = { state: 'sent', ago: 5 }")
     check("…and once the record says it reached Claude, the page says Sent (the record, not the press)", c.wait("document.querySelector('[data-said=sent]')?.textContent.startsWith('Sent')", 12), c.js("document.querySelector('.pr-sheet')?.innerText"))
     check("…its session idle and the line 'It waits for you': the Sent line stays, Fix checks is back under it",
           "waits for you" in (c.js("document.querySelector('.pr-page .rv-line').textContent") or "") and c.wait("!!document.querySelector('[data-said=sent]') && !!document.querySelector('.pr-sheet [data-key=fix]')", 5), c.js("document.querySelector('.pr-sheet')?.innerText"))
@@ -562,8 +585,9 @@ try:
     reqs = api("GET", "/api/prs/github.com/saltmarsh/harbor-api/8")[1].get("requests") or []
     check("Send pressed twice: one request", len(reqs) == before + 1 and len([u for u in c.requests if u.endswith("/send")]) == 1, [before, len(reqs)])
     br.close(c)
-    s1 = api("POST", "/api/prs/github.com/saltmarsh/harbor-api/9/send", {"kind": "review", "text": "Look at the berth list, please.", "comments": []})
-    s2 = api("POST", "/api/prs/github.com/saltmarsh/harbor-api/9/send", {"kind": "review", "text": "Look at the berth list, please.", "comments": []})
+    stamp = api("POST", "/api/prs/github.com/saltmarsh/harbor-api/9/message", {"kind": "review", "comments": []})[1].get("stamp")
+    s1 = api("POST", "/api/prs/github.com/saltmarsh/harbor-api/9/send", {"kind": "review", "text": "Look at the berth list, please.", "comments": [], "stamp": stamp})
+    s2 = api("POST", "/api/prs/github.com/saltmarsh/harbor-api/9/send", {"kind": "review", "text": "Look at the berth list, please.", "comments": [], "stamp": stamp})
     n9 = len(api("GET", "/api/prs/github.com/saltmarsh/harbor-api/9")[1].get("requests") or [])
     check("…and the same words twice within 5 s, straight to the server: the first answer, sent once", s1[0] == 200 and s1 == s2 and n9 == 1, [s1, s2, n9])
     c = look("#/pr/saltmarsh/tidepool/141", "document.querySelector('[data-key=review]')")
@@ -574,6 +598,103 @@ try:
     check("a stopped tracker refuses a send: its sentence shows", c.wait("document.querySelector('.pr-msg .or-warn')?.textContent.includes('You stopped tracking it')", 5), c.js("document.querySelector('.pr-sheet')?.innerText"))
     api("POST", "/api/prs/github.com/saltmarsh/tidepool/141/follow", {})
     br.close(c)
+
+    # ── 4d. the second review ──
+    # In the page: a recorder of what …/send carries, and a stand-in for the contract's stamp and its 409 until the
+    # tracker's commit lands (…/message answers a stamp; a send can be refused as changed, or as merged).
+    RECORD = """(() => { window.__sends = []; const real = window.fetch; window.__refuse = null;
+      window.fetch = async (u, o) => {
+        const url = String(u);
+        if (url.endsWith('/send')) {
+          window.__sends.push(JSON.parse(o.body));
+          const r = window.__refuse; window.__refuse = null;
+          if (r) return new Response(JSON.stringify(r.body), { status: r.status, headers: { 'Content-Type': 'application/json' } });
+        }
+        const got = await real(u, o);
+        if (url.endsWith('/message') && got.ok) { const d = await got.clone().json(); (window.__stamps = window.__stamps || []).push(d.stamp); }
+        return got;
+      }; })()"""
+    # M1: a tick changed under an open message asks it again; Send carries what is shown.
+    c = look("#/pr/saltmarsh/tidepool/140", "document.querySelector('.pr-cm input')")
+    c.js(RECORD)
+    c.js("[...document.querySelectorAll('.pr-cm input')].find(i => !i.checked).click()")
+    c.click("[data-key=address]")
+    c.wait("document.querySelector('.pr-msg textarea')?.value.length > 10", 5)
+    c.js("[...document.querySelectorAll('.pr-cm input')].filter(i => i.checked).slice(0, 2).forEach(i => i.click())")
+    shown = "[...document.querySelectorAll('.pr-cm input')].filter(i => i.checked).map(i => i.dataset.key.slice(3))"
+    check("M1 a tick changed with the message open: Send's count follows the ticks, once the message is asked again",
+          c.wait(f"(() => {{ const b = document.querySelector('[data-key=send]'); return b && !b.disabled && b.textContent.includes(' · ' + ({shown}).length + ' comment'); }})()", 6), c.js("document.querySelector('[data-key=send]')?.textContent"))
+    ids = c.js(shown) or []
+    c.click("[data-key=send]")
+    c.wait("!!document.querySelector('.or-said')", 8)
+    body = (c.js("window.__sends") or [{}])[-1]
+    check("M1 …and Send carries the ticks shown and the stamp of the message shown, not the first ones", sorted(body.get("comments") or []) == sorted(ids) and bool(body.get("stamp")) and body.get("stamp") == (c.js("window.__stamps") or [None])[-1] and len(c.js("window.__stamps") or []) >= 2, [body, ids, c.js("window.__stamps")])
+    br.close(c)
+    # M3 and S8: a send refused as changed keeps the words, asks the message again, says so, and never resends itself.
+    c = look("#/pr/saltmarsh/harbor-api/210", "document.querySelector('[data-key=review]')")
+    c.js(RECORD)
+    c.click("[data-key=review]")
+    c.wait("document.querySelector('.pr-msg textarea')?.value.length > 10", 5)
+    c.js("window.__refuse = { status: 409, body: { error: 'It changed.', changed: true } }")
+    c.js("(() => { const t = document.querySelector('.pr-msg textarea'); t.focus(); t.setSelectionRange(t.value.length, t.value.length); })()")
+    c.type(" Look at the router first.")
+    c.click("[data-key=send]")
+    check("M3 refused as changed (409): one line says it changed, the typed words stay, the focus is in the field",
+          c.wait("(document.querySelector('[data-said=msg-note]')?.textContent || '').includes('This pull request changed while you wrote. Read the message again, then send.')", 6)
+          and "Look at the router first." in (c.js("document.querySelector('.pr-msg textarea').value") or "") and c.js("document.activeElement?.tagName === 'TEXTAREA'"), c.js("document.querySelector('.pr-msg')?.innerText"))
+    time.sleep(2)
+    check("M3 …the message was asked again, and nothing was resent by itself (S8: a session removed under the message is the same 409)", len(c.js("window.__sends") or []) == 1 and len(c.js("window.__stamps") or []) >= 2, [c.js("window.__sends"), c.js("window.__stamps")])
+    c.click("[data-key=send]")
+    check("M3 …pressed again, it goes, with the new stamp", c.wait("!!document.querySelector('.or-said')", 8) and (c.js("window.__sends") or [{}])[-1].get("stamp") == (c.js("window.__stamps") or [None])[-1], [c.js("window.__sends"), c.js("window.__stamps")])
+    br.close(c)
+    # M3: refused as merged: its sentence, the words not lost, also once the page turns merged.
+    c = look("#/pr/saltmarsh/harbor-api/211", "document.querySelector('[data-key=review]')")
+    c.js(RECORD)
+    c.click("[data-key=review]")
+    c.wait("document.querySelector('.pr-msg textarea')?.value.length > 10", 5)
+    c.js("window.__refuse = { status: 400, body: { error: 'It is merged: nothing more goes to an agent for it.' } }")
+    c.js("(() => { const t = document.querySelector('.pr-msg textarea'); t.focus(); t.setSelectionRange(t.value.length, t.value.length); })()")
+    c.type(" Keep these words.")
+    c.click("[data-key=send]")
+    check("M3 refused as merged: the refusal's sentence shows, the words stay", c.wait("(document.querySelector('[data-said=msg-note]')?.textContent || '').includes('It is merged')", 5) and "Keep these words." in (c.js("document.querySelector('.pr-msg textarea').value") or ""))
+    path = LAB.state / "prs" / "github.com__saltmarsh__harbor-api__211.json"
+    r = json.loads(path.read_text())
+    r.update(state="merged", ended_at=time.time())
+    path.write_text(json.dumps(r, indent=1))
+    c.js("document.activeElement.blur()")
+    check("M3 …and once the page turns merged, the words are still there, said as not sent", c.wait("(document.querySelector('[data-said=unsent]')?.innerText || '').includes('Keep these words.')", 12), c.js("document.querySelector('.pr-sheet')?.innerText"))
+    br.close(c)
+    # M2: never a page with no buttons.
+    for path_, label, req in (("tidepool/148", "a request queued 26 hours ago", "{ state: 'queued', ago: 93600 }"), ("tidepool/145", "a request that failed", "null")):
+        c = tab(init=REQ_INIT(req))
+        br.load(c, f"#/pr/saltmarsh/{path_}", "document.querySelector('.pr-sheet')")
+        check(f"M2 {label}: the buttons are there, under its line", c.wait("!!document.querySelector('.pr-sheet [data-key=fix]') && !!document.querySelector('.pr-sheet [data-said]')", 5), c.js("document.querySelector('.pr-sheet')?.innerText"))
+        br.close(c)
+    # S7: under the leading sheet, a quiet line for each other thing that waits.
+    c = look("#/pr/saltmarsh/harbor-api/149", "document.querySelector('[data-key=fix]')")
+    check("S7 a failed check with a conflict, comments and changes asked for: a line and a button for each",
+          c.js("['also-conflicts', 'also-comments', 'also-review'].every(k => !!document.querySelector(`[data-key=${k}]`))") and "11 comments are open" in (c.js("document.querySelector('.pr-also').innerText") or ""), c.js("document.querySelector('.pr-sheet')?.innerText"))
+    c.click("[data-key=also-conflicts]")
+    check("S7 …each opens its own message step", c.wait("!!document.querySelector('#pr-msg-conflicts')", 5))
+    br.close(c)
+    # A failed check whose log hasn't come: no empty log box, and an open message follows the backend's words.
+    c = look("#/pr/saltmarsh/harbor-api/150", "document.querySelector('[data-key=fix]')")
+    check("a failed check with no log yet: a line says so, and no empty log box", c.wait("!!document.querySelector('[data-said=no-log]')", 5) and not c.js("[...document.querySelectorAll('.pr-page pre.txt')].some(p => !p.textContent.trim())"), c.js("document.querySelector('.pr-checks')?.innerText"))
+    c.click("[data-key=fix]")
+    c.wait("document.querySelector('.pr-msg textarea')?.value.length > 10", 5)
+    before = c.js("document.querySelector('.pr-msg textarea').value") or ""
+    path = LAB.state / "prs" / "github.com__saltmarsh__harbor-api__150.json"
+    r = json.loads(path.read_text())
+    r["checks"][0].update(log="E   KeyError: 'berth'", log_tries=1)
+    path.write_text(json.dumps(r, indent=1))
+    check("…its log arrives with the message open and untouched: the message takes the backend's new words, in place", "couldn't fetch" in before and c.wait("(document.querySelector('.pr-msg textarea')?.value || '').includes('Its log is attached') && document.activeElement?.tagName === 'TEXTAREA'", 15), [before[:90], c.js("document.querySelector('.pr-msg textarea')?.value.slice(0, 90)")])
+    br.close(c)
+    # A part that is a dot or a slash never reaches the server.
+    for bad in ("#/pr/saltmarsh/../128", "#/pr/salt%2Fmarsh/tidepool/128", "#/pr/./tidepool/128"):
+        c = look(bad, "document.querySelector('.pr-page .empty')")
+        asked = [u for u in c.requests if "/api/prs/" in u]
+        check(f"note: {bad} is no such address, and asks the server nothing", "That address names no pull request" in (c.js("document.querySelector('.pr-page').innerText") or "") and not asked, asked)
+        br.close(c)
 
     # ── 5. tick comments → address ──
     c = look("#/pr/saltmarsh/tidepool/131", "document.querySelector('.pr-cm')")
@@ -631,6 +752,7 @@ try:
     c = look("#/pr/saltmarsh/harbor-api/7", "document.querySelector('[data-key=check]')")
     c.click("[data-key=check]")
     check("Check now: GitHub is asked", kit.waited(lambda: len(standin_gh.graphql_calls(LAB.dir / "gh-calls.log")) > calls_before, 15))
+    check("note: the facts' Check now ends within 7 s ('No change' or Check now), not busy", c.wait("(() => { const b = document.querySelector('[data-key=check]'); return b && b.getAttribute('aria-busy') !== 'true' && /^(No change|Check now)$/.test(b.textContent); })()", 7), c.js("document.querySelector('[data-key=check]')?.outerHTML"))
     br.close(c)
     mirror(mode="offline")
     api("POST", "/api/prs/github.com/saltmarsh/harbor-api/7/check", {})
@@ -645,6 +767,13 @@ try:
     c = look("#/prs", "document.querySelector('.pr-row')")
     time.sleep(0.5)
     check("GitHub offline: #/prs says so once", c.wait("(document.querySelector('.pr-main').innerText.match(/can't be reached/g) || []).length === 1", 8), c.js("document.querySelector('.pr-main')?.innerText.slice(0, 200)"))
+    before_n = len([u for u in c.requests if u.endswith("/check")])
+    c.click(".pr-main [data-key=check-now]")
+    if not kit.waited(lambda: len([u for u in c.requests if u.endswith("/check")]) > before_n, 3):
+        c.click(".pr-main [data-key=check-now]")
+    time.sleep(3)
+    posted = [u for u in c.requests if u.endswith("/check")][before_n:]
+    check("note: Check now on #/prs asks once per host, not once per pull request", 1 <= len(posted) <= 2, posted)
     br.close(c)
     mirror(mode="signed-out")
     api("POST", "/api/prs/github.com/saltmarsh/harbor-api/7/check", {})
@@ -657,6 +786,15 @@ try:
     mirror()
     api("POST", "/api/prs/github.com/saltmarsh/harbor-api/7/check", {})
     kit.waited(lambda: api("GET", "/api/prs/github.com/saltmarsh/harbor-api/7")[1].get("said") == "ok", 20)
+    # S6: one other host signed out: a quiet line naming it; github.com's own word stays as it is.
+    mirror(hosts={HELD: "signed-out"})
+    api("POST", f"/api/prs/{HELD}/saltmarsh/harbor-api/10/check", {})
+    kit.waited(lambda: api("GET", f"/api/prs/{HELD}/saltmarsh/harbor-api/10")[1].get("said") == "signed-out", 20)
+    c = look("#/prs", "document.querySelector('.pr-row')")
+    check("S6 one other host signed out: '<host> isn't signed in' with its command, and not 'the GitHub command line isn't signed in'",
+          c.wait(f"(document.querySelector('[data-host=\"{HELD}\"]')?.innerText || '').includes('gh auth login --hostname {HELD}')", 8) and "command line isn't signed in" not in (c.js("document.querySelector('.pr-main').innerText") or ""), c.js("document.querySelector('.pr-main')?.innerText.slice(0, 300)"))
+    br.close(c)
+    mirror()
 
     # ── 9. loading, slow and failed ──
     slow = "const _pf = window.fetch; window.fetch = (u, o) => /\\/api\\/prs/.test(String(u)) ? new Promise((ok, no) => setTimeout(() => _pf(u, o).then(ok, no), 2500)) : _pf(u, o);"
