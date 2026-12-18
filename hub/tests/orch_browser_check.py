@@ -393,6 +393,14 @@ if SEED:
     print(f"{'new':11} {CFG['origin']}/#/p/{NAME}/new")
     sys.exit(0)
 
+# A run makes its own sessions and judges the whole instance (Home's counts, the sidebar), so it starts only on a clean one.
+if not hub_answers():
+    raise SystemExit(f"No instance answers on port {HUB_PORT}: start it, then run this again.")
+theirs = sorted(s_["id"] for s_ in api("GET", "/api/state")[1].get("sessions", []) if s_.get("orch")) + seeded_before()
+if theirs:
+    raise SystemExit(f"The instance already holds orchestrator sessions this run didn't make ({', '.join(sorted(set(theirs))[:5])}): "
+                     "run on a clean instance: stop it, --clear, start it.")
+
 
 # ── The browser ──
 
@@ -967,7 +975,7 @@ try:
     check("your own words reach the role", waited(lambda: ((orch(S["gate"])["gates"]["answered"] or [{}])[0].get("answer") or {}).get("words") == "C, and keep the hints short.", 10), orch(S["gate"])["gates"])
     check("Home says what you answered", c.wait("!!document.querySelector('.hm-answered')?.textContent.includes('C, and keep the hints short')", 15), c.js("document.querySelector('.hm-needs')?.innerText.slice(0,400)"))
     heads = c.js("_heads")
-    check("R3-S5 from the answer until the card folds, its head keeps the role's name, never 'A role'", bool(heads) and all(x.startswith("Designer") for x in heads), heads)
+    check("R3-S5 from the answer until the card folds, its head keeps the role's name, never 'A role'", bool(heads) and all((x or "").startswith("Designer") for x in heads), heads)
     q_t = lambda sid: c.js(f"(() => {{ const b = document.querySelector('[data-key=\"answer:{sid}\"]'); return b ? [[...(b.querySelector('.or-kind')?.childNodes || [])].filter(n => !(n.classList && n.classList.contains('sr-only'))).map(n => n.textContent).join(''), b.textContent] : null; }})()")
     check("S8 a plan's folded row leads with the mark, Plan and the plan's title", c.wait(f"!!document.querySelector('[data-key=\"answer:{S['phone']}\"] .or-kind .mark')") and (q_t(S["phone"]) or ["", ""])[0] == "Plan" and "Three roles, one after another" in (q_t(S["phone"]) or ["", ""])[1], q_t(S["phone"]))
     check("M-Home a session with two things waiting is one row, '· 2 waiting'", c.js(f"document.querySelectorAll('[data-nav=\"{S['two']}\"]').length") == 1 and "· 2 waiting" in (c.js(f"document.querySelector('[data-nav=\"{S['two']}\"]').textContent") or ""), c.js(f"document.querySelector('[data-nav=\"{S['two']}\"]')?.textContent"))
@@ -1607,6 +1615,9 @@ try:
     api("PUT", "/api/settings", {"feature_orchestrator": True})
 
     check("no console errors anywhere", not c.errors, c.errors)
+except Exception as broke:  # a crash is never how a run ends: it is one failure, then the clean-up and the count
+    import traceback
+    check("the run reached its end", False, "".join(traceback.format_exception(broke))[-1500:])
 finally:
     if chrome:
         chrome.terminate()
@@ -1623,3 +1634,4 @@ finally:
     if left:
         print("left behind:", left)
 print(f"--- failures: {failures}")
+sys.exit(1 if failures else 0)
