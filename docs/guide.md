@@ -143,6 +143,17 @@ each step uses. Change any text in place, reorder steps by drag or keyboard, add
 project you pick. Every change is a version you can go back to, a project can have its own version where it must, and
 **Try it** starts the role on a small job. New session's **Run as** starts one session as a role.
 
+**Follow a pull request to its end.** When a hub session opens a pull request, the hub starts following it and keeps
+following until GitHub says it was merged or closed, also after the session is closed or the Mac restarted. Home and
+each project's page list **Pull requests**, those that wait for you first; a session's panel has its own. A pull
+request's page says in one headline what it waits for (you, a reviewer, checks, an agent at work), shows the failed
+check with the useful part of its log, the open comments beside their code, and what happened when. Four buttons each
+show you a message first, which you can edit: **Fix checks**, **Address comments** (the ones you tick), **Resolve
+conflicts** and **Review** (a fresh Reviewer that reports to you and posts nothing on GitHub). The message goes to
+the session that made the pull request; with an orchestrator, to the same role that did that part. Follow one that no
+agent opened by pasting its link; **Stop tracking** asks nothing and can be undone. A ping reaches you with the page
+closed, through the project store's `notify.sh` (Settings › Features › **Pull requests**; needs GitHub's `gh`).
+
 **Record a lesson.** When an agent hits a trap and finds the fix, the protocol in `CLAUDE.md` tells it to write one
 line, with its evidence:
 
@@ -218,6 +229,13 @@ kept. Keep is the default.
   memory per project is shared by every role; the session archive and each memory write record the role, its version
   and its step. What you changed or refused, what a Reviewer found and what was sent back are kept as evidence for
   learning, in `<state>/evidence/`. More in [hub/README.md](../hub/README.md#orchestrator).
+- **Pull requests.** A tracker is a file of its own in the hub's state folder, found from the line Claude Code writes
+  in a session's transcript when the session opens a pull request, never guessed from a branch name. A light loop in
+  the hub's server asks GitHub through `gh` about all open ones in one request, less often when nothing moves, and
+  never guesses that one closed when GitHub can't be reached. What others wrote (comments, logs) is shown as text and
+  reaches an agent only in a file fenced as data from outside, only after your press; a comment from someone who
+  can't write to the repository goes only if you tick it. A session a request starts or resumes asks you before it
+  merges, force-pushes, or comments on GitHub. More in [hub/README.md](../hub/README.md#pull-requests).
 - **Helpers in worktrees.** A helper that Claude Code starts in a worktree of its own (`isolation: "worktree"`, or
   `claude --worktree`) reaches the same memory and starts from the commit of the session that launched it. Two
   settings do it, written by the installer and by every sync: `worktree.symlinkDirectories: ["memory"]` and
@@ -450,6 +468,11 @@ tier, and stores shared between machines (the lock is a local file lock).
   "Changed outside the hub: not your approval"; while the hub isn't running it isn't detected. A role with a shell,
   the Reviewer included, can change files with a command. Auto mode wasn't tested with roles (it needs the real
   model). Claude Code deletes old transcripts after a while; a role whose transcript is gone can't be woken.
+- Pull requests: the "ask before merging, force-pushing or commenting" rules reach only a session that a request
+  started or resumed, not one that was already open, and they match commands, so `sh -c`, `eval`, an alias or a
+  script gets past them; auto mode wasn't tested. Pings are macOS notifications unless you change the store's
+  `notify.sh` to reach a phone; there is no web push. One made by someone else that a session only looked at is set
+  aside, not followed. Only github.com and hosts `gh` is signed in to.
 - A role that names a skill which isn't installed still starts without it. The hub warns on the role's page, before a
   start and in the plan, but can't make Claude Code refuse.
 - Dreams cost usage. The due rule keeps them rare; raise its numbers if they find little.
