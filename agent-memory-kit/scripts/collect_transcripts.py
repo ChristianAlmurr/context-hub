@@ -482,7 +482,7 @@ def collect(a, out: Path, base: Path, timing: dict, again: bool = False):
     (out / dream_proposal.HANDOVER).write_text(dream_proposal.handover(MEM))
     name = dream_proposal.name_for(MEM, timing["collected"])
     # What the dream fills in: the two files it writes, with their names, sections, item shapes and limits, from the script that checks them.
-    (out / proposal_check.PROPOSAL_TEMPLATE).write_text(proposal_check.proposal_template(name))
+    (out / proposal_check.PROPOSAL_TEMPLATE).write_text(proposal_check.proposal_template(name, roles=(out / role_evidence.FILE).exists()))
     (out / proposal_check.SIDE_TEMPLATE).write_text(proposal_check.side_template(name))
     stamp = json.dumps(dict(timing, head=head, proposal=name), indent=1) + "\n"
     if not dream_owner.whole(out, stamp):  # last: the stamp says this run finished. Asked under the store's lock: the person may have released the batch

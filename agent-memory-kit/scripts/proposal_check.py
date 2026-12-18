@@ -74,7 +74,9 @@ SHAPE_ROUNDS = 2  # lists of shape problems one dream is given
 ROUNDS = "_shape-rounds"  # in the batch: how many it has had
 OWN = "Claude's own notes"
 ROLES = "Roles"  # how a role of Context Hub works: the person answers each in the hub (role_evidence.py, hub/hub_learn.py)
-ORDER = ("Summary", needs.HEADING, "Proposed changes", ROLES, "ORG.md and Steering", OWN, "Scratchpads", "Inbox items", "Trend", dream_proposal.UNCHECKED)
+ORDER = ("Summary", needs.HEADING, "Proposed changes", "ORG.md and Steering", OWN, "Scratchpads", "Inbox items", "Trend", dream_proposal.UNCHECKED)
+# With Context Hub's Learning on, `## Roles …` comes after Proposed changes (the template shows it only then).
+SECTIONS = ORDER[:3] + (ROLES,) + ORDER[3:]
 MOVED = ("Rejected", "Not carried over")  # sections and lines that belong in the side file
 MEMORY_LINE = ("add", "edit", "merge")  # the actions whose quoted line is a line memory will hold
 NOT_CARRIED = re.compile(r"^- (?P<note>.+?) — .+ — stale: .+$")
@@ -158,9 +160,30 @@ RUN = re.compile(r"\b(?:run|execute|paste|type)s?:\s*(?!`)", re.I)
 PROPOSAL_TEMPLATE, SIDE_TEMPLATE = "_proposal-template.md", "_side-template.md"  # in the batch: what the dream fills in
 
 
-def proposal_template(proposal: str) -> str:
-    """The proposal as a dream fills it in, for the batch: the sections, the shape of each kind of item and the limits this file checks."""
+def proposal_template(proposal: str, roles: bool = False) -> str:
+    """The proposal as a dream fills it in, for the batch: the sections, the shape of each kind of item and the limits this file checks.
+    `roles`: the batch holds _roles.md (Context Hub's Learning is on for this store), so the template shows `## Roles …` too,
+    after Proposed changes, and the items after it are numbered on from it. Without it the template is as it always was."""
     side = dream_proposal.side_file(proposal)
+    text = _template(proposal, side)
+    if not roles:
+        return text
+    at = text.index("## ORG.md and Steering (yours to change)\n")
+    later = re.sub(r"^- \[ \] (\d+)\. ", lambda m: f"- [ ] {int(m[1]) + 1}. ", text[at:], flags=re.M)
+    return text[:at] + ROLES_TEMPLATE + later
+
+
+ROLES_TEMPLATE = """## Roles (how a role works; your yes is given in the hub)
+<only when memory/dreams/_batch/_roles.md is there. One item per change to a role, in the shape below; nothing else in this section.>
+- [ ] 6. role:<id> — change — "<what would change, as an action>"
+      why: <two sentences> · seen: <k>/<N> sessions · evidence: <session ids or evidence dates>
+      row: <skipped | unskilled | never | unclear>
+      change: <one JSON object: {"op":"gate","step":"<id>","gate":"check","list":[…]}, {"op":"gate","step":"<id>","gate":"wait"}, {"op":"step-add","after":"<id>","step":{"id","name","do","produces","gate"}}, {"op":"step-edit","step":"<id>","field":"do|produces","to":"…"}, {"op":"done-add","text":"…"}, {"op":"instructions","old":"<exact words, or empty to add>","new":"…"}, {"op":"skill","skill":"<name>","how":"may|always|step","step":"<id>"}; a full role's adds "also":[<what is merged or removed>]>
+      watch: <one JSON object: {"kinds":["review-finding",…],"step":"<id>","words":["…"]}, step and words when they narrow it>
+"""
+
+
+def _template(proposal: str, side: str) -> str:
     return f"""<!-- Fill this in and write it to memory/dreams/{proposal}. Don't copy the lines in these brackets.
 The headings are exact and come in this order. Leave out a section that has nothing in it; Summary and Trend are always there, and
 `## {OWN} (auto memory)` whenever you were given notes. Every numbered item is a tick line, then lines indented by six spaces, the
@@ -200,13 +223,6 @@ as the line starts, date included (`- [2026-11-03] The cache`). The Summary's re
 - [ ] 5. project/<file>.md — retire — "<exact line>"
       why: <what replaced it> · evidence: <ids>
       superseded: <what replaced it, in a few words>
-## Roles (how a role works; your yes is given in the hub)
-<only when memory/dreams/_batch/_roles.md is there. One item per change to a role, in the shape below; nothing else in this section.>
-- [ ] 6. role:<id> — change — "<what would change, as an action>"
-      why: <two sentences> · seen: <k>/<N> sessions · evidence: <session ids or evidence dates>
-      row: <skipped | unskilled | never | unclear>
-      change: <one JSON object: {{"op":"gate","step":"<id>","gate":"check","list":[…]}}, {{"op":"gate","step":"<id>","gate":"wait"}}, {{"op":"step-add","after":"<id>","step":{{"id","name","do","produces","gate"}}}}, {{"op":"step-edit","step":"<id>","field":"do|produces","to":"…"}}, {{"op":"done-add","text":"…"}}, {{"op":"instructions","old":"<exact words, or empty to add>","new":"…"}}, {{"op":"skill","skill":"<name>","how":"may|always|step","step":"<id>"}}; a full role's adds "also":[<what is merged or removed>]>
-      watch: <one JSON object: {{"kinds":["review-finding",…],"step":"<id>","words":["…"]}}, step and words when they narrow it>
 ## ORG.md and Steering (yours to change)
 - [ ] 6. <ORG.md or Steering> — add|edit|delete — "<exact new line, exact replacement line, or the line to delete>"
       why: <what is no longer true> · evidence: <the file:line or command that shows it>
@@ -305,9 +321,9 @@ def layout(text: str, own: bool) -> list:
             heading = plain(line[3:])
             if heading.startswith(MOVED):
                 found.append((f"line {at}", "is a section that belongs in the side file, not in the proposal a person ticks"))
-            place = next((n for n, start in enumerate(ORDER) if heading.startswith(start)), None)
+            place = next((n for n, start in enumerate(SECTIONS) if heading.startswith(start)), None)
             if place is not None and place < last:
-                found.append((f"line {at}", f"is out of order: the sections come as {', '.join(ORDER)}"))
+                found.append((f"line {at}", f"is out of order: the sections come as {', '.join(SECTIONS)}"))
             last = max(last, place if place is not None else last)
         elif line.startswith("- Not carried over:"):
             found.append((f"line {at}", "belongs in the side file, under `## Not carried over`"))

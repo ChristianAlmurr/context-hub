@@ -124,9 +124,11 @@ print(json.dumps([role_evidence.since(base, rs)["runs"] for rs in (runs(0), runs
 check("the counter: 0, 8 and 12 runs; two returns in 8; another finding's words don't count; an older version isn't counted", got.stdout.strip() == "[0, 8, 12, 2, 0, 0]", got.stdout + got.stderr[-400:])
 
 # ── proposal_check: the Roles section ──
-TEMPLATE = py("import proposal_check; print(proposal_check.proposal_template('2026-12-18-proposal.md'))").stdout
-check("the template has the Roles section after Proposed changes, with change: and watch:", TEMPLATE.index("## Roles (how a role works; your yes is given in the hub)") > TEMPLATE.index("## Proposed changes")
-      and "      change: <one JSON object" in TEMPLATE and "      watch: <one JSON object" in TEMPLATE, TEMPLATE[:200])
+TEMPLATE = py("import proposal_check; print(proposal_check.proposal_template('2026-12-18-proposal.md', roles=True))").stdout
+PLAIN = py("import proposal_check; print(proposal_check.proposal_template('2026-12-18-proposal.md'))").stdout
+check("with _roles.md, the template has the Roles section after Proposed changes, with change: and watch:, numbered on", TEMPLATE.index("## Roles (how a role works; your yes is given in the hub)") > TEMPLATE.index("## Proposed changes")
+      and "      change: <one JSON object" in TEMPLATE and "      watch: <one JSON object" in TEMPLATE and "- [ ] 6. role:" in TEMPLATE and "- [ ] 7. <ORG.md" in TEMPLATE, TEMPLATE[:200])
+check("without it (Learning off, no hub), the template is as it was: no Roles section", "## Roles" not in PLAIN and "- [ ] 6. <ORG.md" in PLAIN)
 
 
 def proposal(*items, name="2026-12-18-proposal.md"):
