@@ -745,6 +745,33 @@ keeps changing, answering a proposal on Home, a motion moment.
   `ui/templates.js`; `#/brief?t=<id>` is Brief's own page with the template. `window.hubTemplates = {routeOf, page,
   tabFor, inBrief, needRows, needs, palette, keyGroup, chord, on, newSessionLink}`.
 
+**What the review round changed** (18 Dec 2026, review 4 and the designer's pass):
+- The finder never reads a session's `title:`; a session with no `**user**:` entry gives nothing. Archive files are
+  read without newline translation, and a symlink is skipped.
+- A saved brief and the session started from it are one session: by `link.session` (the hub session's
+  `claude_session`), or a first typed message holding the brief's task within two days. That message is replaced by
+  the brief's task. (The kit labels a Brief-started session's first message `**user**:`: slim.py `voice()` makes a
+  message with origin kind "human", or with no origin and no system or sdk `promptSource`, the person's.)
+- A pattern's `key` is the hub's, from its name (`key_of`); a kept template stores it, and a pattern whose key or name
+  words are a template's or a waiting proposal's is kept out ("already kept or waiting"). Roles must be ids of the
+  hub's roles. At most `PROPOSALS_MOST` = 5 proposals a run; the rest counted as "more than five in one run".
+- Ownership: every project (`project: null`) only when two or more ticked projects each have two or more of its
+  sessions; otherwise the project with the most, counting and showing only its quotes. The foreign-word check covers
+  every kept or shown field and notes; dream-ledger words count as foreign for every project. `page(project)` filters
+  notes by project.
+- `ask_text`: a boundary `lines-<8 hex>` drawn per run (again while the text holds it); `<b-project name>` blocks
+  holding `<b-session id day>` blocks and, last in each project's block, its dreams' refusals; one row per line, line
+  breaks as ⏎. Redaction comes before the 1,500-character cut.
+- `<state>/templates/pending.json`: `{name signature: {name, at, lines: [{project, session, day, at, words}]}}`, the
+  checked lines of patterns dropped only for too few sessions or days, given again (marked "seen earlier") for 120 days,
+  at most 40 patterns; a run row counts them in `earlier`. Written only by a run that succeeds.
+- A run catches every exception and ends as failed in words; a job still "finding" past PATIENCE + 300 s is failed. A
+  run that ends while Templates is off writes nothing but its row ("Templates was switched off while it looked.
+  Nothing was kept.").
+- `POST …/used` goes through `the_person`. A PUT sends only the fields the person changed.
+- Pages: `inBrief(...).stops()` is asked by Brief before it sends; with an empty blank nothing is posted. The band's
+  link is "Edit as text". New session's link sits in its quiet row (`.more-agents`).
+
 ## Phase 5. Only if the earlier phases show a need
 
 Not built. Whether it is needed is said at the end of the build, from what phases 1 to 4 showed.

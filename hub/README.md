@@ -709,37 +709,51 @@ templates stay on disk. Design and contract: `docs/design/orchestrator-prs-templ
 
 **Stored.** A template is `<config dir>/templates/<id>.json`, beside `config.json` like the roles (your settings for
 the whole hub): `{id, name, use_when, request, blanks: [{name, hint}], starts, roles, done, project (null: every
-project), home, seen?, quotes?, used, last_used, from: proposal | brief | you, kept_at, edited, versions}`. It saves as
-you type; a pause of ten minutes or more starts a new version, and the one before is kept in `versions` (the last 30),
+project), home, seen?, quotes?, key?, used, last_used, from: proposal | brief | you, kept_at, edited, versions}`. It saves as
+you type, sending only the fields you changed (two open tabs never wipe each other's other fields), and a poll never
+writes over a field you changed or are in; a pause of ten minutes or more starts a new version, and the one before is kept in `versions` (the last 30),
 each of which **Bring it back** restores. Delete moves the file to `templates/removed/`, so Undo brings it back whole.
 The finder's own files are in `<state>/templates/`: `allowed.json` (the projects it may read: none until you tick
 one), `proposals/<id>.json` (answered ones move to `proposals/answered/`), `noes.json`, `cursor.json`, `notes.json`
-(the last run's patterns that aren't a repeated job) and `runs.jsonl` (one row per run: `{at, by, projects, sessions,
-lines, found, kept_out, why, cost, seconds, said, failed?}`).
+(the last run's patterns that aren't a repeated job), `pending.json` (the checked lines of patterns seen too few times
+yet, kept 120 days) and `runs.jsonl` (one row per run: `{at, by, projects, sessions,
+lines, earlier, found, kept_out, why, cost, seconds, said, failed?}`).
 
 **The finder** runs when you press **Find patterns**, or once a week while that switch is on (a light timer thread in
 the server, there only while the switch is on; it runs when the last run is a week old). It reads only what you typed,
 in the projects you ticked, new since the last run:
 
 - the kit archive's `**user**:` and `**user answer**:` entries (`~/.local/state/agent-memory/sessions/<store>/<session>.md`),
-  each session's first task (its `title:`), and the saved briefs' `task`;
+  and the saved briefs' `task`. A session with no `**user**:` entry gives nothing: its `title:` is never read, because
+  the kit falls back to an agent's or a script's prompt for it;
+- a brief and the session started from it (by the brief's link, or a first message holding the brief's task within two
+  days) are one session, and that first message, which Brief wrote and the kit labels `**user**:` like anything typed
+  into Claude Code, is replaced by the brief's task;
 - never a tool's output, an agent's words, a compaction summary, the hub's own prompts, a subagent's file
-  (`<parent>--<stem>.md`), what an orchestrator wrote to a role, or anything of a project you didn't tick.
+  (`<parent>--<stem>.md`), a symlink in the archive folder, what an orchestrator wrote to a role, or anything of a
+  project you didn't tick.
 
-Every line goes through the kit's redaction (`agent-memory-kit/scripts/redact.py`, under each store's own
+Every line goes through the kit's redaction, then is cut to 1,500 characters (so a key across the cut never goes out in part), (`agent-memory-kit/scripts/redact.py`, under each store's own
 `reject.txt`; in a child process, because a store's rule gets a time limit that needs a main thread). A failure there
 stops the run before anything is sent. Then one `claude -p` with no tools, no MCP servers, no hooks, no slash commands
 and no saved session, in an empty folder, with the hub's own system prompt (`templates.md`), a JSON schema and a cap of
 $2.00 (`--max-budget-usd`), as Brief's writer runs; the model is Brief's (Settings › New sessions › Model that writes
-a brief). The lines are fenced as data (`<lines>`, each session with an id, its project and its day), and it is told
-what you refused twice, and what each project's dreams record as refused twice (`dreams/proposals.json`), so it
-doesn't propose them again. With nothing new to read it doesn't run Claude at all and says so.
+a brief). The lines are fenced as data under a boundary drawn for each run (drawn again if a line holds it), one row
+each with its line breaks shown as ⏎, grouped by project and session (an id and a day). It is told what you refused
+twice, and, inside each project's own block only, what that project's dreams record as refused twice
+(`dreams/proposals.json`), so it doesn't propose them again. With nothing new to read it doesn't run Claude at all and
+says so. The lines of a pattern seen too few times are given again in later runs, marked as seen earlier, so a job you
+ask for once a week is found by weekly runs.
 
 **Code decides, not the model.** A pattern is kept only when every quote it gives is found word for word in the lines
 given for the session it names (12 characters at least), and its sessions are three or more on two or more days.
-A pattern seen in one project belongs to that project and may hold no word that only another ticked project's lines
-have, nor another project's name; one seen in two or more ticked projects is offered in every project. A pattern
-refused twice, under its key or its name's words, stays away. Anything dropped is counted in the run's `kept_out`, by
+A pattern is offered in every project only when two or more ticked projects each have two or more of its sessions;
+otherwise it belongs to the project with the most, only that project's quotes count and are shown, and no field that
+is kept or shown (name, when, request, blanks and their hints, done lines, roles, notes) may hold a word that only
+another ticked project's lines or any dream ledger has, nor another project's name. Its key is made by the hub from
+its name; roles that aren't the hub's are dropped. A pattern refused twice, under its key or its name's words, stays
+away, and so does one that is already a template or waiting. A run proposes at most five, those seen in the most
+sessions. Anything dropped is counted in the run's `kept_out`, by
 reason. With none kept the run says it hasn't seen enough ("Two requests looked alike. A pattern needs three sessions on
 two different days."). A pattern that isn't a repeated job (how a kind of work is done, a fact about one project,
 something you always want) becomes one plain line on the page saying where it belongs (a role, project memory,
@@ -766,8 +780,9 @@ to the same pattern and it stays away.
 **Cost.** Each run is one request on your Claude plan: a few cents for a few hundred lines with Sonnet, more with Opus,
 never more than $2.00. The page shows what each run read and found; `runs.jsonl` has its cost.
 
-**Limits.** A later run reads only what is new, so a pattern whose sessions fall on both sides of a run is seen only
-once three of them are new together. At most 120,000 characters are given per run, newest sessions first; the rest
+**Limits.** A later run reads only what is new, except the checked lines of patterns seen too few times yet, which
+are given again for 120 days (at most 40 patterns): a pattern whose first sighting was never quoted by the model isn't
+carried over. At most 120,000 characters are given per run, newest sessions first; the rest
 waits for the next run. The archive is the kit's: a project whose store doesn't archive sessions gives only its briefs.
 A quote is found by its exact words (case and spacing aside), so a pattern the model paraphrased is dropped, not
 fixed. Not built yet (decision 12): answering a proposal in place on Home, the matching line outside Brief, proposing

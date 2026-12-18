@@ -245,8 +245,8 @@ kept. Keep is the default.
   can't write to the repository goes only if you tick it. A session a request starts or resumes asks you before it
   merges, force-pushes, or comments on GitHub. More in [hub/README.md](../hub/README.md#pull-requests).
 - **Templates.** A template is a file beside the hub's config, saved as you type, with its earlier versions. The pattern
-  finder reads only the archive's lines you typed (and what you chose when asked), each session's first task and your
-  saved briefs, in the projects you ticked, new since its last run, through the kit's redaction, then asks Claude once
+  finder reads only the archive's lines you typed (and what you chose when asked) and your saved briefs, a brief
+  and the session it started counted once, in the projects you ticked, new since its last run, through the kit's redaction, then asks Claude once
   with no tools and a $2 cap. Code, not the model, checks each pattern: every quote must be in your lines, three
   sessions on two days, no words of another project. More in [hub/README.md](../hub/README.md#templates).
 - **Helpers in worktrees.** A helper that Claude Code starts in a worktree of its own (`isolation: "worktree"`, or
@@ -486,8 +486,8 @@ tier, and stores shared between machines (the lock is a local file lock).
   script gets past them; auto mode wasn't tested. Pings are macOS notifications unless you change the store's
   `notify.sh` to reach a phone; there is no web push. One made by someone else that a session only looked at is set
   aside, not followed. Only github.com and hosts `gh` is signed in to.
-- Templates: a later pattern search reads only what is new, so a pattern whose three sessions fall on both sides of a
-  search shows up only once three are new together. A quote the model paraphrased is dropped, not fixed. A project
+- Templates: a later pattern search reads only what is new, plus the checked lines of patterns it saw too few times
+  yet (kept 120 days), so a pattern the model never quoted on its first sighting isn't carried over. A quote the model paraphrased is dropped, not fixed. A project
   whose store doesn't archive sessions gives only its briefs. Proposals are answered on the Templates page, not on
   Home, and Brief is the only place that offers a matching template while you type.
 - A role that names a skill which isn't installed still starts without it. The hub warns on the role's page, before a
