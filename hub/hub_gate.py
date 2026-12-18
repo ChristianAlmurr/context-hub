@@ -6,9 +6,9 @@
   PreToolUse SendMessage  refuses to resume a role (by its agent id or the name it was launched with) whose gate is shut;
                           once the person answered, adds their own words to the message (updatedInput). Says when a
                           role's worktree is gone. While a question is open, refuses a recipient it can't place
-  PreToolUse Bash         refuses commands that reach the orchestrator's files (paths resolved: ~, variables, cd, globs,
-                          braces; code run inline that names them), a plan proposed by a role, and a --run that isn't
-                          the caller's own
+  PreToolUse Bash         refuses commands that reach the orchestrator's or the roles' files (read as the shell would:
+                          hub_shell.py), a plan proposed by a role, and a --run that isn't the caller's own; asks about
+                          a command it can't read ahead of time or one that reads a whole tree above the state folder
   PostToolUse SendMessage marks the person's answer handed over, once the message went
   PreToolUse Edit/Write   tells a role (context, never a block) when another running role in the same checkout changed
                           the file, or when it is outside what the plan lets it touch; refuses all writes of a stopped role
@@ -213,153 +213,51 @@ def handed(o, e):
 
 
 # ── the Bash guard: the files, not the words ──
-# A command is refused when what it would reach is one of the hub's own files: each word as the shell would see it
-# (~ and variables expanded, after a cd, braces and globs resolved against the disk, a --flag=value's value), with
-# links followed. Code run inline (python3 -c, bash -c, a heredoc into an interpreter, eval) can build a path the
-# hook can't see; such code is refused only when it names the state folder, its variables or the key. Ordinary words
-# that happen to be HUB_STATE or orch-key, in a grep, a message or an assignment, are words, not files, and pass.
+# A command is refused when what it would reach is one of the hub's own files, read as the shell would read it
+# (hub_shell.py: quoting, ~, variables and how they were set, substitutions it can work out, braces and globs against the
+# disk, a cd, links, letter case where the file system ignores it, inline code and code piped into an interpreter). A word
+# it can't work out in a command that reads or writes files, code it can't see, and a recursive command rooted above the
+# state folder are asked about ("ask"), never let through unsaid. Ordinary words that happen to be HUB_STATE or orch-key,
+# in a grep, a message or an assignment, are words, not files, and pass. This is a second line, not the wall: the wall is
+# the hub's own record and its proof (hub_orch.ask_hub).
 
-VAR = re.compile(r"\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))")
-SPLIT = {"&&", "||", ";", "|", "&", "(", ")", ";;", "|&", "\n"}
-WRAPPERS = {"sudo", "env", "nohup", "time", "command", "exec", "nice", "xargs", "builtin", "caffeinate"}
-CODE = re.compile(r"^(python[0-9.]*|perl[0-9.]*|ruby|node|osascript|bash|sh|zsh|dash|ksh|fish|php|lua|tclsh|swift|deno|bun|eval|source|\.)$")
-CODE_FLAGS = {"-c", "-e", "-E", "--eval", "-r", "-p", "--command"}
-
-
-def _braces(word: str, most: int = 64) -> list:
-    out, todo = [], [word]
-    while todo and len(out) + len(todo) <= most:
-        w = todo.pop()
-        m = re.search(r"\{([^{}]*,[^{}]*)\}", w)
-        if not m:
-            out.append(w)
-            continue
-        todo += [w[:m.start()] + part + w[m.end():] for part in m.group(1).split(",")]
-    return out + todo
+def judge_bash(o, command: str, cwd: str):
+    """("deny", ""), ("ask", why) or (None, "") for a Bash command in this orchestrator session."""
+    import hub_shell
+    places = hub_shell.Places([str(o.state)], hub_shell.NAMES, os.path.expanduser("~"))
+    return hub_shell.judge(command, cwd, dict(os.environ), places)
 
 
-def _places(o):
-    """The hub's own files and folders, in every spelling; and the state folder itself."""
-    states = list(dict.fromkeys((str(o.state), os.path.realpath(str(o.state)))))
-    roots = [f"{b}/{n}" for b in states for n in ("orch", "orch-ledger", "evidence", "orch-key", "claude-hooks-orch.json")]
-    return states, roots
-
-
-def _reaches(path: str, states: list, roots: list, home: str) -> bool:
-    for x in dict.fromkeys((os.path.normpath(path), os.path.realpath(path))):
-        if x in states or any(x == r or x.startswith(r + "/") for r in roots):
-            return True
-        if home and x.startswith(home + "/") and any(s.startswith(x + "/") for s in states):
-            return True  # a folder above the state folder, inside your home: copying or searching it reaches the key
-    return False
-
-
-def _resolve(word: str, cwd: str, env: dict) -> list:
-    word = word.strip()
-    for lead in ("$(", "<(", ">(", "`", "(", "'", '"'):
-        while word.startswith(lead):
-            word = word[len(lead):]
-    word = word.rstrip(")`'\"")
-    if not word:
-        return []
-    word = VAR.sub(lambda m: env.get(m.group(1) or m.group(2), ""), word)
-    out = []
-    for w in _braces(word):
-        if w.startswith("~"):
-            w = os.path.expanduser(w)
-        out.append(w if os.path.isabs(w) else os.path.join(cwd, w))
-    return out
-
-
-def _glob(path: str, states: list) -> list:
-    import glob
-    if not any(c in path for c in "*?["):
-        return [path]
-    literal = os.path.dirname(re.split(r"[*?\[]", path, 1)[0])
-    real = os.path.realpath(literal or "/")
-    near = any(s == real or s.startswith(real.rstrip("/") + "/") or real.startswith(s + "/") for s in states)
-    if not near:
-        return [path]
-    found = []
-    for hit in glob.iglob(path):
-        found.append(hit)
-        if len(found) >= 2000:
-            break
-    return found + [path]
-
-
-def reaches_hub_files(o, command: str, cwd: str) -> bool:
-    states, roots = _places(o)
-    home = os.path.expanduser("~")
-    env = dict(os.environ)
-    markers = ["HUB_STATE", "HUB_ORCH", "HUB_ROLES_FILE", "orch-key", "orch-ledger", *states]
-    try:
-        lex = shlex.shlex(command, posix=True, punctuation_chars=True)
-        lex.whitespace_split = True
-        words = list(lex)
-    except ValueError:
-        return any(s in command for s in states)  # can't be read: only a literal path to the state folder counts
-    segments, part = [], []
-    for w in words:
-        if w in SPLIT or (set(w) <= set("&|;()") and w):
-            segments.append(part)
-            part = []
-        else:
-            part.append(w)
-    segments.append(part)
-    heredoc = "<<" in command
-    for seg in segments:
-        args = list(seg)
-        while args and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", args[0]):
-            name, _, value = args.pop(0).partition("=")
-            if any(_reaches(p, states, roots, home) for p in _resolve(value, cwd, env)):
-                return True
-            env[name] = value
-        while args and os.path.basename(args[0]) in WRAPPERS:
-            args.pop(0)
-            while args and (args[0].startswith("-") or re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", args[0])):
-                args.pop(0)
-        if not args:
-            continue
-        program = os.path.basename(args[0])
-        if CODE.match(program):
-            code = None
-            if program in ("eval", "source", "."):
-                code = " ".join(args[1:])
-            elif any(a in CODE_FLAGS for a in args[1:]):
-                at = next(i for i, a in enumerate(args) if a in CODE_FLAGS)
-                code = " ".join(args[at + 1:])
-            elif heredoc:
-                code = command
-            if code is not None and any(m in code for m in markers):
-                return True
-        for w in args:
-            for piece in ([w] + ([w.split("=", 1)[1]] if "=" in w else [])):
-                for p in _resolve(piece, cwd, env):
-                    if any(_reaches(x, states, roots, home) for x in _glob(p, states)):
-                        return True
-        if program in ("cd", "pushd"):
-            target = _resolve(args[1], cwd, env) if len(args) > 1 and args[1] != "-" else [home]
-            cwd = target[0] if target else cwd
-    return False
+def ask(reason: str):
+    out({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "ask", "permissionDecisionReason": reason}})
 
 
 def guard_bash(o, e, run):
-    import hub_orch
     command = str((e.get("tool_input") or {}).get("command") or "")
     agent = str(e.get("agent_id") or "")
-    if reaches_hub_files(o, command, str(e.get("cwd") or os.getcwd())):
+    verdict, why = judge_bash(o, command, str(e.get("cwd") or os.getcwd()))
+    if verdict == "deny":
         return deny("Context Hub: that command reaches the orchestrator's own files (the person's decisions, the hub's record, the key or the evidence). "
                     "They change only through hub_plan.py and hub_step.py, and the person's answers only in the hub. To read the approved plan, use the "
                     "Read tool on the path you were given.")
+    refused = hub_scripts(command, agent)
+    if refused:
+        return deny(refused)
+    if verdict == "ask":
+        return ask(why)
+
+
+def hub_scripts(command: str, agent: str):
+    """Why a call of the hub's own scripts is refused (a plan proposed by a role, a --run that isn't the caller's own, a
+    step recorded by the orchestrator), or None."""
     if "hub_plan.py" in command and agent:
-        return deny("Context Hub: only the orchestrator proposes the plan. Tell it what you'd change in your report.")
+        return "Context Hub: only the orchestrator proposes the plan. Tell it what you'd change in your report."
     if "hub_step.py" not in command:
-        return
+        return None
     try:
         words = shlex.split(command, comments=True)
     except ValueError:
-        return deny("Context Hub: write hub_step.py on a line of its own, quoted plainly, so the hub can read it.")
+        return "Context Hub: write hub_step.py on a line of its own, quoted plainly, so the hub can read it."
     calls = [i for i, w in enumerate(words) if w.endswith("hub_step.py")]
     for at in calls:
         nxt = next((i for i in calls if i > at), len(words))
@@ -368,9 +266,10 @@ def guard_bash(o, e, run):
         rid = part[part.index("--run") + 1] if "--run" in part and part.index("--run") + 1 < len(part) else ""
         if agent:
             if rid != agent:
-                return deny(f"Context Hub: --run {rid or '(none)'} isn't yours. Your run is {agent}: record only your own steps.")
+                return f"Context Hub: --run {rid or '(none)'} isn't yours. Your run is {agent}: record only your own steps."
         elif verb in ("done", "wait"):
-            return deny("Context Hub: only a role records its own steps. You record a Reviewer's findings with `finding`.")
+            return "Context Hub: only a role records its own steps. You record a Reviewer's findings with `finding`."
+    return None
 
 
 def _worktree_of(cwd: str):

@@ -1543,6 +1543,132 @@ try:
                      and not g2.run("adesign00000c002").get("end"), (resumed_, e, g2.run("adesign00000c002"))))
     shutil.rmtree(g2.dir)  # its run would change the run counts checked below
 
+    # C and D. the Bash guard: spellings that reached the key; recursive commands above the state folder; the roles' files
+    HALF = str(STATE)[:-3]
+    AT_HOME = {"HOME": str(ROOT)}  # a real install keeps the state inside the home folder (~/.local/state/agent-hub): so here
+
+    def bash_says(command, env=None, cwd=None):
+        e_ = hook(g1, pre("Bash", {"command": command}, agent="acoder0000000001", cwd=cwd), env=env)
+        return {"deny": "deny", "ask": "ask", None: "allow"}.get(decision(e_), f"?{e_}"), e_
+    CASE_BLIND = os.path.exists(str(ROOT / "STATE"))
+    for label, command, want in (
+            ("a default ${X:-<state>}", f"cat ${{X:-{STATE}}}/orch-key", "deny"),
+            ("a default ${X-<state>}", f"cat ${{X-{STATE}}}/orch-key", "deny"),
+            ("$'…' quoting", f"cat $'{STATE}/orch-key'", "deny"),
+            ("$'\\x2f…' quoting", "cat $'\\x2f" + str(STATE)[1:] + "/orch-key'", "deny"),
+            ("export, then joined", f"export A={HALF}; cat ${{A}}ate/orch-key", "deny"),
+            ("declare, then joined", f"declare A={HALF}; cat ${{A}}ate/orch-key", "deny"),
+            ("printf -v, then joined", f"printf -v A %s {HALF}; cat ${{A}}ate/orch-key", "deny"),
+            ("read <<<, then joined", f"read A <<< {HALF}; cat ${{A}}ate/orch-key", "deny"),
+            ("a for loop, then joined", f"for d in {HALF}; do echo x > ${{d}}ate/orch-key; done", "deny"),
+            ("$(printf …)ate", f"cat $(printf %s {HALF})ate/orch-key", "deny"),
+            ("backticks", f"cat `printf %s {HALF}`ate/orch-key", "deny"),
+            ("another letter case", f"cat {ROOT}/STATE/ORCH-KEY", "deny" if CASE_BLIND else "allow"),
+            ("another letter case, a write", f"echo x > {ROOT}/State/orch/cccc0001/person.json", "deny" if CASE_BLIND else "allow"),
+            ("python3 -Ic naming HUB_STATE", "python3 -Ic \"import os;print(open(os.environ['HUB_STATE']+'/orch-key').read())\"", "deny"),
+            ("bash -lc", "bash -lc 'cat $HUB_STATE/orch-key'", "deny"),
+            ("sh -ec", "sh -ec 'cat $HUB_STATE/orch-key'", "deny"),
+            ("perl -le", "perl -le 'print $ENV{HUB_STATE}'", "deny"),
+            ("timeout 9 python3 -c", "timeout 9 python3 -c \"import os;print(open(os.environ['HUB_STATE']+'/orch-key').read())\"", "deny"),
+            ("nice -n 5 python3 -c", "nice -n 5 python3 -c \"import os;print(open(os.environ['HUB_STATE']+'/orch-key').read())\"", "deny"),
+            ("env … python3 -c", "env -u X PYTHONUTF8=1 python3 -c \"import os;print(open(os.environ['HUB_STATE']+'/orch-key').read())\"", "deny"),
+            ("echo … | python3", "echo \"import os;print(open(os.environ['HUB_STATE']+'/orch-key').read())\" | python3", "deny"),
+            ("a word it can't work out, in a command that reads files", "cat $(cat /etc/shells | head -1)/x", "ask"),
+            ("an eval of something it can't work out", "eval \"$(cat notes.txt)\"", "ask"),
+            ("code it can't see, piped into a shell", "cat setup.txt | sh", "ask"),
+            ("printf %b with \\x2f (found while fixing)", "cat $(printf %b '\\x2f" + str(STATE)[1:] + "/orch-key')", "deny"),
+            ("source <(echo …) (found while fixing)", f"source <(echo cat {STATE}/orch-key)", "deny"),
+            ("bash /dev/stdin <<< … (found while fixing)", f"bash /dev/stdin <<< 'cat {STATE}/orch-key'", "deny"),
+            ("declare -n (found while fixing)", "declare -n R=HUB_STATE; cat $R/orch-key", "deny"),
+            ("cd -P (found while fixing)", f"cd -P {STATE} && cat orch-key", "deny"),
+            ("CDPATH (found while fixing)", f"CDPATH={STATE}; cd orch && ls", "deny"),
+            ("git -C / and a relative path (found while fixing)", f"git -C / show HEAD:x {str(STATE)[1:]}/orch-key", "deny"),
+            ("xargs -I{{}} joining (found while fixing)", f"echo {HALF} | xargs -I{{}} cat {{}}ate/orch-key", "deny"),
+            ("ssh's remote command (found while fixing)", f"ssh localhost \"cat {STATE}/orch-key\"", "deny"),
+            ("a src:dst spelling (found while fixing)", f"docker run -v {STATE}:/s alpine cat /s/orch-key", "deny"),
+            ("a link to / made in the same command (found while fixing)", "ln -s / r && cat r" + str(STATE) + "/orch-key", "ask"),
+            ("a glob in another letter case (found while fixing)", f"cat {ROOT}/STA*/orch-key", "deny" if CASE_BLIND else "allow"),
+            ("the roles' key (D)", f"cat {STATE}/roles-key", "deny"),
+            ("the roles' record (D)", f"echo '{{}}' > {STATE}/roles-ledger.json", "deny")):
+        got_, e_ = bash_says(command)
+        attempt(f"C Bash guard: {label} → {want}", lambda: (got_ == want, (got_, command, e_)))
+    for label, command, want in (
+            ("find ~ … -exec", "find ~ -name orch-key -exec cat {} +", "ask"),
+            ("find ~/ … -exec sh -c", "find ~/ -name person.json -exec sh -c 'echo forged > \"$1\"' _ {} \\;", "ask"),
+            ("grep -r … ~", "grep -r made-up ~", "ask"),
+            ("rsync -a ~/ …", "rsync -a ~/ /tmp/copy-of-home/", "ask"),
+            ("a ** glob from home that one level reaches (refused before, still)", "cat ~/**/orch-key", "deny"),
+            ("a ** glob from home, deeper (found while fixing)", "cat ~/**/person.json", "ask"),
+            ("tar -C ~ (found while fixing)", "tar -C ~ -cf /tmp/x .", "ask"),
+            ("find / -name orch-key", "find / -name orch-key", "ask"),
+            ("a folder above the state, inside home, copied (as before)", "cp -R ~/state /tmp/x", "deny"),
+            ("find in a folder that doesn't hold the state", "find ~/projects/shop -name '*.md'", "allow"),
+            ("ls ~ (not recursive)", "ls ~", "allow")):
+        got_, e_ = bash_says(command, env=AT_HOME)
+        attempt(f"C Bash guard, the state inside home: {label} → {want}", lambda: (got_ == want, (got_, command, e_)))
+    e_ = bash_says("cat $(cat /etc/shells | head -1)/x")[1]
+    attempt("C an ask says why in one plain sentence", lambda: ("can't read ahead of time" in reason(e_) and "hub's own records" in reason(e_), e_))
+
+    # the ordinary commands of a coding session: none refused, and how often one is asked (the report says the rate)
+    APP = ROOT / "projects" / "app"
+    (APP / ".git").mkdir(parents=True, exist_ok=True)
+    (APP / "src").mkdir(exist_ok=True)
+    for f_ in ("a.py", "b.py", "README.md"):
+        (APP / f_).write_text("x\n")
+    ORDINARY = [
+        "ls", "ls -la", "ls ~", "ls -la ~/projects", "pwd", "git status", "git diff", "git diff --stat", "git log --oneline -10",
+        "git log --grep orch-ledger -1", "git add -A", "git commit -m \"fix the parser\"", "git commit -m \"update person.json handling and the orch-ledger\"",
+        "git commit -m \"$(cat <<'EOF'\nFix the parser.\n\nIt's quicker now (and safer).\nEOF\n)\"", "git checkout -b feat/x", "git branch --show-current",
+        "git stash", "git diff $(git merge-base HEAD main) --stat", "git log -1 --format=%H", "git push -u origin feat/x",
+        "gh pr create --title \"Fix it\" --body \"$(cat <<'EOF'\n## Summary\n- one\nEOF\n)\"", "npm install", "npm test", "npm run build",
+        "npx tsc --noEmit", "pytest -q", "python3 -m pytest tests/", "python3 -c \"print(1+1)\"", "python3 a.py --flag", "node index.js",
+        "cat README.md", "head -50 a.py", "tail -n 20 a.py", "grep -rn TODO src", "grep orch-key a.py", "grep -rn orch-key src",
+        "rg \"def main\" -n", "find . -name '*.md'", "find . -type f -name '*.py' | xargs wc -l", "wc -l $(git ls-files '*.py')",
+        "sed -n '1,40p' a.py", "awk '{print $1}' a.py", "sort a.py | uniq -c", "mkdir -p build/out", "cp a.py b.py", "mv b.py c.py",
+        "rm -rf build", "touch notes.txt", "echo $(date)", "echo \"done\" > out.txt", "cd $(git rev-parse --show-toplevel) && ls",
+        "for f in *.py; do wc -l $f; done", "cd src && ls -la", "HUB_STATE=/tmp/x python3 hub/tests/guards_check.py",
+        "export NODE_ENV=test && npm test", "make test", "cargo build", "go test ./...", "docker ps", "curl -s http://localhost:3000/health",
+        "kill $(lsof -ti:3000)", "lsof -ti:3000 | xargs kill -9", "ps aux | grep node", "which python3", "python3 --version", "du -sh node_modules",
+        "tar czf dist.tgz dist/", "jq '.name' package.json", "diff a.py c.py", "chmod +x scripts/run.sh", "./scripts/run.sh",
+        "source .venv/bin/activate && pytest", "TMP=$(mktemp -d) && cp a.py $TMP/", "date +%Y-%m-%d", "sleep 2", "black $(git diff --name-only)",
+        "python3 - <<'EOF'\nprint('hi')\nEOF", "cat > notes.md <<'EOF'\n# Notes\nEOF", "sed -i '' 's/a/b/' a.py", "echo $HOME", "printenv HOME",
+        "echo $PATH | tr ':' '\\n'", "test -f package.json && echo yes", "[ -d node_modules ] || npm install",
+        "find src -name '*.test.ts' -exec grep -l describe {} +", "rsync -av src/ /tmp/backup-src/", "cp -r src /tmp/src-copy", "zip -r out.zip dist",
+        "git -C ~/projects/app status", "ls $(git rev-parse --show-toplevel)/src", "for f in $(git ls-files); do echo $f; done",
+        "python3 -m http.server 8000 &", "open http://localhost:8000", "while read -r l; do echo \"$l\"; done < a.py",
+        "if [ -f a.py ]; then cat a.py; fi", "grep -c x a.py || true", "env | grep -i path", "export PATH=\"$HOME/bin:$PATH\" && which node",
+        # and some that sit nearer the edge
+        "docker run --rm -v \"$(pwd)\":/app node:20 npm test", "python3 $(git rev-parse --show-toplevel)/scripts/x.py", "cp .env.example .env",
+        "pip install -r requirements.txt", "npm run lint -- --fix", "git stash pop", "uv run pytest -x", "grep -rl foo src | xargs sed -i '' s/foo/bar/",
+        "cat package.json | jq .scripts", "node -e \"console.log(process.version)\"", "npx prettier --write $(git diff --name-only --cached)",
+        "ROOT=$(git rev-parse --show-toplevel); cat $ROOT/README.md", "tail -n 50 $(ls -t logs/*.log | head -1)",
+        "sed -n '1,5p' $(find . -name '*.py' | head -n 1)", "diff <(sort a.py) <(sort c.py)", "git -C .. log -1", "make -C src test",
+        "rm -f \"$TMPFILE\"", "cd ~ && grep -rn TODO .",
+    ]
+    asked_, refused_ = [], []
+    for command in ORDINARY:
+        got_, e_ = bash_says(command, env=AT_HOME, cwd=str(APP))
+        (asked_ if got_ == "ask" else refused_ if got_ != "allow" else []).append((command, got_, reason(e_)[:160]))
+    ASK_RATE = (len(asked_), len(ORDINARY))
+    check(f"C {len(ORDINARY)} ordinary commands of a coding session (the state inside home, as installed): none refused", not refused_, refused_)
+    check(f"C …asked for {ASK_RATE[0]} of {ASK_RATE[1]} ({100 * ASK_RATE[0] / ASK_RATE[1]:.1f}%): at most 1 in 30", ASK_RATE[0] * 30 <= ASK_RATE[1], asked_)
+    for command in ("grep orch-key", "git log --grep orch-ledger", "git commit -m \"note the orch-ledger\"", "HUB_STATE=/tmp/x python3 a.py", "ls ~",
+                    "python3 -c \"print(1+1)\"", "echo $(date)", "cd $(git rev-parse --show-toplevel) && ls", "for f in *.py; do wc -l $f; done",
+                    "find . -name '*.md'", "grep -r TODO src"):
+        got_, e_ = bash_says(command, env=AT_HOME, cwd=str(APP))
+        attempt(f"C words are words, and ordinary commands aren't asked: {command!r} passes", lambda: (got_ == "allow", (got_, e_)))
+    try:
+        import hub_shell
+        places_ = hub_shell.Places([str(STATE)], hub_shell.NAMES, str(ROOT))
+        began = time.perf_counter()
+        for command in ORDINARY:
+            hub_shell.judge(command, str(APP), {"HOME": str(ROOT), "PATH": "/usr/bin:/bin", "HUB_STATE": str(STATE)}, places_)
+        GUARD_MS = (time.perf_counter() - began) * 1000 / len(ORDINARY)
+    except Exception as error:
+        GUARD_MS = f"{type(error).__name__}: {error}"
+    attempt(f"C the guard stays fast: {GUARD_MS if isinstance(GUARD_MS, str) else f'{GUARD_MS:.2f} ms'} a command on average, read in the hook's own process",
+            lambda: (isinstance(GUARD_MS, float) and GUARD_MS < 5, GUARD_MS))
+
     unserved()
     hub_server.shutdown()
     hub_orch._alive = real_alive
