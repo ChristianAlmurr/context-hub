@@ -8286,6 +8286,31 @@ check "memory proof: and one with no sign-in to give the sessions" '! PATH=$T/pr
 PATH=$T/proof:$PATH ANTHROPIC_API_KEY=x python3 $KIT/eval/memory_proof.py --run --budget 5 --runs 1 --out $T/proof/rows.json > $T/proof/live 2>&1
 check "memory proof: a run grades every task in both arms, and a claude that does nothing passes none" '[ "$(wc -l < $T/proof/ran | tr -d " ")" = 10 ] && grep -q "^all  *0/5  *0/5$" $T/proof/live && python3 -c "import json, sys; assert len(json.load(open(sys.argv[1]))[\"rows\"]) == 10" $T/proof/rows.json'
 
+# ── the orchestrator proof (eval/orchestrator_proof.py): a plain session against an orchestrator. Its dry run, its refusals, a run
+# with a claude that does nothing, and a rehearsal of both arms with the real Claude Code and the stand-in model. No model is ever called. ──
+OP=$KIT/eval/orchestrator_proof.py
+mkdir -p $T/oproof; printf '#!/bin/sh\necho ran >> %s\nprintf %s\n' "$T/oproof/ran" "'{\"type\": \"result\", \"is_error\": false, \"total_cost_usd\": 0.01, \"num_turns\": 1, \"result\": \"nothing\"}'" > $T/oproof/claude; chmod 755 $T/oproof/claude
+if [ -f $KIT/../hub/hub_orch.py ]; then
+PATH=$T/oproof:$PATH python3 $OP > $T/oproof/dry 2>&1; ODRY=$?
+check "orchestrator proof: the dry run passes its own checks (each task's check fails as the repo is and passes on a solution; the hub's own files; the eval's answers accepted by the hooks), starts no Claude" '[ $ODRY -eq 0 ] && ! grep -q WRONG $T/oproof/dry && grep -q "^ok    .*a role launched before the person approves is refused" $T/oproof/dry && grep -q "^ok    .*the same launch is allowed" $T/oproof/dry && grep -q "nothing was spent" $T/oproof/dry && [ ! -e $T/oproof/ran ] || { cat $T/oproof/dry; false; }'
+check "orchestrator proof: it says what a run costs at most, and prints both arms' commands" 'grep -q "A run would start 10 Claude sessions: 5 tasks, 2 arms, once each, at most \$3 a session" $T/oproof/dry && grep -q "so \$30 at most" $T/oproof/dry && [ "$(grep -c -- "--settings [^ ]* --permission-mode acceptEdits .*--max-budget-usd 3.00" $T/oproof/dry)" = 2 ] && grep -q -- "--max-budget-usd 3.00 --append-system-prompt-file [^ ]* --agents" $T/oproof/dry'
+check "orchestrator proof: a run without a budget that covers it is refused, and one with no sign-in" '! PATH=$T/oproof:$PATH ANTHROPIC_API_KEY=x python3 $OP --run > $T/oproof/no 2>&1 && ! PATH=$T/oproof:$PATH ANTHROPIC_API_KEY=x python3 $OP --run --budget 29 >> $T/oproof/no 2>&1 && ! env -u ANTHROPIC_API_KEY -u CLAUDE_CODE_OAUTH_TOKEN PATH=$T/oproof:$PATH python3 $OP --run --budget 30 >> $T/oproof/no 2>&1 && [ "$(grep -c "Nothing was started" $T/oproof/no)" = 3 ] && grep -q "signed in" $T/oproof/no && [ ! -e $T/oproof/ran ]'
+mkdir -p $T/oproof/alone/kit/eval; cp $OP $T/oproof/alone/kit/eval/
+check "orchestrator proof: a kit used without the hub beside it says so and starts nothing" '! python3 $T/oproof/alone/kit/eval/orchestrator_proof.py > $T/oproof/alone.out 2>&1 && grep -q "the hub isn.t beside the kit" $T/oproof/alone.out && grep -q "Nothing was started" $T/oproof/alone.out'
+PATH=$T/oproof:$PATH ANTHROPIC_API_KEY=x python3 $OP --run --budget 2 --each 1 --task tiny-fix --out $T/oproof/out > $T/oproof/live 2>&1
+check "orchestrator proof: a run with a claude that does nothing: one session per arm, nothing passes, the report, the diffs and verdicts.md are written" '[ "$(wc -l < $T/oproof/ran | tr -d " ")" = 2 ] && grep -q "| tiny-fix | plain | failed |" $T/oproof/out/report.md && grep -q "| tiny-fix | orchestrator | failed |" $T/oproof/out/report.md && [ -f $T/oproof/out/tiny-fix/plain/diff.patch ] && [ -f $T/oproof/out/tiny-fix/orchestrator/report.md ] && [ -f $T/oproof/out/verdicts.md ] || { cat $T/oproof/live; false; }'
+CLAUDE=${CLAUDE:-$CLAUDE_FOUND} python3 $OP --rehearse > $T/oproof/rehearse 2>&1; ORH=$?
+while IFS= read -r line; do case $line in "PASS  "*) ok "${line#PASS  }";; "FAIL  "*) no "${line#FAIL  }";; "SKIP  "*) echo "$line";; esac; done < $T/oproof/rehearse
+check "orchestrator proof: the rehearsal ran and passed, or was skipped for want of claude" '[ $ORH -eq 0 ] && { tail -1 $T/oproof/rehearse | grep -q "^--- orchestrator proof rehearsal: failures: 0$" || grep -q "^SKIP  the rehearsal needs claude" $T/oproof/rehearse; } || { tail -20 $T/oproof/rehearse; false; }'
+else
+echo "SKIP  orchestrator proof: the hub isn't beside the kit, so there is no orchestrator to compare"
+fi
+
+# ── Context Hub's roles (scripts/roles.py, tests/test-roles.py): a scratchpad per helper, the role in the log and the archive ──
+python3 $KIT/tests/test-roles.py > $T/roles.log 2>&1; RL=$?
+while IFS= read -r line; do case $line in "PASS  "*) ok "${line#PASS  }";; "FAIL  "*) no "${line#FAIL  }";; esac; done < $T/roles.log
+check "roles: every check of the roles ran and passed" '[ $RL -eq 0 ] && tail -1 $T/roles.log | grep -qE "^--- roles: [0-9]+ checks, failures: 0$" || { tail -20 $T/roles.log; false; }'
+
 # ── helpers in worktrees of their own, with the real Claude Code and the stand-in model (tests/test-worktrees.py): offline, no cost ──
 WT_BEGAN=$(date +%s)
 CLAUDE=${CLAUDE:-$CLAUDE_FOUND} JJ=$JJ python3 $KIT/tests/test-worktrees.py > $T/worktrees.log 2>&1; WT=$?

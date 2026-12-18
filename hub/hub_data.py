@@ -69,6 +69,18 @@ def prepare():
     # (Claude Code merges lists and the worktree object); baseRef here wins over the repo's, for hub sessions only (these
     # settings come before the project's). Sessions started outside the hub keep the repo's own baseRef.
     tree = {"worktree": {"symlinkDirectories": ["memory"], "baseRef": "head"}}
+    # Roles are the person's settings (beside this instance's config): no session the hub starts may change them, by any
+    # tool. Absolute rules start with // (Claude Code reads a single / as relative to the settings file). Edit rules
+    # cover every file-editing tool; Claude Code 2.1.351 ignores Write(path) rules, and warns of each at every start.
+    roles_dir = Path(os.path.realpath(CONFIG)).parent / "roles"
+    roles_deny = [f"Edit(/{roles_dir}/**)"]
+    # The orchestrator's and the roles' own files under the state folder (an approved plan, a role's text) are the hub's.
+    roles_deny += [f"Edit(/{path}/orch/**)" for path in dict.fromkeys((str(STATE), os.path.realpath(STATE)))]
+    # Their keys and records: the keys are never read, the records never written, by any session the hub starts.
+    roles_deny += [rule for path in dict.fromkeys((str(STATE), os.path.realpath(STATE))) for rule in (
+        f"Read(/{path}/roles-key)", f"Edit(/{path}/roles-key)", f"Edit(/{path}/roles-ledger.json)",
+        f"Read(/{path}/orch-key)", f"Edit(/{path}/orch-key)", f"Edit(/{path}/orch-ledger/**)")]
+    titles["permissions"]["deny"] = roles_deny
     text = json.dumps({**titles, **tree, "hooks": {name: hook for name in names}})
     if not HOOKS.exists() or HOOKS.read_text() != text:  # running sessions read this file, so it is never seen half written
         spare = HOOKS.with_suffix(".tmp")
@@ -84,11 +96,17 @@ def prepare():
     deny = deny or ["Edit(~/agent-memory/*/ORG.md)", "Edit(~/agent-memory/*/STEERING.md)", "Edit(~/agent-memory/*/INDEX.md)", "Edit(~/agent-memory/*/CHANGELOG.md)",
                     "Edit(~/agent-memory/*/project/**)", "Edit(~/agent-memory/*/dreams/*-applied.json)", "Bash(chflags *)"]
     guard = {"matcher": "Bash", "hooks": [{"type": "command", "command": f"python3 {shlex.quote(str(KIT / 'scripts' / 'guard_memory.py'))}"}]}
-    hub_text = json.dumps({"permissions": {"deny": deny}, **tree, "hooks": {name: hook + ([guard] if name == "PreToolUse" else []) for name in names}})
+    hub_text = json.dumps({"permissions": {"deny": deny + roles_deny}, **tree, "hooks": {name: hook + ([guard] if name == "PreToolUse" else []) for name in names}})
     if not HUB_SETTINGS.exists() or HUB_SETTINGS.read_text() != hub_text:
         spare = HUB_SETTINGS.with_suffix(".tmp")
         spare.write_text(hub_text)
         os.replace(spare, HUB_SETTINGS)
+    # An orchestrator session's settings: these, plus its gate hooks and the deny rules that keep sessions out of the
+    # person's decisions (hub_orch.session_settings). Written only while the feature is on; a plain session never has them.
+    import hub_orch
+    hub_orch.wire()
+    if hub_orch.available():
+        hub_orch.write_settings(json.loads(text))
 
 
 # ── the person's tier: what only the person may do, done through this hub ──
@@ -1491,6 +1509,19 @@ def start_sessions(body: dict) -> dict:
     mode, model, effort, agent = (str(body.get(key) or "") for key in ("mode", "model", "effort", "agent"))
     # A start that doesn't say (a phone's Open Claude, a script) takes the hub's own defaults from Settings.
     mode, model, effort = (str(settings.value(f"default_{key}")) if key not in body else now for key, now in (("mode", mode), ("model", model), ("effort", effort)))
+    # "Run as" a hub role (and the role page's Try it): a normal session with the role's text appended (hub_orch.py).
+    # While roles are off the field is ignored, as any field this hub doesn't know.
+    import hub_orch
+    run_as = None
+    if "role" in body and body.get("role") not in (None, "") and hub_orch.available():
+        if hubwide or kind != "claude" or body.get("agent") or body.get("orchestrator"):
+            raise Refused("A role runs as one Claude session in a project, not with an agent file or as an orchestrator.")
+        run_as = hub_orch.role_for(project, body.get("role"), mode)
+        held = run_as["agent"]  # the role's model and effort are the session's, unless the start says otherwise
+        if "model" not in body and held.get("model") in settings.model_ids():
+            model = held["model"]
+        if "effort" not in body and held.get("effort") in EFFORTS:
+            effort = held["effort"]
     code = body.get("code", False)
     if not isinstance(code, bool):
         raise Refused("Code Mode is either on or off.")
@@ -1505,12 +1536,24 @@ def start_sessions(body: dict) -> dict:
         raise Refused("That agent doesn't exist in this project.")
     if hubwide:
         mode = ""  # permissions are skipped: no mode applies
-    made = []
+    orch = body.get("orchestrator", False)
+    if not isinstance(orch, bool):
+        raise Refused("An orchestrator is either on or off.")
+    if orch:  # a normal session, plus the orchestrator's text, its roles and its hooks (hub_orch.py)
+        import hub_orch
+        if not hub_orch.available():
+            raise Refused("The orchestrator is switched off in Settings › Features.")
+        if hubwide or kind != "claude" or agent or len(tasks) != 1:
+            raise Refused("An orchestrator is one Claude session in a project, without Run as.")
+    made, missing = [], []
     for index, task in enumerate(tasks):
         sid = secrets.token_hex(4)
         title = str(titles[index]) if index < len(titles) else title_from(task, "hub" if hubwide else project) if task else f"{'Hub' if hubwide else project} {sid[:4]}"
         title = title.lstrip("- ")[:80] or project  # a title is passed as a flag value, so it must not look like a flag
         title = claude_name(project, title)  # the hub and Claude call it the same: `<project> · <title>`
+        origin = worktrees.origin_of(repo) if isolate else {}  # what the worktree's branch is measured against later
+        folder = make_worktree(repo, f"{slug(title)}-{sid[:4]}", project) if isolate else repo
+        started = hub_orch.begin(sid, project, repo, folder, task, mode, body) if orch else hub_orch.begin_role(sid, run_as) if run_as else {}
         if kind == "shell":
             command = "exec /bin/zsh -l"
         else:
@@ -1518,24 +1561,27 @@ def start_sessions(body: dict) -> dict:
             if task:
                 cmd.append(" " + task if task.startswith("-") else task)
             name = title
-            cmd += ["--settings", str(HUB_SETTINGS if hubwide else HOOKS), "--name", name, *remote_control(name, code)]
+            cmd += ["--settings", started.get("settings") or str(HUB_SETTINGS if hubwide else HOOKS), "--name", name, *remote_control(name, code)]
             cmd += hub_flags() if hubwide else [ALLOW_BYPASS]
             cmd += ["--permission-mode", mode] if mode else []
             cmd += ["--model", model] if model else []
             cmd += ["--effort", effort] if effort else []
             cmd += ["--agent", agent] if agent else []
-            command = f"{shlex.join(cmd)}; exec /bin/zsh -l"
-        origin = worktrees.origin_of(repo) if isolate else {}  # what the worktree's branch is measured against later
-        folder = make_worktree(repo, f"{slug(title)}-{sid[:4]}", project) if isolate else repo
-        result = tmux("new-session", "-d", "-s", f"hub-{sid}", "-x", "120", "-y", "36", "-c", folder, *session_env(sid, code), command)
+            command = f"{shlex.join(cmd)}{started.get('tail', '')}; exec /bin/zsh -l"
+        missing += started.get("missing") or []
+        outside = started.get("said") or ""
+        result = tmux("new-session", "-d", "-s", f"hub-{sid}", "-x", "120", "-y", "36", "-c", folder, *session_env(sid, code), *started.get("env", []), command)
         if result.returncode != 0:
+            if orch or run_as:
+                hub_orch.abandon(sid)  # what begin() wrote for a session that never started
             raise Refused("The session didn't start: " + result.stderr.strip()[:200])
         (META / f"{sid}.json").write_text(json.dumps({"id": sid, "project": project, "repo": repo, "title": title, "kind": kind,
                                                        "isolate": isolate, "created": time.time(), "task": task[:400], "folder": folder,
                                                        "mode": mode, "model": model, "effort": effort, "agent": agent, "code": code, "named": index < len(titles),
+                                                       **({"orch": True} if orch else {}), **({"role": started["role"]} if run_as else {}),
                                                        **({"tree": {**origin, "branch": f"hub/{Path(folder).name}", **({"placed": True} if Path(folder).parent != Path(repo) / ".claude" / "worktrees" else {})}} if isolate else {})}))
         made.append(sid)
-    return {"ids": made}
+    return {"ids": made, **({"missing": missing, "outside": outside, "dropped": started.get("dropped") or []} if orch else {}), **({"missing": missing, "role": started["role"]} if run_as else {})}
 
 
 def session_meta(sid: str) -> dict:
@@ -2233,13 +2279,15 @@ def resume_session(sid: str):
     hubwide, catching = meta.get("project") == HUB_PROJECT, bool(meta.get("catcher"))
     name = claude_name(meta.get("project", ""), meta["title"])
     code = meta.get("code") is True  # Claude refuses to resume a Code Mode session without it
-    cmd = [CLAUDE, "--resume", claude_id, "--settings", str(HUB_SETTINGS if hubwide or catching else HOOKS), "--name", name, *remote_control(name, code)]
+    import hub_orch
+    again = hub_orch.resume_parts(meta) or hub_orch.role_resume_parts(meta) or {}  # an orchestrator, or a role, gets the same files as at its start (plain while the feature is off)
+    cmd = [CLAUDE, "--resume", claude_id, "--settings", again.get("settings") or str(HUB_SETTINGS if hubwide or catching else HOOKS), "--name", name, *remote_control(name, code)]
     cmd += catcher_flags() if catching else hub_flags() if hubwide else [ALLOW_BYPASS]
     cmd += ["--permission-mode", meta["mode"]] if meta.get("mode") in MODES else []
     cmd += ["--model", meta["model"]] if meta.get("model") in MODELS or meta.get("model") in settings.model_ids() else []
     cmd += ["--effort", meta["effort"]] if meta.get("effort") in EFFORTS else []
     cmd += ["--agent", meta["agent"]] if meta.get("agent") else []
-    result = tmux("new-session", "-d", "-s", target, "-x", "120", "-y", "36", "-c", folder, *session_env(sid, code), f"{shlex.join(cmd)}; exec /bin/zsh -l")
+    result = tmux("new-session", "-d", "-s", target, "-x", "120", "-y", "36", "-c", folder, *session_env(sid, code), *again.get("env", []), f"{shlex.join(cmd)}{again.get('tail', '')}; exec /bin/zsh -l")
     if result.returncode != 0:
         raise Refused("The session didn't start: " + result.stderr.strip()[:200])
     update_meta(sid, lambda m: (m.pop("closed", None), m.pop("closing", None), m.update(resumed=time.time())))
@@ -2870,6 +2918,14 @@ def sessions_state() -> list:
                         print(f"error: snapshot {meta['id']}: {error}", flush=True)
                 folder = meta.get("folder") or meta.get("repo")
                 row["resumable"] = bool(folder and Path(folder).is_dir() and (live is not None or kept.exists()))
+        if isinstance(meta.get("role"), dict):  # a session run as a hub role says which, and which version
+            row["role"] = meta["role"]
+        if meta.get("orch"):  # an orchestrator: its quiet line, and "needs you" while its plan or a role's gate waits (hub_orch.py)
+            try:
+                import hub_orch
+                hub_orch.overlay(meta, row)
+            except Exception as error:  # its files never cost the session its row
+                print(f"error: orchestrator {meta['id']}: {type(error).__name__}: {error}", flush=True)
         if row["state"] != "error":
             row.pop("error", None)
         status.enrich(row, meta, transcript, pane_pid, claude_pid, children)

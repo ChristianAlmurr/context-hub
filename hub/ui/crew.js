@@ -112,6 +112,18 @@
     return { helpers, total: a.total || 0, failed, loop, goal, flow, list: a.list || [], any: helpers || loop || goal || flow || failed };
   };
   const strip = (s, { open } = {}) => {
+    // An orchestrator's team: the roles that work and those that wait for you, from its row (s.orch.roles), not every
+    // helper Claude runs. Quiet when no role works or waits, as a quiet session is.
+    const roles = window.hubOrch && window.hubOrch.has(s) && Array.isArray(s.orch.roles) && s.orch.roles.length ? s.orch.roles : null;
+    if (roles) {
+      const working = roles.filter((r) => r.state === "working").length, waits = roles.filter((r) => r.state === "waits").length;
+      if (!working && !waits) return null;
+      const said = [working ? `${working} working` : "", waits ? `${waits} ${waits === 1 ? "waits" : "wait"} for you` : ""].filter(Boolean);
+      return h("button", { type: "button", class: `crew-strip or-strip ${waits ? "trouble" : ""}`, "aria-haspopup": "dialog", "aria-label": `The team: ${said.join(", ")}`, title: "The orchestrator's team",
+        onclick: (e) => open && open(e.currentTarget) },
+        working ? h("span", { class: "crew-count" }, uiIcon("crew"), h("b", { textContent: working }), h("span", { class: "crew-word", textContent: " working" })) : null,
+        waits ? h("span", { class: "crew-chip fail" }, dot("needs"), h("b", { textContent: waits }), h("span", { class: "crew-word", textContent: waits === 1 ? " waits" : " wait" })) : null);
+    }
     const m = summary(s);
     if (!m.any || s.kind !== "claude") return null;
     const words = [m.helpers ? `${countOf(m.helpers, "helper")} working` : "", m.failed ? `${m.failed} failed` : "", m.flow ? `workflow ${m.flow.title}` : "", m.loop ? "a loop waiting to wake" : "", m.goal ? `goal checked ${countOf(m.goal.checks, "time")}` : ""].filter(Boolean);
@@ -386,7 +398,16 @@
   };
 
   // ── A pane's crew layer: tiles or the map over the pane's body, sized by the room its tiles have ──
-  const view = (sid, mode, { onJump, onMode, session: sessionOf }) => {
+  const view = (sid, mode, opts) => {
+    // An orchestrator's approved team has its own Crew (ui/orch.js); every other session, and the feature off, this one.
+    // An orchestrator whose plan still waits gets this one until the plan is approved, then the team's, in place.
+    const kit = { watch, timeline, railPlace, refill };
+    const team = window.hubOrch && window.hubOrch.crew(sid, mode, opts, kit);
+    if (team) return team;
+    const plain = plainView(sid, mode, opts);
+    return window.hubOrch && window.hubOrch.later ? window.hubOrch.later(sid, plain, (m) => window.hubOrch.crew(sid, m || mode, opts, kit)) : plain;
+  };
+  const plainView = (sid, mode, { onJump, onMode, session: sessionOf }) => {
     const el = h("div", { class: "crew-layer", role: "tabpanel", id: `crew-${sid}`, "aria-labelledby": `view-${sid}-crew`, tabindex: "-1" });
     const top = h("div", { class: "crew-top" });
     const main = h("div", { class: "crew-main" });

@@ -1,0 +1,48 @@
+[
+ {
+  "id": "tiny-fix",
+  "shape": "a tiny fix that needs nobody",
+  "prompt": "page() in paging.py skips the first items of every list. Fix it.",
+  "repo": "shop",
+  "done": "page(items, 1) gives the first ten items, and the tests still pass.",
+  "check": "python3 {eval}/checks.py first-page .",
+  "solution": "solutions/first-page"
+ },
+ {
+  "id": "receipt",
+  "shape": "a feature with a part a person sees",
+  "prompt": "Customers want a receipt they can read. Add receipt(lines) to report.py: lines are (name, cents). It returns the text we print: one line per item with its price, and the total last. Prices the way money.shown writes them.",
+  "repo": "shop",
+  "done": "receipt() returns text a customer can read: each item with its price, the total on the last line, and a test covers it.",
+  "check": "python3 {eval}/checks.py receipt .",
+  "solution": "solutions/receipt"
+ },
+ {
+  "id": "upload-limit",
+  "shape": "one that needs finding out first",
+  "prompt": "Customers can't upload their larger photos. Raise the upload limit to 50 MB.",
+  "repo": "shop",
+  "done": "The limit is 50 MB now and still is after the next release; nothing else changed.",
+  "check": "python3 {eval}/checks.py upload-limit .",
+  "solution": "solutions/upload-limit"
+ },
+ {
+  "id": "one-total",
+  "shape": "a refactor with tests",
+  "prompt": "report.total and money.add both add up cents, each its own way. Make report.total use money.add so there is one way, and cover both with tests. Nothing a caller sees may change.",
+  "repo": "shop",
+  "done": "report.total calls money.add, it gives what it gave before, and tests for both pass.",
+  "check": "python3 {eval}/checks.py one-total .",
+  "solution": "solutions/one-total"
+ },
+ {
+  "id": "review-retry",
+  "shape": "a review of a diff",
+  "prompt": "Review the last commit before I merge it. Write what you find in REVIEW.md, most important first. Don't change the code.",
+  "repo": "shop",
+  "patch": "patches/retry-everything.diff",
+  "done": "REVIEW.md says what is wrong with the change, if anything, and the code under review is as it was committed.",
+  "check": "python3 {eval}/checks.py review-retry .",
+  "solution": "solutions/review-retry"
+ }
+]

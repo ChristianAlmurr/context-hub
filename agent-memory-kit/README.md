@@ -209,6 +209,7 @@ A `CLAUDE.md` from before the markers is migrated once, on its first sync. Its `
 - `agent-memory-kit/bin/amk status`: every store on one line (the last check and what it said, the last dream, the newest proposal and how much of it is ticked, how its dreams are started (`checks hourly, dreams when idle` on the scheduler), how many problems). A store on the scheduler whose job launchd has not loaded is a problem (it asks `launchctl print`, which only reads; `AGENT_MEMORY_LAUNCHCTL=none` asks nothing), and so is a store on the scheduler that still has a daily job of its own, the dream's or the fixer's. `amk status <store>` gives one store in full and `--json` the same for programs. It only reads. The index has a fixed room, so as a store grows it shows a smaller share of `project/`: when that share is under 40%, the store's line says so, with how many lines came this week (`index shows 21% of 172 lines (+32 this week)`), and a healthy store's line stays as it was.
 - `sh tests/test-kit.sh`: every rule, offline, in a throwaway HOME. About seven minutes, no cost. It runs `tests/test-worktrees.py`, which drives the real `claude` against a stand-in for the model (`tests/standin/`, offline, about 25 s) and skips with one line when `claude` isn't installed. `sh tests/test-kit.sh "$(command -v python3)"` runs the scripts and `amk` under that Python. It always ends with a line that says how it went.
 - `python3 eval/memory_proof.py`: does the memory help? Five small tasks, the same with the memory and without it, graded by code. On its own it is a dry run: it checks that each grader can tell right from wrong, says how many sessions a run would start and what it could cost, and starts none. `--run --budget <dollars>` starts real Claude sessions and spends money.
+- `python3 eval/orchestrator_proof.py`: is Context Hub's orchestrator worth it? It needs the hub beside the kit (`../hub`), and says so and stops when it isn't there. It runs your own tasks twice: once as a plain hub session and once with the orchestrator and its roles, as the hub starts them. More below.
 - `bash tests/test-live.sh`: the whole loop with real agents in a throwaway project. Run it after changing the kit.
 - `sh tests/live-fixer.sh`: the fixer once with a real Claude in a throwaway project, and its sandbox on its own. Run it after changing the fixer.
 
@@ -261,6 +262,66 @@ A dream that finds something wrong outside memory puts it under "Needs you" and 
 
 ## Spawning subagents
 Memory loads by itself, and a subagent with no name uses its agent type. A subagent is told at start to keep its notes in its scratchpad and to say in its final report what is worth keeping; the session that spawned it writes that to `project/`. Give one a name only when you want its scratchpad under that name: `Your name is <name>.`
+
+## Roles and memory
+
+Context Hub can start a session with roles (a Designer, a Coder, a Reviewer), each a helper Claude Code knows by its `agent_type`. The kit keeps **one memory per project, shared by every role**: a fact, a trap or a decision goes to `project/*.md` as always, how a kind of work is done here to a topic file such as `project/design.md`, and the Coder finds the Designer's rule about empty states the way any session finds anything. A wall between roles would hide exactly that. What a role learns about working anywhere is a change to the role, which the hub proposes; what the person always wants stays in `ORG.md` and Steering.
+
+What the kit adds is a **record of which role did what**, so a dream can tell which role made which mistake. It is on only when the hub sets `HUB_ROLES_FILE` (`{role id: {"version", "name", "steps"}}`, its copy of the roles that session started with) and the hook input names a role in it; otherwise nothing changes, byte for byte. `scripts/roles.py` reads the file as data: a plain file under 256 KB holding a JSON object, an id that is a lowercase slug, a whole-number version, a name with no control character or line break (cut to 60 characters, no tag, no backtick). Anything else is no role.
+
+- **A scratchpad per helper.** Two helpers of one role no longer share `agents/<role>/`: each is `agents/<role>-<first 8 of its agent id>/`, and its start note says so. The index's working-files line shows several of one role as `designer-* (12)`, and names 40 at most.
+- **The role in each write's log row.** The start note tells the helper to add `--role <id>@<version> --step <id>` to `memwrite.py`. Both are optional and refused when malformed (exit 5). The row's why then reads `<why> · role: designer@3 · step: mock`, before any ` · distinct: ` and the change, so `undo`, `edit`, `delete` and every reader of the log work as before; `memwrite.change()` hands them back as `role` and `step`, and a why can't forge them.
+- **The role in the archive.** At a helper's start `memory_context.py` keeps its role and version in `~/.local/state/agent-memory/roles/<session>--agent-<id>.json` (owner only, kept as long as the archive keeps the run). The archive's header of that run, and the digest a dream reads of it, then carry `role: designer@3 (Designer)`; Claude Code's own note beside the transcript has to name the same agent type. Runs archived before have no such line and read as they did.
+- **Claude Code's own `memory` field for agents is deliberately not used.** It would be a second memory per role, outside the kit's checks, its proposals and its history.
+
+## A plain session against the orchestrator (`eval/orchestrator_proof.py`)
+
+Before the orchestrator becomes a default, it gets tried on five real tasks of yours. Each task runs once as a plain hub session and once with the orchestrator. Then the result, your corrections, the time and the usage are compared. Copy `eval/orchestrator_tasks.example.json` to `eval/orchestrator_tasks.json` and put in your own five tasks.
+
+**The task fields:**
+- `id`
+- `prompt`: your own words
+- `repo`: a path, relative to the file
+- `done`: what proves the task is done
+- `check` (optional): a shell command run in the copy, where exit 0 is a pass and `{eval}` is the eval folder
+- `patch` (optional): a diff committed first, for example for a review
+- `solution` (optional): a folder laid over the copy, so the dry run can show the check passes on a right answer
+
+The five examples are made up and work on the eval's `shop/`, each a different shape: a tiny fix, a feature a person sees, one that needs finding out first, a refactor with tests, and a review of a diff.
+
+**Your repos are never touched.** Each session gets its own copy: a repository is cloned as committed (`git clone --local --no-hardlinks`) and its remote is removed. Each session also gets its own empty home folder, with the kit installed as the hub does it. Nothing is pushed.
+
+**The two arms:**
+- **plain:** `claude -p` with the hub's settings (`hub_data.prepare`).
+- **orchestrator:** the same, plus what `hub_orch.begin` writes with the hub's roles (`hub_roles.snapshot`): the session's own settings with the gate hooks, the orchestrator's text (`--append-system-prompt-file`), its roles (`--agents`), and every variable `hub_orch.launch` gives. The eval passes on whatever the hub returns and copies none of it.
+- **No hub server runs during the eval.** The hooks find no hub on a free port and fall back to the person's signed decisions, which the eval writes through the hub's own functions. The dry run checks behaviour, not shapes: it runs the session's own hooks, with its own environment, as Claude Code runs them. A launch before approval must be refused, and the same launch after the eval's approval must be allowed.
+
+The eval runs the hub's own code, in a throwaway instance for each session. None of it is re-implemented.
+
+**Where you would have been asked, the eval answers for you.** An orchestrator waits for your approval of its plan, and a role may stop to ask you something. There is no person in an eval, so:
+- the plan is approved as proposed;
+- a waiting role gets one fixed answer: "Choose what you would recommend, and say why."
+
+Both answers go through the hub's own functions for your decisions (`decide_plan`, `answer_gate`), and the session is resumed with what the hub would tell it. No hook is weakened. Each such answer is counted and listed in the report, because each is a place where you would have been asked.
+
+**What the report counts.** For each task and arm, only what can be counted:
+- **From the check and the clock:** whether `check` passed, and the wall time.
+- **From Claude Code's own `-p` result:** turns, tokens and cost, and tools a permission rule refused (`permission_denials`). Tokens and cost come from `modelUsage` and `total_cost_usd` and include the helpers. On a resume these figures are the whole session's so far, so they are counted once.
+- **From the hub's files:** helpers launched, steps sent back, runs "not finished", the Reviewer's findings, and the eval's answers.
+
+The result itself and what you would have had to correct are for you to judge. Each task's folder holds both arms' `diff.patch` and last word, and `verdicts.md` is there for you to fill in. The report also says plainly what five tasks can and can't show: a large difference, or none, but not a small one, and nothing about luck.
+
+**Running it:**
+- `python3 eval/orchestrator_proof.py`, from `agent-memory-kit/`, is a dry run. It shows that each task's check fails on the repo as it is and passes on its solution. It checks that the orchestrator's files come from the hub's functions, and that the eval's approval and answer are decisions the hub's hooks accept: a role is denied before the approval and starts after it. It prints both arms' commands and the cost line, and it starts no Claude.
+- `python3 eval/orchestrator_proof.py --rehearse` runs both arms on `tiny-fix` with the real Claude Code and the stand-in model. It is offline, costs nothing, and produces a report with every field counted.
+- For the example tasks, the cost line reads: `A run would start 10 Claude sessions: 5 tasks, 2 arms, once each, at most $3 a session (--max-budget-usd; an orchestrator's resumes share its session's $3), so $30 at most.`
+- **The real run spends money and needs your yes:** `python3 eval/orchestrator_proof.py --run --budget 30`, with `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` set. `--each` changes the cap per session, `--model` picks the model and `--task` limits the run to some tasks. The report goes to `eval/orchestrator-results/<date>/`. Git ignores that folder and your `orchestrator_tasks.json`.
+
+**Before a real run, know this:**
+- Both arms run as a hub session does, with the hub's settings in `acceptEdits`. The hub's own commands and its drafts folder (`<state>/drafts/<session>/`, where plans, questions and a step's words go by file) are allowed by those settings, so the orchestrator's work asks nothing.
+- One thing is wider than a hub session, the same in both arms. In `-p` no one answers a prompt, and a prompt is a refusal, so the commands you would approve to check the work are allowed: `python3` and `/usr/bin/python3`, `pytest`, `npm test`, `ls`, and `git status`, `diff`, `log` and `show`.
+- Anything else is refused and counted in the report as "refused tools". Change the list with `--tools`.
+- An open need is answered oldest first, and each one is counted. Only a run that ended `finished` counts as done; any other end counts as "not finished".
 
 ## Known limits (honest)
 

@@ -480,7 +480,7 @@ const bind = (hints, actions = {}) => { pageHints = hints; pageKeys = actions; d
 const inTerminal = () => !!(document.activeElement && document.activeElement.closest && document.activeElement.closest(".xterm"));
 function drawStatus() {
   const { needs, working } = attentionCounts();  // the sessions' own numbers, the same as the browser tab's and Sessions'
-  const hints = chording() ? [["g", "then"], ["h", "home"], ["d", "dreams"], ["m", "memory"], ["n", "new session"], ["a", "all sessions"], ["s", "sidebar"], [",", "settings"]] : prefix.armed ? prefixHints() : typeof pageHints === "function" ? pageHints() : pageHints;
+  const hints = chording() ? [["g", "then"], ["h", "home"], ["d", "dreams"], ["m", "memory"], ["n", "new session"], ["a", "all sessions"], ["s", "sidebar"], ...(feature("orchestrator") ? [["r", "roles"]] : []), [",", "settings"]] : prefix.armed ? prefixHints() : typeof pageHints === "function" ? pageHints() : pageHints;
   fill(status_, hints.map(([keys, word]) => h("span", {}, h("kbd", { textContent: keys }), word)), inTerminal() || prefix.armed ? null : [hints.some(([keys]) => keys === "/") ? null : h("span", {}, h("kbd", { textContent: "/" }), "go to"), h("span", {}, h("kbd", { textContent: "?" }), "keys")],
     h("span", { class: "tally" }, working ? h("button", { type: "button", class: "work", "data-key": "tally-work", title: "Show what is working", textContent: `${working} working`, onclick: () => homeTab("working") }) : null,
       needs ? h("button", { type: "button", class: "need", "data-key": "tally-need", title: "Next session that needs you", textContent: `${countOf(needs, "session")} ${needs === 1 ? "needs" : "need"} you`, onclick: () => nextForYou() }) : null));
@@ -830,6 +830,8 @@ const pruneOrbs = () => orbsKept.forEach((kept, key) => { if (!kept.el.isConnect
 const orbState = (s) => s.state === "working" ? (s.orb || "working") : s.state === "error" ? "error" : s.state === "finished" && asksYou(s) && !isRead(s) ? "asks" : shownState(s);
 // Line two of a session row: what it is doing or asking, in the state's colour. The orb already says which state.
 const rowLine = (s) => {
+  const orchLine = window.hubOrch && window.hubOrch.line(s, "side");  // an orchestrator's quiet line (ui/orch.js)
+  if (orchLine) return orchLine;
   const state = shownState(s);
   if (state === "working") return s.activity ? [s.activity.tool, s.activity.target].filter(Boolean).join(" ") : oneLine(s.now) || "Working";
   if (state === "needs") return oneLine(s.asking) || "Needs your input";
@@ -934,7 +936,7 @@ const splitsQuiet = () => { const loose = loosely(sideProjects()), busy = loose.
 const isQuiet = (name) => splitsQuiet() && !groupOf(name) && !workNow().has(name);
 // Whether a row has its second line: what it does or asks. A finish you have read, and a quiet terminal, need only a name.
 const twoKept = new Map();
-const wantsLine = (s) => !gone(s) && !!(turnSince(s) || rowLine(s)) && (phone.matches || s.state !== "finished" || asksYou(s) || !isRead(s));
+const wantsLine = (s) => !gone(s) && !!(turnSince(s) || rowLine(s)) && (phone.matches || s.state !== "finished" || asksYou(s) || !isRead(s) || !!(window.hubOrch && window.hubOrch.busy(s)));  // an orchestrator whose roles work keeps its line (ui/orch.js)
 const hasLine = (s) => {
   const was = twoKept.get(s.id), want = wantsLine(s);
   if (was !== undefined && was !== want && listHeld()) return was;
@@ -984,7 +986,7 @@ const drawSide = () => {
 // Everything that needs you, everywhere or in one project, as one number: each session that asks or stopped, each dream
 // proposal, each dream question and each approved change only you can apply. Home's line, its row and the Overview say it.
 const dreamsNeed = (p) => (openReview(p) ? 1 : 0) + (p.needs || 0) + ((p.waits && p.waits.you) || 0);
-const needsCount = (name) => attentionCounts(name ? sessionsOf(name) : S.sessions).needs + S.projects.filter((p) => !name || p.name === name).reduce((n, p) => n + dreamsNeed(p), 0);
+const needsCount = (name) => attentionCounts(name ? sessionsOf(name) : S.sessions).needs + (window.hubOrch ? window.hubOrch.moreNeeds(name ? sessionsOf(name) : S.sessions) : 0) + S.projects.filter((p) => !name || p.name === name).reduce((n, p) => n + dreamsNeed(p), 0);
 const homeNeeds = () => needsCount();
 const goToRow = () => h("button", { type: "button", class: "nav side-go", "data-key": "goto", onclick: () => { closeSide(); openPalette(); } },
   slot(uiIcon("find")), h("span", { class: "label", textContent: "Go to" }), h("kbd", { class: "side-kbd", "aria-hidden": "true", textContent: "⌘K" }));
@@ -2816,7 +2818,8 @@ const calmFacts = (row) => [row.state, row.title, row.line, row.crew, row.facts,
 // When a finished turn ended. changedAt starts again once you have read it, and a row that turns grey keeps its time.
 const endedAt = new Map();
 const doneSince = (s) => { const key = `${s.id}:${readMark(s)}`; if (!endedAt.has(key)) endedAt.set(key, changedAt(s)); return endedAt.get(key); };
-const rowOf = (s) => {
+const rowOf = (s) => { const row = plainRowOf(s), orchLine = window.hubOrch && window.hubOrch.line(s); return orchLine ? { ...row, line: orchLine } : row; };  // an orchestrator's quiet line (ui/orch.js)
+const plainRowOf = (s) => {
   const row = { nav: s.id, sid: s.id, href: `#/s/${s.id}`, state: orbState(s), title: bareTitle(s), at: s.closedAt || (s.state === "finished" ? doneSince(s) : changedAt(s)) };
   if (s.state === "working" || s.state === "closing") return { ...row, line: workLine(s), from: turnSince(s), at: s.created, crew: s.agents && s.agents.doing && s.agents.doing.length ? `${countOf(s.agents.running || s.agents.doing.length, "subagent")}: ${s.agents.doing.join(", ")}` : null };
   if (s.state === "closed") return { ...row, state: "closed", line: noteLine(s.note) || s.said || "Closed" };
@@ -2836,7 +2839,8 @@ const projectRow_ = (s) => ({ ...rowOf(s), hubwide: s.project === HUB, phone: s.
 // came up by itself takes no number until you turn to it: Space, an arrow, Tab or a click.
 const ASK_CALM = 800, ASK_OPENED = 400;  // ms: it came up by itself; you opened it
 const ASK_ACTS = (d) => d.kind !== "question" && d.kind !== "review";
-const needRow = (s) => ({ nav: s.id, sid: s.id, href: `#/s/${s.id}`, state: s.state, name: bareTitle(s), title: s.state === "error" ? oneLine(s.error) || "Stopped with an error" : oneLine(s.asking) || "Needs your input", p: ownerOf(s), at: changedAt(s), hubwide: s.project === HUB, turn: (s.turn || {}).since || 0 });
+const plainNeedRow = (s) => ({ nav: s.id, sid: s.id, href: `#/s/${s.id}`, state: s.state, name: bareTitle(s), title: s.state === "error" ? oneLine(s.error) || "Stopped with an error" : oneLine(s.asking) || "Needs your input", p: ownerOf(s), at: changedAt(s), hubwide: s.project === HUB, turn: (s.turn || {}).since || 0 });
+const needRow = (s) => window.hubOrch ? window.hubOrch.needRow(s, plainNeedRow(s)) : plainNeedRow(s);  // what an orchestrator waits on leads its row (ui/orch.js)
 const needRowsOf = (sessions) => byAttention(sessions.filter((s) => attentionKind(s) === "needs")).map(needRow);
 const DREAM_SAYS = {
   review: ["Review it", "A dream read the latest sessions and suggests this. Nothing changes until you tick it."],
@@ -3020,7 +3024,7 @@ function needsList({ inProject = false, redraw }) {
     if (!row) return;
     if (!open || open.nav !== nav) {
       if (open) open.leave();
-      open = askSheet(row, { inProject, changed: redraw, auto });
+      open = (window.hubOrch && window.hubOrch.sheet(row, { inProject, changed: redraw, auto })) || askSheet(row, { inProject, changed: redraw, auto });
       if (!stillMotion() && open.el.animate) open.el.animate([{ opacity: 0.4, transform: "translateY(-4px)" }, { opacity: 1, transform: "none" }], { duration: 160, easing: "cubic-bezier(.23, 1, .32, 1)" });
     }
     paint();
@@ -3028,7 +3032,7 @@ function needsList({ inProject = false, redraw }) {
   };
   const waitRow = (row) => row_(row.nav, [row.title, row.name, row.line, row.say, row.state, row.at && ago(row.at), row.p && [row.p.display, row.p.icon], row.lineP && row.lineP.icon, row.hubwide], () => h("div", { class: "rv-row qrow hm-wait", "data-nav": row.nav, "data-drag-sid": row.sid || undefined, onclick: (e) => openAt(row.nav, e.detail === 0) },
     rowOrb(row.state, ROW_ORB),
-    h("span", { class: "q-main" }, h("button", { type: "button", class: "q-t", dir: "auto", "aria-expanded": "false", "data-key": `answer:${row.nav}`, title: row.title, textContent: row.title }),
+    h("span", { class: "q-main" }, h("button", { type: "button", class: "q-t", dir: "auto", "aria-expanded": "false", "data-key": `answer:${row.nav}`, title: row.title }, row.lead ? row.lead() : null, row.title),
       row.sid ? h("span", { class: "q-line", dir: "auto" }, !inProject && row.p ? [whose(row.p), h("i", { class: "hm-dot", "aria-hidden": "true" })] : null, row.hubwide && inProject ? "Hub-wide · " : null, h("span", { class: "hm-name", textContent: row.name }))
         : h("span", { class: "q-line", dir: "auto" }, row.lineP ? [whose(row.lineP), h("i", { class: "hm-dot", "aria-hidden": "true" })] : null, h("span", { class: "hm-name", textContent: row.say }))),
     h("span", { class: "q-meta" }, row.at ? h("time", { textContent: ago(row.at) }) : null),
@@ -3538,6 +3542,8 @@ function composer({ name, full, splitWith, pick, unpicked = false }) {
   const keep = () => keepStart(name, prefs);
   const p = project(name);
   let agents = [], shell = false, touched = false, isolate = false, skipHint = false, repo = p.repos[0], startError = "";
+  const orchPick = full && !p.hub && window.hubOrch ? window.hubOrch.picker(name, () => paint()) : null;  // One session | With an orchestrator (ui/orch.js)
+  const runAs = !p.hub && window.hubOrch ? window.hubOrch.runAs(name, { paint: () => paint(), setAgent: (a) => { prefs.agent = a; }, orch: () => !!(orchPick && orchPick.chosen()) }) : null;  // Run as: Claude, roles, agent files (ui/orch.js)
   // What you've typed stays with the project until it's started. The dock shows the first task and holds on to the rest.
   const draftKey = `draft:${unpicked ? "" : name}`, later = [];
   let offered = "";  // the last idea placed in the box: replacing it loses nothing you typed
@@ -3598,7 +3604,7 @@ function composer({ name, full, splitWith, pick, unpicked = false }) {
   };
   const tile = (item, on, run) => h("button", { type: "button", class: `tile ${on ? "on" : ""}`, role: "radio", "aria-checked": on ? "true" : "false", tabIndex: on ? 0 : -1, onclick: run, onkeydown: radioKeys }, h("b", { textContent: item.name }), h("span", { textContent: item.say }));
   function paint() {
-    const flags = [p.hub ? "--dangerously-skip-permissions" : `--permission-mode ${prefs.mode}`, `--model ${prefs.model}`, prefs.effort ? `--effort ${prefs.effort}` : null, prefs.agent ? `--agent ${prefs.agent}` : null].filter(Boolean).join(" ");
+    const flags = [p.hub ? "--dangerously-skip-permissions" : `--permission-mode ${prefs.mode}`, `--model ${prefs.model}`, prefs.effort ? `--effort ${prefs.effort}` : null, runAs ? runAs.flag(prefs.agent) : prefs.agent ? `--agent ${prefs.agent}` : null].filter(Boolean).join(" ");
     preview.textContent = shell ? "zsh" : `${codeMode() ? "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1 " : ""}claude ${flags}`;
     const first = boxes[0].value.trim();
     const working = busy();
@@ -3606,13 +3612,13 @@ function composer({ name, full, splitWith, pick, unpicked = false }) {
     fill(note,
       startError ? h("span", { textContent: startError }) : !shell && working && !wantsTree() ? [h("span", { textContent: `${working} ${working === 1 ? "session is" : "sessions are"} already working in ${repoName()}.` }), h("button", { type: "button", textContent: "Give this one a worktree", onclick: () => { touched = true; isolate = true; paint(); } })]
       : !shell && !p.hub && !skipHint && prefs.mode !== "plan" && READS_LIKE_A_QUESTION.test(first) ? [h("span", { textContent: "This reads like a question. Plan keeps it read-only." }), h("button", { type: "button", textContent: "Use Plan", onclick: () => { prefs.mode = "plan"; keep(); paint(); } }), h("button", { type: "button", class: "dim", textContent: "Keep " + modeName(prefs.mode), onclick: () => { skipHint = true; paint(); } })]
-      : null);
+      : null, runAs && !shell ? runAs.note(prefs.agent, prefs.mode, p.display) : null);
     if (!full && unpicked) {  // how it runs belongs to a project: those choices come with it
       fill(toolbar, projectPill_(), h("button", { type: "button", class: "more", textContent: "More options", onclick: () => { carried = { texts: [boxes[0].value].filter((t) => t.trim()), from: "" }; if (!carried.texts.length) carried.texts = null; boxes[0].value = ""; keepDraft(); newSession(); } }), h("span", { class: "grow" }), improve, startBtn);
       return;
     }
     if (!full) {
-      fill(toolbar, projectPill_(), pill(modeName(prefs.mode), "Mode", modeMenu), pill(modelName(prefs.model), "Model", modelMenu), agents.length ? pill(prefs.agent || "Claude", "Run as", agentMenu) : null, folderPill(),
+      fill(toolbar, projectPill_(), pill(modeName(prefs.mode), "Mode", modeMenu), pill(modelName(prefs.model), "Model", modelMenu), runAs ? runAs.pill(prefs.agent, agents) : agents.length ? pill(prefs.agent || "Claude", "Run as", agentMenu) : null, folderPill(),
         wantsTree() ? h("span", { class: "tree", title: "Gets its own worktree" }, svg(UI.branch)) : null,
         codeMode() ? h("span", { class: "code-on", title: "Starts in Code Mode" }, "Code Mode") : null,
         h("a", { class: "more", href: `#/p/${P(name)}/new`, title: "Several agents, effort and worktrees", onclick: () => { carried = { from: name, agent: prefs.agent, isolate, touched }; }, textContent: waitingTasks ? `${waitingTasks} more ${waitingTasks === 1 ? "task" : "tasks"}` : "More options" }), h("span", { class: "grow" }), p.hub ? null : improve, startBtn);
@@ -3626,10 +3632,12 @@ function composer({ name, full, splitWith, pick, unpicked = false }) {
           boxes.length < 8 ? h("button", { type: "button", class: "quiet", "data-key": "add-agent", onclick: () => addAgent() }, uiIcon("plus"), "Add another agent") : null,
           boxes.length < 8 && S.projects.length > 1 ? h("button", { type: "button", class: "quiet", "aria-haspopup": "menu", "data-key": "add-elsewhere", onclick: (e) => projectsMenu(e.currentTarget, "", (to) => addAgent(to)) }, uiIcon("folderPlus"), "Add one in another project") : null),
         p.hub ? null : h("div", { class: "choice" }, h("h2", { textContent: "Mode" }), h("div", { class: "tiles modes", role: "radiogroup", "aria-label": "Mode" }, MODES.map((m) => tile(m, prefs.mode === m.id, () => { prefs.mode = m.id; keep(); paint(); })))),
+        orchPick ? orchPick.el({ tasks: boxes.length, agent: prefs.agent, mode: prefs.mode }) : null,
+        runAs ? runAs.row(prefs.agent, agents) : null,
         h("div", { class: "choice" }, h("h2", { textContent: "Model" }), h("div", { class: "tiles", role: "radiogroup", "aria-label": "Model" }, MODELS.map((m) => tile(m, prefs.model === m.id, () => { prefs.model = m.id; keep(); paint(); })))),
         h("div", { class: "choice row" },
           h("div", {}, h("h2", { textContent: "Effort" }), h("div", { class: "seg", role: "radiogroup", "aria-label": "Effort" }, [["", "Default"], ...EFFORTS.map((e) => [e, e === "xhigh" ? "Extra high" : e[0].toUpperCase() + e.slice(1)])].map(([id, text]) => h("button", { type: "button", class: prefs.effort === id ? "on" : "", role: "radio", "aria-checked": prefs.effort === id ? "true" : "false", tabIndex: prefs.effort === id ? 0 : -1, textContent: text, onclick: () => { prefs.effort = id; keep(); paint(); }, onkeydown: radioKeys })))),
-          agents.length ? h("div", {}, h("h2", { textContent: "Run as" }), pill(prefs.agent || "Claude", "Run as", agentMenu)) : null,
+          !runAs && agents.length ? h("div", {}, h("h2", { textContent: "Run as" }), pill(prefs.agent || "Claude", "Run as", agentMenu)) : null,
           p.repos.length > 1 ? h("div", {}, h("h2", { textContent: "Folder" }), folderPill()) : null),
         p.hub ? null : h("div", { class: "choice extras" },
           h("label", { class: "check" }, h("input", { type: "checkbox", checked: wantsTree(), onchange: (e) => { touched = true; isolate = e.target.checked; paint(); } }), h("span", { textContent: boxes.length > 1 ? "Give each agent its own worktree" : "Give it its own worktree" })),
@@ -3655,7 +3663,7 @@ function composer({ name, full, splitWith, pick, unpicked = false }) {
       const here = job.project === name;
       const apart = here && jobs.length === 1 ? wantsTree() : !shell && !p.hub && (touched ? isolate : job.tasks.length > 1 || pref("default_worktree", false));
       try {
-        const done = await api("/api/sessions", { project: job.project, repo: job.repo, tasks: job.tasks, isolate: apart, kind: shell ? "shell" : "claude", mode: prefs.mode, model: prefs.model, effort: prefs.effort, agent: here ? prefs.agent : "", code: codeMode() });
+        const done = await api("/api/sessions", { project: job.project, repo: job.repo, tasks: job.tasks, isolate: apart, kind: shell ? "shell" : "claude", mode: prefs.mode, model: prefs.model, effort: prefs.effort, agent: here ? prefs.agent : "", ...(runAs && !shell ? runAs.body(prefs.agent, here) : {}), code: codeMode(), ...(here && orchPick ? orchPick.body() : {}) });
         done.ids.forEach((id, i) => started.push({ id, at: job.at[i] ?? 0 }));
       } catch (error) { failed.push(job); startError = `${jobs.length > 1 ? `${(project(job.project) || {}).display || job.project}: ` : ""}${error.known ? error.message : NO_ANSWER}`; }
     }
@@ -5954,7 +5962,7 @@ function pageSession(startLayout) {
     // What Claude asks right now (a choice on screen, options its reply ends on, a menu) is the conversation's last turn:
     // it sits in the log under what led to it, not in the dock, and scrolls with the rest.
     const ask = h("div", { class: "chat-ask", hidden: true });
-    const log = h("div", { class: "record reader chat-log", role: "log", "aria-label": "Conversation", tabindex: "-1" }, body, ask);
+    const log = h("div", { class: "record reader chat-log", role: "log", "aria-label": "Conversation", tabindex: "-1" }, body, window.hubOrch ? window.hubOrch.chatBox(id) : null, ask);
     const draftKey = `chatDraft:${id}`;
     const input = h("textarea", { rows: 1, placeholder: "Message Claude", "aria-label": "Message Claude", enterkeyhint: "enter", autocapitalize: "sentences", spellcheck: true });
     input.value = saved.get(draftKey, "") || "";
@@ -6056,7 +6064,7 @@ function pageSession(startLayout) {
     const paintSend = () => {
       const stop = stops();
       if (send.classList.contains("stop") !== stop) { send.classList.toggle("stop", stop); fill(send, uiIcon(stop ? "stop" : "send")); send.title = stop ? "Stop Claude" : "Send"; send.setAttribute("aria-label", send.title); }
-      send.disabled = stop ? false : sending || (!input.value.trim() && !ready().length) || attached.some((a) => a.state === "up") || !!blocked(); input.placeholder = blocked() || (sessionWorking() ? "Queue a message" : "Message Claude");
+      send.disabled = stop ? false : sending || (!input.value.trim() && !ready().length) || attached.some((a) => a.state === "up") || !!blocked(); input.placeholder = blocked() || (window.hubOrch && window.hubOrch.placeholder(id)) || (sessionWorking() ? "Queue a message" : "Message Claude");
     };
     const sessionWorking = () => (session(id) || {}).state === "working";
     const say_ = (text) => { note.hidden = !text; note.textContent = text || ""; };
@@ -6226,7 +6234,7 @@ function pageSession(startLayout) {
     const bar = h("div", { class: "record-top" });
     const body = h("div", { class: "record-body" });
     entry.recordBody = body;
-    box.append(bar, body);
+    box.append(bar, body, window.hubOrch ? window.hubOrch.chatBox(id) : null);  // an orchestrator's plan and team, as it was left (ui/orch.js)
     pane.append(box);
     let folder = "";
     const askDelete = () => { const s = session(id); if (s) deleteSession(s); };
@@ -6330,7 +6338,7 @@ function pageSession(startLayout) {
     const tip = down ? "Not connected" : statusLine(s);
     const shown = down ? "offline" : shownState(s);
     const headDot = () => entry.head.querySelector(".dot");
-    if (!differs(entry.head, crewOn() && s.alive ? [s.agents && { ...s.agents, list: (s.agents.list || []).map((a) => a.state) }, entry.crewMode] : 0, s.state, s.title, s.short, s.mode, s.model, s.kind, s.alive, s.connected, s.phone, s.repo, s.isolate, s.tree, s.project, entry.full, entry.pending, down, ids.length, ids.indexOf(entry.id), !!entry.chat, phone.matches, (project(s.project) || {}).icon, feature("scratch"), scratchLive.has(s.id), scratch.sid === s.id, s.named, (ownerOf(s) || {}).display, soloHead(), panelOn(), layoutText(layout), zoomed)) { if (headDot()) headDot().title = tip; return; }
+    if (!differs(entry.head, crewOn() && s.alive ? [s.agents && { ...s.agents, list: (s.agents.list || []).map((a) => a.state) }, entry.crewMode] : 0, s.state, s.orch && s.orch.plan, s.title, s.short, s.mode, s.model, s.kind, s.alive, s.connected, s.phone, s.repo, s.isolate, s.tree, s.project, entry.full, entry.pending, down, ids.length, ids.indexOf(entry.id), !!entry.chat, phone.matches, (project(s.project) || {}).icon, feature("scratch"), scratchLive.has(s.id), scratch.sid === s.id, s.named, (ownerOf(s) || {}).display, soloHead(), panelOn(), layoutText(layout), zoomed)) { if (headDot()) headDot().title = tip; return; }
     entry.pane.setAttribute("aria-label", bareTitle(s));
     // Switching can take seconds: the control says so, and a second choice waits for the first.
     const pendingWhile = (what, work) => guard(async () => {
@@ -6368,7 +6376,7 @@ function pageSession(startLayout) {
     // or pointer coming down on Terminal reconnects a terminal the chat let go, in the moment before the click.
     // One Crew tab beside Chat and Terminal, once the session has a prompt to show; Tiles | Map switch inside it. On a
     // phone it opens from the strip's sheet and the ⋯ menu instead.
-    const crewTabs = crewOn() && !phone.matches && (!!(s.agents && s.agents.prompts) || !!entry.crewMode);
+    const crewTabs = crewOn() && !phone.matches && (!!(s.agents && s.agents.prompts) || !!entry.crewMode || !!(window.hubOrch && window.hubOrch.has(s) && /^(approved|stopped)$/.test(s.orch.plan)));
     const crewLast = () => entry.crewMode || (saved.get("crewModeLast", "crew") === "map" ? "map" : "crew");
     const crewStrip = () => {
       const pill = crewOn() && s.alive && window.hubCrew ? hubCrew.strip(s, { open: (anchor) => hubCrew.sheet(anchor, s.id, { onJump: (p) => jumpTo(entry, p), onView: (mode, pick) => showCrew(entry, mode, pick, "sheet") }) }) : null;
@@ -6514,7 +6522,8 @@ function pageSession(startLayout) {
     const retry = s.retry && s.orb === "retrying" ? `${s.retry.said || "API error"}${s.retry.attempt ? ` · try ${s.retry.attempt}${s.retry.of ? ` of ${s.retry.of}` : ""}` : ""}` : "";
     // In a chat the question is drawn below, with its choices: the strip names the state and leaves the words to it.
     const detail = working ? (tool ? (/^(Read|Edit|Write|MultiEdit|NotebookEdit)$/.test(a.tool) ? String(a.target || "").split("/").pop() : a.target) : behind && a ? [a.tool, a.target].filter(Boolean).join(" ") : retry) : s.state === "error" ? s.error : (s.state === "needs" || asksYou(s)) && !entry.chat ? s.asking || "" : word === "Done" || word === "Idle" ? s.said || "" : "";
-    return { word, detail, tool, working };
+    const orchLine = s.state !== "error" && window.hubOrch && window.hubOrch.line(s);  // an orchestrator's head says its line, not its last message (ui/orch.js)
+    return { word, detail: orchLine || detail, tool, working };
   };
   const drawStrip = (entry) => {
     const s = session(entry.id);
@@ -6537,6 +6546,7 @@ function pageSession(startLayout) {
       detail ? h("span", { class: `strip-target ${tool ? "mono" : ""}`, dir: "auto", title: detail, textContent: detail }) : null,
       working && s.turn && s.turn.since ? turnClock(s.turn.since, { class: "strip-time", "aria-label": "Time this turn" }) : null,
       h("span", { class: "strip-fill" }),
+      window.hubOrch ? window.hubOrch.headAct(s) : null,  // an orchestrator that needs you: Open the plan, or Answer the role (ui/orch.js)
       working ? h("button", { type: "button", class: "strip-act", title: "Interrupt Claude (Esc)", onclick: stopTurn }, h("kbd", { textContent: "esc" }), "Stop") : null,
       s.state === "finished" && s.said && s.changes && s.changes.files && !phone.matches ? h("button", { type: "button", class: "strip-act", title: "Review the uncommitted changes in this session's folder", onclick: () => openChanges(s.id) }, `Review ${s.changes.files} ${s.changes.files === 1 ? "file" : "files"}`) : null,
       s.state === "error" ? h("button", { type: "button", class: "strip-act", title: "Mark this session as no longer failed", onclick: once("Clearing…", async () => { await api(`/api/sessions/${s.id}/clear`, {}); await tick(); }) }, "Clear") : null);
@@ -6977,9 +6987,9 @@ function pageSession(startLayout) {
   };
   bind(() => inTerminal()
     ? [...(ids.length > 1 ? [[`⌥1–${ids.length}`, "pane"]] : []), [prefixSpec().label, "leave terminal"], [`${prefixSpec().label} n`, "next for you"]]
-    : [["↵", "back to terminal"], ...(ids.length > 1 ? [[`1–${ids.length}`, "pane"], ["z", zoomed ? "restore" : "zoom"]] : []), ...(ids.length < MAX_PANES ? [["s", "split"]] : []), ["p", "panel"], ["esc", zoomed ? "restore" : "project"]], {
+    : [["↵", "back to terminal"], ...(ids.length > 1 ? [[`1–${ids.length}`, "pane"], ["z", zoomed ? "restore" : "zoom"]] : []), ...(ids.length < MAX_PANES ? [["s", "split"]] : []), ["p", window.hubOrch && window.hubOrch.planKey(document.activeElement, true) ? "plan" : "panel"], ["esc", zoomed ? "restore" : "project"]], {
     Enter: () => focusPane(Math.max(0, ids.indexOf(activeId))), 1: () => focusPane(0), 2: () => focusPane(1), 3: () => focusPane(2), 4: () => focusPane(3), 5: () => focusPane(4), 6: () => focusPane(5),
-    p: togglePanel,
+    p: () => { if (!(window.hubOrch && window.hubOrch.planKey(document.activeElement))) togglePanel(); },  // in an orchestrator's Crew, p opens its plan (ui/orch.js)
     P: () => { if (!feature("side_panel")) return; if (!panelOn()) togglePanel(); requestAnimationFrame(() => panelHost.focus()); },
     s: () => { const entry = entries.get(activeId), b = (entry && entry.pane.querySelector(".pane-split")) || top_.querySelector(".btn:not(.zoom-pill)"); if (b) splitMenu(b); },
     z: () => toggleZoom(),
@@ -8926,11 +8936,12 @@ const keepStart = (name, prefs) => {
 
 const SETTING_PAGES = () => [
   ...((settingsData && settingsData.sections) || [{ id: "appearance", title: "Appearance" }, { id: "notifications", title: "Notifications & sound" }, { id: "sessions", title: "New sessions" }, { id: "terminal", title: "Terminal" }, { id: "sidebar", title: "Sidebar & navigation" }, { id: "catcher", title: "Dream Catcher" }, { id: "features", title: "Features" }]),
+  ...(feature("orchestrator") ? [{ id: "roles", title: "Roles" }] : []),  // ui/roles.js
   { id: "keyboard", title: "Keyboard" }, { id: "sync", title: "Sync" }, { id: "health", title: "Health" }, { id: "access", title: "Access" }, { id: "about", title: "About" },
 ];
 // Settings' sections, in three groups (feat/nav): how the hub is for you, how sessions run, and the hub itself. A section
 // the server adds later joins Sessions.
-const SETTING_GROUPS = [["You", ["appearance", "notifications", "keyboard"]], ["Sessions", ["sessions", "terminal", "sidebar", "catcher", "features"]], ["System", ["sync", "health", "access", "about"]]];
+const SETTING_GROUPS = [["You", ["appearance", "notifications", "keyboard"]], ["Sessions", ["sessions", "roles", "terminal", "sidebar", "catcher", "features"]], ["System", ["sync", "health", "access", "about"]]];
 const settingGroups = () => {
   const all = SETTING_PAGES(), known = SETTING_GROUPS.flatMap(([, ids]) => ids);
   return SETTING_GROUPS.map(([word, ids]) => [word, [...ids.map((id) => all.find((x) => x.id === id)).filter(Boolean), ...(word === "Sessions" ? all.filter((x) => !known.includes(x.id)) : [])]]);
@@ -9741,7 +9752,8 @@ function pageSettings() {
   const body = h("div", { class: "set-body" });
   root.append(nav, body);
   view.append(root);
-  bind([["esc", "back"]], { Escape: () => go(phone.matches && !listOnly() ? "#/settings" : "#/") });
+  const setKeys = () => bind([["esc", "back"]], { Escape: () => go(phone.matches && !listOnly() ? "#/settings" : "#/") });
+  setKeys();
   const said = {};  // a row's last word: "Saved", or why not
   let termBefore = null;
   let shownTab = "", snapshot = null, health = null, about = null, healthAt = 0, sig = "";
@@ -9969,7 +9981,7 @@ function pageSettings() {
     if (!settingsData) { fill(body, h("div", { class: "empty-line", role: "status", textContent: "Loading settings…" })); return; }
     const tab = tabNow();
     const problems = (health ? health.config.filter((p) => p.level !== "info").length + health.parts.filter((p) => p.ok === false).length : settingsData.problems.filter((p) => p.level !== "info").length);
-    const now = JSON.stringify([tab, listOnly(), syncTrouble(syncs.data), settingsData.values, S.projects.map((p) => [p.name, p.display, !!p.start]), notifyState(), problems, !!health, !!about, editingModels && editingModels.length, typeof window.hubPlaySound]);
+    const now = JSON.stringify([tab, listOnly(), syncTrouble(syncs.data), settingsData.values, S.projects.map((p) => [p.name, p.display, !!p.start]), notifyState(), problems, !!health, !!about, editingModels && editingModels.length, typeof window.hubPlaySound, tab === "roles" ? location.hash : ""]);
     if (!force && now === sig) return;
     sig = now;
     if (tab !== shownTab) {
@@ -9987,6 +9999,8 @@ function pageSettings() {
         h("span", { textContent: s.title }), s.id === "health" && problems ? h("span", { class: "set-badge", "aria-label": `, ${problems} ${problems === 1 ? "problem" : "problems"}`, textContent: problems }) : null,
         s.id === "sync" && syncTrouble(syncs.data) ? h("span", { class: "set-badge", "aria-label": ", needs you", textContent: "1" }) : null, list ? svg(UI.chev) : null)))));
     if (tab === "sync" && !list) syncPart.start(); else syncPart.stop();
+    if (tab === "roles" && !list && window.hubRoles) { hubRoles.show(body); return; }  // Settings › Roles is ui/roles.js
+    if (window.hubRoles && hubRoles.hide()) { body.classList.remove("wide"); setKeys(); }
     if (list) { fill(body); return; }
     const current = SETTING_PAGES().find((s) => s.id === tab);
     fill(body, h("h2", { class: "set-title", textContent: current.title }), h("p", { class: "set-lead", textContent: SETTING_LEADS[tab] || "" }), h("div", { class: `set-rows set-${tab}` }, (sections[tab] || (() => schemaRows(tab)))()));
@@ -9995,7 +10009,7 @@ function pageSettings() {
   window.addEventListener("hub:settings", follow);
   const onPhone = () => { topSig = ""; draw(true); };
   phone.addEventListener("change", onPhone);
-  page.leave = () => { window.removeEventListener("hub:settings", follow); phone.removeEventListener("change", onPhone); unpreviewSettings(); dropTermSample(); syncPart.stop(); };
+  page.leave = () => { if (window.hubRoles) hubRoles.hide(); window.removeEventListener("hub:settings", follow); phone.removeEventListener("change", onPhone); unpreviewSettings(); dropTermSample(); syncPart.stop(); };
   page.update = () => { if (route().tab !== shownTab) { body.scrollTop = 0; view.scrollTop = 0; } draw(false); };
   if (!settingsData) loadSettings().then(() => draw(true)); else { loadSettings(); draw(true); }
 }
@@ -10544,7 +10558,7 @@ const keyGroups = () => {
   const p = prefixSpec().label, n = `1–${MAX_PANES}`;
   const after = [`After ${p}`, [[p, "Leave the terminal; the next key acts"], ["n", "Next session that needs you, then what finished"], ["j k", "Next or previous session"], ["l", "The last session you were in"],
     [n, "A pane by number"], ["← → ↑ ↓", "The pane that way"], ["⇧ ←", "Swap with the pane that way, or ⇧H J K L"], ["z", "Zoom the pane, or restore"], ["s", "Split"], ...termAfterRows(), ["/", "Go to"], ["⇧1–9", "Open a board"], ["↵", "Back to the terminal"], ["esc", "Stay out of the terminal"]]];
-  return [...KEYS, ...tabsKeyGroups()].flatMap((group) => group[0] === "Session" ? [[group[0], group[1].map(([keys, what]) => [keys.replace("1–4", n), what])], after] : [group]);
+  return [...KEYS, ...tabsKeyGroups(), ...(feature("orchestrator") && window.hubRoles ? [hubRoles.keyGroup()] : [])].flatMap((group) => group[0] === "Session" ? [[group[0], group[1].map(([keys, what]) => [keys.replace("1–4", n), what])], after] : [group]);
 };
 function openKeys() {
   const open = document.querySelector("dialog.keys-help");
@@ -11040,6 +11054,7 @@ const overviewPanel = {
         claude ? spRow("Model", h("span", { textContent: modelName(now.model) || now.model || "Default" })) : spRow("Kind", h("span", { textContent: "Terminal" })),
         claude && now.mode ? spRow("Mode", h("span", { textContent: modeName(now.mode) || now.mode })) : null,
         claude && now.effort ? spRow("Effort", h("span", { textContent: now.effort })) : null,
+        window.hubOrch ? window.hubOrch.runAsRow(now, spRow) : null,  // what it was started as: a role and its version, or an agent file (ui/orch.js)
         spRow("Started", spWhen(now.created)),
         o.active || now.changedAt ? spRow("Active", spWhen(o.active || now.changedAt)) : null,
         o.transcript ? spRow("Transcript", h("code", { class: "sp-id", title: o.transcript, textContent: o.transcript.slice(0, 8) }),
@@ -11141,7 +11156,7 @@ const projectHere = () => {
   return key && key.startsWith("p:") ? key.slice(2) : null;
 };
 const inProject = (tab) => () => { const name = projectHere(); if (name) go(`#/p/${P(name)}/${tab}`); else toast(`Choose a project first, then g ${tab[0]}`); };
-const CHORDS = { ",": () => go("#/settings"), h: () => go("#/"), a: () => go("#/sessions"), d: inProject("dreams"), m: inProject("memory"), n: () => newSession(projectHere() || undefined), s: () => { side.contains(document.activeElement) || moveSide(0); } };
+const CHORDS = { ",": () => go("#/settings"), h: () => go("#/"), a: () => go("#/sessions"), d: inProject("dreams"), m: inProject("memory"), n: () => newSession(projectHere() || undefined), s: () => { side.contains(document.activeElement) || moveSide(0); }, r: () => { if (feature("orchestrator")) go("#/settings/roles"); } };
 let chordTimer = null;
 const chording = () => chordTimer !== null;
 const endChord = () => { clearTimeout(chordTimer); chordTimer = null; drawStatus(); };
@@ -11169,7 +11184,7 @@ window.addEventListener("keydown", (e) => {
     return;
   }
   // This listener runs first (capture). Esc inside something that closes itself on Esc is that thing's, not "go up a page".
-  if (key === "Escape" && e.target.closest && e.target.closest(".review, .peek-pop, .line-note-edit, .side-panel")) return;
+  if (key === "Escape" && e.target.closest && e.target.closest(".review, .peek-pop, .line-note-edit, .side-panel, .ro-line, .or-row.lift, .or-edit, .or-confirm, .or-sheet")) return;
   const crewDetail = key === "Escape" && !isTyping(e.target) && !document.querySelector(".crew-sheet") && document.querySelector(".crew-layer.with-detail:not([hidden])");
   if (crewDetail && crewDetail.crewClose) { e.preventDefault(); crewDetail.crewClose(); return; }  // a helper's detail closes before the page goes up
   const crewIn = key === "Escape" && !isTyping(e.target) && !document.querySelector(".crew-sheet") && e.target.closest && e.target.closest(".crew-layer:not([hidden])");
@@ -11195,8 +11210,9 @@ window.addEventListener("keydown", (e) => {
   // Letters work wherever the keyboard isn't typing. On a control, Enter, Space and arrows stay that control's own.
   const control = e.target.closest && e.target.closest("a[href], button, summary, label, input, [role=button], [role=radio], [role=menuitem], [role=separator]");
   if (control && (key === "Enter" || key === " " || key.startsWith("Arrow"))) return;
+  if (/^[1-9]$/.test(key) && e.target.closest && e.target.closest("[data-own-digits]")) return;  // a question's numbers are its own (ui/orch.js)
   if (key === "g" && !pageKeys.g) { e.preventDefault(); startChord(); return; }
-  if ((key === "j" || key === "k") && (inSide || !navItems().length)) { e.preventDefault(); moveSide(key === "j" ? 1 : -1); return; }
+  if ((key === "j" || key === "k") && (inSide || (!navItems().length && !pageKeys[key]))) { e.preventDefault(); moveSide(key === "j" ? 1 : -1); return; }
   if (key === " " && !page.ownSpace && navKey && session(navKey) && view.querySelector(`[data-nav="${CSS.escape(navKey)}"].sel`)) { e.preventDefault(); peekSession(navKey); return; }
   if (pageKeys[key]) { e.preventDefault(); if (key === "Enter" && route().name === "session") { enterAt = Date.now(); enterHeld = true; } pageKeys[key](); return; }
   if (key === "/") { e.preventDefault(); openPalette(); }

@@ -186,11 +186,12 @@ is the default, so the usual case comes first:
 
 - **Brief suggests one session (most briefs).** No section, no radios. One `p.quiet-line` (13/18 `--soft`,
   margin-top 16): "Starts as one session." + `button.rv-link` **Use an orchestrator instead**. The foot button says
-  "Start" and the side sheet is as today. Pressing the link replaces the line with the section below, With an
+  "Start in tidepool", as today, and the side sheet is as today. Pressing the link replaces the line with the section below, With an
   orchestrator selected and in focus, and it stays open on this brief. On a phone the link keeps a 44 px target. [79]
 - **Brief suggests a team**, or the person pressed that link: the section below.
 
-- `section.rv-sec` titled "How to start"; inside, a `role="radiogroup"` of two `button.rv-row.br-way[role=radio]`:
+- `section.rv-sec` titled "How to start"; inside, a `role="radiogroup"` of two `button.rv-row.br-go[role=radio]`
+  (`.br-way` is already a technique's row):
   a 14 px radio (decorative, `aria-hidden`), then `strong` + optional `.tag` "Suggested" + `small` (13 `--soft`).
 - Copy. **With an orchestrator**: one sentence of why, written by Brief for this request ("This is three parts that
   can each be judged alone: a design, a build, a review."), then always "It plans a small team and shows you the plan
@@ -199,7 +200,34 @@ is the default, so the usual case comes first:
   has only its second sentence: Brief gave no reason for a team, so none is invented.
 - The side sheet (`.br-why`) explains the choice in force: `.br-k` "Why an orchestrator", a 20/26 line, two short
   paragraphs, and "You see the plan first. Nothing starts until you approve it, and one session is always a choice."
-- Foot button: "Start with an orchestrator" or "Start". `⌘↵`.
+  The 20/26 line is Brief's own reason for this request. Opened from the quiet line there is none, so the line is
+  "It plans first, and shows you the plan": never a reason nobody gave.
+- **Roles you'd like** (`.br-team-box`, only while With an orchestrator is chosen), after the two radios and flush
+  with them, not indented under One session: `h3` "Roles you'd like" 14/20 600 · `.quiet-line` "A wish, not a plan:
+  the orchestrator follows it or says why not." · a `role="group"` of rows `label.rv-row.br-role` (the checkbox is
+  inside the label, so the whole row is the target): checkbox 16 · mark 15 · name 14/500 · `.tag` "Suggested" on
+  Brief's picks, which start ticked · the role's "use when" 13 `--soft` on the same line, cut with an ellipsis (its
+  `title` has all of it). Row 32 px. Phone: name and tag, then "use when" on one line under them; row at least 44 px,
+  checkbox 22. `dir="auto"` goes on the name's own span, never on the row, so a right-to-left name stays beside its
+  box.
+  - More than six roles: the ticked and the suggested first, then others up to six; the rest behind `.rv-link`
+    "8 more roles", which opens them in place and stays open on this brief.
+  - A role that names a skill this Mac doesn't have, ticked or not (the orchestrator may pick any): one `.or-warn`
+    "The Designer names the skill `access-check`, which isn't installed on this Mac. It would start without it and
+    say nothing. Open the role". Several: still one `.or-warn`, "3 roles name skills that aren't installed on this
+    Mac: Designer (access-check), Coder (repo-tests), QA (ghost). Each would start without them and say nothing.
+    Open Roles".
+  - Loading: three `.skel`, "Reading the roles". Failed: `.fail-line` "The roles couldn't be read: …" + Try again.
+    None on: "No role is switched on, so the orchestrator would work alone."
+  - Under the box, `.quiet-line`: "Mode, model and effort below are the orchestrator's. Each role has its own."
+- **Make it stronger** with an orchestrator leaves out the techniques it replaces (Subagents, Teams, Workflow, Batch,
+  Code review, Fresh eyes) and says so in one `.quiet-line` at its head: "Left out with an orchestrator: Subagents
+  and Code review. It plans its own helpers and its own review. One session brings them back." (Only the ones this
+  brief had.)
+- Above the cost line, `--faint`: "Read 8 lines of project memory." or "Read 40 of 312 lines of project memory: the
+  pinned and newest first." Nothing when none was read.
+- Foot button: "Start with an orchestrator" or "Start in tidepool". `⌘↵` while the switch is on; off, the page is
+  today's page, with no key and no hint.
 - Home's start box gains nothing but a line in More options ("With an orchestrator"): nothing under the box, no
   hint beside it [80]. New session's form gets the same two-way choice as a `.seg` under Mode, One session chosen.
 - Keys: arrows move between the two radios; `⌘↵` starts.
@@ -222,6 +250,8 @@ One body (`.or-plan`), in three places [14]: Home's sheet, under the orchestrato
    - `.or-who`: mark 15 + name, 14/20 600. The name links to the role.
    - `.or-does`: one sentence in `--ink`; under it `dl.or-facts` (13/18, wraps, gap 2 16): "May touch" + folders ·
      "Done means" + words · in `--trouble` "Waits for you after 'Offer directions'" · "Its own worktree".
+     A step that stops only on a condition reads, in the same colour, "May wait for you after 'Try to break it', if
+     a finding is serious": the role's own condition, lower case after "if", no full stop [117].
      `dt` is `--faint`, `dd` `--soft`.
    - `.or-grip` 28×28: the handle. Hidden until the row is hovered or the handle has focus (always visible on touch,
      where it is a 44 px "more" button).
@@ -237,12 +267,28 @@ One body (`.or-plan`), in three places [14]: Home's sheet, under the orchestrato
 **Editing a row.** Enter or a click on the handle opens `.or-edit` under the row (grid `116px 1fr`, gap 8 12): Role
 (`select.inp`), What it does (`textarea`, 2 rows), May touch (`input`, mono), Done means (`input`); then Move up, Move
 down, Remove and, pushed right, a primary Done. One row open at a time. Esc or Done closes and returns focus to the
-handle. An edit is saved when the row closes, and "Approve" always sends what is on screen. Remove says "Coder taken
-out of the plan. Add a role brings it back." (a toast with Undo in the hub).
+handle. An edit is kept in this tab and goes with Approve, which always sends what is on screen [116]. While the
+plan differs from the one proposed, one quiet line (`p.or-note`, `role="status"`) sits above the rows: "Not saved
+yet: it goes with Approve." The edit stays through a poll, a trip to another page and a reload of this tab; another
+tab or device shows the plan as proposed. A poll never redraws a row or a question you are typing in or pressing.
+Remove says "Coder taken out of the plan. Add a role brings it back." (a toast with Undo in the hub).
 
 **Moving a row.** Drag the handle; or focus the handle, Space to lift (`.lift`: `--accent-wash`, 1 px `--accent-ink`
 edge), ↑ ↓ to move, Space to drop, Esc to put back; or ⌥↑ / ⌥↓ without lifting; or the two buttons in the edit [15].
 A live region says "Lifted. Arrow keys move it, Space drops it, Escape puts it back." and "Coder is now step 1 of 3".
+
+**What a move means [98].** The order on screen is the order that runs: the numbers always rise from top to bottom,
+and a move changes when the role runs, never only where its row sits. A row that lands between two rows of the same
+step joins that step ("At the same time"); anywhere else it becomes a step of its own, and the steps after it count
+on. A row left alone in its step loses the bracket and the words. The title ("Four roles in 3 steps"), the overlap
+warning and the words said ("Researcher is now step 3 of 4": the step, not the row) follow at once. The edit has a
+checkbox "At the same time as the row above" for joining a step without dragging. Removing a row says so in the live
+region: "Took the Researcher out of the plan."
+
+**Number keys [106].** A number drawn on a control is a key that works there: `1` `2` `3` on Home's card and in the
+sheet over Crew; a role's choices by their numbers on Home, in the conversation and in Crew's detail, while focus is
+inside that card or question (not while typing, not in the moment the card came up). Where the keys can't work, the
+numbers aren't drawn.
 
 **Handle's name:** "Designer, step 1 of 3. Enter changes it, Space lifts it to move". `aria-expanded` when open.
 
@@ -256,15 +302,23 @@ A live region says "Lifted. Arrow keys move it, Space drops it, Escape puts it b
 | Very many, long names | rows wrap inside their columns; the sheet scrolls; shared numbers and the bracket; on a phone the action row stays stuck to the bottom |
 | A skill is missing | `.or-warn` under the row: "The Designer names the skill `access-check`, which isn't installed on this Mac. It would start without it and say nothing. Open the role". Approve stays possible |
 | Two roles overlap | `.or-warn` under the later row: "The Designer and the Coder may both touch `hub/settings/`. Two roles never edit the same files at once: change one of them, or let them run one after another." [17] |
-| Failed to save an edit | `.fail-line` above the rows: "Your change to the Coder's row wasn't saved: the session didn't answer. The row shows what you typed." + Save again |
+| Edited, not approved yet | `p.or-note` above the rows: "Not saved yet: it goes with Approve." There is no save of its own, so no "failed to save" state: an Approve that fails says so in the Offline and refused rows, and the rows keep what you typed [116] |
 | Offline | `.fail-line`: "You're offline. The plan is as it was at 14:01; approving waits until the hub can be reached." + Try again. Approve is `aria-disabled` |
-| Approved | rows stay, without handles or Add; `.or-said` with the open gate marker: "You approved the plan at 14:02. The Designer started." In the conversation the whole sheet folds to a note with "Open the plan" |
+| Approved | rows stay, without handles or Add; `.or-said` with the open gate marker: "You approved the plan at 14:02. The Designer started." In the conversation the rows fold away and the same `.or-said` line stays, with "Open the plan", for as long as the page is open: that line is where moment 3 plays, and focus moves to it (`tabindex="-1"`). A page opened later shows the one-line note. Crew becomes the team's Crew in the same moment, without a reload |
+| Didn't load | `.fail-line` in the plan's place: "The plan didn't load: the hub didn't answer." + Try again. Never an empty box under a head that says "Needs you" |
 | Nobody (works alone) | no sheet. One `.turn.note` with the orchestrator's mark: "Working alone: this is one small change, and a team would cost more than it adds." Nothing on Home [13] |
 | No roles left | Approve says "The plan has no roles. Add one, or choose Work alone instead." |
 
 **Widths.** `.or-plan` is a container. Under 520 px wide: the row becomes `16px 1fr 28px`, the sentence drops under
 the name, the edit's labels sit above their fields. At 1440, 1024 and 900 the three-column row holds. At 320 the facts
 wrap one per line.
+
+**On a phone [105].** The action row is stuck to the bottom of the plan and the conversation's jump-to-latest arrow
+never sits on it. A row's handle is a `⋯` button, 44 px, named "Change the Designer's row"; it opens the edit, which
+scrolls fully into view and unsticks the action row while it is open. A role's name is plain text, not a link (the
+role opens from the edit). No keys are drawn.
+
+**An edit opens in view** at every width: the whole `.or-edit`, its Done button included, above the composer.
 
 **Motion.** Approve: moment 3, the gate marker parts and the answered line rises (`motion.md`). The edit opens with
 `crew-in` 160 ms.
@@ -300,7 +354,7 @@ For a session with an approved plan, `.crew-board` starts with:
 `.crew-now` the step in hand, or (`.strong`) why it waits; when done, `.or-over` a file icon + the file it handed over
 (mono, `--accent-ink`); footer = step line + words ("Step 2 of 6"; for a role still to come, its count: "5 steps",
 so the tile doesn't say "After the Designer" twice). Edges: `.s-running` as today; `.s-waits` 3 px `--trouble`;
-`.s-done` 3 px `--done`. A waiting tile carries a primary **Answer**; a failed one **Resume it**. The tile's name for
+`.s-done` 3 px `--done`. A waiting tile carries a primary **Answer**; a failed one **Ask the orchestrator to carry on** [103]. The tile's name for
 screen readers: "Designer: Step 2 of 6. Research patterns".
 
 **The detail** (`.crew-side`, as today), for a role: header mark + name + close; "Version 3 · Opus 5.5, high · Open
@@ -317,8 +371,16 @@ running text, min-height 32, padding 7 0 7 16, a 2 px left line, 12/18; file nam
 
 **The session's head when it is narrow.** With the side panel open at 900 px the session's pane is about 300 px
 wide. Under 460 px of pane (`@container pane`) the "1 working" strip keeps its mark and count and drops its word, and
-the project's mark stays without its name, so Chat, Terminal and Crew always fit. On a phone the strip is not shown:
-the line under the title says it.
+the project's mark stays without its name, so Chat, Terminal and Crew fit down to 360 px of pane; under that the
+hub's own rule moves the three into the ⋯ menu, for every session. On a phone the strip is not shown: the line under
+the title says it.
+
+**The head's button [118].** When the session needs you its head carries one button after the status word, in
+every view (Chat, Terminal, Crew): "Open the plan" while a plan waits, "Answer the Designer" while a role waits
+(the oldest question's role; the count beside it says how many). It opens the plan's sheet, or shows the
+conversation with focus on the question's first answer; Esc from the sheet returns focus to the button. In a narrow
+pane the button stays and the line beside it gives way. Not on a phone yet (polish list): there the rose "Needs
+you" under the title and the conversation icon do it.
 
 **Notes in the conversation.** A note that holds running text with a file name or a link in it ("The Designer handed
 `mock-up.html` and `decisions.md` to the Coder.") is a block of text with its 14 px mark inline at the start, not a
@@ -326,18 +388,34 @@ flex row: as a flex row each file name becomes a column and the sentence breaks 
 
 **Sidebar.** Nothing new [24]. The session's second line (`.sub .what`): "Planning", "The plan waits for you"
 (`.st-needs`), "Designer working", "Designer waits for you", "Coder working · Designer done", "Coder working · 1
-finding", "Done · PR #128 open". The Crew fold lists each role: `.crew-mark` (6 px; jade working, rose `.c-waits`,
-periwinkle done), name, and in `.crew-state` "2/6", "waits", "done".
+finding", "Done · PR #128 open". The session's head in its pane says the same words, not the orchestrator's last
+message. Phase 2 [103]: the Crew fold lists each role: `.crew-mark` (6 px; jade working, rose `.c-waits`, periwinkle
+done), name, and in `.crew-state` "2/6", "waits", "done".
 
-**Home's row** for the session: before the line, a step line with one square per role (`aria-label` "The team: one
-square for each role").
+**Home's row** for the session shows the same line. A plan's row leads with the orchestrator's mark and "Plan", then
+the plan's title ("Four roles in 3 steps"), not its summary alone. Phase 2 [103]: before the line, a step line with
+one square per role (`aria-label` "The team: one square for each role").
+
+**Several needs from one session on Home [102].** One card for a session, never two. The card shows the need that
+blocks the most: the plan before any role's question, then the questions, oldest first. Its head says how many wait:
+"Designer waits for you · 1 of 2". Answering one puts the next in the same card, in place: the answered line shows
+for a moment as it does for one need, the new question is announced, focus goes to its first choice, and no moment
+plays twice. Folded, the session is one row with "· 2 waiting" after its line. The count at the top of Home counts
+needs ("4 things need you"), the sidebar's count counts sessions.
 
 **A role's gate** (on Home, in the conversation, and in Crew's detail), `gateBody` in the mock-up: `.qa-q` the role's
 question · `.hm-said` "Step 3 of 6, 'Offer directions'. Both are drawn in `directions.html`. The Designer would pick
 B: fewer decisions on a phone." (the file is a link) · `.qa-list[data-cols=2]` of the role's options (`role=radio`),
 then the words field · `.or-gate`: "The Designer stops here until you answer. Your words go back to the same
 Designer." Only the person's answer opens a gate. Answered: "You answered the Designer: B, a switch per channel. It
-carries on with that."
+carries on with that." The line stays while the page is open and is a one-line note afterwards; focus moves to it.
+In a column under 420 px (Crew's detail, a phone) the choices are one per row. The question is `--ink`, the file a
+link inside its sentence.
+
+**Between your answer and the role's next step [104]** nothing says "Waits for you" any more, anywhere: the tile
+moves to "Working now" with `.crew-now` "You answered: B, a switch per channel" and the step line's word "Carries
+on", no Answer button and no rose edge; the lead tile reads "Passing your answer to the Designer"; the rail's cell is
+`.run`; the session's line is "Designer carries on".
 
 **States of Crew**
 
@@ -345,8 +423,9 @@ carries on with that."
 |---|---|
 | Working | rail with one `.run`; "Working now" |
 | Waits for you | the rail's cell and the tile in rose; section "Waits for you"; the session's head rose-washed |
-| A role failed | tile `.s-failed`, `.crew-now.strong`: "Ended without a report at 'Test'. Nothing is marked done." + Resume it. Rail `.bad` "Not finished". Never shown as done |
-| Stopped when the session closed | `.fail-line.calm` on top: "The session closed while the Coder worked. Nothing was lost: its commits are on its branch, and the orchestrator can wake the same Coder." + Resume the session. The tile: "Stopped" |
+| A role failed | tile `.s-failed`, `.crew-now.strong`: "Ended without a report at 'Test'. Nothing is marked done." + **Ask the orchestrator to carry on** (opens the conversation with the composer focused and "Carry on with the Coder from 'Test'." typed, not sent) [103]. Rail `.bad` "Not finished". Never shown as done. The section "Not finished" comes after "Working now" and before "To come" [100] |
+| Stopped when the session closed | the session is closed, so it has no Crew: the line is in its conversation [101]. `.fail-line.calm`: "The session closed while the Coder worked. Nothing was lost: its commits are on its branch, and the orchestrator can wake the same Coder." + Resume the session. Once resumed, Crew shows the tile as "Stopped" |
+| Didn't load | "The team didn't load: the hub didn't answer." + Retry |
 | Very many roles | the grid wraps as today (4, 3, 2, 1 columns by container); the rail's cells shrink to their mark and step line, names ellipsed; over 8 roles the rail scrolls sideways inside itself |
 | Finished | every cell `.done`; lead tile "Reported. Pull request #128 is open."; no Stop |
 | Loading | skeleton blocks where the rail and tiles will be; `aria-busy` |
@@ -354,8 +433,42 @@ carries on with that."
 
 **Motion.** Moment 1 when the team first shows; moment 2 on a handover (`motion.md`).
 
-**Keys in Crew.** As today, plus `p` opens the plan; Enter on a tile opens its detail; Esc closes the detail, then
-Crew.
+**Changed outside the hub [109].** When the hub finds that something other than the person changed this session's
+decisions or files (`outside` in `GET /api/orch/<sid>`: `at`, `what`), it has already put its own record back; the
+page says so, in the trouble colour, where the decision lives:
+
+- In the conversation, one `.turn.note` per change at its time, with the warning mark: "20:35 · Something other than
+  you changed this session's record (`person.json`: another session's decisions). The hub put its own back: it
+  doesn't count as your approval." `role="alert"` only when it arrives while the page is open.
+- In Crew and on the plan (waiting or approved), one `.or-warn` above the plan line however many changes: "Changed
+  outside the hub, 2 times, last at 20:35: not your approval. The hub put its own record back." + **What changed**,
+  which opens the list (time · what) in place. It stays for the life of the session; it has no dismiss.
+- The session's line and Home are unchanged: nothing waits for the person because of it. Health has its own row.
+
+**A role left out [111]** (`plan.dropped`): under "Why this team" in the plan, one `.or-note` per role, in the
+server's own words: "The Reviewer role's own version for tidepool was left out (changed outside the hub): it runs
+as it is everywhere."
+
+**With the switch off [110].** Everything of the orchestrator is gone from the page, except in a session that was
+waiting for the person when it was switched off: its conversation ends with one `.turn.note`, "This session waits
+for your answer, and Orchestrator and roles is switched off. **Turn it on to answer**" (to Settings › Features).
+Its line in the sidebar says "Orchestrator is switched off". Not on Home, not in any count.
+
+**Colour in Crew.** The section label "Waits for you" and its tile's edge are rose; jade is only for "Working now".
+The lead tile's edge follows what the orchestrator does: jade while a role works, rose while it waits with a role
+for the person, none when all is done.
+
+**Keys in Crew.** As today, plus `p` opens the plan (the key line at the foot says "p plan" there); Enter on a tile
+opens its detail; Esc closes the detail, then Crew. One Esc closes what one key opened: the detail opened with Enter
+and the plan opened with `p` each close on the first Esc, and focus goes back to the tile or to "Open the plan".
+When the rail holds more cells than fit it is one tab stop ("The plan's steps", arrows scroll it) and keeps the
+working cell in view.
+
+**On a phone [105].** Crew opens from the session's `⋯` menu, as for every session, and so does Map: the Tiles/Map
+switch isn't drawn. No rail. A tile opens its detail over the whole pane.
+
+**Not in phase 1 [103]:** the per-role fold in the sidebar, the squares on Home's rows, a number for what each role
+used (the hub has none; never an invented one), and waking a single role without the orchestrator.
 
 ### 1.4 Settings › Roles: the list (`#/settings/roles`, `g r`)
 
@@ -363,10 +476,13 @@ In the Sessions group after New sessions; hidden when the feature is off. `.set-
 
 - `h1.set-title` "Roles" with `.btn` **New role** on the right.
 - `.set-lead`: "A role is a way of working: its steps, where it waits for you, and the skills it brings. An
-  orchestrator picks from these. The four here are drafts. Change them until they work the way you do."
+  orchestrator picks from these." Only while every role listed is a starter still marked Draft, it goes on: "The four
+  here are drafts. Change them until they work the way you do." (With other roles in the list that sentence is false.)
 - `.ro-list` of `a.rv-row.ro-item`: grid `30px 1fr auto`, gap 16, padding 12 8. Mark 30 · name (600) + `.tag` "Draft"
   + `.tag.warn` "1 skill missing" / "1 proposal" · under it "use when" (13 `--soft`, 2 lines at most) · right, stacked
-  and right-aligned: the step line, then "6 steps · version 3" (12 `--faint`).
+  and right-aligned: the step line, then "6 steps · version 3" (12 `--faint`), with "· 14 runs" after it only when
+  the role ran in the last 30 days (never "0 runs"). The right column has one width for every row (the widest
+  meta line), so the text beside it wraps at the same place in each.
 - `section.rv-sec` "Agents Claude Code already has" + count: `.or-note` "Files in `.claude/agents`. An orchestrator
   can use them as they are. They have no steps here until you make one a role." Rows `.ro-item.plain`: a plain mark,
   the file's name (mono), its description, where it lives, and `.rv-link` "Make it a role" [38].
@@ -388,7 +504,8 @@ Phone: the right column drops under the text as one line (step line · "6 steps 
 The parts are sections of one page; a part's address scrolls to it [27]. Top to bottom:
 
 1. **Head** `.ro-head`, grid `40px 1fr auto`, gap 16: mark 40 in `--ink` · `h1.set-title` name + `.tag` "Draft" +
-   "Version 3" (mono 12 `--faint`) · `.acts`: `.btn` **Try it** `kbd t`, `.icon` More (Duplicate, Turn off, Delete).
+   "Version 3" (mono 12 `--faint`) · `.acts`: `.btn` **Try it** `kbd t`, `.icon` More (Duplicate, Turn off, Reset to
+   the starter on a role that came with the hub, Delete).
    Second row, from column 2: `.ro-when` 15/22 `--soft`, with `b` "Use when" in `--faint`.
 2. **Warnings and proposals**, only if any, margin-top 16: a missing skill (`.or-warn`), a project's own version
    (`.fail-line.calm` + old/new rows), a waiting proposal (`.rv-sheet.lp-sheet`, phase 3).
@@ -397,12 +514,14 @@ The parts are sections of one page; a part's address scrolls to it [27]. Top to 
    their own skill." [26]
 4. **`.ro-jump`**: `.rv-link`s "Skills 4", "What it receives", "How it is doing", "History 3". 13 px, gap 16.
 5. **`.ro-two`**: grid `1fr 232px`, gap 24 40, margin-top 24; one column when the body is under 640 px.
-   - Left: `.ro-cares` (`b` "What it cares about" 13 `--faint`, then text `--soft`, max 64ch), then the line.
+   - Left: `.ro-cares` (`b` "What it cares about" 13 `--faint`, then text `--soft`, max 64ch), then the line. Longer
+     than five lines, it shows five and a `.rv-link` "Show all" (then "Show less"); focus in the text shows all of
+     it. Why: the starters' own text runs to three paragraphs, and the steps are what the page is for.
    - Right: `dl.ro-facts`, each fact padded 10 0 with a hairline above: **Model** (`select.inp`: "Default: the
      session's" and the models), **Effort** (Default, Low, Medium, High), **Tools** (words + "Change"), **Room** ("3,680 of
      8,000 characters" with both numbers in mono, `.meter` 4 px with `--accent-ink` to `--v`, and 13 `--soft`: "Its
      instructions, steps and proof. Skills aren't counted here. When it is full, a change must also take something
-     out."), **Used** ("Ran 6 times in the last two weeks" + "The
+     out."), **Used** ("Ran 6 times in the last 30 days" + "The
      same in every project." or a link "tidepool has its own version").
 
 **The line** (`ol.ro-line`), label "The Designer's steps, in order" [25]:
@@ -435,14 +554,19 @@ The parts are sections of one page; a part's address scrolls to it [27]. Top to 
   in focus.
 - The handle opens the step's edit (`.or-edit`): **After this step** (`.seg`, `role=radiogroup`: Carry on · Check the
   list · Wait for me), **Skill at this step** (`select`: None, or one of the role's skills), then Add a step below ·
-  Remove step · Done [32]. "Check the list" opens a field for the list, one line each.
+  Remove step · Done [32]. "Check the list" opens a field for the list, one line each. The panel opens in view: it
+  scrolls until all of it, or its top with the control that takes focus, is above the bar. On a phone the three
+  choices are one to a row, 44 px each. A field's change never redraws the page under the pointer: the press that
+  follows typing lands on what was pressed.
 - Move a step: drag, Space-lift-arrows, or ⌥↑ ⌥↓.
 - **The bar**, `.ro-bar`: `position: sticky; bottom: 0`, padding 12 16, `--raise`, 1 px `--line2`, a shadow upward;
   appears with `crew-in` when the first change is made. `b` "3 changes, not in use yet" · `input.inp` "What changed,
   in a few words" (optional) · `.btn` Discard · `.btn.primary` **Use them**. `role="region"`, label "Changes not in
   use yet". Use them makes one version and says "Designer: a new version is in use. New sessions get it; running ones
   keep theirs." Leaving the page with changes keeps them as a draft on this device and says so on return ("You left
-  3 changes here on 17 Dec.").
+  3 changes here on 17 Dec."). Discard says "Your changes were discarded." with Undo. The bar animates in once, when
+  the first change is made, and never again while it stays. On a phone it is two rows: the sentence with a
+  `.rv-link` "Add a note" (which opens the field above the buttons), then Discard and Use them, 44 px.
 
 **Skills** (`#…/skills`) [33] [34]
 
@@ -474,7 +598,7 @@ The parts are sections of one page; a part's address scrolls to it [27]. Top to 
 - Head "Add a skill to the Designer" + close. `.ro-search`: a search icon and a field, "Find a skill by name or what
   it does"; typing filters both name and description.
 - `.ro-pick`: grid `320px 1fr`. Left `.ro-pick-list` (`role=listbox`, "Skills on this Mac"), grouped under 12 px
-  `--faint` headings "Yours", "This project, tidepool", "Plugins"; each `.ro-opt` (`role=option`): name (mono 13) and
+  `--faint` headings "Yours", "In tidepool" (one group for each project that has skills), "Plugins"; each `.ro-opt` (`role=option`): name (mono 13) and
   its line (13 `--soft`); selected = `--accent-wash` + 2 px `--accent-ink`; one the role has says "on this role".
   Right `.ro-read`: name, where it lives and "about 1,900 words", **How the Designer gets it** (`.seg`: May use · At a
   step · Always, in that order, May use chosen), a sentence for the choice (for Always: "**Always has a cost.** Its
@@ -482,6 +606,8 @@ The parts are sections of one page; a part's address scrolls to it [27]. Top to 
   step, a `select` of the steps), then the skill's own text in `pre.txt` (mono 12/18, `--term`, scrolls).
 - Foot: "It joins your other changes until you press Use them." · Cancel · primary **Add plain-words** (disabled, with
   "The Designer already has this one.", when it has).
+- A project's skill says so in the reading pane, under where it lives: "Only tidepool has it. In another project the
+  role starts without it." Why: a role is the same everywhere, a project's skill is not.
 - Phone: the list alone; a tap opens the reading pane in its place with "All skills" to go back. Options 56 px.
 - The search field has no box of its own, so its focus is drawn on its row: the hairline under it becomes 2 px
   `--accent-ink` and the search icon takes the same colour (`.ro-search:focus-within`).
@@ -493,12 +619,26 @@ The parts are sections of one page; a part's address scrolls to it [27]. Top to 
 
 **What it receives** (`#…/receives`) [35]
 
-"The text a Designer starts with, in this order. Nothing else is added." Then six `details.ro-part` (summary 44 px:
-chevron, `b` "1. Who it is", a 13 `--soft` gloss, and at the right "about 96 words" in mono 12 `--faint`), each
-opening to `pre.txt` with the real text: 1 Who it is · 2 Its steps · 3 Skills · 4 Done means · 5 From the hub (its
-run, its scratchpad, how to record a step, the project's memory index) · 6 The task ("varies": "Not part of the role.
-The orchestrator writes it at launch: the brief, word for word, as a file, and this role's row of the approved plan.",
-with the last real one as an example).
+"Everything the Designer starts with. Nothing else is added." and, with changes waiting, "It is the version in use:
+your changes aren't in it until you press Use them." A `select` "In the project" ("None picked: the role alone", then
+each project) fills the parts that depend on one. Then five `details.ro-part`, the parts as the hub's API gives them
+(summary 44 px: chevron, `b` the name, a 13 `--soft` gloss, and at the right its size in mono 12 `--faint`, at the
+right on a phone too, where the gloss is left out):
+
+1. **The role** ("Version 3: what it cares about, its steps and where it waits, done means, and how to record a
+   step." · "about 880 words"): the one text the hub writes, in `pre.txt`.
+2. **Skills read at its start** (their names, or "None read whole"; the size only when there is one, never "about 0
+   words").
+3. **Principles and memory**: what the project's memory kit adds, or "This project has no memory kit, so a role
+   starts there with no principles and no memory."
+4. **Claude Code's own system prompt, which the hub doesn't change** ("not shown"): "Named, not shown: it is Claude
+   Code's own, and the hub doesn't change it. Every session starts with it."
+5. **The task** ("varies"): "Not part of the role. The orchestrator writes it at launch: the brief, word for word, as
+   a file, and this role's row of the approved plan."
+
+The numbers say order only if it is the order the parts really arrive in; if that can't be shown, the parts carry
+no numbers. A part that is open stays open when the project changes. (Was six parts cut from the role's own text.
+The role's text is one text, and leaving out Claude Code's own prompt made "nothing else is added" untrue.)
 
 **History** (`#…/history`) [30] [31]
 
@@ -510,12 +650,23 @@ this**. A version made from a proposal shows its old/new rows under it; any othe
 
 **Try it** (`t`) [36]
 
-A `.sheet.center` 640 wide: "Give it one small task and watch it go through its steps. It works in a scratch folder,
-changes nothing in a project, and its result doesn't count in 'How it is doing'." · a `textarea` · "It may read"
-(`select`: "Nothing: a scratch folder", then each project "read only") · Cancel · **Start the try**. Running: "Running
-as version 3, with your changes that aren't in use yet." and the role's `.or-trail` live; a step that waits says "It
-will stop here and wait for you, as in a real run" and then shows the gate, answerable. Foot: Leave it running · Stop
-it. Stopped: "Stopped. Its scratch folder was removed."
+A `.sheet.center` 640 wide (a bottom sheet on a phone), "Try the Designer". It starts a normal session that runs as
+the role and opens it; phase 1 has nothing behind a scratch folder, a live trail in the sheet or a stop button, so
+none of them is drawn.
+
+- "Give it one small task. It starts as a session of its own in the project you pick, working with you as the
+  Designer: where a step waits for you, it stops and asks you there. It works in the project's own folder, as any
+  session does."
+- With changes waiting, `.or-note`: "It runs as version 3. Your changes that aren't in use yet aren't in it."
+- `select` "In the project" · directly under it, one `.or-warn` for each skill the role names that the chosen project
+  lacks ("It names the skill `repo-tests`, which atlas-notes doesn't have. It would start without it.") · `textarea`
+  "The task" ("One small task, as you would give it to a person").
+- "In a worktree of its own" (a checkbox, set as New session sets it, shown only where New session shows it): "The
+  project's folder isn't touched."
+- Foot: "The session opens when it starts." · Cancel · primary **Start it**. An empty task says "Give it a task first."
+  and puts focus in the box.
+- Focus opens in the task at a desk and on the close button on a phone; Tab stays inside; Esc closes and focus returns
+  to Try it.
 
 **States of the page**
 
@@ -523,14 +674,15 @@ it. Stopped: "Stopped. Its scratch folder was removed."
 |---|---|
 | Changes not in use yet | ticks on changed text, the bar |
 | A missing skill | the three warnings [34] |
-| A project's own version | `.fail-line.calm`: "In tidepool this role differs in one place. Everywhere else it is as shown here." + "Use this one in tidepool too", and the old/new rows (signs labelled "Everywhere" and "In tidepool") |
+| A project's own version | `.fail-line.calm`: "In tidepool this role differs in one place. Everywhere else it is as shown here." + "Use this one in tidepool too", and the old/new rows (signs labelled "Everywhere" and "In tidepool"; an empty model or effort reads "Default", never "nothing"). Shown and cleared here, never made here: one comes from a proposal answered "Only in tidepool" (phase 3) |
 | Full | Room "7,680 of 8,000 characters" and "It is nearly full: a change must also take something out." A proposal shows a second old/new pair for what it would take out, and says so in `.dr-from` |
 | Hasn't run | "How it is doing": **It hasn't run yet** "After its first run, each one is listed here with how it ended: accepted, sent back, or changed by you." |
 | Loading | head and three `.skel`; never an empty line |
 | Changed outside the hub | `.fail-line`: "This role's file was changed outside the hub. What you see is the file as it is now." + "Keep it as a new version" · "Go back to version 3" |
 | Turned off | the head says "Off: an orchestrator can't pick it." with "Turn on" |
 
-**Widths.** 1440 and 1024: line and facts side by side. 900 with the panel open, and anything where the body is under
+**Widths.** On a phone the way back is the hub's own crumb in the top bar ("Roles / Designer"), not an arrow of this
+page's. Texts changed in place are 16 px on a phone, like every field. 1440 and 1024: line and facts side by side. 900 with the panel open, and anything where the body is under
 640: facts under the line. Phone: head stacks (mark 30, name; "use when"; then Try it full width), handles are 44 px
 "more" buttons, the Skills choice drops under the skill at 44 px high, History's button drops under its text, the bar
 is full-bleed with the safe area under it. The jump links are a two-column grid (44 px rows, no row gap), and a role's
@@ -558,7 +710,7 @@ The four features ship **on**; "Small plans start by themselves" and "Look for p
 and roles" is on. [60]
 
 **Off means no trace.** Check each: no nav row, no tab, no section on Home, no rail in Crew, no key (`g r`, `g p`,
-`g t` do nothing), no route (the address shows the ordinary "not here" page), nothing in Go to, and no work behind
+`g t` do nothing), no route (the address shows what any unknown address there shows: the ordinary "not here" page, or Appearance for an address under Settings), nothing in Go to, and no work behind
 the scenes: no request to GitHub, no evidence handed to a dream, no finder. Turning it on again brings everything
 back as it was.
 
@@ -571,13 +723,83 @@ on an install that has never used any of it (mock-up: States, "Everything on, no
 | Sidebar, a session, its panel, Crew, Map | exactly today's, but for the three corners of 1.3 |
 | A written brief | one quiet line, "Starts as one session. Use an orchestrator instead" (1.1) |
 | Brief's tabs | a third tab, "Templates", with no count; its page is the empty state of 4.1 |
-| Start boxes | one more line inside More options; a `.seg` in the New session form |
+| Start boxes | one more line inside More options; a `.seg` in the New session form; "Run as" in More options, and in the toolbar only as today (1.7) |
 | Settings | "Roles" in the nav with the four drafts; the six switches |
 | Go to, keys | Roles, Templates, Pull requests; `g r`, `g t`, `g p` |
 | Health | no new failing row: a missing `gh` is a note (2.3) |
 | Behind the scenes | nothing: GitHub is asked only while an open pull request is followed; nothing typed is read until projects are ticked and Find patterns is pressed; a dream gets evidence only after a role has run |
 
 Nothing announces any of it: no tour, no "New" tag, no first-run card, on a new install or after an update [83].
+
+### 1.7 New session: "Run as" (today's `agentMenu`; a menu, not a feature) [108]
+
+What it starts: **Claude**, as today. A **role**: a normal session with the role's text added, Claude Code's own
+instructions kept (`POST /api/sessions {role}`). An **agent file**: `claude --agent <name>`, as its author meant,
+which runs in place of Claude Code's own instructions.
+
+**Where the pill is.** In the start box's toolbar only when the person has an agent file (today's rule) or when
+something other than Claude is chosen: what a start will run as is never out of sight. With roles and no agent
+file, "Run as" is a row in More options, beside "How it starts", and the toolbar is today's. With no role that is
+on and no agent file there is no "Run as" anywhere. The pill's value is "Claude", the role's name, or the file's
+name in mono.
+
+**The popover**, the hub's own (as Mode and Model), one list in this order:
+
+1. "Claude" · "The main agent, with no special role" (today's words).
+2. Label "Roles": each role that is on, in the order of Settings › Roles. Its mark (14), its name, its one line
+   (one line, ellipsed). A starter nobody has changed carries the quiet `.tag` "Draft", as in the list. Roles that
+   are off or can't be read aren't listed.
+3. Label "Agent files", and under the label one line, 12 px `--faint`: "Each runs in place of Claude Code's own
+   instructions." Then each file: its name in mono, its description (today's rows).
+
+A label shows only when its group has rows. Rows are choices and nothing else: no buttons, no warnings, no links
+inside the menu. Over about eight rows the list scrolls inside the popover (60% of the window's height at most).
+
+**Under the box**, in the note line that already says "2 sessions are already working…", plain `--soft` text, never
+the warning colour:
+
+- An agent file is chosen: "`reviewer` is an agent file: it runs in place of Claude Code's own instructions. A role
+  adds to them instead. **Make it a role**". The link opens Settings › Roles with focus on that file's "Make it a
+  role" (the same words, the same button); nothing is made from here, and what was typed in the box and the choice
+  itself are still there on the way back. (No "a role was already made from it" variant: the hub doesn't record
+  which file a role came from.)
+- A role is chosen and it names skills this project lacks: the plan's own `.or-warn` line, once however many skills:
+  "The Designer names the skill `web-design-guidelines`, which isn't installed for tidepool. It would start without
+  it and say nothing. Open the role". Asked again when the project changes. Start stays possible.
+- A role is chosen and nothing is missing, or Claude: no line.
+
+**The preview line** prints what the hub will really run: `claude … --append-system-prompt-file …/<session id>/role.md`
+for a role (the file is written at the start, in the session's own folder), `claude … --agent reviewer` for a file, today's line for Claude.
+
+**With an orchestrator.** Choosing "With an orchestrator" sets "Run as" aside by itself: the pill leaves the
+toolbar, the row in More options reads "Run as · The orchestrator hands the work to roles itself. You see its plan
+first.", and `#say` says it once. "One session" brings back what was chosen. No message that sends the person to
+undo a setting before Start.
+
+**Several tasks.** The choice applies to every task in the form; the lines under the box show once.
+
+**States**
+
+| State | What shows |
+|---|---|
+| Feature off | exactly today: the pill only with agent files, "Claude" then the files in one flat list, no labels, no lines, no link, `--agent` in the preview |
+| Roles, no agent files | toolbar as today; "Run as" in More options; the popover is Claude and "Roles" |
+| Agent files, no roles on | pill as today; Claude and "Agent files" with its line |
+| Roles still loading | Claude and the files at once; one `.skel` row under "Roles" |
+| Roles didn't load | under "Roles" one row: "The roles didn't load. Try again" |
+| The chosen one is gone, off or unreadable | the choice is Claude; nothing is said |
+| Very many, long names | names ellipse, the list scrolls, the pill ellipses at 18 characters |
+
+**Keys.** The pill is a button; Enter, Space or ↓ opens the list with focus on the chosen row; ↑ ↓ move through
+every row across the groups (labels aren't stops), Home and End, Enter picks and closes, Esc closes; focus returns
+to the pill. Rows are `menuitemradio` with `aria-checked`; each group has its label as its name, and the line under
+"Agent files" describes that group.
+
+**Phone.** The hub's sheet from the bottom, as Mode and Model; rows 44 px and their one line may wrap to two; the
+link under the box is a 44 px target on its own line.
+
+**Afterwards.** A session started as a role is a normal session. Its panel's Session block says "Run as · Reviewer,
+version 3" (a link to the role); a session run from an agent file says "Run as · `reviewer`, an agent file".
 
 ---
 

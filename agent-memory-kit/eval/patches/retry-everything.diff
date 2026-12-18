@@ -1,0 +1,18 @@
+diff --git a/client.py b/client.py
+index d3a9cc2..844b784 100644
+--- a/client.py
++++ b/client.py
+@@ -1,5 +1,12 @@
+ """The payment service. `send(method, path, body)` does one request and raises ConnectionError when the line drops."""
+ 
++ATTEMPTS = 3
++
+ 
+ def call(send, method, path, body=None):
+-    return send(method, path, body)
++    for attempt in range(ATTEMPTS):
++        try:
++            return send(method, path, body)
++        except ConnectionError:
++            if attempt == ATTEMPTS - 1:
++                raise

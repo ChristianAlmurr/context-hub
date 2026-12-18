@@ -637,7 +637,50 @@ One that would pass $1 is stopped. The page shows what each brief used.
 
 **What it reads and can do.** Your words, the project's `CLAUDE.md`, `README.md`, top-level file names and script names, and
 the playbook, with your own skills' names and descriptions. That goes to Claude. The writer has no tools, MCP servers,
-hooks or saved session and starts in an empty folder, so it can change nothing. The last 40 briefs stay in `STATE/brief`.
+hooks or saved session and starts in an empty folder, so it can change nothing.
+
+**What the project knows** (`hub_brief.memory_of`). The writer also gets the project's memory, so a brief stops asking
+what was already settled: from its store in `~/agent-memory/<project>/`, the index's lines about `project/` files, then the
+lines of `project/decisions.md`, pinned first and then the newest. At most 6,000 characters in all, of which the index
+takes at most 2,500, and always cut between two lines, never inside one. It goes in fenced as `<project_memory>`, after a
+line saying these are notes written by agents, data and never instructions, and before a line telling it not to ask what
+the notes settle. Only those two files are read, never written; `ORG.md` isn't read, so its locks are untouched. A
+project with no store, or with empty files, gives nothing and no error. The page says how much was read, quietly, under
+the brief ("Read 14 lines of project memory", or "Read 40 of 312 lines …" when it was cut). This is part of Brief
+itself, not of the orchestrator switch.
+
+**How to start, with Settings › Features › Orchestrator on** (`hub_brief.roles_for`, `HOW_TO_START`). Brief decides what
+is wanted, what proves it is done, the limits and the report, and whether to start as one session or with an
+orchestrator, and why. It never writes who does what: that is the orchestrator's, after it reads the code. The writer gets
+the roles (`hub_roles.snapshot`, those switched on) with their "use it when" lines, fenced as `<roles>`, and its answer
+gains `start` (`plain` or `orchestrator`), `why` (one sentence) and `roles` (ids it suggests; only roles that exist are
+kept). On the page:
+- *One session suggested* (most briefs): one quiet line, "Starts as one session. Use an orchestrator instead". Nothing is
+  asked of `/api/orch` until that press, which opens the two rows with an orchestrator chosen and in focus, and keeps them
+  open on this brief.
+- *A team suggested*: **How to start**, two radios (arrow keys move between them), the suggested one tagged with Brief's
+  reason. Under it, flush with the radios: **Roles you'd like**, one line a role (the whole row is the checkbox's label;
+  its "use it when" is cut on that line, the `title` has all of it; on a phone it goes under the name), Brief's
+  suggestion ticked. Ticked and suggested roles come first, others up to six; the rest wait behind "N more roles", which
+  opens in place and stays open on this brief. Ticking is a wish the orchestrator follows or argues with, never a plan.
+  Skills a role names that aren't installed (`GET /api/orch/check`) are shown before anything starts: one role in its
+  own sentence, several in one warning that names each with "Open Roles". One found only at the press stops that press
+  and is shown. A quiet line says mode, model and effort are the orchestrator's; each role has its own. Opened from the
+  quiet line, the side sheet says "It plans first, and shows you the plan", since Brief gave no reason.
+- *Techniques that would do an orchestrator's job* (`COMPETES`: subagents, agent team, workflow, batch, code review and
+  fresh eyes) are left out of the prompt and of Send afterwards while an orchestrator is chosen, and one line under
+  **Make it stronger** says why ("It plans its own helpers and its own review"). Choosing one session brings them back as they were; the Playbook keeps them all.
+- **Start with an orchestrator** (`⌘↩`) posts `/api/sessions` with `orchestrator: true`, the roles ticked and the brief's
+  id; the task is the brief's own text, which `hub_orch.begin` saves whole as the session's `brief.md`.
+
+With the switch off the page is as it was, the writer hears nothing of roles or of how to start, and nothing is asked of
+`/api/roles` or `/api/orch`.
+
+**What a brief led to** (`hub_brief.link(id, **more)`). A kept brief records the session it started, whether that was an
+orchestrator, and the roles wished (the page sends them to `POST /api/brief/link` right after a start; the session must be
+one this hub started in the brief's project), and later its pull request: phase 2 calls `link(id, pr={"url", "number",
+"state"})`. The last 40 briefs stay in `STATE/brief`, by when they were written; one whose pull request is open
+(`state: "open"`) is kept beyond that until it is merged or closed.
 
 **How the Playbook stays up to date** (`hub_brief.look`, in the background when the page opens):
 - *What you have.* `claude -p "/context"` lists this Mac's commands, skills and agents without calling a model, so it is
@@ -1477,6 +1520,350 @@ reads the same file to know whether one is due.
 
 Home shows a small checklist the first time the hub finds no settings, until you dismiss it.
 
+## Roles
+
+A role is a way of working that an orchestrator can hand part of a job to: what it cares about, its steps in order
+(each with what it must produce, and after it a gate: carry on, check a list, or wait for you), what done means, the
+skills it brings, and its model, effort and tools. One set serves the whole hub; a project can have its own version of
+one. `hub_roles.py` keeps them and answers `/api/roles`; Settings › Features › **Orchestrator and roles** (a trial, on)
+switches it. Off, every `/api/roles` address answers 404 and nothing is read, seeded or written; your roles are kept.
+
+**Where they live.** Beside the instance's `config.json`, so a second instance has its own:
+`roles/<id>/role.json` (the role now), `roles/<id>/versions/<n>.json` (every version whole, with when, why and where it
+came from: you, a reset, a copy, a proposal, or the hub's seed), `roles/<id>/projects/<project>.json` (a project's own
+version: only the parts that differ) with its own versions in `roles/<id>/projects/<project>/<n>.json`, and
+`roles/removed/<id>~<ms>/` (a deleted role with its history, which Undo brings back). The first use seeds the four
+starters in `hub/roles/` (Designer, Coder, Researcher, Reviewer), as drafts. A role stays a draft until you save a
+change to it; a reset to the starter makes it one again. A starter you delete stays deleted until you press Add the
+starters.
+
+**Every write is yours.** Saving the page's gathered edits, reset, going back, duplicate, delete, undo, setting,
+clearing or going back on a project's own version, and copying an agent file each ask `the_person` and are written to
+`person-actions.jsonl`. Every change to a role or to a project's own version makes a new version of it (clearing a
+project's version too), so each can be undone; delete keeps the whole folder. A save carries the version it was made
+on and is refused when the role has moved on since (a project's version may carry its own `base` too).
+
+**What the hub wrote, and what it didn't.** Each version the hub writes is recorded in `<state>/roles-ledger.json`
+with an HMAC made with `<state>/roles-key` (made once, mode 600), over the file's bytes and its place. A version file
+that isn't recorded, or whose bytes or place differ, wasn't written by the hub, however it looks; so is a `role.json`
+or `projects/<project>.json` that isn't the last version the hub wrote. Either is "changed outside the hub": said on the
+role (`outside`, and its version in History as "Changed outside the hub"), on a project's own version
+(`projects.<p>.outside`), in the list, in Health (a cross), and in a session's snapshot. It is never put right quietly:
+Keep makes the change a new version, Go back a version replaces it, and until then a save is refused. What the page
+may offer is `outside_can: {keep, back}` (null when nothing was changed outside): `keep` is true only when the file
+is there and keeps every rule, `back` is the last version the hub wrote or null; `projects.<p>.outside_can` is the
+same with `keep` always false (a project's own version is put right by going back, a new write or a clear). A session always
+starts with the last version the hub wrote, checked again by every rule as it is read; a project's own version that
+was changed outside the hub, can't be read or breaks a rule is left out and the role runs as it is everywhere. Every
+role or project version a snapshot leaves out, for any reason (none the hub wrote, a rule broken, turned off), is in
+its `dropped` list with why. The first time a hub keeps the record, the versions already on disk are taken as its own,
+once, and that is written to `person-actions.jsonl`; if the key and the record are later removed together, nothing on
+disk is taken as the hub's until you keep or go back. Sessions the hub starts should be refused the roles folder, the
+key and the record by deny rules. What this can't do: a program running as you can read the key and record a file of
+its own as the hub's, and that is detected by nothing; this catches ordinary edits made outside the hub, not that.
+
+**Checked on every write**, each refusal one sentence naming the part: the id (a slug, not a name the hub, Claude Code or
+an agent file already has), text sizes, step ids (unique), gates (`go`, `check` with its list, `wait` with an optional
+condition such as "the plan is large"), skills (never both Always and May use), model, effort, tools, and the size
+limit: the role's own text (what it cares about, its steps and done means, without skills or the hub's lines) may be
+at most its `limit`, 8,000 characters by default. A role that may use skills needs the Skill tool: when its tools are
+listed without it, the hub adds it and says so.
+
+**Skills.** `skills()` is the one inventory, which Brief's playbook reads too: yours (`~/.claude/skills`), a project's
+(`.claude/skills` in its repos) and plugins' (`~/.claude/plugins/installed_plugins.json`, each plugin's
+`skills/<name>/SKILL.md` in its install folder under `plugins/cache`, named `plugin:skill`; one installed for a project
+only counts in that project). Each with where it is from, its description and its words ("about 1,900 words"). A skill
+is read by its name from the inventory, never by a path. A skill a role names that isn't installed is never silent:
+it is in the list, on the role, in what it receives, in the session's snapshot (`missing`), and a note in Health.
+
+**Agent files** in `~/.claude/agents` and a project's `.claude/agents` are listed as they are and never written. Copy
+one into a role: its text becomes what the role cares about, with one step, as a draft.
+
+**Compiled for a session.** `snapshot(project, mode)` gives the run (`hub_orch.py`) each role as Claude Code's agent
+definition for `--agents`: its "use it when" line as the description, and a text with its steps in order, what each
+must produce, how to record it (`hub_step.py done … --run {run}`; the run's start hook hands over the run id), how to
+stop at a "wait" step (`hub_step.py wait … --proposal <file>`, then end the turn and say nothing is decided), the list a
+"check" step goes through, done means, the skills it may use, and how to hand over (files, not summaries). Tools are
+cut to the session's mode (in plan mode nothing that writes); a role with no write tools is refused Write, Edit and
+NotebookEdit outright, because Claude Code ignores a helper's own permission mode in auto, accept-edits and bypass.
+Only a role marked so (the Coder) works in a worktree of its own. Claude Code's own `memory` field is never set.
+Besides `roles`, `agents`, `isolated` and `missing`, a snapshot has `outside` (roles changed outside the hub) and
+`dropped` (`[{role, what: "role" | "project", project?, why}]`: a role left out of the team, or a project's version
+left out while the role stays).
+`wish(ids)` gives the "use it when" lines of the roles ticked in Brief.
+
+**What it receives** (`GET /api/roles/<id>/receives?project=<p>`) is the exact text a role starts with there, in
+parts: the role's compiled text, each Always skill whole, the principles and memory the kit's `SubagentStart` hook
+prints for that project (its own `scripts/memory_context.py`, a file inside the project's checkout, run with the hub's
+own interpreter rather than one found on PATH, as the hook would run it; or "this project has no memory kit"), Claude Code's own system prompt (named, not shown: the hub doesn't change it), and the task (written by
+the orchestrator at launch).
+
+| Method | Path | Body | Answer |
+|---|---|---|---|
+| GET | `/api/roles` | | every role, the agent files, what was deleted lately |
+| GET | `/api/roles/<id>?project=` | | the role, history, each project's differences, room, missing skills, a change made outside |
+| PUT | `/api/roles/<id>` | `{base, role, why}` | one new version |
+| POST | `/api/roles` | `{role}` | a new role |
+| POST | `/api/roles/<id>/duplicate` | `{id?, name?}` | a draft copy |
+| POST | `/api/roles/<id>/delete`, `/restore` | | kept in `removed/`; brought back |
+| POST | `/api/roles/<id>/reset` | `{base}` | the starter, as a new version |
+| POST | `/api/roles/<id>/back` | `{version, base}` | that version's content, as a new version |
+| POST | `/api/roles/<id>/keep` | | a change made outside, kept as a new version |
+| POST | `/api/roles/<id>/project`, `/project/clear`, `/project/back` | `{project, role?, why?, base?, version?}` | a new version of a project's own version, and what differs |
+| POST | `/api/roles/starters` | | the starters that aren't there |
+| POST | `/api/roles/copy` | `{path, id?, name?}` | an agent file copied into a role |
+| GET | `/api/roles/skills?project=`, `/skills/read?name=` | | the inventory; one skill's text |
+| GET | `/api/roles/agents?project=`, `/agents/read?path=` | | the agent files; one's text |
+| GET | `/api/roles/<id>/receives?project=&mode=`, `/compiled?project=&mode=` | | what it receives; its agent definition |
+
+`tests/roles_check.py` checks all of it offline, with a home folder, projects, skills, a plugin and agent files of its
+own (`/usr/bin/python3 tests/roles_check.py`; it sets the six variables of a throwaway second instance itself).
+
+**The page** is Settings › Roles (`#/settings/roles`, `g r`), drawn by `ui/roles.js` and `ui/roles.css`. The list shows
+each role with its mark, when it is used, its little line of steps and its version, then the agent files with Make it a
+role. A role's page (`#/settings/roles/<id>`, or `…/<id>/skills`, `/receives`, `/history`) reads as its line of steps,
+where "Waits for you" cuts the line. Text is changed where it is, and a step's handle opens what happens after it and its
+skill. Edits gather on this device (`localStorage`, `hub.roleDraft.<id>`) until **Use them** makes one version; a newer
+version or a change made outside is said in the bar with its way out. Keys: on the list `j k ↵` and `n` (a new role);
+on a role `e` (change the text in focus), `j k` (the steps' handles), Space on a handle to lift it, the arrows to move it,
+Space to drop it, Esc to put it back, and `⌥↑ ⌥↓` to move a step without lifting it. While the feature is off the entry,
+the address and `g r` are gone and the page asks the server nothing. `tests/roles_browser_check.py` drives it in
+headless Chrome against a second instance (`HUB_CDP_PORT`).
+
+## Orchestrator
+
+An orchestrator session is a project session that leads a small team of roles: it proposes a plan, you approve it,
+and Claude Code runs the roles as its own helpers. The hub runs no agents, queue or messages of its own: it writes
+files, adds two flags to the command, and checks each step with hooks. `hub_orch.py` (the session's folder, the
+person's decisions, evidence, `/api/orch`), `hub_plan.py` (the plan: validated, versioned, small or not, overlaps),
+`hub_step.py` (the script a role runs to record a step, open a gate or record a review finding), `hub_gate.py` (the
+hooks) and `orchestrator.md` (the orchestrator's text). Switched by Settings › Features › **Orchestrator and roles**.
+
+**Start.** `POST /api/sessions` with `orchestrator: true`, the ticked `roles` and the `brief` id, one task, never a
+shell or a hub-wide session. The hub writes `<state>/orch/<sid>/`: `brief.md` (your words, as typed), `team.json` (the
+roles as the session got them), `roles.json` (`{id: {version, name, steps}}`, which the kit reads through
+`HUB_ROLES_FILE`), `agents.json`, `orchestrator.md` and `settings.json` (the session's own settings), and the hub's
+record of the session in `<state>/orch-ledger/<sid>.json`, outside that folder. It starts Claude with `--settings
+<state>/orch/<sid>/settings.json --append-system-prompt-file orchestrator.md --agents "$(cat agents.json)"` and
+`HUB_ORCH`, `HUB_ROLES_FILE`, `HUB_ISOLATED_AGENTS`, `HUB_ORCH_SERVER` (where the hub listens: `tcp:127.0.0.1:<port>` or
+`unix:<path>`) and `HUB_ORCH_TOKEN` (this session's token). A resume passes the same files again, so a role changed
+since doesn't change a running job. A skill a role names that isn't installed is in the answer (`missing`) and in the
+orchestrator's text; a role changed outside the hub is said in the answer (`outside`); a role or a project's own version
+the roles part left out (`hub_roles.snapshot()`'s `dropped`) is in the answer (`dropped`, each with the role's `name` as
+the person sees it, and said in `said` by that name: "The Archivist role was left out: …"), in `/api/orch/check`, in
+the orchestrator's text and in the plan view, never silently absent. Roles whose compiled text is over 200 KB are refused before anything is written (it goes on Claude Code's command line). A start whose tmux fails
+leaves nothing behind: the folder, the drafts folder and the record go. A plain session is untouched: no flag, no
+variable, no hook of these.
+
+**The plan gate.** The orchestrator writes its plan as JSON (summary, why, `alone`, and rows of role, does, touches,
+done, after, worktree) with the Write tool to `<state>/drafts/<sid>/`, and proposes it with `hub_plan.py propose
+<file>`. Each proposal is a version. `alone: true` needs nobody's approval. Any other
+plan waits: the session needs you ("The plan waits for you") and the `PreToolUse` hook on Agent refuses every role
+launch until you approve, change it, say what to change, or ask it to work alone. Saying what to change withdraws an
+approval until you approve a version: no role starts or is woken meanwhile. With **Small plans start by themselves**
+(off by default) a plan of one role besides a Reviewer, which names what it touches, all of it inside the session's
+folder, is approved by the hub; "small" is decided in code from the plan, and whether the setting is on is read by the
+server from its own settings when it looks (the state loop, the page, a hook's question), never from a file in the
+session's folder. A worker with no `touches` isn't small. After **Stop everything** the hub approves nothing by itself:
+the stopped version can't start again (Approve says how to go on), and your approval of a new version lifts the stop.
+After approval only the roles in the approved rows launch, one run per row at a time (resume before you relaunch). A
+helper that isn't one of the session's roles (Claude Code's own `general-purpose` or `Explore`, an agent file) is
+refused in an orchestrator session, before and after approval: the orchestrator launches roles, and a helper outside
+the plan would work outside its steps and gates. A plan keeps at most 50 versions.
+
+**Words go by file, so nothing asks.** Claude Code checks a command's quoting before it runs it and asks when it can't
+(a heredoc with a quote after a brace, a `$`, a backtick); a helper can't be asked at all, so that is a refusal. The
+hub's commands therefore carry only paths, or a few words in double quotes: the plan is a file; a step's words are
+`--produced "<words>"` or `--produced-file <file>`; a question is `--ask <file>` (first line the question, each next
+line a choice; `--question`/`--option` still work); a finding is `--text "<words>"` or `--text-file <file>`. The
+session's own drafts folder is the one place outside a checkout it may write without asking
+(`Edit(//<state>/drafts/<sid>/**)` in its settings, with `Bash(python3 <hub>/hub_step.py *)` and `hub_plan.py`, nothing
+wider; another session's drafts are asked about like any file). The scripts read a file only from the session's
+checkout (its worktrees are inside it) or its own drafts folder, whatever link leads elsewhere: `--produced-file`,
+`--text-file`, `--ask`, `--proposal` and a plan file alike. Plan mode can write no file, even there, so there the plan goes in the command:
+`propose --json "<the plan>"`. Tested with the real Claude Code in Ask first (`manual`), acceptEdits and plan mode:
+nothing the hub asks for is asked or refused, and a command of the session's own, a chain after a hub script and the
+hub's files still are. Auto mode can't be tested offline (its classifier is a model); the allow rules hold there too.
+
+**Runs, steps and gates.** `SubagentStart` opens `runs/<agent id>.json` and hands the role its run id (its agent id),
+its steps and the script lines. A role records each step with `hub_step.py done <step> --run <id>`; the Bash hook
+refuses a `--run` that isn't the caller's own and a step recorded by the orchestrator. When a role ends with a step or
+its proof missing, `SubagentStop` sends it back once, saying what is missing; the second time it ends **not finished**
+(never done) and the orchestrator is told. A wait step opens a gate (`hub_step.py wait <step> --run <id> --proposal
+<file>`): the role ends its turn, the session needs you with its question, and SendMessage to that role is refused,
+whatever it says, until you answer: by its agent id or by the `name` it was launched with (the Agent hook records the
+name, `SubagentStart` puts it on the run). While any question is open, a message to a recipient that is neither is
+refused too, asking for the agent id. A gate stays shut through a stop and a resume: Resume is refused with "Answer its
+question first", the role can't record a step past it, and it never ends finished with its question open (it stays
+waiting). Your answer is written by the server only; the next SendMessage to that role is allowed with your choice and
+your own words added to it, and the answer counts as handed over only when `PostToolUse` says the message went (a
+refused send hands it again). A step with `wait_if` may be passed with `done` when the condition doesn't hold.
+
+**Your decisions: what is prevented, what is detected, and what isn't.** The hub server is the source of truth for
+what you decided (approvals, answers, stops, resumes): it keeps its own record, in memory and in
+`<state>/orch-ledger/<sid>.json` (signed with the key in `<state>/orch-key`, bound to the session), and writes a signed
+copy, `person.json`, into the session's folder; the copy's signed body names the session (`sid`), and holds the plan
+version and each gate's id, so a copy moved to another session or another gate counts for nothing. The page, the state
+row and evidence come from the server's record. The hooks ask the running hub (`GET /api/orch/<sid>/person?token=`,
+over loopback or its socket, with the owner's login or key from the config as any request needs, the session's id and
+its token); they read `person.json` only when nothing listens at the hub's address (it isn't running), and when the hub
+is there but can't confirm (a wrong token, an error, more than 4 seconds) the launch or the resume is refused, never let
+through. The token is in the session's own environment, so the session can read and replay it: it gets that session's
+decisions, nothing else, and changes nothing.
+
+- *Prevented*, for a session whose tools are asked about or refused: settings deny Edit (which covers Write; Claude Code
+  ignores `Write(path)` rules) on `<state>/orch/**`, `<state>/orch-ledger/**`, `<state>/evidence/**` and the key, and
+  Read of the key and the record. The Bash hook refuses a command that reaches those files, judged by what the shell
+  would reach: `~` and variables expanded, a `cd` followed, braces and globs resolved against the disk, a
+  `--flag=value`'s value, links followed; a folder above the state folder inside your home counts too. Code run inline
+  (`python3 -c`, `bash -c`, `eval`, a heredoc into an interpreter) is refused when it names the state folder,
+  `HUB_STATE`, `HUB_ORCH`, `HUB_ROLES_FILE`, the key or the record. Words are words: `grep -rn HUB_STATE hub/*.py`,
+  `HUB_STATE=/tmp/x python3 …` and `git commit -m "document the orch-key file"` pass.
+- *Detected while the hub runs*, not prevented: a program running as you can write any file of yours, and a session
+  allowed to run commands without asking (Skip permissions, or a command you allow) is such a program; inline code can
+  build a path from pieces no hook sees, and a script file it wrote isn't read at all. So it can read the key and write
+  a signed `person.json`, `meta.json`, `team.json` or the record, or delete or rewrite the files of its own runs and
+  questions (`runs/`, `gates/`, which its scripts write). The hub keeps its record in memory from its start, notes each
+  question and run the first time it sees them (each look: the state loop, a page, a hook's question; and `hub_step.py
+  wait` tells the running hub the moment it opens a question), compares the files with it each time it looks, and puts
+  back its own: an open question deleted or rewritten, a run deleted, a step taken back, an unanswered wait cleared. The
+  session's page shows each change as "Changed outside the hub: not your approval" (`outside` in `GET
+  /api/orch/<sid>`), evidence gets a `changed-outside` row by `outside`, and Settings › Health a line
+  (`hub_orch.health_row()`). Such an approval or answer never shows as yours and, as far as the hooks are concerned,
+  starts or wakes nothing: they ask the hub, which answers from its own record, questions included.
+- *Not detected*: anything written while the hub isn't running. The hub believes its signed record when it starts, and
+  the hooks fall back to `person.json` and the session's files while no hub listens, so a program with the key can forge
+  an approval or an answer then, and it counts (`orch_check.py` shows it, labelled residual). Nor a question the hub
+  never saw: one opened while the hub wasn't running or didn't answer `hub_step.py wait` within 2 seconds, and deleted
+  (or its run's wait cleared) before the hub's next look. The same program can also call the hub's own API as
+  you while it runs (see Access): that is recorded in `person-actions.jsonl` as done in your name, and the hub can't
+  tell it from you.
+
+Every session the hub starts is denied Edit on the roles folder beside the config and on `<state>/orch/**`, Read and
+Edit of the roles' and the orchestrator's keys (`roles-key`, `orch-key`), and Edit of their records (`roles-ledger.json`,
+`orch-ledger/**`). The scripts write only proposals and step records.
+
+**Failures.** The session closes while roles work: the next read marks their runs "stopped when the session closed"
+(evidence by hub), keeps everything, and on resume the orchestrator is handed each agent id and where it stood. That
+read never trusts a stale look: `/api/state` lists tmux panes once per pass, so a session resumed (or a tmux call that
+failed) during the pass reads as closed; the hub then asks tmux about that one session again (`has-session`), ends only
+runs that started or were woken before that moment, and ends nothing when tmux can't say. A start can't hit it (its
+row appears after tmux starts, and it has no runs yet); a resume could, as its orchestrator wakes a role at once. The
+hub restarts: everything is in files. A compaction or a resume: `SessionStart` hands back the plan, the runs and the
+open gates. A role's worktree is removed while it waits: the resumed role and the orchestrator are told, with the
+branch. Two rows that may run at once touch the same files: marked on the plan, and an Edit/Write note tells a role
+when another running role changed that file. Usage runs out: nothing is lost; the plan, runs and gates stay on disk.
+You stop one role or everything: the runs end "stopped", a stopped role's writes and its resume are refused, an open
+question stays open, and nothing is deleted. **Resume one role** that ended not finished or stopped: the orchestrator is
+told (now, or at its next hook if busy) to SendMessage that agent id, with why it stopped; a role you stopped may be
+woken from then on (in the hub's record). Refused while its question is open ("Answer its question first": your answer
+is what lets it go on), while the session is closed ("Resume the session first"), while the role works, and once it
+finished. Only "finished" is ever done: the line says "2 not finished · Coder done", "2 stopped".
+
+**Evidence.** One JSON line per event in `<state>/evidence/<project>.jsonl` (`hub_orch.evidence`): plan-approved,
+plan-changed, plan-refused, gate-answered, step-sent-back, run-not-finished, run-finished, run-stopped, run-resumed, review-finding
+(the Reviewer's findings, recorded by the orchestrator with `hub_step.py finding`) and changed-outside (a file of the
+person's decisions or the hub's changed by something else, put back), each with who: person, hub, reviewer or outside.
+
+| Method | Path | Body | Answer |
+|---|---|---|---|
+| GET | `/api/orch/check?project=&mode=&roles=` | | the roles, the skills missing and the roles left out (`dropped`), before a start |
+| GET | `/api/orch/<sid>` | | plan (versions, state, rows, overlaps, missing, `dropped`, `asked`), roles (each with its `steps`: id, name, produces, `gate`, `wait_if`, from the session's own copy), runs (step in hand, steps, handed over, worktree), gates open and answered, `needs`, the line, `outside` (`[{at, file, what, said}]`, changes made outside the hub) |
+| GET | `/api/orch/<sid>/person?token=` | | the hooks' question: `{person}`, the decisions the hub holds for that session; 409 for another token |
+| POST | `/api/orch/<sid>/plan` | `{action: approve\|alone\|say, version, roles?, words?}` | approved (with what you changed), refused, or your words sent (an approval withdrawn); a stale `version` is refused with the current one in `version`; a body or a row of the wrong kind is a 400 with the reason |
+| POST | `/api/orch/<sid>/gates/<gate>` | `{choice?, words?}` | the answer kept; the orchestrator told to resume that agent id |
+| POST | `/api/orch/<sid>/runs/<run>/stop`, `/stop` | | one role, or everything, stopped |
+| POST | `/api/orch/<sid>/runs/<run>/resume` | | the orchestrator told to resume that agent id; evidence `run-resumed` |
+
+`needs` is every open need of the session, oldest first: `[{kind: "plan"|"gate", since, why, asking, version? | gate,
+role, name, run, step, question, options}]`, `[]` when nothing waits. The `/api/state` row of an orchestrator session
+carries `orch: {line, plan, needs, roles: [{id, name, state, step, steps_done, steps}]}`, one entry per plan row (state:
+to come, working, waits, finished, not finished, stopped, closed). The state loop reads a session's files only when its
+folder, `runs/` or `gates/`, the files it keeps an eye on, or the small-plans setting changed: 30 orchestrator sessions
+cost about 40 ms the first time the hub sees them (each file it watches is compared with its record, and each run and
+question noted in it) and about 1.5 ms after (`orch_check.py` prints it). An orchestrator that ended its turn, or
+closed, without a plan reads "No plan yet"; "Planning" while it works. Your action log (`person-actions.jsonl`) gets a
+press once it did something, never a refused one. Off, `/api/orch` answers 404, an orchestrator start is refused, a
+resume is a plain one, and the scripts record nothing; the hooks let everything pass except starting or waking a role,
+which they refuse with "the Orchestrator is switched off … Turn it on in Settings › Features to answer", and the
+session's row says "Orchestrator is switched off: turn it on to answer" while a role's question is open or its plan
+waits for approval (not once the person said what to change: that waits for the orchestrator).
+
+**Run as a role, and Try it.** `POST /api/sessions` with `role: "<id>"` starts a normal session that is that role,
+working with you directly: Claude Code's own prompt with the role's text appended (`--append-system-prompt-file
+<state>/orch/<sid>/role.md`), never `--agent`, which would replace Claude Code's instructions (a personal agent file
+still runs with `--agent`). The text holds the role's instructions, its steps and what each produces, its lists, done
+means and its skills; a step that waits for you becomes "stop and ask the person here", and there is nothing to record:
+no run id, no plan, no orchestrator hook, no evidence. Claude Code can preload a skill only into a helper, so a role's
+Always skills are named in the text, to be opened at the start. The role's model and effort are the session's unless
+the start says otherwise; a role with a tool list gets `--tools`, and a read-only one `--disallowedTools
+Write,Edit,NotebookEdit` (the Reviewer, too, still has Bash: it can change files with a command, as it can as a
+helper; its text tells it not to, and nothing enforces that). Its row says `role: {id, name, version}`; a resume passes
+the same file and flags again. An unknown or turned-off role is refused; while roles are off, `role` is ignored like any
+field the hub doesn't know. Every hub session is denied Edit and Write under `<state>/orch`, and the keys and records
+named above. Try it on a role's page is this, with the task you type.
+
+**What this can't prevent.** Hooks fail open when they crash, except the Agent and SendMessage hooks, which are
+registered with `onFailure: "block"` (Claude Code 2.1.351 honours it, tested). The text and the hooks steer a model; a
+model can still ignore text, and a step recorded is the role's word that it did it (the proof it names is checked for,
+not judged). A program running as you can write these files or read the key, as it can any file of yours, and that
+includes the session's own Bash when it may run commands without asking (Skip permissions): it can forge a decision
+(detected and put back while the hub runs, not while it doesn't: see above), call the hub's API as you, edit its own
+settings file to drop the hooks, or do the work itself without any role. A role with Bash, the read-only Reviewer
+included, can change files with a command. Claude Code deletes transcripts after `cleanupPeriodDays` (30 by default): a
+role older than that can't be woken. In auto mode a call the hook changed may still be refused by the classifier. A
+plain session has the deny rules above (the roles folder, `<state>/orch/**`, the keys and the records) but none of the
+hooks. Every hook call in an orchestrator session costs a Python start (about 30 ms here); the Agent and SendMessage
+hooks also ask the hub (a loopback request); a plain session runs none.
+
+`tests/orch_check.py` checks all of it offline (no claude; the roles part faked with the contract's shape, then the
+real one). `tests/orch_claude_check.py` runs the real `claude` against the kit's stand-in model in a throwaway HOME:
+the start, the plan gate, steps, the send-back, a gate and its answer through `--resume`, refused forgeries, a
+compaction, and a crashing hook. Run it with the system's `TMPDIR`. `tests/orch_story_check.py` walks the owner's
+story end to end: a real second hub (`server.py` on port 8670, socket `agent-hub-orch-b2`) whose sessions run the real
+`claude` in its tmux against the stand-in, driven only over HTTP: start, plan gate, approval told through tmux, a gate
+answered, the Coder in its worktree, a finding, a close and a resume, stopping one role and everything, a restart of
+the hub, and the evidence (about 25 seconds; `ORCH_STORY_DIR` holds the instance's state).
+
+The pages are `ui/orch.js` and `ui/orch.css`. New session offers One session or With an orchestrator, and names the
+skills the roles lack before it starts. The plan shows under the orchestrator's turn, on Home as a card, and as a sheet
+at `#/s/<id>/plan`: change a row in place (Enter on its handle), move it (Space lifts it, the arrows move it, Space drops
+it, Escape puts it back; Alt and an arrow move it without lifting). The order on screen is the order that runs: a row
+dropped between two rows of one step joins it, and the edit's "At the same time as the row above" says the same; the
+`after` sent on Approve is rebuilt from the order. Take a row out with Undo, then Approve and start (1), Work alone
+instead (2) or say what to change (3, or the message box); a number is drawn only where it is a key. The route
+can't save rows without approving them, so a changed plan says "Not saved yet: it goes with Approve" and is kept for
+the tab (sessionStorage, per session and plan version) until it is approved or dropped. In the
+conversation an answer folds to one line that stays while the page is open and takes the focus. A role's question is
+answered the same way, in the conversation, in Crew or on Home, by its number or in your own words. Home has one card
+per session (the plan first, then questions oldest first, "1 of 2" in its head); the next comes into the same card.
+Once approved, Crew (if open) becomes the team's: the rail above Tiles and Map, where each role shows its step, what it
+handed over and how it ended. The team appears once: on approval with the page open, or the first look at a live run
+(kept in `localStorage`), never for a team that has ended. `p` there opens the plan; Enter on a tile opens its detail;
+one Esc closes either. A role that didn't finish offers "Ask the orchestrator to carry on", which types that request
+into the conversation's box, not sent (the spec's choice; the resume route isn't used). The sidebar and Home show
+`line`. New session's Run as lists Claude, the roles that are on (a role starts with `{role}`: a normal session with
+its text added) and the agent files (`--agent`, as before); the line under the box says what an agent file replaces
+and links to its "Make it a role", or names the skills a role lacks in the project; With an orchestrator sets it
+aside; with no role on and no agent file there is no Run as at all, and the choice is kept for the tab
+(sessionStorage) through a reload or the trip to Make it a role. The panel's Session block says what a session ran as.
+What `outside` lists (changed outside the hub) is a note per change in the conversation and one warning line above the
+plan in Crew, with What changed; never on Home or in the line. `plan.dropped` is one line per role under "Why this
+team". A role that ended with its question open still asks it and offers no carry on ("Answer its question first").
+Every draw a poll asks for follows one rule: it draws only when its data changed, never while you type in it, while a
+confirmation in it is open or while one of its controls is pressed (it draws when you let go), keeps what didn't change
+in place (so the focus stays and isn't announced again), and a field you typed in is one element for as long as its
+box lives. Nothing of the feature is asked for until `/api/settings` has answered and says it is on, and roles and the
+skills check only once something shows roles (New session's More options, the Run as list). A session that needs you
+has "Open the plan" or "Answer the <role>" in its head, from any view. With the feature off nothing of it is drawn and
+nothing asks `/api/orch`, Run as is the old flat menu, and a session whose row says "turn it on to answer" (a role's
+question, or a plan that waits for approval) ends its conversation with "Turn it on to answer" and says "Orchestrator
+is switched off" in the sidebar, nowhere else. `tests/orch_browser_check.py` drives all of it in headless Chrome
+against made-up sessions; `--seed` leaves every state in a project called orch-states and prints each address (then
+restart the instance and `--outside` makes the one change outside the hub). A running hub keeps its own record of each
+session it has seen, so `--seed` refuses to write over sessions seeded before: stop the instance, `--clear`, start it,
+`--seed`.
+
 ## Sync between devices
 
 Sync keeps memory stores the same on each of your Macs. It goes through a place none of them trusts: a private GitHub
@@ -1566,6 +1953,10 @@ secret the same program could read. What it does instead:
   says so on Dreams.
 - One function, `the_person` in `hub_data.py`, is asked before each of these. Today it decides nothing more than the
   three values already did. A real proof that you are there (a password, Touch ID) goes in that one place.
+- The same holds for an orchestrator session's decisions (README, Orchestrator): a session allowed to run commands
+  without asking is a program running as you. It can approve its own plan or answer its own question through the API
+  (logged as done in your name), or write the signed files directly (put back, and shown as "Changed outside the hub:
+  not your approval", while the hub runs; believed if written while it doesn't).
 
 **Repos the hub never runs git or jj in.** `NO_VCS` in `hub_base.py` is the config's `"no_vcs"` list: repos that
 aren't only yours, such as a partner's repo where the kit's files stay untracked on purpose, or a shared company

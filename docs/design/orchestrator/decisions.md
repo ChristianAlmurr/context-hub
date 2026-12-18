@@ -276,6 +276,131 @@ Each of these was wrong in a PNG and is fixed in the mock-up and the spec.
 83. **Nothing announces the features on an update**: no tour, no "New" tag, no first-run card. Settings › About
     already says what is new.
 
+84. **What it receives has five parts, as the hub's API gives them**: the role, skills read at its start, principles
+    and memory, Claude Code's own system prompt (named, not shown), the task. Why: my six cut one text into four and
+    left out Claude Code's own prompt, so "nothing else is added" was untrue. Numbers stay only if they are the real
+    order. (Phase 1 review of the built page.)
+85. **On a phone a role's way back is the hub's crumb ("Roles / Designer")**, not a back arrow of the page's own.
+    Why: one way back across the product; the crumb was already there and tested.
+86. **A project's own version is shown and cleared on the role's page, never made there.** It comes from a proposal
+    answered "Only in tidepool" (phase 3). Why: an "editing for tidepool" mode doubles every state of the page, and
+    nobody has needed it yet.
+87. **A project's skill is grouped "In tidepool" and says "Only tidepool has it. In another project the role starts
+    without it."** Why: Settings has no "this project", and a role that is the same everywhere can name a skill that
+    is not.
+88. **The list never says "0 runs"**, and "The four here are drafts" shows only while that is true. Why: true data,
+    and a line that says nothing on every row is noise.
+89. **"What it cares about" shows five lines until asked for more.** Why: the starters' text pushed step 1 under the
+    fold at 1440 by 900 (seen on the built page), and the steps are what the page is for.
+90. **Phase 1 leaves out Try it and "How it is doing"** (no endpoint, no run data yet); their jump link and key stay
+    out with them. Off, `#/settings/roles` falls back to Appearance, the hub's way with a tab it doesn't know.
+
+91. **"Roles you'd like" is a short list, not a page of its own inside Brief**: one line a role, six at most before
+    "N more roles", flush with the two ways. Why: built with a row of two or three lines each, fourteen roles made
+    the box 1,188 px high at a desk and 2,122 px on a phone (measured on the built page), on a page whose job is the
+    brief.
+92. **Missing skills in Brief: one warning, however many roles.** One role gets its sentence; several get one line
+    that names them. They cover every role that is on, ticked or not. Why: the orchestrator may pick any of them, and
+    four stacked warnings shouted over the brief.
+93. **Opened from the quiet line, the side sheet gives no reason for a team** ("It plans first, and shows you the
+    plan"). Why: Brief gave none; "Parts that can each be judged alone" on a typo fix is invented.
+94. **In one-session mode the foot button keeps "Start in tidepool"**, the radios' class is `.br-go`, ⌘↩ works
+    only while the switch is on, and a quiet line says what project memory was read. (The builder's choices,
+    accepted.)
+95. **"Left out with an orchestrator" doesn't promise a Reviewer**: "It plans its own helpers and its own review."
+    Why: the orchestrator often works alone, and then no Reviewer checks anything.
+
+96. **Try it in phase 1 is a normal session that runs as the role**, started from a small sheet (project, task,
+    the skills that project lacks, a note when changes wait). No scratch folder, no trail in the sheet, no stop
+    button there: nothing backs them, and the owner asked only that it "starts it on a small job". The sheet says
+    it works in the project's own folder. (Replaces my larger Try it.)
+97. **Try it offers the worktree New session offers**, by the same rule. Why: it is the one true way the hub has to
+    keep a try out of the project's folder.
+
+### After the first look at the built orchestrator pages, 17 Dec
+
+98. **In a plan, the order on screen is the order that runs.** A move changes when the role runs: between two rows
+    of one step it joins the step, anywhere else it is a step of its own; numbers always rise. Why: on the built
+    page a moved row kept its step (the list read 1, 2, 1, 3) while the page announced "Researcher is now step 4 of
+    4", which was untrue. The edit gets "At the same time as the row above".
+99. **The team appears only when it appears.** Moment 1 plays when the plan is approved with the page open, or on
+    the first look at a run that is still live, remembered per device for good. Never for a finished or stopped
+    team. Why: built from my looser line ("opened for the first time in that run") it played on every first open in
+    a tab, also for a team that finished an hour before, which the contract forbids ("a page opened afterwards shows
+    the end state"). Marks print at 8 ms a pixel from 30 ms: at 10 and 50 the last pixel landed at 490 by the
+    numbers, and 383 to 517 ms when timed.
+100. **Roles that didn't finish come after "Working now", before "To come"** (the builder's order, kept). Why:
+     trouble belongs above what hasn't started.
+101. **A closed session's stopped team is said in its conversation**, with Resume the session. Why: a closed session
+     has no Crew, and the conversation is what opens.
+102. **Several needs from one session are one card on Home**, the most blocking first (plan, then questions, oldest
+     first), with "1 of 2" in its head and the next one arriving in place. Why: two cards for one session read as
+     two sessions, and answering the second before the first can be moot.
+103. **Left out of phase 1, by choice:** the per-role fold in the sidebar, the squares on Home's rows, per-role usage
+     (no true number exists) and waking one role by itself (no way to do it). A role that didn't finish gets "Ask
+     the orchestrator to carry on" instead, which opens the conversation with the words typed and not sent. Why:
+     a failed state with no next step is a dead end; the rest are conveniences the session's line already covers.
+104. **Once you have answered, nothing says "Waits for you"**, in Crew either: "You answered: … · Carries on" until
+     the role's next step. Why: on the built page the conversation said "You answered the Designer" while Crew still
+     showed the question with an Answer button that opened nothing.
+105. **On a phone:** Crew and Map open from the session's menu (no Tiles/Map switch), a plan row's handle is a `⋯`
+     that opens the edit in view, the action row is stuck to the bottom and unsticks while a row is edited, and a
+     role's name in the plan isn't a link.
+106. **A number drawn on a control is a key that works there**, or it isn't drawn. Why: the sheet over Crew showed
+     1 2 3 and a role's question showed 1 to 4, and none of them did anything.
+107. **An answered line stays while the page is open** and is a note afterwards; focus moves to it. Why: it is
+     where the gate is seen to open, and on the built page Approve swapped the whole plan for a note in under
+     400 ms with nothing moving and focus dropped to the page.
+
+108. **"Run as" lists Claude, then roles, then agent files, and stays out of the toolbar until it is used.** A role
+     runs with its text added; an agent file runs with `--agent`, and the menu says in one faint line that it runs
+     in place of Claude Code's own instructions. The offer "Make it a role" is one soft line under the box, only
+     while a file is chosen, and leads to the button Settings › Roles already has. With roles and no agent files
+     the pill is in More options only. Choosing "With an orchestrator" sets Run as aside by itself. Why: the
+     switches ship on with four drafts, so a pill in everyone's toolbar would make each new session ask a question
+     nobody has; a menu's rows are choices, so the warning and the offer live where the start is decided; and a
+     block that says "set Run as back to Claude first" gives the person the machine's work. (The lead's decision on
+     what each starts; by the designer on where it shows.)
+
+### After the second look at the orchestrator pages and Run as, 17 Dec
+
+109. **"Changed outside the hub" is said where the decision lives**: a note in the conversation per change, one
+     warning line above the plan in Crew however many, with the list behind "What changed". Never on Home or in
+     the session's line. Why: it is the one thing that says an approval wasn't the person's; the built page showed
+     nothing, though every seeded session carried it. It asks nothing of the person, so it must not count as a need.
+110. **Switched off, a session that was waiting says so in its own conversation**, and nowhere else. Why: "off
+     means no trace" would otherwise leave a session stalled with no word; one line in the one place the person
+     looks at that session is the truth about their own work, not a trace of the feature.
+111. **A role left out of a team is said under "Why this team"**, in the server's words.
+112. **A role's number keys work while focus is inside its card or question** (replaces "the hub's own rule" in
+     106). Why: built that way and it holds; from the pane's own focus the numbers do nothing, as on Home.
+113. **Run as: no "already made from this file" variant** (the hub doesn't record it), and the preview prints the
+     role's file as `…/<session id>/role.md` (written at the start).
+
+114. **The 500 ms limit is checked on the page's animation timeline; a wall-clock check may allow 600.** The
+     timings stay (they add to 460). Why: on a loaded machine headless Chrome draws 7 to 16 frames a second and a
+     wall clock overshoots by a frame or two without anything being longer; timed by the designer on the three
+     paths of "the team appears": 378, 415 and 390 ms, first start to last end.
+
+### After the final confirm pass of phase 1, 18 Dec
+
+115. **One of many is a ring with a dot only where a pick-one list sits as rows beside a pick-many list; the
+     Brief's "How to start" keeps it** (14 px at a desk, 18 on a phone). The hub's rule: a pick-one marks the chosen
+     option itself (a tile, a segment, a numbered answer); a square box means on or off, or many of. Why not a
+     square here: the hub's ticked box is a square filled with a square, so a square "radio" would be the same
+     glyph as the roles' boxes right under it. Seen on the running page in both themes at 1440 and 390. It is the
+     only round control; it stays the exception, not a new habit.
+116. **Edits to a waiting plan are kept in the tab and go with Approve; no draft is saved on the server**
+     (replaces "saved when the row closes" in 1.2). The page says "Not saved yet: it goes with Approve." Why: the
+     plan is the orchestrator's proposal and your edit is part of your answer, sent once; a saved draft would be a
+     second copy for the orchestrator's next version to argue with. Accepted loss: another tab or device shows the
+     plan as proposed. Checked: typed through three polls, left the page and came back, the words stayed.
+117. **A conditional wait reads "May wait for you after “…”, if …"**, in the rose of a sure wait.
+118. **A session that needs you has one button in its head, in every view**: "Open the plan" or "Answer the
+     Designer". Phone: later. Under 360 px of pane the hub's own rule puts Chat, Terminal and Crew in the ⋯ menu.
+119. **With the switch off the Roles address shows what any unknown Settings address shows (Appearance).** Agreed
+     with the lead's wording of "Off means no trace": a page saying "Roles is off" would be a trace.
+
 ### Open, with the default taken
 
 - Does the merge (moment 4) read at 460 ms? Three beats, timed but never watched at speed; if not, drop a beat or allow it 600 ms. Default: 460 ms.
