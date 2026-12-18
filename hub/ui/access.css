@@ -21,11 +21,17 @@
 .pd-err:empty { display: none; }
 .pd-acts { display: flex; flex-wrap: wrap; gap: 8px; }
 .pd-acts .btn.quiet, .pd-atmac .btn.quiet, .pd-dev .btn.quiet, .pd-odd .btn.quiet, .pd-others { box-shadow: none; color: var(--soft); }
-@media (hover: hover) { .pd-acts .btn.quiet:hover, .pd-atmac .btn.quiet:hover, .pd-dev .btn.quiet:hover, .pd-odd .btn.quiet:hover { color: var(--ink); } }
-.pd-atmac { display: flex; flex-wrap: wrap; align-items: center; color: var(--soft); font-size: calc(13 * var(--tp)); line-height: calc(18 * var(--tp)); }
+/* A quiet button that starts a line of text sits on the text's edge (no padding, no fill on hover, the word darkens).
+   The others (Rename, Remove, Cancel) take the hub's own hover: filled from the left, the word in --ground. */
+.pd-atmac .btn.quiet, .pd-odd .btn.quiet, .pd-give .pd-acts .btn.quiet, .pd-pair .pd-acts .btn.quiet:only-child { padding-inline: 0; }
+@media (hover: hover) and (pointer: fine) {
+  .pd-acts .btn.quiet:hover, .pd-dev .btn.quiet:hover, .pd-others:hover { color: var(--ground); }  /* the word stays readable on the fill */
+  .pd-atmac .btn.quiet:hover, .pd-odd .btn.quiet:hover, .pd-give .pd-acts .btn.quiet:hover, .pd-pair .pd-acts .btn.quiet:only-child:hover { background-size: 0 100%; color: var(--ink); }
+}
+.pd-atmac { display: flex; flex-wrap: wrap; align-items: center; column-gap: 0.3em; color: var(--soft); font-size: calc(13 * var(--tp)); line-height: calc(18 * var(--tp)); }
 .pd-atmac:empty { display: none; }
 .pd-foot:empty, .pd-until:empty, .pd-where:empty { display: none; }
-.pd-shown { font-family: var(--mono); font-size: calc(28 * var(--tp)); line-height: calc(32 * var(--tp)); letter-spacing: .08em; color: var(--ink); font-variant-numeric: tabular-nums;
+.pd-shown { margin-bottom: 4px; font-family: var(--mono); font-size: calc(28 * var(--tp)); line-height: calc(32 * var(--tp)); letter-spacing: .08em; color: var(--ink); font-variant-numeric: tabular-nums;
   user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 
 /* the line that says this browser isn't paired */
@@ -35,6 +41,9 @@
 .pd-need-box { display: grid; }
 .pd-float { margin: 8px 16px 0; }
 .pd-need + .pd-pair { margin-top: 0; }
+/* in a sheet or under a box with its own edge, the block takes none of its own */
+.or-sheet .pd-pair, .hm-sheet .pd-pair, .or-acts-foot .pd-pair, .chat-need .pd-pair, .term-need .pd-pair { box-shadow: none; padding-inline: 0; max-width: none; }
+.or-acts-foot > .pd-pair { flex: 1 0 100%; margin: 0; }
 /* under a session's message box, and over the foot of a terminal that only watches */
 .chat-need:empty { display: none; }
 .chat-need .pd-need { margin: 0; }
@@ -74,6 +83,7 @@
   .pd-dev { grid-template-columns: minmax(0, 1fr); }
   .pd-dev-acts { justify-content: stretch; }
   .pd-acts { flex-direction: row; }
+  .pd-give .pd-acts .btn.quiet, .pd-odd .btn.quiet, .pd-atmac .btn.quiet { flex: none; justify-content: flex-start; }
 }
 @media (max-width: 360px) { .pd-shown { font-size: calc(24 * var(--tp)); line-height: calc(28 * var(--tp)); } }
 @media (prefers-reduced-motion: reduce) { .pd-pair, .pd-dev { transition: none; } }

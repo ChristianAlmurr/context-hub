@@ -21,6 +21,7 @@
   const hhmm = (at) => new Date(at * 1000).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
   const dayShort = (at) => new Date(at * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
   const dayTime = (at) => `${dayShort(at)}, ${hhmm(at)}`;
+  const sameDay = (at) => new Date(at * 1000).toDateString() === new Date().toDateString();
   const q = (name) => `\u201c${name}\u201d`;
   const spaced = (code) => `${code.slice(0, 3)} ${code.slice(3)}`;
   const spoken = (code) => `${code.slice(0, 3).split("").join(" ")}, ${code.slice(3).split("").join(" ")}`;
@@ -284,9 +285,10 @@
     }
     clearInterval(P.poll);
     P.state = "ended";
-    if (d.cancelled && d.again_at) {
+    if (!e.offline) { K.text(P.where, ""); K.text(P.untilEl, ""); }  // a dead code: only what happened stays, with its button
+    if ((d.cancelled || e.status === 429) && d.again_at && d.again_at * 1000 > Date.now()) {
       P.field.value = ""; P.field.readOnly = true; P.pairBtn.disabled = true;
-      const b = again("Ask for a new code", () => { if (b.getAttribute("aria-disabled") !== "true") askMac(P); });
+      const b = again(e.status === 429 ? "Try again" : "Ask for a new code", () => { if (b.getAttribute("aria-disabled") !== "true") askMac(P); });
       b.setAttribute("aria-disabled", "true");
       errLine(P, e.message, b, { focus: b });
       const wait = Math.max(0, d.again_at * 1000 - Date.now());
@@ -402,10 +404,12 @@
       clearInterval(G.poll);
       G.state = s.state;
       if (s.state === "paired") {
-        G.body.replaceChildren(hk("p", { class: "pd-done", role: "status", textContent: `Paired: ${q(s.name)}.` }));
+        const had = G.el.contains(document.activeElement);
+        G.body.replaceChildren(hk("p", { class: "pd-done", role: "status", tabindex: "-1", textContent: `Paired: ${q(s.name)}.` }));
         G.title.hidden = true;
+        if (had) G.body.firstChild.focus({ preventScroll: true });  // the code it had is gone: the focus stays in the block
         fresh(true);
-        setTimeout(() => { if (A.give === G) closeGive(false, false); }, 6000);
+        setTimeout(() => { if (A.give !== G) return; const had = G.el.contains(document.activeElement) || document.activeElement === document.body; closeGive(false, false); if (had) setTimeout(() => focusLater("pd-this"), 170); }, 6000);
       } else {
         const b = hk("button", { type: "button", class: "btn", "data-key": "pd-again" }, "Show a new code");
         b.onclick = () => newCode(G);
@@ -419,9 +423,11 @@
   const section = () => {
     if (!A.el) {
       const head = hk("h3", { class: "set-sub pd-head", id: "paired", tabindex: "-1", "data-key": "pd-head" }, "Paired devices");
-      const slots = { lead: hk("div"), this: hk("div"), sw: hk("div"), odd: hk("div"), list: hk("div"), others: hk("div") };
+      const slots = { warn: hk("div"), lead: hk("div"), this: hk("div"), sw: hk("div"), odd: hk("div"), list: hk("div"), others: hk("div") };
       A.slots = slots;
-      A.el = hk("div", { class: "pd-section", "data-key": "pd-section" }, head, slots.lead, slots.this, slots.sw, slots.odd, slots.list, slots.others);
+      A.el = hk("div", { class: "pd-section", "data-key": "pd-section" }, head, slots.warn, slots.lead, slots.this, slots.sw, slots.odd, slots.list, slots.others);
+      // The hub didn't answer: what is kept is shown, and nothing in it can be pressed until it answers again.
+      A.el.addEventListener("click", (e) => { const b = e.target.closest && e.target.closest("button, [role=switch]"); if (b && A.err && A.data && b.getAttribute("aria-disabled") === "true" && b.dataset.key !== "pd-retry") { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
     }
     if (!A.data && !A.err) fresh(true); else fresh(false);
     drawSection();
@@ -443,6 +449,22 @@
       A.seenSent = true;
       call("POST", "/api/access/attempts/seen", { what: "home" }).then(take, () => {}).finally(() => { setTimeout(() => { A.seenSent = false; }, 5000); });
     }
+  };
+  const offlineLine = () => {
+    const b = hk("button", { type: "button", class: "btn", "data-key": "pd-retry" }, "Try again");
+    b.onclick = () => { fresh(true).then(() => { const again = A.el.querySelector("[data-key=pd-retry]") || A.el.querySelector("[data-key=pd-this]"); if (again) again.focus(); }); };
+    return hk("div", { class: "fail-line", role: "alert", "data-key": "pd-offline" }, hk("span", { textContent: `The hub didn't answer, so this is the list as it was at ${hhmm(A.asOf)}. Nothing here can be changed until it answers.` }), b);
+  };
+  // The paired devices couldn't be read at start (or weren't the hub's own): the protection is off, said loudly here and
+  // on Home until a browser is paired, or a paired browser puts it away.
+  const damagedLine = (d, me) => {
+    const x = d.damaged;
+    if (!x) return "";
+    const words = x.what === "records" ? `${x.n === 1 ? "A paired device" : `${x.n} paired devices`} couldn't be read when the hub started, so ${x.n === 1 ? "it was" : "they were"} left out. Pair ${x.n === 1 ? "it" : "them"} again.`
+      : "The paired devices couldn't be read, so the protection is off. Pair this browser again.";
+    const away = me ? hk("button", { type: "button", class: "btn quiet", "data-key": "pd-damaged-away" }, "Put this away") : null;
+    if (away) away.onclick = () => call("POST", "/api/access/attempts/seen", { what: "damaged" }).then((r) => { focusLater("pd-this"); take(r); }, (e) => say(e.message));
+    return hk("div", { class: "fail-line pd-damaged", role: "alert", "data-key": "pd-damaged" }, hk("span", { textContent: words }), away);
   };
   const row = (name, help, control, key) => hk("div", { class: "set-row pd-row", "data-key": key },
     hk("div", { class: "set-label" }, hk("span", { class: "set-name", textContent: name }), help ? hk("span", { class: "set-help", textContent: help }) : null),
@@ -467,6 +489,7 @@
   const paint = () => {
     const was = document.activeElement, wasKey = was && A.el.contains(was) && was.dataset && was.dataset.key;
     paintNow();
+    if (A.err && A.data) A.el.querySelectorAll("button, [role=switch], input").forEach((b) => { if (b.dataset.key !== "pd-retry" && !b.closest(".pd-pair")) { b.setAttribute("aria-disabled", "true"); if (b.tagName === "INPUT") b.readOnly = true; } });
     if (A.focusNext && Date.now() <= A.focusNext.until) placeFocus();
     else if (wasKey) { const t = A.el.contains(was) ? was : A.el.querySelector(`[data-key="${wasKey}"]`); if (t && document.activeElement !== t) t.focus({ preventScroll: true }); }
   };
@@ -489,6 +512,7 @@
     }
     const devices = d.devices || [], me = devices.find((x) => x.this), any = devices.length > 0;
     const offline = !!A.err;
+    s.warn.replaceChildren(offline ? offlineLine() : "", damagedLine(d, me));
     s.lead.replaceChildren(any ? "" : hk("p", { class: "set-help pd-lead", textContent: "A program on this Mac that runs as you could answer a plan in your name; pair this browser and only paired browsers can change anything." }));
     // This browser
     let thisHelp, thisBtn;
@@ -523,7 +547,7 @@
       const parts = last.how === "outside" ? [last.what === "switch" ? "The switch was changed outside the hub on " : "The paired devices were changed outside the hub on ", when, ", and put back."]
         : last.how === "not-me" ? ["Something asked to pair on ", when, ". You refused it at the Mac."]
         : ["Something asked to pair on ", when, ` and didn't finish. It called itself ${q(last.claim || "nothing")}. Nothing was paired.`];
-      if (more) parts.push(` \u2026and ${more} more ${more === 1 ? "time" : "times"} since ${dayShort(since)}.`);
+      if (more) parts.push(` It happened ${more} more ${more === 1 ? "time" : "times"} since ${sameDay(since) ? hhmm(since) : dayShort(since)}.`);
       const me_ = me ? hk("button", { type: "button", class: "btn quiet", "data-key": "pd-was-me" }, "That was me") : null;
       if (me_) me_.onclick = () => call("POST", "/api/access/attempts/seen", { what: "line" }).then((x) => { focusLater("pd-this"); take(x); }, (e) => say(e.message));
       s.odd.replaceChildren(hk("div", { class: "pd-odd", "data-key": "pd-odd" }, hk("span", { class: "pd-odd-t" }, parts), me_));
@@ -531,7 +555,7 @@
     // The list
     if (!any) { s.list.replaceChildren(); s.others.replaceChildren(); return; }
     const box = hk("div", { class: `pd-list${offline ? " pd-stale" : ""}`, "data-key": "pd-list" }, devices.map((x) => device(x, !!me, devices.length)));
-    s.list.replaceChildren(offline ? hk("p", { class: "set-help", textContent: `As of ${hhmm(A.asOf)}` }) : "", box);
+    s.list.replaceChildren(box);
     const others = devices.filter((x) => !x.this);
     if (me && others.length >= 2) {
       if (A.confirm === "others") {
@@ -539,7 +563,7 @@
         const keep = hk("button", { type: "button", class: "btn", "data-key": "pd-others-keep" }, "Keep them");
         yes.onclick = () => removeOthers(others);
         keep.onclick = () => { A.confirm = null; focusLater("pd-others"); drawSection(); };
-        s.others.replaceChildren(hk("div", { class: "pd-confirm", role: "group", "aria-label": "Remove all others", "data-key": "pd-confirm-others" },
+        s.others.replaceChildren(hk("div", { class: "pd-confirm", role: "group", "aria-label": "Remove all others", "data-key": "pd-confirm-others", onkeydown: escKeeps(keep) },
           hk("p", { textContent: `Remove ${others.length} devices? ${others.map((x) => x.name).join(", ")}. They can read and change nothing until you pair them again.` }), hk("div", { class: "pd-acts" }, yes, keep)));
         setTimeout(() => keep.isConnected && keep.focus(), 0);
       } else {
@@ -549,6 +573,8 @@
       }
     } else s.others.replaceChildren();
   };
+  // Esc in a confirm is its Keep: the confirm closes, the focus goes back to the button, the page stays.
+  const escKeeps = (keep) => (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); keep.click(); } };
   const device = (x, canEdit, count) => {
     const facts = `Paired ${dayTime(x.paired_at)} · ${usedWords(x)}`;
     const el = hk("div", { class: "pd-dev", "data-key": `pd-dev:${x.id}` });
@@ -574,7 +600,7 @@
         const keep = hk("button", { type: "button", class: "btn", "data-key": "pd-last-keep" }, "Keep it");
         yes.onclick = () => remove(x, el);
         keep.onclick = () => { A.confirm = null; focusLater(`pd-remove:${x.id}`); drawSection(); };
-        el.append(hk("div", { class: "pd-confirm", role: "group", "aria-label": `Remove ${x.name}`, "data-key": "pd-confirm-last" },
+        el.append(hk("div", { class: "pd-confirm", role: "group", "aria-label": `Remove ${x.name}`, "data-key": "pd-confirm-last", onkeydown: escKeeps(keep) },
           hk("p", { textContent: "This is the last paired device. Removing it turns \u201cChanges only from paired devices\u201d off: a program on this Mac that runs as you could change things again, until you pair a device." }), hk("div", { class: "pd-acts" }, yes, keep)));
         setTimeout(() => keep.isConnected && document.activeElement !== keep && keep.focus(), 0);
         return el;
@@ -602,7 +628,8 @@
         if (t) t.focus();
       };
       if (still()) after(); else { el.classList.add("pd-leaving"); setTimeout(after, 160); }
-      say(r.this ? "Removed this browser. It can't change anything here now." : `Removed ${q(x.name)}.`, undoWith(r.undo));
+      say(r.off ? "Removed this browser, the last paired device, so \u201cChanges only from paired devices\u201d is off now." : r.this ? "Removed this browser. It can't change anything here now." : `Removed ${q(x.name)}.`,
+        undoWith(r.undo, () => focusLater(`pd-remove:${x.id}`)));
     } catch (e) { say(e.message); }
   };
   const removeOthers = async (others) => {
@@ -611,7 +638,7 @@
       A.confirm = null;
       focusLater("pd-this");
       take(r);
-      say(`Removed ${others.length} devices.`, undoWith(r.undo));
+      say(`Removed ${others.length} devices.`, undoWith(r.undo, () => focusLater("pd-others")));
     } catch (e) { say(e.message); }
   };
   const flip = async (sw, to) => {
@@ -632,12 +659,33 @@
   // ── Home: one row for a pairing nobody finished; the unpaired line on top ──
   const needRows = () => {
     const sum = typeof S !== "undefined" && S && S.access;
-    if (!sum || !sum.unseen) return [];
-    const words = sum.unseen > 1 ? `${sum.unseen} times since ${hhmm(sum.since)} · nothing was paired` : sum.last.how === "outside" ? `${dayTime(sum.last.at)} · put back` : `${dayTime(sum.last.at)} · nothing was paired`;
-    const title = sum.last.how === "outside" && sum.unseen === 1 ? (sum.last.what === "switch" ? "The switch was changed outside the hub" : "The paired devices were changed outside the hub") : "Something asked to pair and didn't finish";
-    return [{ nav: "access:attempt", kind: "access", go: true, href: "#/settings/access/paired", state: "needs", title, what: "Pairing", say: words, at: sum.last.at }];
+    if (!sum) return [];
+    const out = [];
+    if (sum.damaged) {
+      const x = sum.damaged;
+      out.push({ nav: "access:damaged", kind: "access", go: true, href: "#/settings/access/paired", state: "needs", what: "Pairing", at: x.at,
+        title: x.what === "records" ? `${x.n === 1 ? "A paired device" : `${x.n} paired devices`} couldn't be read` : "The paired devices couldn't be read, so the protection is off",
+        say: x.what === "records" ? "left out · pair again" : "Pair this browser again" });
+    }
+    if (sum.unseen && sum.last) {
+      const n = sum.unseen, outside = sum.outside || 0;
+      const words = n > 1 ? `${n} times since ${hhmm(sum.since)} · ${outside === n ? "put back" : outside ? "see what happened" : "nothing was paired"}` : sum.last.how === "outside" ? `${dayTime(sum.last.at)} · put back` : `${dayTime(sum.last.at)} · nothing was paired`;
+      const title = outside === n ? (n === 1 && sum.last.what === "switch" ? "The switch was changed outside the hub" : "The paired devices were changed outside the hub")
+        : outside ? "Requests to pair, and a change outside the hub" : "Something asked to pair and didn't finish";
+      out.push({ nav: "access:attempt", kind: "access", go: true, href: "#/settings/access/paired", state: "needs", title, what: "Pairing", say: words, at: sum.last.at });
+    }
+    return out;
   };
   const homeLine = () => need("home");
+
+  // A reload or a closed tab withdraws a code this page asked for: at pagehide (a request the browser finishes after the
+  // page has gone), and, if that never left, at the next load from the id kept for this tab.
+  const KEEP = "hub.pd.pending";
+  const keep = () => { try { const P = A.pair, G = A.give; const x = { pairing: P && P.state === "waiting" ? P.pairing : "", give: G && G.state === "waiting" ? G.id : "" }; if (x.pairing || x.give) sessionStorage.setItem(KEEP, JSON.stringify(x)); else sessionStorage.removeItem(KEEP); } catch { /* private mode */ } };
+  setInterval(keep, 1000);
+  const withdraw = (x) => ["pairing", "give"].forEach((k) => { if (x && x[k]) realFetch("/api/access/pair/cancel", { method: "POST", keepalive: true, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ [k]: x[k] }) }).catch(() => {}); });
+  window.addEventListener("pagehide", () => { withdraw({ pairing: A.pair && A.pair.state === "waiting" ? A.pair.pairing : "", give: A.give && A.give.state === "waiting" ? A.give.id : "" }); keep(); });  // kept too: the next load sends it again if this one never left
+  try { const left = JSON.parse(sessionStorage.getItem(KEEP) || "null"); sessionStorage.removeItem(KEEP); withdraw(left); } catch { /* nothing kept */ }
 
   window.addEventListener("hashchange", () => {
     if (A.pair && !A.pair.el.isConnected) closePair("cancel", false);

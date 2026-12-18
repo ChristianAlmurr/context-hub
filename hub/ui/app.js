@@ -988,7 +988,7 @@ const drawSide = () => {
 // Everything that needs you, everywhere or in one project, as one number: each session that asks or stopped, each dream
 // proposal, each dream question and each approved change only you can apply. Home's line, its row and the Overview say it.
 const dreamsNeed = (p) => (openReview(p) ? 1 : 0) + (p.needs || 0) + ((p.waits && p.waits.you) || 0);
-const needsCount = (name) => attentionCounts(name ? sessionsOf(name) : S.sessions).needs + (window.hubOrch ? window.hubOrch.moreNeeds(name ? sessionsOf(name) : S.sessions) : 0) + S.projects.filter((p) => !name || p.name === name).reduce((n, p) => n + dreamsNeed(p), 0) + (window.hubPrs ? window.hubPrs.needs(name) : 0) + (window.hubLearn ? window.hubLearn.needs(name) : 0) + (window.hubTemplates && !name ? window.hubTemplates.needs() : 0);  // a pull request that waits for you (ui/prs.js); a dream's proposal to change a role (ui/learn.js); a template proposal (ui/templates.js)
+const needsCount = (name) => attentionCounts(name ? sessionsOf(name) : S.sessions).needs + (window.hubOrch ? window.hubOrch.moreNeeds(name ? sessionsOf(name) : S.sessions) : 0) + S.projects.filter((p) => !name || p.name === name).reduce((n, p) => n + dreamsNeed(p), 0) + (window.hubPrs ? window.hubPrs.needs(name) : 0) + (window.hubLearn ? window.hubLearn.needs(name) : 0) + (window.hubTemplates && !name ? window.hubTemplates.needs() : 0) + (window.hubAccess && !name ? window.hubAccess.needRows().length : 0);  // a pull request that waits for you (ui/prs.js); a dream's proposal to change a role (ui/learn.js); a template proposal (ui/templates.js)
 const homeNeeds = () => needsCount();
 const goToRow = () => h("button", { type: "button", class: "nav side-go", "data-key": "goto", onclick: () => { closeSide(); openPalette(); } },
   slot(uiIcon("find")), h("span", { class: "label", textContent: "Go to" }), h("kbd", { class: "side-kbd", "aria-hidden": "true", textContent: "⌘K" }));
@@ -9821,7 +9821,7 @@ function pageSettings() {
   };
   const save = async (changes, name = Object.keys(changes)[0]) => {
     try { await saveSettings(changes); sayIn(name, "Saved"); draw(true); return true; }
-    catch (error) { unpreviewSettings(); sayIn(name, error.message, true); draw(true); return false; }
+    catch (error) { unpreviewSettings(); if (!error.unpaired) sayIn(name, error.message, true); draw(true); return false; }  // unpaired: the line under the row says it, once
   };
   const radioKeys = (e) => {
     if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) return;
@@ -10046,7 +10046,17 @@ function pageSettings() {
     if (window.hubRoles && hubRoles.hide()) { body.classList.remove("wide"); setKeys(); }
     if (list) { fill(body); return; }
     const current = SETTING_PAGES().find((s) => s.id === tab);
-    fill(body, h("h2", { class: "set-title", textContent: current.title }), h("p", { class: "set-lead", textContent: SETTING_LEADS[tab] || "" }), window.hubAccess ? hubAccess.need("settings") : null, h("div", { class: `set-rows set-${tab}` }, (sections[tab] || (() => schemaRows(tab)))()));
+    // Not paired: one line under the lead, except on Access, whose own section says it with its button.
+    const refill = () => {
+      const was = document.activeElement;
+      fill(body, h("h2", { class: "set-title", textContent: current.title }), h("p", { class: "set-lead", textContent: SETTING_LEADS[tab] || "" }), window.hubAccess && tab !== "access" ? hubAccess.need("settings") : null, h("div", { class: `set-rows set-${tab}` }, (sections[tab] || (() => schemaRows(tab)))()));
+      if (was && was !== document.body && was.isConnected && document.activeElement !== was && body.contains(was)) was.focus({ preventScroll: true });  // a part kept across the refill (Access's section) keeps its focus
+    };
+    // Paired devices: a field of its section (the code, a new name) keeps the focus while a poll would refill the page:
+    // the refill waits until the field is left or the press ends (hubKit's rule), then draws the newest.
+    const pd = body.querySelector(".pd-section");
+    if (pd && window.hubKit && tab === "access" && shownTab === "access") hubKit.redrawIfChanged("settings-access", [now, force ? Date.now() : 0], refill, pd);
+    else refill();
   };
   const follow = () => draw(false);
   window.addEventListener("hub:settings", follow);
@@ -11229,7 +11239,7 @@ window.addEventListener("keydown", (e) => {
     return;
   }
   // This listener runs first (capture). Esc inside something that closes itself on Esc is that thing's, not "go up a page".
-  if (key === "Escape" && e.target.closest && e.target.closest(".review, .peek-pop, .line-note-edit, .side-panel, .ro-line, .or-row.lift, .or-edit, .or-confirm, .or-sheet, .pr-msg")) return;
+  if (key === "Escape" && e.target.closest && e.target.closest(".review, .peek-pop, .line-note-edit, .side-panel, .ro-line, .or-row.lift, .or-edit, .or-confirm, .or-sheet, .pr-msg, .pd-confirm, .pd-pair")) return;  // .pd-*: Paired devices' confirms and pairing blocks (ui/access.js)
   const crewDetail = key === "Escape" && !isTyping(e.target) && !document.querySelector(".crew-sheet") && document.querySelector(".crew-layer.with-detail:not([hidden])");
   if (crewDetail && crewDetail.crewClose) { e.preventDefault(); crewDetail.crewClose(); return; }  // a helper's detail closes before the page goes up
   const crewIn = key === "Escape" && !isTyping(e.target) && !document.querySelector(".crew-sheet") && e.target.closest && e.target.closest(".crew-layer:not([hidden])");
