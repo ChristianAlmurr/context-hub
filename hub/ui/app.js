@@ -6546,6 +6546,7 @@ function pageSession(startLayout) {
       detail ? h("span", { class: `strip-target ${tool ? "mono" : ""}`, dir: "auto", title: detail, textContent: detail }) : null,
       working && s.turn && s.turn.since ? turnClock(s.turn.since, { class: "strip-time", "aria-label": "Time this turn" }) : null,
       h("span", { class: "strip-fill" }),
+      window.hubOrch ? window.hubOrch.headAct(s) : null,  // an orchestrator that needs you: Open the plan, or Answer the role (ui/orch.js)
       working ? h("button", { type: "button", class: "strip-act", title: "Interrupt Claude (Esc)", onclick: stopTurn }, h("kbd", { textContent: "esc" }), "Stop") : null,
       s.state === "finished" && s.said && s.changes && s.changes.files && !phone.matches ? h("button", { type: "button", class: "strip-act", title: "Review the uncommitted changes in this session's folder", onclick: () => openChanges(s.id) }, `Review ${s.changes.files} ${s.changes.files === 1 ? "file" : "files"}`) : null,
       s.state === "error" ? h("button", { type: "button", class: "strip-act", title: "Mark this session as no longer failed", onclick: once("Clearing…", async () => { await api(`/api/sessions/${s.id}/clear`, {}); await tick(); }) }, "Clear") : null);

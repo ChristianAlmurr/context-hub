@@ -1831,7 +1831,9 @@ at `#/s/<id>/plan`: change a row in place (Enter on its handle), move it (Space 
 it, Escape puts it back; Alt and an arrow move it without lifting). The order on screen is the order that runs: a row
 dropped between two rows of one step joins it, and the edit's "At the same time as the row above" says the same; the
 `after` sent on Approve is rebuilt from the order. Take a row out with Undo, then Approve and start (1), Work alone
-instead (2) or say what to change (3, or the message box); a number is drawn only where it is a key. In the
+instead (2) or say what to change (3, or the message box); a number is drawn only where it is a key. The route
+can't save rows without approving them, so a changed plan says "Not saved yet: it goes with Approve" and is kept for
+the tab (sessionStorage, per session and plan version) until it is approved or dropped. In the
 conversation an answer folds to one line that stays while the page is open and takes the focus. A role's question is
 answered the same way, in the conversation, in Crew or on Home, by its number or in your own words. Home has one card
 per session (the plan first, then questions oldest first, "1 of 2" in its head); the next comes into the same card.
@@ -1848,12 +1850,19 @@ aside; with no role on and no agent file there is no Run as at all, and the choi
 What `outside` lists (changed outside the hub) is a note per change in the conversation and one warning line above the
 plan in Crew, with What changed; never on Home or in the line. `plan.dropped` is one line per role under "Why this
 team". A role that ended with its question open still asks it and offers no carry on ("Answer its question first").
-With the feature off nothing of it is drawn and nothing asks `/api/orch` (the page trusts the row's `orch.off` while
-its own copy of the setting loads), Run as is the old flat menu, and a session whose row says "turn it on to answer"
-ends its conversation with "Turn it on to answer" and says "Orchestrator is switched off" in the sidebar, nowhere
-else. `tests/orch_browser_check.py` drives all of it in headless Chrome against made-up sessions; `--seed` leaves
-every state in a project called orch-states and prints each address (restart the instance after it, then `--outside`
-makes the one change outside the hub).
+Every draw a poll asks for follows one rule: it draws only when its data changed, never while you type in it, while a
+confirmation in it is open or while one of its controls is pressed (it draws when you let go), keeps what didn't change
+in place (so the focus stays and isn't announced again), and a field you typed in is one element for as long as its
+box lives. Nothing of the feature is asked for until `/api/settings` has answered and says it is on, and roles and the
+skills check only once something shows roles (New session's More options, the Run as list). A session that needs you
+has "Open the plan" or "Answer the <role>" in its head, from any view. With the feature off nothing of it is drawn and
+nothing asks `/api/orch`, Run as is the old flat menu, and a session whose row says "turn it on to answer" (a role's
+question, or a plan that waits for approval) ends its conversation with "Turn it on to answer" and says "Orchestrator
+is switched off" in the sidebar, nowhere else. `tests/orch_browser_check.py` drives all of it in headless Chrome
+against made-up sessions; `--seed` leaves every state in a project called orch-states and prints each address (then
+restart the instance and `--outside` makes the one change outside the hub). A running hub keeps its own record of each
+session it has seen, so `--seed` refuses to write over sessions seeded before: stop the instance, `--clear`, start it,
+`--seed`.
 
 ## Sync between devices
 

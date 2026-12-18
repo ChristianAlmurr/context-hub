@@ -17,12 +17,18 @@ Run:  /usr/bin/python3 tests/orch_browser_check.py <folder-for-screenshots>
       /usr/bin/python3 tests/orch_browser_check.py --outside   after a --seed and a restart of the instance (so the
                                                                hub's record of each session starts from those files):
                                                                changes one session's files behind the hub's back
+      /usr/bin/python3 tests/orch_browser_check.py --clear     with the instance stopped: takes away what --seed wrote
+A running hub keeps its own record of each session it has seen (hub_orch.record), so seeding again over sessions it
+knows would rightly be read as changed outside the hub, with a note in each: --seed refuses then, and says to stop the
+instance, --clear, start it and --seed. A first seed under a freshly started hub writes each session whole (write_orch)
+and leaves no note anywhere; --outside then makes the one that is meant.
 """
 import base64, http.client, json, os, secrets, shutil, socket, struct, subprocess, sys, tempfile, time, urllib.request
 from pathlib import Path
 
 OUTSIDE = "--outside" in sys.argv[1:]
-SEED = "--seed" in sys.argv[1:] or OUTSIDE
+CLEAR = "--clear" in sys.argv[1:]
+SEED = "--seed" in sys.argv[1:] or OUTSIDE or CLEAR
 from instance import CFG, NAME as THROWAWAY, OWNER, TMUX, WRITE, quiet_alert, remove_project
 from instance import PORT as HUB_PORT
 import hub_base as base
@@ -69,7 +75,7 @@ def waited(test, seconds=15):
 # ── The fixtures: what the hub writes for an orchestrator session, in every state ──
 
 NOW = time.time()
-KINDS = ["loading", "plan", "running", "gate", "finished", "unfinished", "stopped", "closed", "alone", "twelve", "plain", "stale", "answer", "one", "solo", "phone", "team", "two", "noplan", "asked", "outside", "runas", "fresh", "live", "late"]
+KINDS = ["loading", "plan", "running", "gate", "finished", "unfinished", "stopped", "closed", "alone", "twelve", "plain", "stale", "answer", "one", "solo", "phone", "team", "two", "noplan", "asked", "outside", "runas", "fresh", "live", "late", "edit", "para", "proto", "halted"]
 # --seed: fixed addresses for the designer. A test run: new ones each run, so the hub's own record of a session it saw in
 # an earlier run is never compared with this run's files (it would rightly call them changed outside the hub).
 TAG = secrets.token_hex(3)[:5]
@@ -79,7 +85,8 @@ TITLES = {"loading": "Pricing page: planning", "plan": "Pricing page redesign", 
           "alone": "Fix the footer link", "twelve": "Design system migration", "plain": "Tidy the changelog", "stale": "Pricing page, again",
           "answer": "Empty states", "one": "Search results page", "solo": "Receipts page", "phone": "Invoice list", "team": "Order history", "two": "Help center",
           "noplan": "Refund flow", "asked": "Pricing table", "outside": "Account deletion", "runas": "Empty state copy",
-          "fresh": "Shipping labels", "live": "Saved searches", "late": "Order export"}
+          "fresh": "Shipping labels", "live": "Saved searches", "late": "Order export", "edit": "Gift cards", "para": "Store locator",
+          "proto": "Constructor page", "halted": "Coupon codes"}
 IDLE, WORKING = (HERE / "screens" / "named-idle.txt").read_text(), (HERE / "screens" / "named-working.txt").read_text()
 LONG = "Database migration and backfill specialist for the very old billing tables"
 
@@ -232,6 +239,25 @@ def seed_state(kind, roles):
         screen = WORKING
     elif kind in ("solo", "phone", "team", "fresh", "late"):
         write_orch(sid, ["designer", "coder", "reviewer"], roles, [three])
+    elif kind == "edit":  # a plan that waits, whose Designer waits for you only if the brief leaves the direction open
+        maybe = {**roles, "designer": {**roles["designer"], "steps": [{**st, "wait_if": "the brief leaves the direction open"} if st["id"] == "directions" else st for st in roles["designer"]["steps"]]}}
+        write_orch(sid, ["designer", "coder", "reviewer"], maybe, [three])
+    elif kind == "para":  # a Researcher and a Designer at the same time, a Coder after both: the Researcher has handed over
+        write_orch(sid, ["researcher", "designer", "coder", "reviewer"], roles, [four], approved(1, four, NOW - 2900),
+                   [run("sPrun01", "researcher", 1, NOW - 2800, S_ALL, "ended", "finished", NOW - 1500, report="Done."), run("dPrun01", "designer", 2, NOW - 2800, D_ALL[:2])])
+        screen = WORKING
+    elif kind == "proto":  # roles whose id and mark are names Object.prototype has; approved two days ago
+        odd = {**roles, "constructor": {**roles["coder"], "id": "constructor", "name": "Constructor", "mark": "toString"},
+               "__proto__": {**roles["reviewer"], "id": "__proto__", "name": "Proto checker", "mark": "hasOwnProperty"}}
+        rows = {"summary": "A Constructor builds it, a Proto checker reads it.", "why": "Two kinds of work.",
+                "roles": [{"role": "constructor", "does": "Builds the page.", "touches": ["web/ctor"], "done": "It works.", "after": []},
+                          {"role": "__proto__", "does": "Reads the change.", "touches": [], "done": "No finding left open.", "after": [1]}]}
+        write_orch(sid, ["constructor", "__proto__"], odd, [rows], approved(1, rows, NOW - 2 * 86400),
+                   [run("kXrun01", "constructor", 1, NOW - 2 * 86400 + 60, C_ALL[:2])])
+        screen = WORKING
+    elif kind == "halted":  # stopped while its question was open, to be answered here
+        write_orch(sid, ["designer", "coder", "reviewer"], roles, [three], {**approved(1, three, NOW - 2900), "halted": NOW - 300},
+                   [run("dHrun01", "designer", 1, NOW - 2800, D_ALL[:3], "ended", "stopped", NOW - 300, stopped_by="person", waits="designer-directions-dhrun0-1")], [gate_of(sid, "dHrun01")])
     elif kind == "two":  # two roles at once, each waiting on a question: two needs in one session
         four = plan_rows("four")
         ask = {"id": "researcher-question-s9run0-1", "run": "s9run01", "role": "researcher", "step": "question", "step_name": "Agree the question", "question": "Which question should the research answer?",
@@ -326,6 +352,33 @@ def change_outside():
 FOLDER = Path.home() / "projects" / NAME
 SCREENS = None
 
+def hub_answers():
+    try:
+        socket.create_connection(("127.0.0.1", HUB_PORT), timeout=1).close()
+        return True
+    except OSError:
+        return False
+
+
+def seeded_before():
+    return [sid for sid in SIDS.values() if (base.STATE / "orch" / sid).exists() or hub_orch.ledger_path(base.STATE, sid).exists()]
+
+
+if CLEAR:
+    if hub_answers():
+        raise SystemExit(f"The instance on port {HUB_PORT} is running: stop it first (it keeps its own record of each session), then --clear.")
+    for sid in SIDS.values():
+        subprocess.run(TMUX + ["kill-session", "-t", f"hub-{sid}"], capture_output=True)
+        shutil.rmtree(base.STATE / "orch" / sid, ignore_errors=True)
+        shutil.rmtree(base.STATE / "orch-seed" / sid, ignore_errors=True)
+        hub_orch.ledger_path(base.STATE, sid).unlink(missing_ok=True)
+        (hub.META / f"{sid}.json").unlink(missing_ok=True)
+        shutil.rmtree(hub.RECORDS / sid, ignore_errors=True)
+    print("cleared: start the instance, then --seed")
+    sys.exit(0)
+if SEED and not OUTSIDE and seeded_before():
+    raise SystemExit("These sessions were seeded before, and a running hub keeps its own record of each: seeding over them would put a "
+                     "'Changed outside the hub' note in every one. Stop the instance, run --clear, start it, then --seed.")
 if OUTSIDE:
     FOLDER = Path((next((p for p in api("GET", "/api/state")[1].get("projects", []) if p.get("name") == NAME), {}).get("repos") or [str(FOLDER)])[0])
     print("changed outside:", change_outside())
@@ -354,7 +407,7 @@ class CDP:
         data = b""
         while b"\r\n\r\n" not in data:
             data += self.s.recv(4096)
-        self.buffer, self.n, self.errors, self.requests = data.split(b"\r\n\r\n", 1)[1], 0, [], []
+        self.buffer, self.n, self.errors, self.requests, self.bad = data.split(b"\r\n\r\n", 1)[1], 0, [], [], []
 
     def _read(self, n):
         while len(self.buffer) < n:
@@ -394,6 +447,8 @@ class CDP:
                 self.errors.append("console: " + " ".join(str(a.get("value", a.get("description", ""))) for a in message["params"].get("args", []))[:300])
             if message.get("method") == "Network.requestWillBeSent":
                 self.requests.append(message["params"]["request"]["url"])
+            if message.get("method") == "Network.responseReceived" and message["params"]["response"].get("status", 0) >= 400:
+                self.bad.append((message["params"]["response"]["status"], message["params"]["response"]["url"]))  # a failed request the console doesn't show
 
     def js(self, expression):
         out = self.call("Runtime.evaluate", expression=expression, awaitPromise=True, returnByValue=True, userGesture=True)
@@ -517,6 +572,25 @@ def orch(sid):
     return api("GET", f"/api/orch/{sid}")[1]
 
 
+def orch_off_line(sid):
+    """The session's row as /api/state has it: its orchestrator line (with the switch off, the server's own words)."""
+    row = next((x for x in api("GET", "/api/state")[1].get("sessions", []) if x["id"] == sid), {})
+    return ((row.get("orch") or {}).get("line") or "")
+
+
+# Every control inside the orchestrator's parts, measured: under 44 px on its short side is a miss. A link inside running
+# text (a sentence around it) is the one exception WCAG makes (2.5.8, inline), and the only one here.
+SMALL = """((roots) => [...document.querySelectorAll(roots)].flatMap((root) => [root, ...root.querySelectorAll('button, a[href], input:not([type=checkbox]):not([type=radio]), select, textarea, label.or-together, [role=radio], [tabindex="0"]')])
+  .filter((e, i, all) => all.indexOf(e) === i && e.matches('button, a[href], input, select, textarea, label.or-together, [role=radio], [tabindex="0"]') && e.offsetParent && !e.closest('[hidden], [inert]') && getComputedStyle(e).visibility !== 'hidden')
+  .filter((e) => !(e.matches('a.rv-link, button.rv-link, a.q-t') && [...e.parentElement.childNodes].some((n) => n !== e && n.nodeType === 3 && n.textContent.trim())))
+  .map((e) => { const r = e.getBoundingClientRect(); return [e.dataset.key || e.getAttribute('aria-label') || e.textContent.trim().slice(0, 30) || e.className, Math.round(r.width), Math.round(r.height)]; })
+  .filter(([, w, h]) => Math.min(w, h) < 44))"""
+
+
+def small_targets(page, roots):
+    return page.js(f"{SMALL}({json.dumps(roots)})")
+
+
 ORCH_PARTS = ".or-box, .or-plan, .or-run, .or-rail, .or-tile, .or-ask, .or-kind, .or-start, .or-sheet, .or-map, .turn-ask"
 S = SIDS
 
@@ -543,7 +617,8 @@ try:
     check("a plain session opens", go(c, f"#/s/{S['plain']}", "document.querySelector('.chat-log')"))
     check("a plain session has nothing of the orchestrator's", c.js(f"document.querySelectorAll({json.dumps(ORCH_PARTS)}).length") == 0, c.js(f"[...document.querySelectorAll({json.dumps(ORCH_PARTS)})].map(e => e.className)"))
     check("a plain session's line is its own", c.js(f"hubOrch.line(session('{S['plain']}')) === null && rowLine(session('{S['plain']}')) !== ''"))
-    check("a plain session's dock says what it always said", c.js("document.querySelector('.chat-log ~ * textarea, .dock textarea, textarea.chat-input, .chat-dock textarea')?.placeholder || [...document.querySelectorAll('textarea')].map(t => t.placeholder).join('|')") in ("Message Claude", "Queue a message") or "Message Claude" in (c.js("[...document.querySelectorAll('textarea')].map(t => t.placeholder).join('|')") or ""))
+    dock = f".pane[data-sid=\"{S['plain']}\"] .chat-dock textarea"
+    check("a plain session's dock says what it always said (its own dock, nothing else)", c.wait(f"!!document.querySelector({json.dumps(dock)})") and c.js(f"document.querySelector({json.dumps(dock)}).placeholder") in ("Message Claude", "Queue a message"), c.js(f"document.querySelector({json.dumps(dock)})?.placeholder"))
     line_of = lambda sid: c.js(f"(() => {{ const r = document.querySelector('#side [data-sid=\"{sid}\"]'); return r ? r.textContent : ''; }})()") or ""
     check("the sidebar says the plan waits", "The plan waits for you" in line_of(S["plan"]), line_of(S["plan"]))
     check("the sidebar says which role works", "Coder working" in line_of(S["running"]), line_of(S["running"]))
@@ -581,6 +656,10 @@ try:
     c.poll(S["plan"])
     check("a poll never wipes what you type", c.js("document.querySelector('.chat-log [data-key=\"pe-does:2\"]')?.value") == "Builds the page from the mock-up, with its tests, behind a switch.", c.js("document.querySelector('.chat-log [data-key=\"pe-does:2\"]')?.value"))
     check("the typing stays where it was", c.js("document.activeElement?.dataset.key") == "pe-does:2", c.js("document.activeElement?.outerHTML.slice(0,120)"))
+    c.js("document.querySelector('.chat-log [data-key=\"pe-done-btn:2\"]').focus()")
+    c.poll(S["plan"]); c.poll(S["plan"])
+    check("R4 a poll never wipes what you typed, after the focus moved on in the row", c.js("document.querySelector('.chat-log [data-key=\"pe-does:2\"]')?.value") == "Builds the page from the mock-up, with its tests, behind a switch." and c.js("document.activeElement?.dataset.key") == "pe-done-btn:2", [c.js("document.querySelector('.chat-log [data-key=\"pe-does:2\"]')?.value"), c.js("document.activeElement?.dataset.key")])
+    c.js("document.querySelector('.chat-log [data-key=\"pe-does:2\"]').focus()")
     c.key("Escape")
     check("Escape closes the row and the handle has the keys", c.wait("!document.querySelector('.chat-log .or-edit') && document.activeElement?.dataset.key === 'grip:2'"), c.js("document.activeElement?.outerHTML.slice(0,120)"))
     check("the page stayed where it was", c.js("location.hash") == f"#/s/{S['plan']}")
@@ -889,7 +968,7 @@ try:
     check("Home says what you answered", c.wait("!!document.querySelector('.hm-answered')?.textContent.includes('C, and keep the hints short')", 15), c.js("document.querySelector('.hm-needs')?.innerText.slice(0,400)"))
     heads = c.js("_heads")
     check("R3-S5 from the answer until the card folds, its head keeps the role's name, never 'A role'", bool(heads) and all(x.startswith("Designer") for x in heads), heads)
-    q_t = lambda sid: c.js(f"(() => {{ const b = document.querySelector('[data-key=\"answer:{sid}\"]'); return b ? [b.querySelector('.or-kind')?.textContent || '', b.textContent] : null; }})()")
+    q_t = lambda sid: c.js(f"(() => {{ const b = document.querySelector('[data-key=\"answer:{sid}\"]'); return b ? [[...(b.querySelector('.or-kind')?.childNodes || [])].filter(n => !(n.classList && n.classList.contains('sr-only'))).map(n => n.textContent).join(''), b.textContent] : null; }})()")
     check("S8 a plan's folded row leads with the mark, Plan and the plan's title", c.wait(f"!!document.querySelector('[data-key=\"answer:{S['phone']}\"] .or-kind .mark')") and (q_t(S["phone"]) or ["", ""])[0] == "Plan" and "Three roles, one after another" in (q_t(S["phone"]) or ["", ""])[1], q_t(S["phone"]))
     check("M-Home a session with two things waiting is one row, '· 2 waiting'", c.js(f"document.querySelectorAll('[data-nav=\"{S['two']}\"]').length") == 1 and "· 2 waiting" in (c.js(f"document.querySelector('[data-nav=\"{S['two']}\"]').textContent") or ""), c.js(f"document.querySelector('[data-nav=\"{S['two']}\"]')?.textContent"))
     check("M-Home Home counts what waits, the sidebar counts sessions", c.js("homeNeeds()") == c.js("attentionCounts(S.sessions).needs") + c.js("S.sessions.reduce((n, s) => n + Math.max(0, ((s.orch || {}).needs || []).length - 1), 0)") + c.js("S.projects.reduce((n, p) => n + dreamsNeed(p), 0)") and c.js(f"(session('{S['two']}').orch.needs || []).length") == 2, [c.js("homeNeeds()"), c.js("attentionCounts(S.sessions).needs"), c.js("S.projects.reduce((n, p) => n + dreamsNeed(p), 0)"), c.js("S.sessions.filter(s => ((s.orch || {}).needs || []).length).map(s => [s.id, s.state, s.orch.needs.length, s.orch.off || false])")])
@@ -947,7 +1026,8 @@ try:
     ra.click(".composer .start")
     check("a role's start posts role, and no agent file", ra.wait("_posts.length === 1") and ra.js("_posts[0].role") == "designer" and ra.js("_posts[0].agent") == "" and not ra.js("_posts[0].orchestrator"), ra.js("_posts"))
     ra.click(".or-start [data-key='start-orch']")
-    check("With an orchestrator sets Run as aside by itself, and says so once", ra.wait("!!document.querySelector('[data-key=runas-aside]') && !document.querySelector('[data-key=runas]')") and "set aside" in ra.js("document.getElementById('say').textContent") and "--append-system-prompt-file" not in ra.js("document.querySelector('.composer .command').textContent") and not ra.js("!!document.querySelector('.or-start .or-warn')"), [ra.js("document.querySelector('.or-runas-row')?.textContent"), ra.js("document.getElementById('say').textContent")])
+    check("With an orchestrator sets Run as aside by itself, and says so once", ra.wait("!!document.querySelector('[data-key=runas-aside]') && !document.querySelector('[data-key=runas]')") and "set aside" in ra.js("document.getElementById('say').textContent") and "role.md" not in ra.js("document.querySelector('.composer .command').textContent") and not ra.js("!!document.querySelector('.or-start .or-warn')"), [ra.js("document.querySelector('.or-runas-row')?.textContent"), ra.js("document.getElementById('say').textContent")])
+    check("R4-12 with an orchestrator the preview is what runs: the orchestrator's text and the team", ra.js("document.querySelector('.composer .command').textContent").endswith("--append-system-prompt-file …/<session id>/orchestrator.md --agents …"), ra.js("document.querySelector('.composer .command').textContent"))
     ra.click(".composer .start")
     check("the orchestrator's start sends no role and no agent file", ra.wait("_posts.length === 2") and ra.js("_posts[1].orchestrator") is True and not ra.js("_posts[1].role") and ra.js("_posts[1].agent") == "", ra.js("_posts[1]"))
     ra.click(".or-start [data-key='start-one']")
@@ -994,8 +1074,8 @@ try:
     # ── A phone ──
     p = page_of(390, 844, mobile=True)
     check("on a phone the plan is a full sheet", go(p, f"#/s/{S['phone']}/plan", "document.querySelector('dialog.or-sheet[open] .or-rows')"))
-    sizes = p.js("[...document.querySelectorAll('dialog.or-sheet .or-grip, dialog.or-sheet .or-acts-foot .btn, dialog.or-sheet .or-add')].map(b => Math.round(Math.min(b.getBoundingClientRect().width, b.getBoundingClientRect().height)))")
-    check("every target is 44 px or more", sizes and min(sizes) >= 44, sizes)
+    small = small_targets(p, "dialog.or-sheet")
+    check("R4 every control in the plan's sheet at 390 is 44 px or more (all of them, measured)", p.js("document.querySelectorAll('dialog.or-sheet button').length") > 3 and not small, small)
     check("Approve sits at the bottom, in reach", p.js("(() => { const f = document.querySelector('dialog.or-sheet .or-acts-foot'); return getComputedStyle(f).position; })()") == "sticky")
     check("S10 on a phone the handle is named for what it does", p.js("document.querySelector('dialog.or-sheet .or-grip').getAttribute('aria-label')") == "Change the Designer's row", p.js("document.querySelector('dialog.or-sheet .or-grip').getAttribute('aria-label')"))
     check("M14 on a phone a role's name is plain text, not a link", p.js("document.querySelectorAll('dialog.or-sheet .or-who a').length") == 0)
@@ -1087,8 +1167,8 @@ try:
                       ("no network", "Promise.reject(new TypeError('Failed to fetch'))")):
         f = page_of(1440, 900, init=f"const _f = window.fetch; window.fetch = (u, o) => String(u).includes('/api/orch/') ? {stub} : _f(u, o);")
         go(f, f"#/s/{S['phone']}", "document.querySelector('.chat-log')")
-        check(f"R3-M2 ({how}) the conversation says the plan didn't load, with Try again, never an empty box",
-              f.wait("!!document.querySelector('.chat-log .or-box .fail-line')?.textContent.includes(\"The plan didn't load\") && !!document.querySelector('.chat-log .or-box [data-key=plan-reload]')", 8),
+        check(f"R3-M2 ({how}) the conversation says the plan didn't load, with Try again, never an empty box" + (" (R4-d: the reason in lower case after the colon)" if how == "a 500" else ""),
+              f.wait("!!document.querySelector('.chat-log .or-box .fail-line')?.textContent.includes(\"The plan didn't load\") && !!document.querySelector('.chat-log .or-box [data-key=plan-reload]')" + (" && document.querySelector('.chat-log .or-box .fail-line').textContent.includes(\"didn't load: the hub had a problem.\")" if how == "a 500" else ""), 8),
               f.js("document.querySelector('.chat-log .or-box')?.outerHTML.slice(0, 300)"))
         go(f, f"#/s/{S['running']}", "document.querySelector('.chat-log')")
         check(f"R3-M2 ({how}) a session whose plan was approved says so too, with Try again",
@@ -1168,9 +1248,10 @@ try:
           const pairs = [...e.querySelectorAll(':scope > label[for]')].map((l) => { const f = e.querySelector('#' + CSS.escape(l.htmlFor)), lr = l.getBoundingClientRect(), fr = f.getBoundingClientRect(); return { above: lr.bottom <= fr.top + 1, full: fr.width >= er.width - 2, cut: f.scrollWidth > f.clientWidth + 1 && f.tagName !== 'INPUT' }; });
           const btns = ['up', 'down', 'remove'].map((k) => e.querySelector(`[data-key^="pe-${k}:"]`).getBoundingClientRect());
           const link = [...e.querySelectorAll('.or-edit-acts a')].find((a) => a.textContent === 'Open the role');
-          return { pairs, oneRow: btns.every((b) => Math.abs(b.top - btns[0].top) < 1), tall: btns.every((b) => b.height >= 44), inside: btns.every((b) => b.right <= er.right + 1), linkLines: link ? link.getClientRects().length : -1, linkH: link ? Math.round(link.getBoundingClientRect().height) : 0, wide: e.scrollWidth <= e.clientWidth + 1 }; })()""")
+          const tog = e.querySelector('.or-together');
+          return { pairs, oneRow: btns.every((b) => Math.abs(b.top - btns[0].top) < 1), tall: btns.every((b) => b.height >= 44), inside: btns.every((b) => b.right <= er.right + 1), linkLines: link ? link.getClientRects().length : -1, linkH: link ? Math.round(link.getBoundingClientRect().height) : 0, wide: e.scrollWidth <= e.clientWidth + 1, together: tog ? Math.round(tog.getBoundingClientRect().height) : 99 }; })()""")
         check(f"R3-M6 at {w}: labels above full-width fields; Move up, Move down, Remove in one row; Open the role on one line",
-              lay["pairs"] and all(p_["above"] and p_["full"] for p_ in lay["pairs"]) and lay["oneRow"] and lay["tall"] and lay["inside"] and lay["linkLines"] == 1 and lay["wide"], lay)
+              lay["pairs"] and all(p_["above"] and p_["full"] for p_ in lay["pairs"]) and lay["oneRow"] and lay["tall"] and lay["inside"] and lay["linkLines"] == 1 and lay["wide"] and lay["together"] >= 44, lay)
         ph.js("document.querySelector('dialog.or-sheet .or-edit').scrollIntoView({ block: 'center' })")
         ph.shot(f"r3-edit-{w}")
         ph.key("Escape")
@@ -1227,29 +1308,292 @@ try:
     n.js("const t = document.querySelector('.chat-dock textarea'); t.value = ''; t.dispatchEvent(new Event('input', { bubbles: true }))")
     close(n)
 
+    # ── Round 4 ──
+    # M1: a role's question is drawn again only when its data changed; what you type and what you press survive polls
+    q4 = page_of(1440, 900)
+    go(q4, f"#/s/{S['two']}", "document.querySelector('.chat-log .or-ask[data-need=gate] .qa-input')")
+    q4.click(".chat-log .or-ask[data-need=gate] .qa-input")
+    q4.type("Go with B, but keep the skip link")
+    q4.key("Tab")
+    on_send = q4.js("document.activeElement?.dataset.key || ''").startswith("gate-send:")
+    for _ in range(3):
+        q4.poll(S["two"]); time.sleep(1.5)
+    check("R4-M1 a question's typed words survive 6 s of polls, the focus on Send", on_send and q4.js("document.querySelector('.chat-log .or-ask[data-need=gate] .qa-input').value") == "Go with B, but keep the skip link" and q4.js("document.activeElement?.dataset.key || ''").startswith("gate-send:"), [on_send, q4.js("document.querySelector('.chat-log .or-ask[data-need=gate] .qa-input').value"), q4.js("document.activeElement?.dataset.key")])
+    q4.js("document.querySelector('.chat-log .or-ask[data-need=gate] .qa-opt[role=radio]').focus(); window._fin = 0; document.activeElement.addEventListener('focusin', () => _fin++)")
+    for _ in range(3):
+        q4.poll(S["two"])
+    check("R4-M1 a poll never draws the question again: the focused option is the same element and is never focused again (nothing to re-announce)", q4.js("_fin") == 0 and q4.js("document.activeElement?.dataset.key || ''").endswith(":1"), [q4.js("_fin"), q4.js("document.activeElement?.dataset.key")])
+    q4.js("window._clicks = 0; document.addEventListener('click', (e) => { if (e.target.closest && e.target.closest('.chat-log [data-key^=\"gate-opt:\"]')) { _clicks++; e.stopPropagation(); e.preventDefault(); } }, true)")
+    opt = q4.at(".chat-log .or-ask[data-need=gate] .qa-opt[role=radio]")
+    for _ in range(8):
+        q4.call("Input.dispatchMouseEvent", type="mousePressed", x=opt["x"], y=opt["y"], button="left", buttons=1, clickCount=1)
+        q4.js(f"tick(); hubOrch.feed('{S['two']}').load()")
+        time.sleep(0.7)
+        q4.call("Input.dispatchMouseEvent", type="mouseReleased", x=opt["x"], y=opt["y"], button="left", buttons=0, clickCount=1)
+        time.sleep(0.1)
+    check("R4-M1 8 presses held 0.7 s on an option, each across a poll: 8 arrive", q4.js("_clicks") == 8, q4.js("_clicks"))
+    close(q4)
+    # … and in Crew's detail: the same, and the focus stays in the detail after answering with Enter
+    cd4 = page_of(1440, 900, init=f"localStorage.setItem('crewBy', JSON.stringify({{'{S['two']}': 'crew'}}));")
+    go(cd4, f"#/s/{S['two']}", "document.querySelector('.crew-layer[data-orch] [data-key^=\"answer:\"]')")
+    cd4.js("document.querySelector('.crew-layer[data-orch] [data-key^=\"answer:\"]').click()")
+    cd4.wait("!!document.querySelector('.or-detail .or-ask .qa-opt[role=radio]')")
+    cd4.click(".or-detail .or-ask .qa-input")
+    cd4.type("Keep the hints short")
+    cd4.js("document.querySelector('.or-detail .or-ask .qa-opt[role=radio]').focus(); window._fin = 0; document.activeElement.addEventListener('focusin', () => _fin++)")
+    for _ in range(2):
+        cd4.poll(S["two"]); time.sleep(1.2)
+    check("R4-M1 in Crew's detail a poll neither redraws the question nor empties its words", cd4.js("_fin") == 0 and cd4.js("document.activeElement?.closest('.or-detail') && document.activeElement.dataset.key.endsWith(':1')") and cd4.js("document.querySelector('.or-detail .or-ask .qa-input').value") == "Keep the hints short", [cd4.js("_fin"), cd4.js("document.activeElement?.outerHTML.slice(0,100)")])
+    time.sleep(0.5)
+    cd4.key("Enter")
+    check("R4 in Crew's detail an answer given with Enter moves the focus to what you answered", cd4.wait("document.activeElement?.classList.contains('or-said') && !!document.activeElement.closest('.or-detail')", 8), cd4.js("document.activeElement?.outerHTML.slice(0,120)"))
+    cd4.js("window._lost = []; document.addEventListener('focusout', (e) => { if (!e.relatedTarget) setTimeout(() => { if (document.activeElement === document.body) _lost.push(performance.now()); }, 0); }, true)")
+    time.sleep(1.5)
+    for _ in range(2):
+        cd4.poll(S["two"])
+    time.sleep(1)
+    check("R4 and two polls later the focus is still there, in the detail, never on the page", cd4.js("document.activeElement?.classList.contains('or-said') && !!document.activeElement.closest('.or-detail')") and not cd4.js("_lost.length"), [cd4.js("document.activeElement?.outerHTML.slice(0,120)"), cd4.js("_lost")])
+    check("R4 Crew's detail has no console errors", not cd4.errors, cd4.errors)
+    close(cd4)
+
+    # S7, M2, S6: a plan row: a conditional wait, a press right after typing, and an edit kept for this tab
+    e4 = page_of(1440, 900)
+    go(e4, f"#/s/{S['edit']}", "document.querySelector('.chat-log .or-plan .or-rows')")
+    row0 = e4.js("document.querySelectorAll('.chat-log .or-row')[0].textContent") or ""
+    check("R4-S7 a conditional wait says its condition: May wait for you after “Offer directions”, if …", "May wait for you after “Offer directions”, if the brief leaves the direction open" in row0 and "Waits for you after “Offer directions”" not in row0, row0)
+    done_ok = 0
+    for k in range(3):
+        e4.js("document.querySelectorAll('.chat-log .or-grip')[0].click()")
+        e4.wait("document.activeElement?.dataset.key === 'pe-role:0'")  # the edit opened, on its first field
+        e4.js("(() => { const t = document.querySelector('.chat-log [data-key=\"pe-touch:0\"]'); t.focus(); t.setSelectionRange(t.value.length, t.value.length); })()")
+        e4.type(f", docs/extra{k}")
+        e4.click(".chat-log [data-key='pe-done-btn:0']")
+        done_ok += bool(e4.wait("!document.querySelector('.chat-log .or-edit') && document.activeElement?.dataset.key === 'grip:0'", 3))
+    touched = e4.js("document.querySelectorAll('.chat-log .or-row')[0].querySelector('.or-facts')?.textContent || ''")
+    check("R4-M2 typing in May touch, then one press on Done closes the edit, focus on its handle: 3 of 3, and each time what was typed is kept", done_ok == 3 and all(f"docs/extra{k}" in touched for k in range(3)), [done_ok, touched, e4.js("document.activeElement?.outerHTML.slice(0,100)")])
+    e4.js("document.querySelectorAll('.chat-log .or-grip')[0].click()")
+    e4.wait("document.activeElement?.dataset.key === 'pe-role:0'")
+    e4.js("(() => { const t = document.querySelector('.chat-log [data-key=\"pe-touch:0\"]'); t.focus(); t.setSelectionRange(t.value.length, t.value.length); })()")
+    e4.type(", docs/moved")
+    e4.click(".chat-log [data-key='pe-down:0']")
+    check("R4-M2 typing in May touch, then one press on Move down moves the row, its edit open with the focus on Move down", e4.wait("[...document.querySelectorAll('.chat-log .or-row .or-who')].map(w => w.textContent).join(',') === 'Coder,Designer,Reviewer' && document.activeElement?.dataset.key === 'pe-down:1'", 3), [e4.js("[...document.querySelectorAll('.chat-log .or-row .or-who')].map(w => w.textContent)"), e4.js("document.activeElement?.dataset.key")])
+    e4.click(".chat-log [data-key='pe-up:1']")
+    e4.key("Escape")
+    check("R4-S6 a changed plan says it isn't saved yet", e4.wait("document.querySelector('.chat-log [data-key=plan-unsaved]')?.textContent === 'Not saved yet: it goes with Approve.'"), e4.js("document.querySelector('.chat-log .or-plan')?.innerText.slice(0, 300)"))
+    e4.call("Page.reload", ignoreCache=True)
+    e4.wait("typeof hub !== 'undefined' && hub.ready", 20)
+    check("R4-S6 after a reload the edit is still there, and still says so", e4.wait("(document.querySelectorAll('.chat-log .or-row')[0]?.textContent || '').includes('docs/moved') && !!document.querySelector('.chat-log [data-key=plan-unsaved]')", 10), e4.js("document.querySelector('.chat-log .or-plan')?.innerText.slice(0, 400)"))
+    close(e4)
+    # S5: "Or say what to change" keeps its words across a redraw and after a failed send
+    w4 = page_of(1440, 900)
+    go(w4, f"#/s/{S['edit']}/plan", "document.querySelector('dialog.or-sheet[open] [data-key=plan-words]')")
+    w4.click("dialog.or-sheet [data-key=plan-words]")
+    w4.type("Leave the Reviewer out")
+    w4.js("document.querySelectorAll('dialog.or-sheet .or-grip')[1].click()")
+    w4.wait("!!document.querySelector('dialog.or-sheet .or-edit') && document.activeElement?.dataset.key === 'pe-role:1'")
+    check("R4-S5 the words stay when a row's edit opens (a redraw)", w4.js("document.querySelector('dialog.or-sheet [data-key=plan-words]').value") == "Leave the Reviewer out", w4.js("document.querySelector('dialog.or-sheet [data-key=plan-words]').value"))
+    w4.key("Escape")
+    w4.poll(S["edit"])
+    check("R4-S5 and after a poll, with the focus elsewhere", w4.js("document.querySelector('dialog.or-sheet [data-key=plan-words]').value") == "Leave the Reviewer out")
+    w4.js("const _f9 = window.fetch; window._f9 = _f9; window.fetch = (u, o) => (String(u).endsWith('/plan') && o && o.method === 'POST') ? Promise.resolve(new Response(JSON.stringify({ error: 'The session did not answer.' }), { status: 502, headers: { 'Content-Type': 'application/json' } })) : _f9(u, o);")
+    w4.click("dialog.or-sheet [data-key=plan-say]")
+    check("R4-S5 a failed send says why and keeps the words", w4.wait("!!document.querySelector('dialog.or-sheet .fail-line')?.textContent.includes('The session did not answer')") and w4.js("document.querySelector('dialog.or-sheet [data-key=plan-words]').value") == "Leave the Reviewer out", [w4.js("document.querySelector('dialog.or-sheet .or-plan')?.innerText.slice(0,300)"), w4.js("document.querySelector('dialog.or-sheet [data-key=plan-words]').value")])
+    w4.js("window.fetch = window._f9")
+    close(w4)
+
+    # S8: a plan sheet for a session with no plan says so, isn't busy, and isn't polled
+    n4 = page_of(1440, 900)
+    go(n4, f"#/s/{S['noplan']}/plan", "document.querySelector('dialog.or-sheet[open] .or-plan')")
+    check("R4-S8 the sheet of a session with no plan says No plan yet, not busy", n4.wait("document.querySelector('dialog.or-sheet .or-plan .qa-q')?.textContent === 'No plan yet'") and not n4.js("!!document.querySelector('dialog.or-sheet [aria-busy=true]')"), n4.js("document.querySelector('dialog.or-sheet .or-plan')?.outerHTML.slice(0, 300)"))
+    n4.requests.clear()
+    time.sleep(8)
+    n4.js("1")
+    n_np = len([u for u in n4.requests if f"/api/orch/{S['noplan']}" in u])
+    check("R4-S8 and it isn't asked again while nothing changes (8 s)", n_np == 0, n_np)
+    close(n4)
+
+    # S9: hand-overs follow the plan's rows: a Researcher and a Designer at once, a Coder after both
+    m4 = page_of(1440, 900, init=f"localStorage.setItem('crewBy', JSON.stringify({{'{S['para']}': 'map'}}));")
+    go(m4, f"#/s/{S['para']}", "document.querySelector('.crew-layer[data-orch]')")
+    if not m4.wait("!!document.querySelector('.or-map')", 3):
+        m4.click("[data-key='mode-map']")
+    hands = m4.wait("(() => { const m = document.querySelector('.or-map'); if (!m) return null; return [...m.querySelectorAll('.map-node[data-id]')].map(n => [n.textContent.slice(0, 20), n.nextElementSibling?.classList.contains('or-hand') ? n.nextElementSibling.textContent : '']); })()") or []
+    check("R4-S9 Map: the Researcher handed over to the Coder, the Designer hands over to the Coder; nobody to the Designer", len(hands) == 4 and "to the Coder" in hands[0][1] and "Handed over" in hands[0][1] and "Hands over to the Coder" in hands[1][1] and not any("the Designer" in x[1] for x in hands), hands)
+    m4.js("[...document.querySelectorAll('.map-node[data-id]')].find(n => n.textContent.startsWith('Designer')).click()")
+    m4.wait("!!document.querySelector('.or-detail')")
+    check("R4-S9 the Designer, working beside the Researcher, was handed nothing by it", not m4.js("[...document.querySelectorAll('.or-detail h4')].some(h => h.textContent === 'Was handed')"), m4.js("document.querySelector('.or-detail')?.innerText.slice(0, 300)"))
+    m4.js("[...document.querySelectorAll('.map-node[data-id]')].find(n => n.textContent.startsWith('Coder')).click()")
+    check("R4-S9 the Coder, after both, was handed what the Researcher handed over", m4.wait("(() => { const b = [...document.querySelectorAll('.or-detail .crew-block')].find(x => x.querySelector('h4')?.textContent === 'Was handed'); return !!b && b.textContent.includes('answer.md'); })()"), m4.js("document.querySelector('.or-detail')?.innerText.slice(0, 300)"))
+    close(m4)
+
+    # M3: role ids and marks that are Object.prototype's names
+    k4 = page_of(1440, 900, init=f"localStorage.setItem('crewBy', JSON.stringify({{'{S['proto']}': 'crew'}}));")
+    go(k4, f"#/s/{S['proto']}", "document.querySelector('.crew-layer[data-orch] .or-tile')")
+    names = k4.js("[...document.querySelectorAll('.or-tile .crew-open')].map(b => b.textContent)")
+    check("R4-M3 roles called constructor and __proto__ (marks toString, hasOwnProperty) show by name, each with a drawn mark", names == ["Constructor", "Proto checker"] and k4.js("[...document.querySelectorAll('.or-tile header .mark.role')].every(m => m.querySelectorAll('rect').length > 0)"), names)
+    head4 = k4.js("document.querySelector('.or-run header')?.textContent") or ""
+    import re as _re4
+    check("R4-21 approved two days ago: the head gives the day", bool(_re4.search(r"Approved \d{1,2} \w{3} \d\d:\d\d", head4)), head4)
+    k4.click("[data-key='mode-map']")
+    k4.wait("!!document.querySelector('.or-map')")
+    k4.js(f"location.hash = '#/s/{S['proto']}/plan'")
+    check("R4-M3 its plan sheet lists them by name", k4.wait("[...document.querySelectorAll('dialog.or-sheet .or-row .or-who')].map(w => w.textContent).join(',') === 'Constructor,Proto checker'"), k4.js("[...document.querySelectorAll('dialog.or-sheet .or-row .or-who')].map(w => w.textContent)"))
+    k4.js("document.querySelector('dialog.or-sheet')?.close()")
+    check("R4-M3 hubOrch.mark draws no prototype as a mark", k4.js("['constructor', '__proto__', 'toString', 'hasOwnProperty'].every(n => hubOrch.mark(n).querySelectorAll('rect').length > 0)"))
+    check("R4-M3 no console errors with those names", not k4.errors, k4.errors)
+    close(k4)
+
+    # S10: nothing of the feature is asked before the settings have answered (they come 2 s late here)
+    LATE_SETTINGS = "window._asked = []; window._setAt = 0; const _f0 = window.fetch; window.fetch = (u, o) => { const s = String(u); if (/\\/api\\/settings$/.test(s) && !(o && o.method && o.method !== 'GET')) return new Promise((ok) => setTimeout(() => ok(_f0(u, o).then((r) => { window._setAt = performance.now(); return r; })), 2000)); if (!window._setAt) _asked.push(s); return _f0(u, o); };"
+    early4 = []
+    for place, ready in ((f"#/s/{S['running']}", "document.querySelector('.chat-log .or-box')"), ("#/", "document.querySelector('#view')"), (f"#/s/{S['plain']}", "document.querySelector('.chat-log')")):
+        la = page_of(1440, 900, init=LATE_SETTINGS)
+        go(la, place, "document.querySelector('#view')")
+        la.wait(f"!!({ready}) && window._setAt > 0", 10)
+        early4 += [[place, u] for u in (la.js("_asked") or []) if "/api/orch" in u or "/api/roles" in u]
+        if "running" in place or S["running"] in place:
+            check("R4-S10 once the settings say on, the orchestrator's conversation fills in", la.wait("!!document.querySelector('.chat-log .or-box')", 8), la.js("document.querySelector('.chat-log')?.innerText.slice(-200)"))
+        close(la)
+    check("R4-S10 before the settings answer, no request to /api/orch or /api/roles (an orchestrator's session, Home, a plain session)", not early4, early4)
+    # 24: on and unused, a load of Home asks for no roles and no check
+    u4 = page_of(1440, 900)
+    go(u4, "#/", "document.querySelector('#view')")
+    time.sleep(3)
+    u4.js("1")
+    unused = [u for u in u4.requests if u.endswith("/api/roles") or "/api/orch/check" in u]
+    check("R4-24 on and unused, a load of Home asks nothing of /api/roles or /api/orch/check", not unused, unused)
+    # 23: what is kept of a team's moment for a session that is gone is taken away
+    u4.js("localStorage.setItem('orch.team.deadbeef.1', '1')")
+    u4.call("Page.reload", ignoreCache=True)
+    check("R4-23 the moment kept for a session that is gone is taken away", u4.wait("localStorage.getItem('orch.team.deadbeef.1') === null", 8), u4.js("Object.keys(localStorage).filter(k => k.startsWith('orch.team.'))"))
+    # 18: Home's folded row is read as "Plan: <its title>"
+    u4.wait(f"(document.querySelector('[data-key=\"answer:{S['late']}\"]')?.textContent || '').includes('Plan: Three roles')", 8)
+    name18 = u4.js(f"document.querySelector('[data-key=\"answer:{S['late']}\"]')?.textContent || ''")
+    check("R4-18 Home's folded row is read as 'Plan: Three roles, one after another'", "Plan: Three roles, one after another" in name18, name18)
+    close(u4)
+
+    # S13: at a desk, a session whose plan or question waits leads to it from Terminal too
+    t4 = page_of(1440, 900, init="localStorage.setItem('deskView', JSON.stringify('terminal'));")
+    go(t4, f"#/s/{S['late']}", "document.querySelector('.pane-strip')")
+    check("R4-S13 in Terminal, the head of a session whose plan waits has Open the plan", t4.wait("document.querySelector('.pane-strip [data-key=head-plan]')?.textContent === 'Open the plan'", 8), t4.js("document.querySelector('.pane-strip')?.textContent"))
+    t4.click(".pane-strip [data-key=head-plan]")
+    check("R4-S13 and it opens the plan's sheet", t4.wait("!!document.querySelector('dialog.or-sheet[open] .or-rows')"), t4.js("location.hash"))
+    t4.key("Escape")
+    t4.wait("!document.querySelector('dialog.or-sheet')")
+    go(t4, f"#/s/{S['halted']}", "document.querySelector('.pane-strip')")
+    check("R4-S13 a session whose role asks has Answer the Designer", t4.wait("document.querySelector('.pane-strip [data-key=head-ask]')?.textContent === 'Answer the Designer'", 8), t4.js("document.querySelector('.pane-strip')?.textContent"))
+    t4.click(".pane-strip [data-key=head-ask]")
+    check("R4-S13 and it opens the conversation on the question", t4.wait("!!document.activeElement?.closest('.chat-log .or-ask[data-need=gate]')", 8), t4.js("document.activeElement?.outerHTML.slice(0, 120)"))
+    time.sleep(0.5)
+    t4.key("Enter")
+    check("R4-29 answered while its role is stopped, it says what is true: kept for when the orchestrator wakes it", t4.wait("[...document.querySelectorAll('.chat-log .or-said')].some(e => e.textContent.includes('It is stopped: your answer is kept for when the orchestrator wakes it.'))", 8) and not t4.js("[...document.querySelectorAll('.chat-log .or-said')].some(e => e.textContent.includes('It carries on with that'))"), t4.js("document.querySelector('.chat-log .or-box')?.innerText.slice(-300)"))
+    close(t4)
+
+    # 14: p opens the plan with the focus on the Crew tab; 22: one "and" in a list of files
+    p4 = page_of(1440, 900, init=f"localStorage.setItem('crewBy', JSON.stringify({{'{S['live']}': 'crew'}}));")
+    go(p4, f"#/s/{S['live']}", "document.querySelector('.crew-layer[data-orch] .or-rail')")
+    p4.js(f"document.getElementById('view-{S['live']}-crew')?.focus()")
+    status14 = p4.js("(() => { drawStatus(); return document.querySelector('#status')?.textContent || ''; })()") or ""
+    on_tab = p4.js(f"document.activeElement?.id === 'view-{S['live']}-crew'")
+    p4.key("p")
+    check("R4-14 with the focus on the Crew tab, the key line says p plan and p opens the plan", on_tab and "plan" in status14 and "panel" not in status14 and p4.wait("!!document.querySelector('dialog.or-sheet[open]')", 4), [on_tab, status14, p4.js("location.hash")])
+    p4.key("Escape")
+    go(p4, f"#/s/{S['finished']}", "document.querySelector('.chat-log .or-box')")
+    handed = p4.wait("[...document.querySelectorAll('.chat-log .turn.note')].map(n => n.textContent).find(t => t.startsWith('The Designer handed over'))") or ""
+    check("R4-22 a list of files has one 'and': 'a, b, c, d and 2 more.'", handed.count(" and ") == 1 and handed.endswith(" more."), handed)
+    close(p4)
+
+    # Designer's notes: the space before What changed (b), and the light theme's jade on the working cell (c)
+    b4 = page_of(1440, 900, init=f"localStorage.setItem('crewBy', JSON.stringify({{'{S['outside']}': 'crew'}}));")
+    go(b4, f"#/s/{S['outside']}", "document.querySelector('.crew-layer[data-orch] .or-outside')")
+    gap = b4.js("(() => { const sp = document.querySelector('.crew-layer[data-orch] .or-outside > div > span'); const t = [...sp.childNodes].find(n => n.nodeType === 3); const r = document.createRange(); r.setStart(t, t.length - 1); r.setEnd(t, t.length); const a = r.getBoundingClientRect(), b = sp.querySelector('button').getBoundingClientRect(); return [t.textContent.endsWith(' '), Math.round((b.left - (a.left)) * 10) / 10, b.top >= a.bottom - 1]; })()")
+    check("R4-b 'record back. What changed': a space between them on the page", gap and gap[0] and (gap[1] >= 2 or gap[2]), gap)
+    close(b4)
+    theme_was = api("GET", "/api/settings")[1].get("values", {}).get("theme")
+    api("PUT", "/api/settings", {"theme": "light"})
+    c4 = page_of(1440, 900, light=True, init=f"localStorage.setItem('crewBy', JSON.stringify({{'{S['live']}': 'crew'}}));")
+    go(c4, f"#/s/{S['live']}", "document.querySelector('.crew-layer[data-orch] .or-rail li.run')")
+    ratio = c4.js("""(() => { const li = document.querySelector('.or-rail li.run'), sp = li.querySelector('.st span:last-child');
+      const rgb = (c) => { const x = document.createElement('canvas').getContext('2d'); x.fillStyle = '#000'; x.fillStyle = c; x.fillRect(0, 0, 1, 1); return [...x.getImageData(0, 0, 1, 1).data].slice(0, 3); };
+      const lum = (c) => { const [r, g, b] = c.map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+      const a = lum(rgb(getComputedStyle(sp).color)), b = lum(rgb(getComputedStyle(li).backgroundColor));
+      return [document.documentElement.dataset.theme, sp.textContent, Math.round((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) * 100) / 100]; })()""")
+    check("R4-c light theme: the jade step words on the working rail cell read at 4.5:1 or more", ratio and ratio[0] == "light" and ratio[2] >= 4.5, ratio)
+    close(c4)
+    api("PUT", "/api/settings", {"theme": theme_was or "system"})
+
+    # Every control at 390 and 320: the conversation's plan, Home's card, the plan's sheet with a row open
+    ph4 = page_of(390, 844, mobile=True)
+    for w, hgt in ((390, 844), (320, 640)):
+        ph4.call("Emulation.setDeviceMetricsOverride", width=w, height=hgt, deviceScaleFactor=2, mobile=True)
+        go(ph4, f"#/s/{S['late']}", "document.querySelector('.chat-log .or-plan .or-rows')")
+        small = small_targets(ph4, ".chat-log .or-box")
+        check(f"R4 at {w}: every control in the conversation's plan is 44 px or more", not small, small)
+        go(ph4, "#/", "document.querySelector('.hm-needs')")
+        ph4.js(f"document.querySelector('[data-key=\"answer:{S['late']}\"]')?.click()")
+        ph4.wait(f"!!document.querySelector('.hm-ask[data-sid=\"{S['late']}\"] .or-rows')", 8)
+        small = small_targets(ph4, f".hm-ask[data-sid=\"{S['late']}\"]")
+        check(f"R4-25 at {w}: every control in Home's card, its session link too, is 44 px or more", ph4.js(f"!!document.querySelector('.hm-ask[data-sid=\"{S['late']}\"] .q-t')") and not small, small)
+        go(ph4, f"#/s/{S['late']}/plan", "document.querySelector('dialog.or-sheet[open] .or-rows')")
+        ph4.tap("dialog.or-sheet .or-row:nth-child(2) .or-grip")
+        ph4.wait("!!document.querySelector('dialog.or-sheet .or-edit')")
+        small = small_targets(ph4, "dialog.or-sheet")
+        check(f"R4-a at {w}: every control in the sheet with a row open, 'At the same time as the row above' too, is 44 px or more", ph4.js("!!document.querySelector('dialog.or-sheet .or-together')") and not small, small)
+        ph4.key("Escape")
+        ph4.js("document.querySelector('dialog.or-sheet')?.close()")
+    check("R4 the phone pages have no console errors", not ph4.errors, ph4.errors)
+    close(ph4)
+    # 15: the Run as pill closes when pressed again, and says whether it is open
+    r4 = page_of(1440, 900)
+    go(r4, f"#/p/{NAME}/new", "document.querySelector('.or-runas-row [data-key=runas]')")
+    r4.click("[data-key=runas]")
+    opened = r4.wait("!!document.querySelector('.or-runas') && document.querySelector('[data-key=runas]').getAttribute('aria-expanded') === 'true'", 4)
+    r4.click("[data-key=runas]")
+    check("R4-15 the Run as pill opens its list (aria-expanded true) and a second press closes it (false)", opened and r4.wait("!document.querySelector('.or-runas') && document.querySelector('[data-key=runas]').getAttribute('aria-expanded') === 'false'", 4), [opened, r4.js("document.querySelector('[data-key=runas]')?.outerHTML.slice(0, 200)")])
+    close(r4)
+
     # ── Feature off: no trace, no request ──
     api("PUT", "/api/settings", {"feature_orchestrator": False})
     time.sleep(1.2)
+    # Fresh loads, each in a new tab, several times: a request to the feature would be a race, so each place is loaded
+    # three times and every request counted, failed ones too [R4-S10].
+    asked_off, bad_off, err_off = [], [], []
+    for n_ in range(3):
+        for place in ("#/", f"#/s/{S['plain']}", f"#/s/{S['plan']}", f"#/p/{NAME}/new"):
+            fr = page_of(1440, 900)
+            go(fr, place, "document.querySelector('#view')")
+            time.sleep(2.5)
+            fr.js("1")
+            asked_off += [u for u in fr.requests if "/api/orch" in u or u.endswith("/api/roles") or "/api/roles?" in u]
+            bad_off += fr.bad
+            err_off += fr.errors
+            close(fr)
+    check("off: fresh loads of Home, a plain session, an orchestrator's session and New session, three times each, ask nothing of /api/orch or /api/roles", not asked_off, asked_off)
+    check("off: and no request fails (no 404 the console wouldn't show)", not bad_off, bad_off)
     off = page_of(1440, 900)
     go(off, f"#/s/{S['running']}", "document.querySelector('.pane')")
     off.wait("feature('orchestrator') === false")
-    off.requests.clear()
+    off.js("localStorage.setItem('orch.team.feedbeef.1', '1')")
     go(off, f"#/s/{S['plan']}", "document.querySelector('.pane')")
     time.sleep(3)
     go(off, "#/", "document.querySelector('#view')")
     time.sleep(1)
     check("off: nothing of it on a session or Home", off.js(f"document.querySelectorAll({json.dumps(ORCH_PARTS)}).length") == 0, off.js(f"[...document.querySelectorAll({json.dumps(ORCH_PARTS)})].map(e => e.className)"))
     check("off: no request to /api/orch", not [u for u in off.requests if "/api/orch" in u], [u for u in off.requests if "/api/orch" in u])
+    check("R4-23 off: what was kept of each team's moment is taken away", off.wait("!Object.keys(localStorage).some(k => k.startsWith('orch.team.'))", 5), off.js("Object.keys(localStorage).filter(k => k.startsWith('orch.team.'))"))
     go(off, f"#/s/{S['asked']}", "document.querySelector('.chat-log')")
     check("R3-M5 off, a session waiting for your answer ends its conversation with one note: Turn it on to answer",
           off.wait("(() => { const n = document.querySelectorAll('.chat-log .turn.note.or-off'); return n.length === 1 && n[0].textContent === 'This session waits for your answer, and Orchestrator and roles is switched off. Turn it on to answer' && n[0].querySelector('a[href=\"#/settings/features\"]')?.textContent === 'Turn it on to answer'; })()", 8),
           off.js("[...document.querySelectorAll('.chat-log .or-off')].map(n => n.outerHTML)"))
     check("R3-M5 it is the last thing in the conversation", off.js("(() => { const n = document.querySelector('.chat-log .or-off'), log = document.querySelector('.chat-log'); const all = [...log.querySelectorAll('.turn')]; return all[all.length - 1] === n; })()"), off.js("[...document.querySelectorAll('.chat-log .turn')].slice(-3).map(t => t.className)"))
     check("R3-M5 its sidebar line says Orchestrator is switched off", "Orchestrator is switched off" in (off.js(f"document.querySelector('#side [data-sid=\"{S['asked']}\"]')?.textContent") or ""), off.js(f"document.querySelector('#side [data-sid=\"{S['asked']}\"]')?.textContent"))
-    check("R3-M5 a session whose plan waits is not marked (the server counts only an open question)", "switched off" not in (off.js(f"document.querySelector('#side [data-sid=\"{S['late']}\"]')?.textContent") or ""))
+    # A plan that waits for approval reads as a role's question does (cae0af1): the line, and the note in its conversation.
+    check("R4-M4 off, a session whose plan waits is marked as the server marks it: its sidebar line says Orchestrator is switched off", off.wait(f"(document.querySelector('#side [data-sid=\"{S['late']}\"]')?.textContent || '').includes('Orchestrator is switched off')", 5) and orch_off_line(S["late"]).startswith("Orchestrator is switched off"), [off.js(f"document.querySelector('#side [data-sid=\"{S['late']}\"]')?.textContent"), orch_off_line(S["late"])])
+    go(off, f"#/s/{S['late']}", "document.querySelector('.chat-log')")
+    check("R4-M4 and its conversation ends with the same one note, Turn it on to answer", off.wait("document.querySelectorAll('.chat-log .turn.note.or-off').length === 1 && !!document.querySelector('.chat-log .or-off a[href=\"#/settings/features\"]')", 8) and not off.js("!!document.querySelector('.chat-log .or-plan')"), off.js("document.querySelector('.chat-log')?.innerText.slice(-300)"))
     go(off, "#/", "document.querySelector('#view')")
     time.sleep(1)
-    check("R3-M5 nothing on Home and in no count", not off.js("!!document.querySelector('#view .or-off')") and "switched off" not in (off.js("document.querySelector('#view').innerText") or "") and not off.js(f"!!document.querySelector('#view [data-sid=\"{S['asked']}\"], #view [data-nav=\"{S['asked']}\"]')"), off.js("document.querySelector('#view').innerText.slice(0, 200)"))
+    check("R3-M5 nothing on Home and in no count", not off.js("!!document.querySelector('#view .or-off')") and "switched off" not in (off.js("document.querySelector('#view').innerText") or "") and not off.js(f"!!document.querySelector('#view [data-sid=\"{S['asked']}\"], #view [data-nav=\"{S['asked']}\"], #view [data-sid=\"{S['late']}\"], #view [data-nav=\"{S['late']}\"]')"), off.js("document.querySelector('#view').innerText.slice(0, 200)"))
     check("off: the sidebar has no orchestrator line", "The plan waits for you" not in (off.js(f"document.querySelector('#side [data-sid=\"{S['phone']}\"]')?.textContent") or ""))
     go(off, f"#/p/{NAME}/new", "document.querySelector('.choice')")
     check("off: New session has no choice of how it starts", not off.js("!!document.querySelector('.or-start')"))
@@ -1258,7 +1602,7 @@ try:
     check("off: its menu is Claude then the files, one flat list, no labels or lines", off.wait("!!document.querySelector('.popup.menu')") and off.js("document.querySelectorAll('.popup.menu .menu-group, .popup.menu .or-runas-line').length") == 0 and off.js("[...document.querySelectorAll('.popup.menu [role=menuitemradio] b')].map(b => b.textContent)")[0] == "Claude" and "proofreader" in off.js("[...document.querySelectorAll('.popup.menu [role=menuitemradio] b')].map(b => b.textContent)"), off.js("[...document.querySelectorAll('.popup.menu [role=menuitemradio] b')].map(b => b.textContent)"))
     off.js("[...document.querySelectorAll('.popup.menu [role=menuitemradio]')].find(b => b.textContent.startsWith('proofreader')).click()")
     check("off: --agent in the preview, no line under the box", off.wait("document.querySelector('.composer .command').textContent.endsWith('--agent proofreader')") and not off.js("!!document.querySelector('.or-runas-note')"))
-    check("off: no console errors", not off.errors, off.errors)
+    check("off: no console errors, and no failed request", not off.errors and not err_off and not off.bad, [off.errors, err_off, off.bad])
     close(off)
     api("PUT", "/api/settings", {"feature_orchestrator": True})
 

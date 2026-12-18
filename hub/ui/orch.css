@@ -69,7 +69,7 @@
   .or-row > .or-edit { grid-template-columns: minmax(0, 1fr); gap: 4px; }
   .or-edit label { line-height: 18px; margin-top: 6px; }
   /* one column: the checkbox too (on column 2 it made a second column, and squeezed every field beside its label) */
-  .or-edit .or-together { grid-column: 1 / -1; margin-top: 8px; }
+  .or-edit .or-together { grid-column: 1 / -1; margin-top: 8px; min-height: 44px; }  /* the whole row is the target [R4-a] */
   /* Move up, Move down, Remove in one row; the link on a line of its own; Done across */
   .or-edit .or-edit-acts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: 8px; }
   .or-edit .or-edit-acts .btn { justify-content: center; padding-inline: 8px; min-width: 0; }
@@ -115,6 +115,8 @@
 .or-rail .st span { overflow: hidden; text-overflow: ellipsis; }
 .or-rail li.waits .st span, .or-rail li.bad .st span { color: var(--trouble); }
 .or-rail li.run .st span { color: var(--go); }
+/* Light theme: a paler cell, so the jade step words read at 4.5:1 or more (4.6 on 7%) [R4-c] */
+:root[data-theme=light] .or-rail li.run { background: color-mix(in srgb, var(--go) 7%, var(--field)); }
 .or-cube { position: absolute; left: 0; top: 0; width: 6px; height: 6px; background: var(--go); opacity: 0; pointer-events: none; z-index: 2; }
 .or-rail.many li { flex: 0 0 136px; }
 .or-rail[tabindex]:focus { outline: none; } .or-rail[tabindex]:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 2px; }
@@ -258,7 +260,7 @@ dialog.or-sheet:not([open]) { display: none; }
 .hm-ask .or-kind .mark { width: 14px; height: 14px; color: currentColor; }
 .hm-ask .or-kind + .q-t { margin-inline-start: 8px; }
 /* A narrow card: who waits gets its own line, and the session's name and project share the next. */
-@container hmask (max-width: 420px) { .hm-ask .hm-head:has(> .or-kind) { flex-wrap: wrap; row-gap: 2px; } .hm-ask .hm-head > .or-kind { flex-basis: 100%; } .hm-ask .or-kind + .q-t { margin-inline-start: 0; flex: 1 1 0; } }
+@container hmask (max-width: 420px) { .hm-ask .hm-head:has(> .or-kind) { flex-wrap: wrap; row-gap: 2px; } .hm-ask .hm-head > .or-kind { flex-basis: 100%; } .hm-ask .or-kind + .q-t { margin-inline-start: 0; flex: 1 1 0; min-height: 44px; display: flex; align-items: center; } }  /* the session's link is a 44 px target on a phone [R4-25] */
 .hm-ask:has(.or-kind) { container: hmask / inline-size; }
 /* the folded row: what waits leads, then its words */
 .hm-wait .q-t .or-kind { display: inline-flex; align-items: center; gap: 6px; margin-inline-end: 8px; color: var(--ink); font-weight: 600; vertical-align: -2px; }
@@ -275,3 +277,5 @@ dialog.or-sheet:not([open]) { display: none; }
 .or-why-box { display: grid; gap: 4px; }
 .or-why-box .or-dropped { margin: 0; max-width: 68ch; }
 .or-outside > div { flex: 1; min-width: 0; }
+/* The head of a session that needs you leads to what waits [R4-S13] */
+.pane-strip .strip-act[data-key^="head-"] { color: var(--ink); font-weight: 600; box-shadow: inset 0 0 0 1px var(--line2); }
