@@ -667,7 +667,7 @@ def working(s: dict) -> bool:
 # files under memory/, by that link or by the store's own folder under ~/agent-memory) is not this: an agent
 # that reads or notes memory there is at work on the project, so those are no evidence either way.
 KIT_SCRIPTS = ("amk|archive|build_index|check_stale|collect_transcripts|dream_apply|dream_due|dream_finish|dream_owner|dream_proposal|"
-               "dream_try|guard_memory|interpreter|machine_check|memory_context|needs|own_notes|proposal_check|redact|roles|slim|status|steering|store|topic_context|verbs|errors|error_context|worktree_context|scheduler|live")
+               "dream_try|guard_memory|interpreter|machine_check|memory_context|needs|own_notes|proposal_check|redact|roles|role_evidence|slim|status|steering|store|topic_context|verbs|errors|error_context|worktree_context|scheduler|live")
 # `amk <verb>` is kit work when the verb's script is one of those: the same answer as for `python3 scripts/<its script>`. The verbs of memwrite,
 # past, memcheck and repo_look are not, as their scripts are not.
 KIT_VERBS = sorted((verb for verb, (script, *_) in verbs.VERBS.items() if script[:-3] in KIT_SCRIPTS.split("|")), key=len, reverse=True)

@@ -40,6 +40,8 @@ What each kind of ticked item becomes:
   A ticked line that is not written as an item: `refused`, naming the line. Nothing ticked vanishes.
   A ticked line under "Needs you": `refused`. That section holds what the person has to do, not memory.
   ORG.md and Steering: `yours`. See "The person's tier" below.
+  A change to one of Context Hub's roles (`## Roles`): `yours`, "decided in the hub". It is never applied here: the
+      person's yes on the role's page made the version, and the hub marked the item `answered:` in the proposal.
 
 The person's tier. A tick sits in a file agents can write, so it proves nothing about who ticked.
 The kit has one mechanism that marks a person: the kernel's immutable flag on ORG.md (uchg), which
@@ -95,6 +97,7 @@ MOVE = re.compile(r"^(\S+\.md): (.+)$")  # under a split: one new file and the l
 SKILL = re.compile(r"^\.claude/skills/[\w.-]+/SKILL\.md$")
 STEERING = "\n## Steering"
 SUFFIX = "-proposal.md"
+ROLES = "Roles"  # proposal_check.ROLES: the section of changes to Context Hub's roles
 APPLIED, ALREADY, REFUSED, YOURS, SESSION = "applied", "already applied", "refused", "yours", "needs a session"
 LEFT_OUT = "left out"  # a fact of a carry item whose + the person turned into a -
 FINAL = (APPLIED, ALREADY)
@@ -134,6 +137,8 @@ class Item:
             return "carry"
         if self.section.startswith("Inbox items"):
             return "inbox"
+        if self.section.startswith(ROLES):
+            return "role"  # a change to one of Context Hub's roles: the person answers it in the hub, never this script
         if self.section.startswith("Scratchpads"):
             return "scratchpad"
         if self.target == "ORG.md":
@@ -604,6 +609,8 @@ def handle(item: Item, who: tuple, view: View, dry: bool) -> dict:
                                     "Close it with `python3 scripts/dream_proposal.py done \"<words only it holds>\"` once it is dealt with.")
         if item.kind == "carry":
             return carry_note(item, who, view, dry)
+        if item.kind == "role":
+            return outcome(YOURS, "decided in the hub")  # the person's yes was given on the role's page, which made the version
         if item.mine:
             return outcome(YOURS, f"lift the lock and run it yourself: {lift()} && python3 scripts/dream_apply.py --yours")
         if item.kind == "skill":
@@ -793,7 +800,7 @@ def say(rows: list, proposal: Path, dry: bool = False):
         print(f"  {row['item']}: {result}{' earlier' if row.get('earlier') else ''}  {row['target']} — {row['action'][:60]}{commits}{reason}")
         for part in row.get("parts", []):  # the facts of a carry item, each with what became of it
             print(f"      {part['sign']} {part['file']}: {part['result']}" + (f" ({part['reason']})" if part["result"] == REFUSED else ""))
-    mine = [row["item"] for row in rows if row["result"] == YOURS]
+    mine = [row["item"] for row in rows if row["result"] == YOURS and row.get("kind") != "role" and row.get("reason") != "decided in the hub"]  # a role item was the hub's to answer
     left = [row["item"] for row in rows if row["result"] == SESSION]
     if mine:
         print(f"Yours (ORG.md and Steering): {' '.join(mine)}. An agent can't apply these and can't lift the lock. "

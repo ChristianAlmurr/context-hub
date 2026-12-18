@@ -348,6 +348,7 @@ def withdraw(store: Path, words: str) -> str:
     return result.stdout.strip()
 
 
+ANSWERED = "answered:"  # under a role item: the person's answer, given in the hub (dream_proposal.ANSWERED)
 CARRY = "carry"  # the action of an item that moves the checked facts of one of Claude's own notes into memory
 FACT = re.compile(r'^([+-]) (.+?\.md) "(.*)"(?: · machine: (\d+))?$')  # under a carry item, after the indent: carried or left out, the file, the line
 
@@ -360,6 +361,7 @@ def item_id(text: str, details: list) -> str:
     "-" leaves that fact out and keeps the item the dream wrote."""
     if f" — {CARRY} — " in text:
         details = [("+" + row[1:]) if FACT.match(row) else row for row in details]
+    details = [row for row in details if not row.strip().startswith(ANSWERED)]  # the hub's mark of the person's answer to a role item (hub_learn.py)
     return hashlib.sha256("\n".join([text] + details).encode()).hexdigest()[:12]
 
 

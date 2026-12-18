@@ -121,6 +121,11 @@ SCHEMA = [
     # ── pull requests (hub_prs.py): followed until merged or closed, with a loop of its own while this is on ──
     _s("feature_prs", "features", "Pull requests", "switch", True, group="team",
        help="Follow each pull request a session opens until it is merged or closed, and tell you when it needs you. Off: nothing is asked of GitHub, and the pull request pages are hidden. What was followed is kept."),
+    # ── learning (hub_learn.py): a dream may propose a change to a role, which you answer on the role's page ──
+    _s("feature_learning", "features", "Learning", "switch", True, group="team",
+       help="A dream reads what the hub saw of each role and may propose a change to one, as old and new words; you say yes or no on the role's page, and it counts whether the mistake stopped. Off: dreams are given no evidence and propose no role change, and nothing here asks for any."),
+    _s("learning_skip", "features", "Projects kept out of learning", "projects", [], group="team", parent="feature_learning",
+       help="No evidence of these reaches a dream, and nothing from them is counted on a role's page. Set on a project's Dreams page."),
     # ── templates (hub_templates.py): a request you make often, kept with its blanks, in Brief ──
     _s("feature_templates", "features", "Templates", "switch", True, group="team",
        help="Keep a request you make often, with blanks for what changes, and find the ones you repeat when you press Find patterns. Off: Brief has two tabs, nothing is read, and your templates are kept."),

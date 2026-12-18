@@ -1005,7 +1005,7 @@ def _clash(rid: str):
 
 
 # ── what the page shows ──
-SOURCES = {"you": "You", "reset": "Reset to the starter", "seed": "Came with the hub"}
+SOURCES = {"you": "You", "reset": "Reset to the starter", "seed": "Came with the hub", "dream": "A dream's proposal you said yes to"}
 
 
 def said_source(source: str) -> str:
@@ -1191,8 +1191,9 @@ def _answer(rid: str, said: str, notes=(), **more) -> dict:
     return {**one(rid), "said": said, "notes": list(notes), **more}
 
 
-def save(rid: str, body: dict) -> dict:
-    """PUT /api/roles/<id>: the page's gathered edits, made one new version."""
+def save(rid: str, body: dict, source: str = "you") -> dict:
+    """PUT /api/roles/<id>: the page's gathered edits, made one new version. `source` "dream": the person's yes to a
+    dream's proposal (hub_learn.py), the same press through the same path, recorded as where the version came from."""
     hub.the_person("change a role")
     with _lock:
         held = _role_or_refuse(rid)
@@ -1202,8 +1203,8 @@ def save(rid: str, body: dict) -> dict:
         if not [d for d in differences(held["latest"], role) if d["part"] != "draft"]:
             return _answer(rid, "Nothing changed.", notes)
         role["draft"] = False  # a change the person made: it is theirs now, no longer the starter's draft. A reset brings it back.
-        made = _commit(rid, role, why, "you")
-        _log("role-save", f"{rid} version {made['version']}" + (f": {made['why']}" if made["why"] else ""))
+        made = _commit(rid, role, why, source)
+        _log("role-save", f"{rid} version {made['version']}" + (" (a dream's proposal)" if source == "dream" else "") + (f": {made['why']}" if made["why"] else ""))
     return _answer(rid, f"{role['name']}: a new version is in use. New sessions get it; running ones keep theirs.", notes)
 
 
@@ -1378,7 +1379,7 @@ def _project_said(rid: str, project: str, role: dict, parts: dict, notes=()) -> 
     return _answer(rid, f"In {project} this role differs in {len(differs)} place{'s' if len(differs) != 1 else ''}. Everywhere else it is as before.", notes, differs=differs)
 
 
-def set_project(rid: str, body: dict) -> dict:
+def set_project(rid: str, body: dict, source: str = "you") -> dict:
     """POST /api/roles/<id>/project: a project's own version, kept as only the parts that differ, as a new version of
     it. The same as everywhere clears it, as a version too."""
     hub.the_person("change a role")
@@ -1392,7 +1393,7 @@ def set_project(rid: str, body: dict) -> dict:
         parts = {k: mine[k] for k in PROJECT_PARTS if mine[k] != role.get(k)}
         if not parts and not _parts_of(ph["latest"]) and ph["current_bytes"] is None:
             return _project_said(rid, project, role, {}, notes)
-        _project_commit(rid, project, parts, held, why, "you")
+        _project_commit(rid, project, parts, held, why, source)
     return _project_said(rid, project, role, parts, notes)
 
 

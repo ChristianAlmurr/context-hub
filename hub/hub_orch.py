@@ -64,18 +64,34 @@ def write_json(path, data):
 
 
 def append_line(path, row: dict):
+    """One JSON row on a line of its own: a file cut off mid-line (no newline at its end) gets one first, so this row and
+    every one after it stay readable."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "a") as f:
-        f.write(json.dumps(row) + "\n")
+    with open(path, "ab") as f:
+        lead = b""
+        if f.tell():
+            with open(path, "rb") as r:
+                r.seek(-1, os.SEEK_END)
+                lead = b"" if r.read(1) == b"\n" else b"\n"
+        f.write(lead + (json.dumps(row) + "\n").encode())
 
 
 def lines_of(path) -> list:
+    """Each JSON line of a file. A bad line is skipped on its own, so one cut-off row never hides the rest."""
+    out = []
     try:
-        with open(path) as f:
-            return [json.loads(line) for line in f if line.strip()]
-    except (OSError, ValueError):
+        with open(path, errors="replace") as f:
+            for line in f:
+                if not line.strip():
+                    continue
+                try:
+                    out.append(json.loads(line))
+                except ValueError:
+                    continue
+    except OSError:
         return []
+    return out
 
 
 def now_iso(at: float = None) -> str:

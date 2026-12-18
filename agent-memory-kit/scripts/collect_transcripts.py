@@ -43,6 +43,8 @@ the same size however large the store grows, and every line comes round every fe
 And _errors.md, the failed tool calls of the window that recurred (in two sessions or more, or met before the window
 too), each with whether a memory line covers it and where a session put it right (errors.report(), from the ledger
 errors.py keeps beside the session archive); _health.md ends with a section that points the dream at it.
+And _roles.md (role_evidence.py), what Context Hub saw of its roles here since the last dream, only while the hub's
+Learning is on and this project isn't kept out of it: without a hub there is no such file.
 
 One collector runs on a store at a time: it holds the collect lock until it ends. The first thing it
 writes is _owner.json: this dream now owns the batch (dream_owner.py). If another dream that is alive
@@ -73,6 +75,7 @@ import machine_check
 import own_notes
 import proposal_check
 import redact
+import role_evidence
 import roles
 import slim
 import store
@@ -470,11 +473,16 @@ def collect(a, out: Path, base: Path, timing: dict, again: bool = False):
                                    "or `ls-tree -r <branch> --name-only`. A line that holds on another branch stays, and the "
                                    "proposal says which branch.\n\n"
                                    +("\n".join(stale) if stale else "None.") + "\n")
+    try:  # what Context Hub saw of its roles here, only while the hub's Learning is on for this project: without it the dream is as it was
+        role_evidence.write(out, MEM.name, cutoff, clean)
+    except Exception as stop:
+        (out / role_evidence.FILE).unlink(missing_ok=True)
+        print(f"The hub's evidence couldn't be read ({type(stop).__name__}), so this dream proposes no change to a role.")
     (out / "_integrity.md").write_text("# Written around the protocol (check each one)\n\n" + ("\n".join(f"- {b}" for b in broken) if broken else "None.") + "\n")
     (out / dream_proposal.HANDOVER).write_text(dream_proposal.handover(MEM))
     name = dream_proposal.name_for(MEM, timing["collected"])
     # What the dream fills in: the two files it writes, with their names, sections, item shapes and limits, from the script that checks them.
-    (out / proposal_check.PROPOSAL_TEMPLATE).write_text(proposal_check.proposal_template(name))
+    (out / proposal_check.PROPOSAL_TEMPLATE).write_text(proposal_check.proposal_template(name, roles=(out / role_evidence.FILE).exists()))
     (out / proposal_check.SIDE_TEMPLATE).write_text(proposal_check.side_template(name))
     stamp = json.dumps(dict(timing, head=head, proposal=name), indent=1) + "\n"
     if not dream_owner.whole(out, stamp):  # last: the stamp says this run finished. Asked under the store's lock: the person may have released the batch

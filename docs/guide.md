@@ -143,6 +143,13 @@ each step uses. Change any text in place, reorder steps by drag or keyboard, add
 project you pick. Every change is a version you can go back to, a project can have its own version where it must, and
 **Try it** starts the role on a small job. New session's **Run as** starts one session as a role.
 
+**Let a role learn.** When a dream sees a role make the same mistake twice (once, if you corrected it), it proposes a
+change to the role, and the role's page opens with it: the words as they are now and as they would be, why, and what
+it saw. **Yes** (`y`) changes it in that project, **Everywhere** for every project, **No** (`n`) leaves it, and Undo is
+right there. Home shows it as a "Role proposal". Afterwards **How it is doing** on the role's page lists each run, and
+**Did it help?** says whether the mistake came back: "It hasn't come back in 8 runs". A project can be kept out on its
+Dreams page (Settings › Features › **Learning**).
+
 **Follow a pull request to its end.** When a hub session opens a pull request, the hub starts following it and keeps
 following until GitHub says it was merged or closed, also after the session is closed or the Mac restarted. Home and
 each project's page list **Pull requests**, those that wait for you first; a session's panel has its own. A pull
@@ -237,6 +244,11 @@ kept. Keep is the default.
   memory per project is shared by every role; the session archive and each memory write record the role, its version
   and its step. What you changed or refused, what a Reviewer found and what was sent back are kept as evidence for
   learning, in `<state>/evidence/`. More in [hub/README.md](../hub/README.md#orchestrator).
+- **Learning.** The kit's collector gives a dream `_roles.md`, what the hub's evidence shows of each role, through the
+  store's redaction. A change it proposes is an item of `## Roles` in the proposal, as JSON the hub applies itself; the
+  old and new words you read are made by the hub from the role as it is now. Your yes is a new version through the same
+  path as your own edits; a lesson is counted from evidence when you look. More in
+  [hub/README.md](../hub/README.md#learning).
 - **Pull requests.** A tracker is a file of its own in the hub's state folder, found from the line Claude Code writes
   in a session's transcript when the session opens a pull request, never guessed from a branch name. A light loop in
   the hub's server asks GitHub through `gh` about all open ones in one request, less often when nothing moves, and
@@ -473,6 +485,9 @@ tier, and stores shared between machines (the lock is a local file lock).
 - Helpers in worktrees need git. In a jj repo with no `.git` beside it, Claude Code refuses to make the worktree and
   the helper doesn't start. A `claude --worktree` session in a repo where the kit's files aren't committed has
   `memory/` but none of the kit's hooks, so commit the kit first.
+- Learning counts what the hub saw. A mistake nobody caught isn't counted, so "It hasn't come back in 8 runs" means
+  nobody saw it come back. Under ten runs it reads as cases, never as a rate. A dream proposes; only your press changes
+  a role, and a lesson changes it everywhere only when you say so.
 - The orchestrator is a trial. Whether a team does better than one session on your work isn't shown yet: a
   comparison on five tasks of yours is prepared in `agent-memory-kit/eval/orchestrator_proof.py` (at most $30) and runs
   only when you start it. A team costs several times what one session does.

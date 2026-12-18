@@ -988,7 +988,7 @@ const drawSide = () => {
 // Everything that needs you, everywhere or in one project, as one number: each session that asks or stopped, each dream
 // proposal, each dream question and each approved change only you can apply. Home's line, its row and the Overview say it.
 const dreamsNeed = (p) => (openReview(p) ? 1 : 0) + (p.needs || 0) + ((p.waits && p.waits.you) || 0);
-const needsCount = (name) => attentionCounts(name ? sessionsOf(name) : S.sessions).needs + (window.hubOrch ? window.hubOrch.moreNeeds(name ? sessionsOf(name) : S.sessions) : 0) + S.projects.filter((p) => !name || p.name === name).reduce((n, p) => n + dreamsNeed(p), 0) + (window.hubPrs ? window.hubPrs.needs(name) : 0) + (window.hubTemplates && !name ? window.hubTemplates.needs() : 0);  // a pull request that waits for you (ui/prs.js)
+const needsCount = (name) => attentionCounts(name ? sessionsOf(name) : S.sessions).needs + (window.hubOrch ? window.hubOrch.moreNeeds(name ? sessionsOf(name) : S.sessions) : 0) + S.projects.filter((p) => !name || p.name === name).reduce((n, p) => n + dreamsNeed(p), 0) + (window.hubPrs ? window.hubPrs.needs(name) : 0) + (window.hubLearn ? window.hubLearn.needs(name) : 0) + (window.hubTemplates && !name ? window.hubTemplates.needs() : 0);  // a pull request that waits for you (ui/prs.js); a dream's proposal to change a role (ui/learn.js); a template proposal (ui/templates.js)
 const homeNeeds = () => needsCount();
 const goToRow = () => h("button", { type: "button", class: "nav side-go", "data-key": "goto", onclick: () => { closeSide(); openPalette(); } },
   slot(uiIcon("find")), h("span", { class: "label", textContent: "Go to" }), h("kbd", { class: "side-kbd", "aria-hidden": "true", textContent: "⌘K" }));
@@ -3188,7 +3188,7 @@ function pageNow() {
   ["focusin", "focusout"].forEach((name) => root.addEventListener(name, () => setTimeout(drawStatus)));
 
   const gather = () => {
-    rows.needs = [...needRowsOf(S.sessions), ...S.projects.flatMap((p) => dreamRows(p, false)).map((row) => ({ ...row, state: "needs" })), ...(window.hubPrs ? hubPrs.needRows() : []), ...(window.hubTemplates ? hubTemplates.needRows() : [])];  // a template proposal: a row that opens Templates (ui/templates.js)
+    rows.needs = [...needRowsOf(S.sessions), ...S.projects.flatMap((p) => dreamRows(p, false)).map((row) => ({ ...row, state: "needs" })), ...(window.hubPrs ? hubPrs.needRows() : []), ...(window.hubLearn ? hubLearn.needRows() : []), ...(window.hubTemplates ? hubTemplates.needRows() : [])];
     rows.working = [...S.sessions.filter((s) => s.state === "working" || s.state === "closing").sort((a, b) => b.created - a.created).map((s) => ({ ...rowOf(s), p: ownerOf(s) })),
       ...S.projects.filter((p) => p.dreaming).map((p) => ({ nav: `d:${p.name}`, href: `#/p/${P(p.name)}/dreams`, state: "dreaming", title: "Dreaming", line: p.batch ? `Reading ${countOf(p.batch, "session")}` : "Reading the latest sessions", p }))];
     rows.done = S.sessions.filter((s) => isDone(s) && attentionKind(s) !== "needs").map((s) => { const row = { ...rowOf(s), p: ownerOf(s), read: isRead(s) }; row.onRead = () => toggleRead(row); return row; }).sort((a, b) => (b.at || 0) - (a.at || 0));
@@ -3404,7 +3404,7 @@ function pageHome(name) {
     const hubwide = isHubHome(p) ? S.sessions.filter((s) => s.project === HUB) : [], sessions = S.sessions.filter((s) => s.project === name);
     if (differs(top_, "project", tabsKey(p))) projectTop(p, "home", []);
     const asking = (s) => attentionKind(s) === "needs", live = sessions.filter((s) => !gone(s) && !asking(s));
-    const needRows = [...needRowsOf([...sessions, ...hubwide].filter(asking)), ...dreamRows(p, true).map((row) => ({ ...row, state: "needs" })), ...(window.hubPrs ? hubPrs.needRows(name) : [])];
+    const needRows = [...needRowsOf([...sessions, ...hubwide].filter(asking)), ...dreamRows(p, true).map((row) => ({ ...row, state: "needs" })), ...(window.hubPrs ? hubPrs.needRows(name) : []), ...(window.hubLearn ? hubLearn.needRows(name) : [])];
     needs.draw(needRows);
     needsPart.set(needs.el.childElementCount ? [needs.el] : [], { n: needsCount(name) });
     placeNeeds();
@@ -7532,16 +7532,16 @@ const nextDream = (schedule) => {
 function pageDreams(name, rest) {
   const mine = page;  // every answer below checks it: one that comes after you left draws nothing, or it would retitle the next page
   const headBox = h("header", { class: "dr-head" }), sayBox = h("div", { class: "dr-say" }), sheet_ = h("div", { class: "dr-main" }), asksBox = h("div", {}), belowBox = h("div", {}),
-    side_ = h("aside", { class: "dr-side", "aria-label": "Automatic dreams" }), pastBox = h("div", {}), tailBox = h("div", { class: "dream-tail" });
+    side_ = h("aside", { class: "dr-side", "aria-label": "Automatic dreams" }), pastBox = h("div", {}), tailBox = h("div", { class: "dream-tail" }), learnBox = h("div", {});
   const root = h("div", { class: "rv-page dreams" }, headBox, sayBox,
-    h("div", { class: "rv-two dr-grid" }, h("div", { class: "dr-now" }, sheet_, asksBox, belowBox), side_, h("div", { class: "dr-past" }, pastBox, tailBox)));
+    h("div", { class: "rv-two dr-grid" }, h("div", { class: "dr-now" }, sheet_, learnBox, asksBox, belowBox), side_, h("div", { class: "dr-past" }, pastBox, tailBox)));
   view.append(root);
   let data = null, current = null, wasDreaming = false, finished = "";
   // One proposal at most is open, and only that one is ticked, applied or dismissed. The kit's record says which.
   const reviewing = () => !!current && current.state === "open";
   const reading = () => !!current && current.state !== "open";  // a closed proposal, opened from the history
   const sectionOf = (item) => current.sections.find((s) => s.items.includes(item));
-  const allItems = () => current ? current.sections.flatMap((s) => s.items) : [];
+  const allItems = () => current ? current.sections.filter((s) => s.kind !== "roles").flatMap((s) => s.items) : [];  // a role item is answered on its role's page (ui/learn.js)
   const openName = () => data && (data.dreams.find((d) => d.state === "open") || {}).file;
   const repeated = () => !!(window.event && window.event.repeat);  // a key held down answers once, never the whole proposal
 
@@ -7747,9 +7747,11 @@ function pageDreams(name, rest) {
       checks.length ? h("div", { class: "callout checks" }, h("h2", { textContent: "The kit's check of this memory found" }), h("ul", {}, checks.map((line) => h("li", { dir: "auto", textContent: line })))) : null,
       own ? h("p", { class: "dream-note" }, ownNotesLeft(own, applied), h("code", { textContent: own.then }), ".") : null);
   };
+  // A dream's role items, each one card that opens its role's page (ui/learn.js).
+  const drawLearn = () => { if (window.hubLearn && differs(learnBox, hubLearn.skipSig(name))) fill(learnBox, hubLearn.dreamCards(name)); };
   const drawSide = () => {
     const p = project(name), open = !!openName(), sheetHas = !!sheet_.querySelector("[data-key=dream-now]");
-    if (!differs(side_, p.schedule, p.dreaming, open, sheetHas, dreamSays(p), dreamCheck(p.check), new Date().getHours())) return;
+    if (!differs(side_, p.schedule, p.dreaming, open, sheetHas, dreamSays(p), dreamCheck(p.check), new Date().getHours(), window.hubLearn ? hubLearn.skipSig(name) : null)) return;
     const hour = p.schedule ? p.schedule.hour : null;
     fill(side_, h("div", { class: "dream-meta" },
         h("button", { type: "button", class: `switch ${p.schedule ? "on" : ""}`, title: "Automatic dreams", "data-key": "auto-dreams", "aria-pressed": p.schedule ? "true" : "false", onclick: guard(async () => { await api(`/api/p/${P(name)}/schedule`, { on: !p.schedule, hour }); await tick(); }) }),
@@ -7757,7 +7759,8 @@ function pageDreams(name, rest) {
       // A try that is holding the next one back says when that is, so the plain timetable would only contradict it.
       !open && p.schedule && dreamHold(p.check) ? null : h("p", { class: "dr-next", textContent: open ? WAITS : nextDream(p.schedule) }),
       dreamWhy(p, open),
-      p.dreaming || sheetHas || open ? null : h("div", { class: "dr-run" }, dreamButton(false)));
+      p.dreaming || sheetHas || open ? null : h("div", { class: "dr-run" }, dreamButton(false)),
+      window.hubLearn ? hubLearn.skipToggle(name) : null);  // keep this project out of learning (ui/learn.js)
   };
   const pastLine = (d) => d.gone ? "Its file has been removed since." : d.state === "dismissed" ? "You dismissed it, and its items went to the next dream." : d.state === "open" ? "Waiting for you." : d.total ? `You said yes to ${d.ticked} of ${d.total}.` : "It proposed nothing.";
   // Each night as one row: what it read and what you kept. The kit's own list of tries adds the nights that wrote nothing.
@@ -7798,8 +7801,8 @@ function pageDreams(name, rest) {
     if (!p || !data || page !== mine) return;
     root.classList.toggle("reading", reading());
     drawHead(); drawSay();
-    if (reading()) { fill(sheet_, readView()); drawCounts(); fill(asksBox); fill(belowBox); fill(pastBox); fill(tailBox); fill(side_); [asksBox, belowBox, pastBox, tailBox, side_].forEach((el) => drawn.delete(el)); markNav(); return; }
-    drawSheet(); drawAsks(); drawBelow(); drawPast(); drawSide(); markNav();
+    if (reading()) { fill(sheet_, readView()); drawCounts(); fill(asksBox); fill(belowBox); fill(pastBox); fill(tailBox); fill(side_); fill(learnBox); [asksBox, belowBox, pastBox, tailBox, side_, learnBox].forEach((el) => drawn.delete(el)); markNav(); return; }
+    drawSheet(); drawLearn(); drawAsks(); drawBelow(); drawPast(); drawSide(); markNav();
   };
   // What a poll brings. The change in front of you is never redrawn by it, unless the proposal itself was opened,
   // closed or replaced elsewhere: then it is read again, and you stay on the change you were on.
@@ -7819,7 +7822,7 @@ function pageDreams(name, rest) {
     if (reading()) return;
     drawSay();
     if (turned || (!reviewing() && differs(sheet_, p.dreaming, p.batch, p.check, data.held))) drawSheet();
-    drawPast(); drawSide(); markNav();
+    drawLearn(); drawPast(); drawSide(); markNav();
   };
 
   // ── What dreams said needs the person ──
@@ -9991,7 +9994,7 @@ function pageSettings() {
     if (!settingsData) { fill(body, h("div", { class: "empty-line", role: "status", textContent: "Loading settings…" })); return; }
     const tab = tabNow();
     const problems = (health ? health.config.filter((p) => p.level !== "info").length + health.parts.filter((p) => p.ok === false).length : settingsData.problems.filter((p) => p.level !== "info").length);
-    const now = JSON.stringify([tab, listOnly(), syncTrouble(syncs.data), settingsData.values, S.projects.map((p) => [p.name, p.display, !!p.start]), notifyState(), problems, !!health, !!about, editingModels && editingModels.length, typeof window.hubPlaySound, tab === "roles" ? location.hash : ""]);
+    const now = JSON.stringify([tab, listOnly(), syncTrouble(syncs.data), settingsData.values, S.projects.map((p) => [p.name, p.display, !!p.start]), notifyState(), problems, !!health, !!about, editingModels && editingModels.length, typeof window.hubPlaySound, tab === "roles" ? location.hash : "", window.hubLearn ? hubLearn.waiting() : 0]);
     if (!force && now === sig) return;
     sig = now;
     if (tab !== shownTab) {
@@ -10007,7 +10010,8 @@ function pageSettings() {
     fill(nav, settingGroups().map(([word, items]) => h("div", { class: "set-group", role: "group", "aria-label": word }, h("span", { class: "set-group-t", "aria-hidden": "true", textContent: word }),
       items.map((s) => h("a", { href: `#/settings/${s.id}`, class: s.id === tab && !list ? "on" : "", "aria-current": s.id === tab && !list ? "page" : undefined, "data-key": `tab:${s.id}` },
         h("span", { textContent: s.title }), s.id === "health" && problems ? h("span", { class: "set-badge", "aria-label": `, ${problems} ${problems === 1 ? "problem" : "problems"}`, textContent: problems }) : null,
-        s.id === "sync" && syncTrouble(syncs.data) ? h("span", { class: "set-badge", "aria-label": ", needs you", textContent: "1" }) : null, list ? svg(UI.chev) : null)))));
+        s.id === "sync" && syncTrouble(syncs.data) ? h("span", { class: "set-badge", "aria-label": ", needs you", textContent: "1" }) : null,
+        s.id === "roles" && window.hubLearn && hubLearn.waiting() ? h("span", { class: "set-badge", "aria-label": `, ${hubLearn.waiting()} ${hubLearn.waiting() === 1 ? "proposal" : "proposals"}`, textContent: hubLearn.waiting() }) : null, list ? svg(UI.chev) : null)))));
     if (tab === "sync" && !list) syncPart.start(); else syncPart.stop();
     if (tab === "roles" && !list && window.hubRoles) { hubRoles.show(body); return; }  // Settings › Roles is ui/roles.js
     if (window.hubRoles && hubRoles.hide()) { body.classList.remove("wide"); setKeys(); }

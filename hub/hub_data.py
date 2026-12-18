@@ -792,7 +792,7 @@ NUMBERED = re.compile(r'^(\d+)\.\s+(.+?)\s+—\s+([^—]+?)(?:\s+—\s+(.*))?$')
 
 
 # The two sections a person has to know apart: text only they can change, and notes Claude Code kept outside memory.
-SECTION_KINDS = (("ORG.md and Steering", "yours"), ("Claude's own notes", "own-notes"), ("Unchecked facts", "unchecked"), ("Needs you", "needs"))
+SECTION_KINDS = (("Roles", "roles"), ("ORG.md and Steering", "yours"), ("Claude's own notes", "own-notes"), ("Unchecked facts", "unchecked"), ("Needs you", "needs"))
 NEED_LINE = re.compile(r"^- (?!\[[ xX]\] )(.+)$")  # a plain line under "Needs you": no tick box, never memory
 RESOLVED = "resolved: "  # how the kit's dream says a need it said before has been put right
 
@@ -977,7 +977,7 @@ def fates_of(store: Path, name: str, record: dict, ids: list) -> dict:
     fate = lambda row: {"result": row["result"], "reason": row["reason"], "commits": row["commits"], "kind": row["kind"], "parts": parts_of(row)}
     # While the proposal is open its record says what is the person's. Once it is closed the kit carries those items,
     # and one that was done or taken back no longer waits.
-    waiting = sum(1 for row in found["rows"] if row["result"] == "yours") if record["state"] == "open" \
+    waiting = sum(1 for row in found["rows"] if row["result"] == "yours" and row.get("kind") != "role") if record["state"] == "open" \
         else sum(1 for entry in kit.record_of(store)["left"] if entry["from"] == file and entry["waiting"] == "you")
     repos = repos_of(store)
     return {"fates": {row["key"]: fate(row) for row in found["rows"] if row["key"] in ids},
@@ -1158,6 +1158,9 @@ def tick(name: str, body: dict):
         lines = text.split("\n")
         if not index < len(lines) or not ITEM.match(lines[index]):
             raise Refused("That isn't a change in this proposal.")
+        heading = next((line for line in reversed(lines[:index]) if line.startswith("## ")), "")
+        if section_kind(heading[3:]) == "roles":
+            raise Refused("A change to a role is answered on the role's page, in Settings › Roles.")
         lines[index] = re.sub(r"^- \[[ xX]\]", "- [x]" if body.get("checked") else "- [ ]", lines[index], count=1)
         new = "\n".join(lines)
         tmp = path.with_name(path.name + ".tmp")

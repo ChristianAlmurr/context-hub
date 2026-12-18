@@ -20,6 +20,7 @@ import hub_data as hub
 import hub_diff
 import hub_orch
 import hub_overview
+import hub_learn
 import hub_prs
 import hub_templates
 import hub_preview as preview
@@ -199,6 +200,8 @@ def route(method, parts, query, body):
         return hub_orch.route(method, parts[2:], query, body)
     if parts[:2] == ["api", "prs"]:  # the pull requests followed (hub_prs.py); a 404 while the feature is off
         return hub_prs.route(method, parts[2:], query, body)
+    if parts[:2] == ["api", "learn"]:  # role proposals from dreams, and whether a change helped (hub_learn.py); a 404 while the feature is off
+        return hub_learn.route(method, parts[2:], query, body)
     if parts[:2] == ["api", "templates"]:  # templates and the pattern finder (hub_templates.py); a 404 while the feature is off
         return hub_templates.route(method, parts[2:], query, body)
     if parts[:2] == ["api", "browser"]:  # the built-in browser and device preview (hub_browser.py); a 404 while both are off

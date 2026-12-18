@@ -8311,6 +8311,11 @@ python3 $KIT/tests/test-roles.py > $T/roles.log 2>&1; RL=$?
 while IFS= read -r line; do case $line in "PASS  "*) ok "${line#PASS  }";; "FAIL  "*) no "${line#FAIL  }";; esac; done < $T/roles.log
 check "roles: every check of the roles ran and passed" '[ $RL -eq 0 ] && tail -1 $T/roles.log | grep -qE "^--- roles: [0-9]+ checks, failures: 0$" || { tail -20 $T/roles.log; false; }'
 
+# ── Context Hub's learning (scripts/role_evidence.py, tests/test-learning.py): _roles.md, the Roles section, the hub's answers ──
+python3 $KIT/tests/test-learning.py > $T/learning.log 2>&1; LN=$?
+while IFS= read -r line; do case $line in "PASS  "*) ok "${line#PASS  }";; "FAIL  "*) no "${line#FAIL  }";; esac; done < $T/learning.log
+check "learning: every check of learning ran and passed" '[ $LN -eq 0 ] && tail -1 $T/learning.log | grep -qE "^--- learning: [0-9]+ checks, failures: 0$" || { tail -20 $T/learning.log; false; }'
+
 # ── helpers in worktrees of their own, with the real Claude Code and the stand-in model (tests/test-worktrees.py): offline, no cost ──
 WT_BEGAN=$(date +%s)
 CLAUDE=${CLAUDE:-$CLAUDE_FOUND} JJ=$JJ python3 $KIT/tests/test-worktrees.py > $T/worktrees.log 2>&1; WT=$?
