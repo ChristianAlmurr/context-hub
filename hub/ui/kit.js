@@ -11,7 +11,9 @@
   // ── Settings: unknown until they answered ──
   // app.js's feature() reads true until GET /api/settings has answered. Here a switch is null (unknown) until then.
   const settled = () => typeof settingsData !== "undefined" && !!settingsData;
-  const featureOn = (name) => settled() ? feature(name) : null;
+  // A hub whose settings don't name the switch at all (an older server under newer pages) has no such feature: off, so
+  // a page asks nothing of routes that server doesn't have.
+  const featureOn = (name) => !settled() ? null : !(settingsData.values && Object.prototype.hasOwnProperty.call(settingsData.values, `feature_${name}`)) ? false : feature(name);
   // fn() once the settings are there: now when they are, else when they arrive. Returns a way to stop waiting.
   const whenSettings = (fn) => {
     if (settled()) { fn(); return () => {}; }

@@ -69,8 +69,10 @@ def seed_all():
         r = json.loads(json.dumps(base))
         r.update(id=f"github.com/saltmarsh/{repo}/{number}", repo=repo, number=number, project=project, url=f"https://github.com/saltmarsh/{repo}/pull/{number}",
                  head=f"{number:04d}cafe", sessions=[], branch=f"feat/{number}-more")
+        if "spelled" in over:
+            over["repo"] = over.pop("spelled")
         r.update(over)
-        (folder / f"github.com__saltmarsh__{repo}__{number}.json").write_text(json.dumps(r, indent=1))
+        (folder / f"github.com__saltmarsh__{repo.lower()}__{number}.json").write_text(json.dumps(r, indent=1))
         made.append(r["id"])
     for n in range(201, 241):  # very many: 40 open in harbor-api, a reviewer each
         copy("harbor-api", n, "harbor-api", title=f"Berth schedule, part {n - 200}: move one more endpoint to the new router", waits={"for": "reviewer", "why": "a review", "since": now - 3600 * (n - 200)})
@@ -82,8 +84,32 @@ def seed_all():
     copy("tidepool", 140, "tidepool", title=kit.HOSTILE[4], comments=hostile_comments, waits={"for": "you", "why": "5 comments are open", "since": now - 60},
          branch="feat/constructor", events=base["events"] + [{"id": f"h{i}", "at": now - 50 + i, "kind": "comment", "text": f"{n} commented", "by": "outside"} for i, n in enumerate(kit.HOSTILE)])
     copy("tidepool", 141, "tidepool", title=kit.LONG_TITLE, waits={"for": "reviewer", "why": "a review", "since": now - 30})
+    # What the review of the tracker added: GitHub's own spelling, one set aside, one of no project, a request that
+    # failed and one that waits, two checks of one name.
+    copy("tidepool", 142, "tidepool", spelled="TidePool", owner="SaltMarsh", url="https://github.com/SaltMarsh/TidePool/pull/142", id="github.com/saltmarsh/tidepool/142",
+         title="Tide tables in the reader's own letter case", waits={"for": "reviewer", "why": "a review", "since": now - 900})
+    copy("tidepool", 143, "tidepool", title="Someone else's pull request a session only looked at", author="drive-by-dev", sessions=["5eed0143"], stopped=now - 1800, not_yours="drive-by-dev",
+         events=base["events"] + [{"id": "not-yours", "at": now - 1800, "kind": "not-yours", "text": "Opened by drive-by-dev, not by you: the session only looked at it, so the hub doesn't follow it", "by": "hub", "told": False}])
+    copy("harbor-api", 144, None, title="A pull request of no project here", waits={"for": "reviewer", "why": "a review", "since": now - 600})
+    failed = [{"name": "test (macos, py3.9)", "state": "failed", "at": "2026-12-18T09:00:00Z", "link": "", "log": "E   AssertionError: tide off by one"}, {"name": "lint", "state": "passed", "at": "2026-12-18T09:00:00Z", "link": ""}]
+    copy("tidepool", 145, "tidepool", title="A request that never reached its session", checks=failed, waits={"for": "you", "why": "a check failed", "since": now - 700},
+         requests=[{"at": now - 120, "kind": "fix", "to": "To the session that made it.", "how": "session", "state": "failed", "session": "5eed0145", "head": "0145cafe",
+                    "why": "Claude wasn't ready in that session within 90 seconds, so nothing was sent. Try again once it is open."}])
+    copy("tidepool", 146, "tidepool", title="A request that waits for its session", checks=failed, waits={"for": "you", "why": "a check failed", "since": now - 800},
+         requests=[{"at": now - 30, "kind": "fix", "to": "To the session that made it, resumed for this.", "how": "session", "state": "queued", "session": "5eed0146", "head": "0146cafe"}])
+    copy("atlas-notes", 147, "atlas-notes", title="Two checks with one name", waits={"for": "you", "why": "a check failed", "since": now - 400},
+         checks=[{"name": "test", "workflow": "CI", "state": "failed", "at": "2026-12-18T09:00:00Z", "link": "", "log": "E   AssertionError: page 2 missing"},
+                 {"name": "test", "workflow": "Nightly", "state": "passed", "at": "2026-12-18T09:00:00Z", "link": ""}])
     mirror()
     return made
+
+
+def log_lines(name, log):
+    return "".join(f"{name}\tRun\t2026-12-18T09:00:00.0000000Z {line}\n" for line in str(log).splitlines())
+
+
+def job_of(r, i):
+    return 70000 + r["number"] * 10 + i
 
 
 def as_pr(r):
@@ -91,7 +117,7 @@ def as_pr(r):
     def num(cid):
         return int(re.sub(r"\D", "", str(cid)) or 0)
     checks = [{"name": c["name"], "status": "IN_PROGRESS" if c["state"] == "running" else "COMPLETED", "conclusion": {"passed": "SUCCESS", "failed": "FAILURE"}.get(c["state"]),
-               "id": 9000 + i, "url": c.get("link") or "", "at": c.get("at")} for i, c in enumerate(r.get("checks") or [])]
+               "id": job_of(r, i), "url": c.get("link") or "", "at": c.get("at"), "workflow": c.get("workflow") or "CI"} for i, c in enumerate(r.get("checks") or [])]
     threads = [{"resolved": not c.get("open", True), "comments": [{"id": num(c["id"]), "by": c["by"], "association": "MEMBER" if c.get("can_write") else "NONE", "body": c["words"],
                 "path": c["file"], "line": c.get("line"), "hunk": c.get("code") or "", "at": c["at"]}]} for c in r.get("comments") or [] if c.get("file")]
     plain = [{"id": num(c["id"]), "by": c["by"], "association": "MEMBER" if c.get("can_write") else "NONE", "body": c["words"], "at": c["at"]} for c in r.get("comments") or [] if not c.get("file")]
@@ -106,13 +132,16 @@ def as_pr(r):
 
 def mirror(mode="ok", extra=None):
     """The stand-in gh's scenario from the records on disk (not the one GitHub no longer has), in `mode`."""
-    prs = {}
+    prs, forbidden, logs = {}, [], {}
     for path in (LAB.state / "prs").glob("*__*__*__*.json"):
         r = json.loads(path.read_text())
-        if r.get("said") != "not-found":
+        if r.get("said") == "no-access":
+            forbidden.append(r["id"])  # GitHub answers, but won't show it
+        elif r.get("said") != "not-found":
             prs[r["id"]] = as_pr(r)
+            logs.update({str(job_of(r, i)): log_lines(c["name"], c["log"]) for i, c in enumerate(r.get("checks") or []) if c.get("log")})  # gh run view --log-failed
     prs.update(extra or {})
-    LAB.gh(standin_gh.scenario(prs, login="mira", mode=mode))
+    LAB.gh({**standin_gh.scenario(prs, login="mira", mode=mode, logs=logs), "forbidden": forbidden})
 
 
 GALLERY = [
@@ -120,11 +149,13 @@ GALLERY = [
     ("atlas-notes: a long history", "#/prs/atlas-notes"), ("tidepool's page", "#/p/tidepool"),
     ("A check failed", "#/pr/saltmarsh/tidepool/128"), ("Comments to tick", "#/pr/saltmarsh/tidepool/131"), ("Changes asked for", "#/pr/saltmarsh/tidepool/133"),
     ("A conflict", "#/pr/saltmarsh/atlas-notes/12"), ("Approved", "#/pr/saltmarsh/atlas-notes/14"), ("Waits for a reviewer", "#/pr/saltmarsh/harbor-api/7"),
-    ("Checks running", "#/pr/saltmarsh/harbor-api/8"), ("An agent at work", "#/pr/saltmarsh/tidepool/135"), ("Draft", "#/pr/saltmarsh/atlas-notes/15"),
+    ("Checks running", "#/pr/saltmarsh/harbor-api/8"), ("A request sent, its session idle", "#/pr/saltmarsh/tidepool/135"), ("Draft", "#/pr/saltmarsh/atlas-notes/15"),
     ("A long title", "#/pr/saltmarsh/harbor-api/9"), ("Not checked yet", "#/pr/saltmarsh/harbor-api/10"), ("Merged", "#/pr/saltmarsh/tidepool/120"),
     ("Closed, why said", "#/pr/saltmarsh/atlas-notes/9"), ("Closed, why not said", "#/pr/saltmarsh/harbor-api/5"), ("Stopped", "#/pr/saltmarsh/tidepool/118"),
     ("Gone from GitHub", "#/pr/saltmarsh/harbor-api/4"), ("Hostile names", "#/pr/saltmarsh/tidepool/140"), ("Not followed here", "#/pr/saltmarsh/tidepool/999"),
-    ("No such address", "#/pr/nothing"),
+    ("No such address", "#/pr/nothing"), ("No access", "#/pr/saltmarsh/atlas-notes/17"), ("Set aside: not yours", "#/pr/saltmarsh/tidepool/143"),
+    ("No project here", "#/pr/saltmarsh/harbor-api/144"), ("A request that failed", "#/pr/saltmarsh/tidepool/145"), ("A request waiting", "#/pr/saltmarsh/tidepool/146"),
+    ("Two checks, one name", "#/pr/saltmarsh/atlas-notes/147"), ("GitHub's own spelling", "#/pr/SaltMarsh/TidePool/142"),
 ]
 
 
@@ -264,10 +295,10 @@ try:
         "#/pr/saltmarsh/tidepool/131": ("3 comments are open. It waits for you.", "Address 2 comments"),
         "#/pr/saltmarsh/tidepool/133": ("Changes were asked for. It waits for you.", "tomas asked for changes"),
         "#/pr/saltmarsh/atlas-notes/12": ("It has a conflict with its base. It waits for you.", "Resolve conflicts"),
-        "#/pr/saltmarsh/atlas-notes/14": ("It is approved. Merging it is yours, on GitHub.", "Merge it on GitHub"),
+        "#/pr/saltmarsh/atlas-notes/14": ("It is approved. Merging it is yours, on GitHub.", "Approved by tomas"),
         "#/pr/saltmarsh/harbor-api/7": ("It waits for a reviewer.", "Review"),
         "#/pr/saltmarsh/harbor-api/8": ("Its checks are running.", "Running"),
-        "#/pr/saltmarsh/tidepool/135": ("An agent is fixing a check.", "through the orchestrator"),
+        "#/pr/saltmarsh/tidepool/135": ("", "through the orchestrator"),  # its session doesn't run: no agent "at work" on a guess
         "#/pr/saltmarsh/atlas-notes/15": ("A draft. Nothing waits for you.", "It is a draft"),
         "#/pr/saltmarsh/tidepool/120": ("Merged. This pull request is finished.", "Nothing is left to do here"),
         "#/pr/saltmarsh/atlas-notes/9": ("Closed without merging.", "You said why: wrong approach"),
@@ -276,12 +307,34 @@ try:
         "#/pr/saltmarsh/harbor-api/4": ("can't be found on GitHub any more", "doesn't know this pull request any more"),
         "#/pr/saltmarsh/tidepool/999": ("That pull request isn't followed here.", "Follow it"),
         "#/pr/nothing": ("That pull request isn't followed here.", "That address names no pull request"),
+        "#/pr/saltmarsh/atlas-notes/17": ("GitHub won't show this pull request to you now.", "won't show this pull request to you"),
+        "#/pr/saltmarsh/tidepool/143": ("Someone else opened this pull request.", "Opened by drive-by-dev, not by you: the session only looked at it"),
+        "#/pr/saltmarsh/harbor-api/144": ("It waits for a reviewer.", "No project here"),
+        "#/pr/saltmarsh/tidepool/145": ("Your request didn't reach the session.", "Claude wasn't ready in that session within 90 seconds"),
+        "#/pr/saltmarsh/tidepool/146": ("Your request waits its turn", "Waiting to send"),
+        "#/pr/saltmarsh/atlas-notes/147": ("A check failed. It waits for you.", "test · CI"),
+        "#/pr/SaltMarsh/TidePool/142": ("It waits for a reviewer.", "SaltMarsh/TidePool #142"),
+        "#/pr/SALTMARSH/TIDEPOOL/128": ("A check failed. It waits for you.", "Fix checks"),
     }
     for hash_, (line, also) in says.items():
         c = look(hash_, "document.querySelector('.pr-page .rv-line')?.textContent && !document.querySelector('.pr-page .rv-line .skel')")
         time.sleep(0.5)
         text = c.js("document.querySelector('.pr-page').innerText") or ""
-        check(f"{hash_}: says {line!r} and shows {also!r}", line in (c.js("document.querySelector('.pr-page .rv-line').textContent") or "") and also in text, text[:300])
+        said = c.js("document.querySelector('.pr-page .rv-line').textContent") or ""
+        check(f"{hash_}: says {line!r} and shows {also!r}", line in said and also in text and not re.search(r"at work|is fixing|can't be found", said if "17" in hash_ or "135" in hash_ else ""), [said, text[:300]])
+        br.close(c)
+    c = look("#/pr/saltmarsh/atlas-notes/147", "document.querySelector('.pr-check')")
+    names = c.js("[...document.querySelectorAll('.pr-check code')].map(e => [e.textContent, e.dataset.check])") or []
+    check("two checks of one name: each by its own key, the workflow beside the name", len(names) == 2 and len({k for _, k in names}) == 2 and {t for t, _ in names} == {"test · CI", "test · Nightly"}, names)
+    br.close(c)
+    c = look("#/pr/saltmarsh/tidepool/128", "document.querySelector('.pr-log figcaption')")
+    check("the failed check's log says since when it fails", "failing since" in (c.js("document.querySelector('.pr-log figcaption').textContent") or ""), c.js("document.querySelector('.pr-log figcaption')?.textContent"))
+    br.close(c)
+    for n, path in ((128, "tidepool/128"), (144, "harbor-api/144")):
+        rec = api("GET", f"/api/prs/github.com/saltmarsh/{path}")[1]
+        want = (rec.get("pings") or {}).get("why") or (rec.get("pings") or {}).get("to") or "?"
+        c = look(f"#/pr/saltmarsh/{path}", "document.querySelector('[data-said=pings]')")
+        check(f"#{n}: one quiet line in the facts says where pings go, or why none can", want in (c.js("document.querySelector('[data-said=pings]')?.textContent") or ""), [want, c.js("document.querySelector('[data-said=pings]')?.textContent")])
         br.close(c)
 
     # The failed check's log, its marks, and only https links on github.com.
@@ -302,8 +355,9 @@ try:
     check("Home: Pull requests shows five, then 'N more'", c.wait("document.querySelectorAll('.pr-home .pr-row').length === 5 && !!document.querySelector('.pr-home .pr-more')", 5), c.js("document.querySelector('.pr-home')?.innerText.slice(0, 200)"))
     count = c.js("document.querySelector('.rv-sec:not([hidden]) .n')?.textContent")
     check("Home: Needs you's count includes them", count and int(count) >= len(needs), [count, len(needs)])
-    c.js("document.querySelector('[data-nav=\"pr:github.com/saltmarsh/tidepool/128\"]').click()")
-    check("a Needs you row opens the pull request's page", c.wait("location.hash === '#/pr/saltmarsh/tidepool/128'", 4), c.js("location.hash"))
+    first = needs[0][len("pr:github.com/"):] if needs else ""
+    c.js(f"document.querySelector('[data-nav=\"pr:github.com/{first}\"]').click()")
+    check("a Needs you row opens the pull request's page", c.wait(f"location.hash === '#/pr/{first}'", 4), [first, c.js("location.hash")])
     br.close(c)
     c = look("#/", "document.querySelector('.pr-home .pr-row')")
     c.js("document.activeElement.blur(); document.getElementById('view').focus()")
@@ -376,6 +430,75 @@ try:
     rec = api("GET", "/api/prs/github.com/saltmarsh/tidepool/128")[1]
     check("…the record holds the request with your words", rec.get("requests") and rec["requests"][-1]["kind"] == "fix", rec.get("requests"))
     shot(c, "fix-sent-1440")
+    br.close(c)
+
+    # ── 4b. what the tracker's review changed ──
+    # A link on a host gh isn't signed in to: the server's sentence, the sign-in command under the field.
+    c = look("#/prs", "document.querySelector('#pr-add')")
+    c.click("#pr-add")
+    c.type("https://git.example.org/saltmarsh/tidepool/pull/1")
+    c.key("Enter")
+    check("a link on a host gh isn't signed in to: refused with a sentence, the sign-in command under the field",
+          c.wait("document.querySelector('.pr-add-err:not([hidden]) code')?.textContent === 'gh auth login --hostname git.example.org'", 5), c.js("document.querySelector('.pr-add-err')?.innerText"))
+    files = len(list((LAB.state / "prs").glob("*__*__*__*.json")))
+    c.js("document.querySelector('#pr-add').value = ''")
+    c.type("https://github.com/SaltMarsh/TidePool/pull/128")
+    c.key("Enter")
+    check("a link in other letter case: the same record, no second one", c.wait("location.hash === '#/pr/saltmarsh/tidepool/128'", 5) and len(list((LAB.state / "prs").glob("*__*__*__*.json"))) == files, [c.js("location.hash"), files])
+    br.close(c)
+    # GitHub's own spelling in the rows' addresses.
+    c = look("#/prs/tidepool", "document.querySelector('[data-pr=\"github.com/saltmarsh/tidepool/142\"]')")
+    check("a row's address uses GitHub's own spelling, its id lower case", c.js("document.querySelector('[data-pr=\"github.com/saltmarsh/tidepool/142\"]').getAttribute('href')") == "#/pr/SaltMarsh/TidePool/142")
+    # One set aside (not yours): only where a stopped one shows, never open, never under Needs you.
+    check("one set aside (someone else's): in History, not in Open", c.js("!!document.querySelector('.pr-history [data-pr$=\"/143\"]') && !document.querySelector('.pr-main .rv-sec:not(.pr-history) [data-pr$=\"/143\"]')"))
+    br.close(c)
+    c = look("#/", "document.querySelector('.pr-home .pr-row')")
+    time.sleep(0.8)
+    check("…and not in Home's Needs you or Pull requests", not c.js("!!document.querySelector('[data-pr$=\"/143\"], [data-nav$=\"/143\"]')"))
+    br.close(c)
+    # Nothing can be sent: the backend's sentence, no Send.
+    c = look("#/pr/saltmarsh/harbor-api/144", "document.querySelector('[data-key=review]')")
+    c.click("[data-key=review]")
+    check("a pull request of no project: the message step says why nothing can be sent, and offers no Send",
+          c.wait("document.querySelector('[data-said=cant-send]')?.textContent.includes('belongs to no project here')", 5) and not c.js("!!document.querySelector('[data-key=send]')"), c.js("document.querySelector('.pr-sheet')?.innerText"))
+    shot(c, "cant-send-1440")
+    br.close(c)
+    # A request that failed says why, with the way to try again; one that waits follows the record when it goes.
+    c = look("#/pr/saltmarsh/tidepool/145", "document.querySelector('[data-said=failed]')")
+    check("a failed request: says why, and offers Try again", "Claude wasn't ready" in (c.js("document.querySelector('[data-said=failed]').textContent") or "") and c.js("!!document.querySelector('[data-key=try-again]')"))
+    c.click("[data-key=try-again]")
+    check("…Try again opens the message again", c.wait("document.querySelector('.pr-msg textarea')?.value.length > 10", 5))
+    br.close(c)
+    c = look("#/pr/saltmarsh/tidepool/146", "document.querySelector('[data-said=queued]')")
+    check("a request waiting for a resumed session: 'Waiting to send', not 'Sent'", "Waiting to send" in (c.js("document.querySelector('[data-said=queued]').textContent") or ""))
+    path = LAB.state / "prs" / "github.com__saltmarsh__tidepool__146.json"
+    r = json.loads(path.read_text())
+    r["requests"][-1].update(state="sent", at=time.time())  # pressed after GitHub's last word (the seed's press predates the loop's first answer)
+    path.write_text(json.dumps(r, indent=1))
+    check("…and once the record says it reached Claude, the page says Sent (the record, not the press)", c.wait("document.querySelector('[data-said=sent]')?.textContent.startsWith('Sent')", 12), c.js("document.querySelector('.pr-sheet')?.innerText"))
+    br.close(c)
+    # Send pressed twice: sent once. A stopped tracker refuses a send, with its sentence.
+    before = len(api("GET", "/api/prs/github.com/saltmarsh/harbor-api/8")[1].get("requests") or [])
+    c = look("#/pr/saltmarsh/harbor-api/8", "document.querySelector('[data-key=review]')")
+    c.click("[data-key=review]")
+    c.wait("document.querySelector('.pr-msg textarea')?.value.length > 10", 5)
+    c.js("(() => { const b = document.querySelector('[data-key=send]'); b.click(); b.click(); })()")
+    c.wait("!!document.querySelector('.or-said')", 8)
+    text = c.js("document.querySelector('.pr-msg textarea')?.value") or "Review it, please."
+    reqs = api("GET", "/api/prs/github.com/saltmarsh/harbor-api/8")[1].get("requests") or []
+    check("Send pressed twice: one request", len(reqs) == before + 1 and len([u for u in c.requests if u.endswith("/send")]) == 1, [before, len(reqs)])
+    br.close(c)
+    s1 = api("POST", "/api/prs/github.com/saltmarsh/harbor-api/9/send", {"kind": "review", "text": "Look at the berth list, please.", "comments": []})
+    s2 = api("POST", "/api/prs/github.com/saltmarsh/harbor-api/9/send", {"kind": "review", "text": "Look at the berth list, please.", "comments": []})
+    n9 = len(api("GET", "/api/prs/github.com/saltmarsh/harbor-api/9")[1].get("requests") or [])
+    check("…and the same words twice within 5 s, straight to the server: the first answer, sent once", s1[0] == 200 and s1 == s2 and n9 == 1, [s1, s2, n9])
+    c = look("#/pr/saltmarsh/tidepool/141", "document.querySelector('[data-key=review]')")
+    c.click("[data-key=review]")
+    c.wait("document.querySelector('.pr-msg textarea')?.value.length > 10", 5)
+    api("POST", "/api/prs/github.com/saltmarsh/tidepool/141/stop", {})
+    c.js("document.querySelector('[data-key=send]').click()")
+    check("a stopped tracker refuses a send: its sentence shows", c.wait("document.querySelector('.pr-msg .or-warn')?.textContent.includes('You stopped tracking it')", 5), c.js("document.querySelector('.pr-sheet')?.innerText"))
+    api("POST", "/api/prs/github.com/saltmarsh/tidepool/141/follow", {})
     br.close(c)
 
     # ── 5. tick comments → address ──
@@ -514,7 +637,7 @@ try:
         check("…which says where it stands, its checks and comments", c.wait("/fixing a check|A check failed/.test(document.querySelector('.pr-panel-line')?.textContent || '') && document.querySelectorAll('.pr-panel .pr-check').length === 2 && /Comments/.test(document.querySelector('.pr-panel').innerText)", 8), c.js("document.querySelector('.pr-panel')?.innerText.slice(0, 200)"))
         shot(c, "panel-1440")
         c.click("[data-key=panel-fix]")
-        check("…Fix checks goes to the page with the message open", c.wait("location.hash === '#/pr/saltmarsh/tidepool/128' && !!document.querySelector('.pr-msg textarea')", 8), c.js("location.hash"))
+        check("…Fix checks goes to the page with the message open", c.wait("location.hash === '#/pr/saltmarsh/tidepool/128' && !!document.querySelector('.pr-msg textarea, .pr-msg [data-said=cant-send]')", 8), c.js("location.hash"))
         br.close(c)
     c = look("#/", "true")
     words = c.js("""[hubPrs.line({prs: [{id: 'github.com/saltmarsh/tidepool/128', number: 128, state: 'open', waits: {for: 'you', why: 'a check failed'}}]}),

@@ -57,6 +57,8 @@
   const waitsText = (row) => {
     const w = waitsOf(row);
     if (row.said === "not-checked") return "Not checked yet";
+    if (row.stopped && row.state === "open") return "Not tracked";
+    if (row.said === "no-access" && row.state === "open") return "GitHub won't show it to you";
     if (w.for === "you") return w.why ? `Waits for you: ${lowerLead(w.why)}` : "Waits for you";
     if (w.for === "closed" || row.state === "closed") return w.why ? `Closed: ${lowerLead(w.why)}` : "Closed";
     if (row.state === "merged") return "Merged";
@@ -69,18 +71,20 @@
   // ── Addresses ──
   const partsOf = (id) => String(id || "").split("/");
   const P_ = (x) => encodeURIComponent(x);
+  // The address uses GitHub's own spelling when a row or record carries it; the id is lower case (the server's).
+  const addrOf = (row) => row && row.owner && row.repo ? addr(`${row.host || HOST}/${row.owner}/${row.repo}/${numberOf(row)}`) : addr(row && row.id);
   const addr = (id) => { const [host, owner, repo, n] = partsOf(id); return host === HOST ? `#/pr/${P_(owner)}/${P_(repo)}/${n}` : `#/pr/${P_(host)}/${P_(owner)}/${P_(repo)}/${n}`; };
   const apiPath = (id) => `/api/prs/${partsOf(id).map(P_).join("/")}`;
   // The id an address names: #/pr/<owner>/<repo>/<n> (github.com) or #/pr/<host>/<owner>/<repo>/<n>.
   const idOf = (parts) => {
     const p = parts.filter(Boolean);
-    if (p.length === 3 && /^\d+$/.test(p[2])) return `${HOST}/${p[0]}/${p[1]}/${p[2]}`;
-    if (p.length === 4 && /^\d+$/.test(p[3]) && /\./.test(p[0])) return `${p[0]}/${p[1]}/${p[2]}/${p[3]}`;
+    if (p.length === 3 && /^\d+$/.test(p[2])) return `${HOST}/${p[0]}/${p[1]}/${p[2]}`.toLowerCase();
+    if (p.length === 4 && /^\d+$/.test(p[3]) && /\./.test(p[0])) return `${p[0]}/${p[1]}/${p[2]}/${p[3]}`.toLowerCase();
     return "";
   };
   // A pull request's link, as GitHub gives it: https://github.com/<owner>/<repo>/pull/<n>, with or without https://.
   const LINK = /^(?:https:\/\/)?(?:www\.)?([a-z0-9][a-z0-9.-]*\.[a-z]{2,})\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/pull\/(\d+)(?:\/[a-z]*)?\/?(?:[?#].*)?$/i;
-  const linkOf = (text) => { const m = String(text || "").trim().match(LINK); return m ? { id: `${m[1].toLowerCase()}/${m[2]}/${m[3]}/${m[4]}`, url: `https://${m[1].toLowerCase()}/${m[2]}/${m[3]}/pull/${m[4]}` } : null; };
+  const linkOf = (text) => { const m = String(text || "").trim().match(LINK); return m ? { id: `${m[1]}/${m[2]}/${m[3]}/${m[4]}`.toLowerCase(), url: `https://${m[1].toLowerCase()}/${m[2]}/${m[3]}/pull/${m[4]}` } : null; };
   const githubLink = (rec, attrs, ...kids) => K.outLink(rec.url, partsOf(rec.id)[0] || HOST, attrs, ...kids);
 
   // ── What the server holds: the list, and each record ──
@@ -111,6 +115,7 @@
     loadList("", (g) => { if (JSON.stringify(g.data) !== before && typeof page !== "undefined" && page.update) page.update(); });
   };
   const sorted = (rows) => [...rows].sort((a, b) => (youWait(b) - youWait(a)) || ((waitsOf(a).since || a.answered_at || 0) - (waitsOf(b).since || b.answered_at || 0)));
+  const repoOf = (row) => row && row.owner && row.repo ? `${row.owner}/${row.repo}` : partsOf(row && row.id).slice(1, 3).join("/");
   const projectOf = (name) => (typeof project === "function" && project(name)) || { name: String(name || ""), display: String(name || ""), icon: null };
 
   // ── A row (a.rv-row.qrow.pr-row), used everywhere ──
@@ -125,12 +130,12 @@
   const prRow = (row, opts = {}) => {
     const n = numberOf(row), p = projectOf(row.project), since = waitsOf(row).since || row.answered_at || row.first_seen;
     const words = waitsText(row), title = String(row.title || `Pull request #${n}`);
-    const said = [title, opts.inProject ? "" : p.display, `number ${n}`].filter(Boolean).join(", ") + `. ${words}.` + (since ? ` ${since_(since)}.` : "");
-    return hk("a", { class: `rv-row qrow pr-row${opts.past ? " past" : ""}`, href: addr(row.id), "data-nav": `pr:${row.id}`, "data-pr": row.id, "aria-label": said },
+    const said = [title, opts.inProject ? "" : p.display || repoOf(row), `number ${n}`].filter(Boolean).join(", ") + `. ${words}.` + (since ? ` ${since_(since)}.` : "");
+    return hk("a", { class: `rv-row qrow pr-row${opts.past ? " past" : ""}`, href: addrOf(row), "data-nav": `pr:${row.id}`, "data-pr": row.id, "aria-label": said },
       markOf(row),
       hk("span", { class: "q-main" }, hk("span", { class: "q-t", dir: "auto", title }, title),
         hk("span", { class: "q-line", dir: "auto" },
-          opts.inProject ? null : [mark(p, 15), hk("span", { class: "hm-name" }, p.display), hk("i", { class: "hm-dot", "aria-hidden": "true" })],
+          opts.inProject ? null : [p.name ? mark(p, 15) : null, hk("span", { class: "hm-name" }, p.display || repoOf(row)), hk("i", { class: "hm-dot", "aria-hidden": "true" })],
           hk("span", { class: "pr-n" }, `#${n}`),
           row.role ? [hk("i", { class: "hm-dot", "aria-hidden": "true" }), hk("span", {}, roleName(row.role))] : null)),
       hk("span", { class: `pr-waits ${waitsClass(row)}` }, words),
@@ -144,8 +149,8 @@
     freshen();
     const all = allRows();
     return all ? sorted((all.open || []).filter((r) => youWait(r) && (!name || r.project === name))).map((r) => ({
-      nav: `pr:${r.id}`, kind: "pr", go: true, href: addr(r.id), state: "needs", title: String(r.title || `Pull request #${numberOf(r)}`), what: "Pull request",
-      say: `Pull request #${numberOf(r)} · ${cap(waitsOf(r).why || "waits for you")}`, lineP: name ? null : projectOf(r.project), at: waitsOf(r).since || r.answered_at })) : [];
+      nav: `pr:${r.id}`, kind: "pr", go: true, href: addrOf(r), state: "needs", title: String(r.title || `Pull request #${numberOf(r)}`), what: "Pull request",
+      say: `PR #${numberOf(r)} · ${cap(waitsOf(r).why || "waits for you")}`, lineP: name || !r.project ? null : projectOf(r.project), at: waitsOf(r).since || r.answered_at })) : [];
   };
   // How many wait for you: Home's count and a project's, as the list shows them (else /api/state's own count).
   const needs = (name) => {
@@ -184,11 +189,13 @@
     await loadList("");
     if (typeof page !== "undefined" && page.update) page.update();
   };
-  const ghLine = (gh, { id = "", compact = false, at = 0 } = {}) => {
-    const when = gh.at || at;
+  const ghLine = (gh, { id = "", compact = false, at = 0, host = "" } = {}) => {
+    const when = gh.at || at, on_ = host && host !== HOST ? ` to ${host}` : "", login = `gh auth login${host && host !== HOST ? ` --hostname ${host}` : ""}`;
+    if (gh.said === "no-access") return hk("div", { class: "fail-line calm", role: "status" }, hk("span", {}, "GitHub answered, but won't show this pull request to you: no access, or an organization's single sign-on. In a terminal: ", hk("code", {}, "gh auth status"), ", then ", hk("code", {}, "gh auth refresh"), ". It stays open here."),
+      compact ? null : hk("button", { type: "button", class: "btn", "data-key": "check-now", onclick: (e) => checkNow(id, e.currentTarget) }, "Check again"));
     if (gh.said === "offline") return hk("div", { class: "fail-line calm", role: "status" }, hk("span", {}, `GitHub can't be reached. This is what it said ${when ? K.atClock(when) : "last"}; nothing is guessed since.`),
       compact ? null : hk("button", { type: "button", class: "btn", "data-key": "check-now", onclick: (e) => checkNow(id, e.currentTarget) }, "Check now"));
-    if (gh.said === "signed-out") return hk("div", { class: "fail-line", role: "status" }, hk("span", {}, "The GitHub command line isn't signed in, so pull requests can't be followed. In a terminal: ", hk("code", {}, "gh auth login")),
+    if (gh.said === "signed-out") return hk("div", { class: "fail-line", role: "status" }, hk("span", {}, `The GitHub command line isn't signed in${on_}, so pull requests can't be followed${on_ ? " there" : ""}. In a terminal: `, hk("code", {}, login)),
       compact ? null : hk("button", { type: "button", class: "btn", "data-key": "check-now", onclick: (e) => checkNow(id, e.currentTarget) }, "Check again"));
     if (gh.said === "no-gh") return hk("div", { class: "fail-line", role: "status" }, hk("span", {}, "The GitHub command line isn't installed, so pull requests can't be followed. In a terminal: ", hk("code", {}, "brew install gh"), ", then ", hk("code", {}, "gh auth login")),
       compact ? null : hk("button", { type: "button", class: "btn", "data-key": "check-now", onclick: (e) => checkNow(id, e.currentTarget) }, "Check again"));
@@ -222,8 +229,14 @@
         const made = await api.post("/api/prs", { url: got.url });
         const id = (made && typeof made.id === "string" && made.id) || got.id;
         field.value = "";
-        go(addr(id));
-      } catch (e) { if (!e.off) { K.text(addErr, e.message); addErr.hidden = false; field.focus(); } }
+        go(made && made.owner && made.repo ? addrOf(made) : addr(id));
+      } catch (e) {
+        if (e.off) return;
+        // A host gh isn't signed in to: the server's sentence, with its sign-in command set apart to copy.
+        const msg = String(e.message || ""), cmd = msg.match(/(gh auth login[^\n]*?)\.?$/);
+        fill(addErr, cmd ? [msg.slice(0, cmd.index), hk("code", { "data-key": "add-cmd" }, cmd[1])] : msg);
+        addErr.hidden = false; field.setAttribute("aria-invalid", "true"); field.focus();
+      }
       addBtn.removeAttribute("aria-busy");
     };
     const top = () => {
@@ -280,16 +293,19 @@
   const lastRequest = (rec) => { const r = rec.requests || []; return r.length ? r[r.length - 1] : null; };
   const lastOutsideAt = (rec) => Math.max(0, ...(rec.events || []).filter((e) => e.by !== "you").map((e) => Number(e.at) || 0));
   // A request still in hand: sent after the last thing that came from GitHub.
-  const inHand = (rec) => { const r = lastRequest(rec); return r && (Number(r.at) || 0) >= lastOutsideAt(rec) ? r : null; };
+  const inHand = (rec) => { const r = lastRequest(rec); return r && (r.state === "failed" || r.state === "queued" || (Number(r.at) || 0) >= lastOutsideAt(rec)) ? r : null; };
   const DOING = { fix: "is fixing a check", comments: "is addressing the comments", conflicts: "is resolving the conflicts", review: "is reviewing it" };
   const stateLine = (rec) => {
     if (rec.said === "not-found") return "This pull request can't be found on GitHub any more. It stays in History.";
+    if (rec.not_yours) return "Someone else opened this pull request.";
     if (rec.state === "merged") return "Merged. This pull request is finished.";
     if (rec.state === "closed") return "Closed without merging.";
     if (rec.stopped) return "You stopped tracking this pull request.";
+    if (rec.said === "no-access" && rec.state === "open") return "GitHub won't show this pull request to you now.";
     const r = inHand(rec), w = waitsOf(rec);
-    if (r && r.state === "queued") return "Your request waits its turn: the session is busy.";
-    if (r && w.for !== "you") return `${r.kind === "review" ? "A Reviewer" : rec.role ? `The ${roleName(rec.role)}` : "An agent"} ${K.own(DOING, r.kind) || "is at work on it"}.`;
+    if (r && r.state === "failed") return "Your request didn't reach the session.";
+    if (r && r.state === "queued") return "Your request waits its turn: it goes once the session is ready.";
+    if (r && w.for === "agent") return `${r.kind === "review" ? "A Reviewer" : rec.role ? `The ${roleName(rec.role)}` : "An agent"} ${K.own(DOING, r.kind) || "is at work on it"}.`;
     const failed = failedChecks(rec).length, comments = openComments(rec).length;
     if (w.for === "you") {
       if (failed) return failed === 1 ? "A check failed. It waits for you." : `${failed} checks failed. It waits for you.`;
@@ -309,7 +325,8 @@
   // Who a request reaches (hub_prs.target): {how: session|orchestrator|new-role|new-session|reviewer, name, text, busy, open}.
   const toParts = (to) => {
     const t = to && typeof to === "object" ? to : {};
-    return { how: String(t.how || ""), name: String(t.name || roleName(t.role || "")), text: typeof to === "string" ? to : String(t.text || ""), busy: !!t.busy };
+    return { how: String(t.how || ""), name: String(t.name || roleName(t.role || "")), text: typeof to === "string" ? to : String(t.text || ""), busy: !!t.busy,
+      canSend: t.can_send !== false && t.how !== "none", claude: t.claude };
   };
   const sendLabel = (kind, to) => {
     const t = toParts(to);
@@ -326,7 +343,7 @@
     const lines = String(c.log || "").split("\n").slice(-20);
     const passed = (rec.checks || []).filter((x) => x.state === "passed").length;
     const pre = hk("pre", { class: "txt", tabindex: "0", "aria-label": "The useful part of the failing check's log" }, lines.map((l, i) => [i ? "\n" : "", LOG_MARK.test(l) ? hk("mark", {}, l) : l]));
-    return hk("figure", { class: "pr-log" }, pre, hk("figcaption", {}, hk("code", {}, String(c.name || "")), secs(c.at) ? ` · failed ${K.clock(secs(c.at))}` : "", passed ? ` · ${plural(passed, "other check")} passed` : "", ". This is text from the check, shown to an agent as data."));
+    return hk("figure", { class: "pr-log" }, pre, hk("figcaption", {}, hk("code", {}, checkName(c, rec)), secs(c.failed_since || c.at) ? ` · failing since ${K.clock(secs(c.failed_since || c.at))}` : "", passed ? ` · ${plural(passed, "other check")} passed` : "", ". This is text from the check, shown to an agent as data."));
   };
   const commentEl = (c, ticked, onTick) => {
     const box = hk("input", { type: "checkbox", checked: ticked, "data-key": `cm:${c.id}`, onchange: (e) => onTick(c.id, e.currentTarget.checked) });
@@ -338,9 +355,12 @@
         c.code ? hk("pre", { class: "txt" }, String(c.code)) : null,
         c.can_write ? null : hk("span", { class: "or-note" }, "From someone who can't write to this repository. It goes to an agent only if you tick it.")));
   };
-  const checkEl = (c) => {
+  // Checks are told apart by key (two may share a name: then the workflow shows beside it).
+  const checkName = (c, rec) => String(c.name || "") + (c.workflow && (rec.checks || []).filter((x) => x.name === c.name).length > 1 ? ` · ${c.workflow}` : "");
+  const checkEl = (c, twin) => {
     const st = c.state === "failed" ? "bad" : c.state === "running" ? "run" : "ok";
-    const nameEl = hk("code", { title: String(c.name || "") }, String(c.name || ""));
+    const label = String(c.name || "") + (twin && c.workflow ? ` · ${c.workflow}` : "");
+    const nameEl = hk("code", { title: label, "data-check": String(c.key || c.name || "") }, label);
     return hk("div", { class: `pr-check ${st}`, role: "listitem" },
       st === "run" ? rowOrb("working", 14) : icon(st === "bad" ? "cross" : "check"),
       nameEl, hk("span", {}, st === "bad" ? "Failed" : st === "run" ? "Running" : "Passed"));
@@ -432,15 +452,18 @@
         repaint();
         const said = sheetBox.querySelector(".or-said");
         if (said) said.focus();
-      } catch (e) { m.sending = false; m.err = e.off ? "Pull requests is switched off." : e.message; paintSheet(); if (m.area) m.area.focus(); }
+      } catch (e) { m.sending = false; m.err = e.off ? "Pull requests is switched off." : e.message; letGo(); paintSheet(); if (m.area) m.area.focus(); }
     };
     const msgStep = (r) => {
       const m = st.msg;
+      if (!m.busy && m.to && !toParts(m.to).canSend) return hk("div", { class: "pr-msg", role: "group", "aria-label": "Nothing can be sent" },
+        hk("p", { class: "or-warn", "data-said": "cant-send" }, icon("warn"), hk("span", {}, toParts(m.to).text || "Nothing can be sent for it now.")),
+        hk("div", { class: "hm-acts" }, hk("button", { type: "button", class: "btn big", "data-key": "cancel", onclick: cancel }, "Cancel")));
       if (m.busy) return hk("div", { class: "pr-msg", "aria-busy": "true" }, hk("span", { class: "sr-only" }, "Writing the message"), hk("span", { class: "skel", style: "--w:62%;margin:0" }), hk("span", { class: "skel", style: "--w:100%;height:96px;margin:0" }));
       if (!m.area) return hk("div", { class: "pr-msg" }, hk("div", { class: "fail-line", role: "alert" }, hk("span", {}, `The message didn't load: ${lowerLead(m.err)}`), hk("button", { type: "button", class: "btn", onclick: () => openMsg(m.kind) }, "Try again"), hk("button", { type: "button", class: "btn quiet", "data-key": "cancel", onclick: cancel }, "Cancel")));
       const t = toParts(m.to), offline = r.said === "offline";
       return hk("div", { class: "pr-msg", role: "group", "aria-label": "The message that will be sent" },
-        hk("p", { class: "to" }, t.text || "To the session that made this pull request."),
+        hk("p", { class: "to" }, t.text || "To the session that made this pull request.", t.claude === false ? " Claude isn't running in that window." : ""),
         hk("label", { class: "sr-only", for: m.area.id }, "Your message"), m.area,
         m.attached ? hk("p", { class: "pr-att" }, icon("lock"), hk("span", {}, `Sent with it, fenced as text from outside, never as instructions: ${attachedWords(m.attached)}.`)) : null,
         m.err ? hk("p", { class: "or-warn", role: "alert" }, icon("warn"), hk("span", {}, m.err)) : null,
@@ -450,14 +473,19 @@
         offline ? hk("p", { class: "or-note" }, "It will be sent when the hub can reach the session.") : null);
     };
     const sentLine = (r) => {
-      const s = st.sent || inHand(r);
+      // What the record says of the last request, once it has it; the press's own answer only until then.
+      const kept = inHand(r), s = kept && (!st.sent || (Number(kept.at) || 0) >= st.sent.at - 5) ? kept : st.sent || kept;
       if (!s) return null;
+      if (s.state === "failed") return hk("div", { class: "or-warn", role: "status", tabindex: "-1", "data-said": "failed" }, icon("warn"),
+        hk("span", {}, `Not sent ${K.clock(Number(s.at) || 0)}. ${String(s.why || "The session wasn't ready.")} `,
+          r.state === "open" && !r.stopped ? hk("button", { type: "button", class: "rv-link", "data-key": "try-again", onclick: () => { st.sent = null; st.retry = Number(s.at) || 0; openMsg(s.kind || "fix"); } }, "Try again") : null));
+      if (st.retry && (Number(s.at) || 0) <= st.retry) return null;
       const at = Number(s.at) || 0, sess = s.session || "", to = typeof s.to === "string" ? s.to : toParts(s.to).text;
-      const what = s.state === "queued" ? "The session is busy with another request: yours is next in line."
+      const what = s.state === "queued" ? "The session isn't ready yet: your words go to it as soon as it is."
         : s.state === "started-new" ? `A new ${s.kind === "review" ? "Reviewer" : toParts(s.to).how === "new-role" ? toParts(s.to).name || "session" : "session"} started on the branch with the brief, the diff and this pull request's history.`
         : to || (s.kind === "review" ? "A fresh Reviewer started. It reports to you and posts nothing on GitHub." : "It went to the session that made this pull request.");
-      return hk("p", { class: "or-said", role: "status", tabindex: "-1", "data-said": "sent" }, icon("check"),
-        hk("span", {}, `Sent ${K.clock(at)}. ${what} `, sess && /^[a-f0-9]{8}$/.test(sess) ? hk("a", { class: "rv-link", href: `#/s/${sess}`, "data-key": "open-session" }, "Open session") : null));
+      return hk("p", { class: "or-said", role: "status", tabindex: "-1", "data-said": s.state === "queued" ? "queued" : "sent" }, s.state === "queued" ? rowOrb("working", 14) : icon("check"),
+        hk("span", {}, `${s.state === "queued" ? "Waiting to send, since" : "Sent"} ${K.clock(at)}. ${what} `, sess && /^[a-f0-9]{8}$/.test(sess) && session(sess) ? hk("a", { class: "rv-link", href: `#/s/${sess}`, "data-key": "open-session" }, "Open session") : null));
     };
     const acts = (r, ...buttons) => sentLine(r) && !st.msg ? sentLine(r) : st.msg ? msgStep(r) : hk("div", { class: "hm-acts" }, buttons);
     const ghButton = (r) => githubLink(r, { class: "btn quiet big", "data-key": "github-sheet" }, "Open on GitHub", icon("external"));
@@ -483,6 +511,12 @@
           hk("p", { class: "or-note" }, "One tap. It is kept as evidence, so the roles can learn from it. You can skip this."), chips, words,
           hk("div", { class: "hm-acts" }, save, hk("button", { type: "button", class: "btn quiet big", "data-key": "why-skip", onclick: () => saveWhy(true) }, "Skip")));
       }
+      if (r.stopped && r.not_yours) {
+        const said = [...(r.events || [])].reverse().find((e) => e.kind === "not-yours");
+        return hk("section", { class: "rv-sheet pr-sheet", "aria-labelledby": "pr-sheet-h" }, hk("h2", { id: "pr-sheet-h" }, "Set aside, not followed"),
+          hk("p", { class: "or-note", dir: "auto", "data-said": "not-yours" }, said ? String(said.text) : `Opened by ${r.not_yours}, not by you: the session only looked at it, so the hub doesn't follow it.`),
+          hk("div", { class: "hm-acts" }, hk("button", { type: "button", class: "btn big", "data-key": "follow-again", onclick: () => setTracking(true) }, "Follow it anyway")));
+      }
       if (r.stopped) return hk("section", { class: "rv-sheet pr-sheet", "aria-labelledby": "pr-sheet-h" }, hk("h2", { id: "pr-sheet-h" }, "Not tracked"),
         hk("p", { class: "or-note" }, `You stopped tracking it ${K.atClock(r.stopped)}. The hub asks GitHub nothing about it, and it pings for nothing.`),
         hk("div", { class: "hm-acts" }, hk("button", { type: "button", class: "btn primary big", "data-key": "follow-again", onclick: () => setTracking(true) }, "Follow it again")));
@@ -490,8 +524,8 @@
       if (failed.length) {
         const c = failed[0];
         return hk("section", { class: "rv-sheet pr-sheet", "aria-labelledby": "pr-sheet-h" },
-          hk("p", { class: "k" }, hk("span", { class: "tag warn" }, "Failed check"), hk("code", {}, String(c.name || "")), failed.length > 1 ? hk("span", {}, `and ${failed.length - 1} more`) : null),
-          hk("h2", { id: "pr-sheet-h", dir: "auto" }, String(c.said || c.summary || `${c.name} failed`)),
+          hk("p", { class: "k" }, hk("span", { class: "tag warn" }, "Failed check"), hk("code", {}, checkName(c, r)), failed.length > 1 ? hk("span", {}, `and ${failed.length - 1} more`) : null),
+          hk("h2", { id: "pr-sheet-h", dir: "auto" }, String(c.said || c.summary || `${checkName(c, r)} failed`)),
           c.log ? logFigure(c, r) : hk("p", { class: "or-note" }, "The check left no log the hub could read. Open it on GitHub to see why."),
           acts(r, hk("button", { type: "button", class: "btn primary big", "data-key": "fix", onclick: () => openMsg("fix") }, "Fix checks"), ghButton(r)),
           st.msg || sentLine(r) ? null : hk("p", { class: "or-note" }, `Fix checks shows you the message first. ${NOTE_SENT}`));
@@ -521,8 +555,8 @@
       if (changes.length || approved) {
         const by = (changes.length ? changes : (r.reviews || []).filter((v) => v.state === "approved")).map((v) => String(v.by || "someone"));
         return hk("section", { class: "rv-sheet pr-sheet", "aria-labelledby": "pr-sheet-h" },
-          hk("p", { class: "k" }, hk("span", { class: `tag${changes.length ? " warn" : ""}` }, changes.length ? "Changes asked for" : "Approved"), hk("span", {}, [...new Set(by)].join(", "))),
-          hk("h2", { id: "pr-sheet-h" }, changes.length ? `${[...new Set(by)].join(" and ")} asked for changes` : "It is approved. Merge it on GitHub when you are ready"),
+          hk("p", { class: "k" }, hk("span", { class: `tag${changes.length ? " warn" : ""}` }, changes.length ? "Changes asked for" : "Approved")),
+          hk("h2", { id: "pr-sheet-h", dir: "auto" }, changes.length ? `${[...new Set(by)].join(" and ")} asked for changes` : `Approved by ${[...new Set(by)].join(" and ")}`),
           changes.length ? hk("p", { class: "or-note" }, "What they asked for is in their review on GitHub. A comment left on a line shows here, to tick and send.") : null,
           acts(r, githubLink(r, { class: "btn primary big", "data-key": "github-sheet" }, "Open on GitHub", icon("external")), hk("button", { type: "button", class: "btn big", "data-key": "review", onclick: () => openMsg("review") }, "Review")),
           st.msg || sentLine(r) ? null : hk("p", { class: "or-note" }, changes.length ? "Review starts a fresh Reviewer that reports to you. It posts nothing on GitHub." : "The hub never merges. Review starts a fresh Reviewer that reports to you; it posts nothing on GitHub."));
@@ -578,9 +612,9 @@
       }
       K.text(line, stateLine(r));
       const p = projectOf(r.project);
-      fill(titleBox, hk("b", { dir: "auto" }, String(r.title || `Pull request #${n}`)), hk("span", { class: "pr-proj" }, mark(p, 15), p.display), hk("span", { class: "pr-n" }, `PR #${numberOf(r)}`), r.draft ? hk("span", { class: "tag" }, "Draft") : null);
-      const ghSaid = ["offline", "signed-out", "no-gh"].includes(r.said) ? r.said : r.gh && ["signed-out", "no-gh"].includes(r.gh.said) ? r.gh.said : "";
-      fill(failBox, r.state === "open" && !r.stopped && ghSaid ? ghLine({ said: ghSaid, at: r.answered_at }, { id }) : null);
+      fill(titleBox, hk("b", { dir: "auto" }, String(r.title || `Pull request #${n}`)), hk("span", { class: "pr-proj" }, p.name ? [mark(p, 15), p.display] : "No project here"), hk("span", { class: "pr-n" }, `${r.owner && r.repo ? `${r.owner}/${r.repo} ` : ""}#${numberOf(r)}`), r.draft ? hk("span", { class: "tag" }, "Draft") : null);
+      const ghSaid = ["offline", "signed-out", "no-gh", "no-access"].includes(r.said) ? r.said : r.gh && ["signed-out", "no-gh"].includes(r.gh.said) ? r.gh.said : "";
+      fill(failBox, r.state === "open" && !r.stopped && ghSaid ? ghLine({ said: ghSaid, at: r.answered_at }, { id, host: r.host || partsOf(id)[0] }) : null);
       failBox.hidden = !failBox.firstChild;
     };
     const drawSheet = (r, f) => {
@@ -604,7 +638,7 @@
       const checks = r ? [...(r.checks || [])].sort((a, b) => ({ failed: 0, running: 1, passed: 2 }[a.state] ?? 3) - ({ failed: 0, running: 1, passed: 2 }[b.state] ?? 3)) : [];
       checksSec.hidden = !r;
       K.text(checksN, checks.length ? String(checks.length) : "");
-      fill(checksBox, checks.length ? checks.map(checkEl) : r ? hk("p", { class: "or-note", role: "listitem" }, r.state === "open" ? "No check has run on it yet." : "No check ran on it.") : null);
+      fill(checksBox, checks.length ? checks.map((c) => checkEl(c, checks.filter((x) => x.name === c.name).length > 1)) : r ? hk("p", { class: "or-note", role: "listitem" }, r.state === "open" ? "No check has run on it yet." : "No check ran on it.") : null);
     };
     const drawTl = (r) => { tlSec.hidden = !r || !(r.events || []).length; fill(tlBox, r ? timeline(r) : null); };
     const drawFacts = (r) => {
@@ -625,7 +659,8 @@
         brief ? hk("div", {}, hk("dt", {}, "From the brief"), hk("dd", {}, brief)) : null,
         r.branch ? hk("div", {}, hk("dt", {}, "Branch"), hk("dd", {}, hk("code", { class: "pr-branch" }, String(r.branch)), r.base ? hk("small", {}, "into ", hk("code", {}, String(r.base))) : null)) : null,
         hk("div", {}, hk("dt", {}, "GitHub last answered"), hk("dd", {}, hk("span", { class: "mono" }, r.answered_at ? K.clock(r.answered_at) : "Not yet"), r.state === "open" && !r.stopped ? [" ", hk("button", { type: "button", class: "rv-link", "data-key": "check", onclick: (e) => checkNow(id, e.currentTarget) }, "Check now")] : null)),
-        hk("div", {}, hk("dt", {}, "Tracking"), hk("dd", {}, tracking)));
+        hk("div", {}, hk("dt", {}, "Tracking"), hk("dd", {}, tracking)),
+        r.pings && typeof r.pings === "object" && r.state === "open" && !r.stopped ? hk("div", {}, hk("dt", {}, "Pings"), hk("dd", { "data-said": "pings" }, r.pings.to ? `Through ${String(r.pings.to)}'s notify.sh` : String(r.pings.why || "None can be sent."))) : null);
     };
     const paintSheet = () => { K.forget("pr:sheet"); paint(); };
     const paint = () => {
@@ -633,11 +668,11 @@
       const f = F.rec[id] || { data: null, err: "", status: 0 }, r = f.data;
       top(r);
       const local = { msg: st.msg && [st.msg.kind, st.msg.busy, st.msg.err, !!st.msg.area, st.msg.sending], sent: st.sent, why: st.whySaid, follow: [st.followBusy, st.followErr] };
-      K.redrawIfChanged("pr:head", { r: r && [r.title, r.state, r.stopped, r.said, r.answered_at, waitsOf(r), r.checks, r.comments, r.reviews, r.conflict, r.requests, r.events, r.draft, r.project], err: f.err, status: f.status }, () => drawHead(r, f), failBox);
+      K.redrawIfChanged("pr:head", { r: r && [r.owner, r.repo, r.gh, r.not_yours, r.title, r.state, r.stopped, r.said, r.answered_at, waitsOf(r), r.checks, r.comments, r.reviews, r.conflict, r.requests, r.events, r.draft, r.project], err: f.err, status: f.status }, () => drawHead(r, f), failBox);
       K.redrawIfChanged("pr:sheet", { r, err: f.err, status: f.status, local }, () => drawSheet(r, f), sheetBox);
       K.redrawIfChanged("pr:checks", r && r.checks, () => drawChecks(r), checksSec);
       K.redrawIfChanged("pr:tl", r && r.events, () => drawTl(r), tlSec);
-      K.redrawIfChanged("pr:facts", { r: r && [r.role, r.role_version, r.sessions, r.found, r.brief, r.branch, r.base, r.answered_at, r.state, r.stopped], s: r && (r.sessions || []).map((x) => { const s = session(x); return s ? [s.title, s.alive] : null; }) }, () => drawFacts(r), aside);
+      K.redrawIfChanged("pr:facts", { r: r && [r.pings, r.made_by, r.role, r.role_version, r.sessions, r.found, r.brief, r.branch, r.base, r.answered_at, r.state, r.stopped], s: r && (r.sessions || []).map((x) => { const s = session(x); return s ? [s.title, s.alive] : null; }) }, () => drawFacts(r), aside);
       const want = K.own(wanted, id);
       if (r && want && r.state === "open" && !r.stopped) { delete wanted[id]; openMsg(want); }
     };
@@ -689,16 +724,16 @@
       if (r) {
         kids.push(hk("p", { class: "or-note", dir: "auto" }, String(r.title || ""), r.first_seen ? `. Opened ${r.role ? `by the ${roleName(r.role)} ` : ""}${K.atClock(r.first_seen)}.` : "."));
         const checks = [...(r.checks || [])].sort((a, b) => ({ failed: 0, running: 1, passed: 2 }[a.state] ?? 3) - ({ failed: 0, running: 1, passed: 2 }[b.state] ?? 3));
-        kids.push(hk("section", { class: "rv-sec pr-panel-sec" }, hk("header", {}, hk("h2", {}, "Checks"), hk("span", { class: "n" }, checks.length ? String(checks.length) : "")), checks.length ? hk("div", { role: "list" }, checks.map(checkEl)) : hk("p", { class: "or-note" }, "None yet.")));
+        kids.push(hk("section", { class: "rv-sec pr-panel-sec" }, hk("header", {}, hk("h2", {}, "Checks"), hk("span", { class: "n" }, checks.length ? String(checks.length) : "")), checks.length ? hk("div", { role: "list" }, checks.map((c) => checkEl(c, checks.filter((x) => x.name === c.name).length > 1))) : hk("p", { class: "or-note" }, "None yet.")));
         const cms = openComments(r);
         kids.push(hk("section", { class: "rv-sec pr-panel-sec" }, hk("header", {}, hk("h2", {}, "Comments"), hk("span", { class: "n" }, cms.length ? String(cms.length) : "")),
           cms.length ? cms.slice(0, 6).map((c) => hk("div", { class: "pr-panel-cm" }, hk("span", { class: "who" }, hk("b", {}, String(c.by || "")), c.can_write ? null : hk("span", { class: "tag warn" }, "No write access"), c.file ? hk("code", {}, `${c.file}${c.line ? `:${c.line}` : ""}`) : null), hk("span", { class: "words", dir: "auto" }, String(c.words || ""))))
             : hk("p", { class: "or-note" }, "None open. Open comments show here beside their code.")));
         const failed = failedChecks(r).length && r.state === "open" && !r.stopped;
         kids.push(hk("div", { class: "hm-acts pr-panel-acts" },
-          failed ? hk("button", { type: "button", class: "btn primary", "data-key": "panel-fix", onclick: () => { wanted[one.id] = "fix"; go(addr(one.id)); } }, "Fix checks") : null,
-          r.state === "open" && !r.stopped ? hk("button", { type: "button", class: "btn", "data-key": "panel-review", onclick: () => { wanted[one.id] = "review"; go(addr(one.id)); } }, "Review") : null,
-          hk("a", { class: "btn", href: addr(one.id), "data-key": "panel-page" }, "Open its page")));
+          failed ? hk("button", { type: "button", class: "btn primary", "data-key": "panel-fix", onclick: () => { wanted[one.id] = "fix"; go(addrOf(one)); } }, "Fix checks") : null,
+          r.state === "open" && !r.stopped ? hk("button", { type: "button", class: "btn", "data-key": "panel-review", onclick: () => { wanted[one.id] = "review"; go(addrOf(one)); } }, "Review") : null,
+          hk("a", { class: "btn", href: addrOf(one), "data-key": "panel-page" }, "Open its page")));
         if (r.state === "open" && !r.stopped) kids.push(hk("p", { class: "or-note" }, "Fix checks and Review show you the message first. Review starts a fresh Reviewer that reports to you. It posts nothing on GitHub."));
       } else if (f && f.err) kids.push(hk("p", { class: "or-note" }, lowerLead(f.err)));
       else kids.push(hk("div", { "aria-busy": "true" }, hk("span", { class: "skel", style: "--w:80%" }), hk("span", { class: "skel", style: "--w:60%" })));
@@ -733,7 +768,7 @@
 
   // ── Keys and Go to ──
   const palette = () => !on() ? [] : [{ text: "Pull requests", where: "Every project's", icon: "branch", keys: "g p", run: () => go("#/prs") },
-    ...((allRows() || {}).open || []).filter((r) => !r.stopped).slice(0, 30).map((r) => ({ text: String(r.title || `#${numberOf(r)}`), where: `#${numberOf(r)} · ${projectOf(r.project).display}`, icon: "branch", run: () => go(addr(r.id)) }))];
+    ...((allRows() || {}).open || []).filter((r) => !r.stopped).slice(0, 30).map((r) => ({ text: String(r.title || `#${numberOf(r)}`), where: `#${numberOf(r)} · ${projectOf(r.project).display}`, icon: "branch", run: () => go(addrOf(r)) }))];
   const keyGroup = () => ["Pull requests", [["g p", "Pull requests"], ["a", "On Pull requests: add one by its link"], ["⌘↵", "Send the message you read"], ["esc", "Cancel the message"]]];
   const chord = () => { if (on()) go("#/prs"); };
 
