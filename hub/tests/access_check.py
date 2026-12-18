@@ -3,24 +3,25 @@
 browser, the cookie, every refusal, what stays open, the signal of a request nobody finished, the undo of a removal,
 files changed outside the hub, a restart, and that a code from the Mac is in no answer, log or file of the hub's.
 
-A real server on a throwaway second instance (port 8761; its preview listener, named 8760, stays off), and the same module in process
+A real server on a throwaway second instance (port 8766 or --port; its preview listener, the next port, stays off but
+for one part that turns it on to check a dev server never sees the device cookie), and the same module in process
 with a clock of its own for what takes minutes (a code running out, ten minutes of starts, an undo's ten seconds).
 The Mac's dialog is never shown: HUB_PAIR_SHOW names a stand-in that writes what it was given to a file in the
 throwaway folder. No Claude, no network, no cost; a made-up git identity.
 
-  /usr/bin/python3 tests/access_check.py      (from hub/)
+  /usr/bin/python3 tests/access_check.py [--port 8766]      (from hub/; everything it writes is in a temporary folder)
 """
-import http.client, importlib, json, os, re, shutil, signal, subprocess, sys, tempfile, time
+import http.client, http.server, importlib, json, os, re, shutil, signal, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 HUB = HERE.parent
-LAB = Path("/private/tmp/claude-502/s/508013870554/scratchpad/p5")
-LAB.mkdir(parents=True, exist_ok=True)
-ROOT = Path(os.path.realpath(tempfile.mkdtemp(prefix="access-check-", dir=LAB)))
+ARGV = sys.argv[1:]
+ROOT = Path(os.path.realpath(tempfile.mkdtemp(prefix="access-check-")))
 HOME, STATE, CONFIG, JOBS = ROOT / "home", ROOT / "state", ROOT / "config.json", ROOT / "jobs"
 KIT = HUB.parent / "agent-memory-kit"
-PORT = 8761
+PORT = int(ARGV[ARGV.index("--port") + 1]) if "--port" in ARGV else 8766
+PREVIEW = PORT + 1
 ORIGIN = f"http://127.0.0.1:{PORT}"
 LOGIN = "you@example.com"
 for folder in (HOME / ".local" / "bin", STATE, JOBS):
@@ -54,7 +55,7 @@ if mode == "wait":
     time.sleep(300)
 """)
 STANDIN.chmod(0o755)
-ENV = {"HOME": str(HOME), "PATH": f"{HOME}/.local/bin:/usr/bin:/bin:/usr/sbin:/sbin", "HUB_PORT": str(PORT), "HUB_PREVIEW_PORT": "8760", "HUB_STATE": str(STATE),
+ENV = {"HOME": str(HOME), "PATH": f"{HOME}/.local/bin:/usr/bin:/bin:/usr/sbin:/sbin", "HUB_PORT": str(PORT), "HUB_PREVIEW_PORT": str(PREVIEW), "HUB_STATE": str(STATE),
        "HUB_TMUX": "agent-hub-orch-p5-check", "HUB_CONFIG": str(CONFIG), "HUB_KIT": str(KIT), "HUB_JOBS": str(JOBS), "AGENT_KIT_NO_SCHEDULE": "1",
        "AGENT_MEMORY_LAUNCHCTL": "none", "HUB_PAIR_SHOW": str(STANDIN), "LANG": "en_US.UTF-8", "TMPDIR": os.environ.get("TMPDIR", "/tmp")}
 
@@ -96,6 +97,22 @@ def call(method, path, body=None, cookie="", ua="Mozilla/5.0 (Macintosh; Intel M
         return a.status, parsed, dict((k.lower(), v) for k, v in got)
     except OSError as error:
         return 0, str(error), {}
+    finally:
+        c.close()
+
+
+def listener(method, path, cookie=""):
+    """The preview listener (the hub's port + 1), as a browser on this Mac reaches it: answers (status, bytes, header pairs)."""
+    c = http.client.HTTPConnection("127.0.0.1", PREVIEW, timeout=10)
+    headers = {"Host": f"127.0.0.1:{PREVIEW}", "Sec-Fetch-Site": "none", "Sec-Fetch-Mode": "navigate"}
+    if cookie:
+        headers["Cookie"] = cookie
+    try:
+        c.request(method, path, None, headers)
+        a = c.getresponse()
+        return a.status, a.read(), a.getheaders()
+    except OSError as error:
+        return 0, str(error).encode(), []
     finally:
         c.close()
 
@@ -147,8 +164,9 @@ def unpaired(answer):
     return answer[0] == 403 and isinstance(answer[1], dict) and answer[1].get("unpaired") is True and answer[1].get("error") == "This browser isn't paired"
 
 
-if subprocess.run(["lsof", "-ti", f"tcp:{PORT}", "-sTCP:LISTEN"], capture_output=True, text=True).stdout.strip():
-    raise SystemExit(f"Port {PORT} is taken (a lab hub's preview listener?): stop it first.")
+for taken in (PORT, PREVIEW):
+    if subprocess.run(["lsof", "-ti", f"tcp:{taken}", "-sTCP:LISTEN"], capture_output=True, text=True).stdout.strip():
+        raise SystemExit(f"Port {taken} is taken: stop what holds it, or give another with --port.")
 
 # An orchestrator session's folder, so the hooks' question (GET /api/orch/<sid>/person?token=) can be asked for real.
 SID = "acce5501"
@@ -399,6 +417,41 @@ print(json.dumps([src, why]))
     CONFIG.write_text(json.dumps(cfg))
     devices_file.unlink()
     check("devices.json deleted while the hub runs: put back, still refused", unpaired(call("POST", "/api/groups", {})) and devices_file.exists())
+
+    # ── 8b. the preview listener ON: a dev server never receives the device cookie, and can't set it ──
+    check("the paired browser turns the browser feature on (the preview listener starts)", call("PUT", "/api/settings", {"feature_browser": True}, cookie=c1)[0] == 200)
+    check("…the listener answers on the next port", bool(wait(lambda: listener("GET", "/__hub/ping")[0] == 200, 10)))
+    seen_dev = []
+
+    class Dev(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            seen_dev.append((self.path, self.headers.get("Cookie", "")))
+            body = b"<!doctype html><title>dev</title><p>a dev server's page"
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Set-Cookie", "hub_device=0123456789abcdef.forgedforgedforgedforgedforgedforgedforged1; Path=/")
+            self.send_header("Set-Cookie", "dev_own=1; Path=/")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *a):
+            pass
+    dev = http.server.HTTPServer(("127.0.0.1", 0), Dev)
+    threading.Thread(target=dev.serve_forever, daemon=True).start()
+    dport = dev.server_address[1]
+    try:
+        s, t, _ = call("GET", f"/api/browser/ticket?port={dport}", cookie=c1)
+        s2, _, h = listener("GET", f"/__hub/go?port={dport}&path=/&t={(t or {}).get('ticket', '')}")
+        jar = "; ".join(v.split(";", 1)[0] for k, v in h if k.lower() == "set-cookie")
+        s3, body, h3 = listener("GET", "/", cookie=f"{jar}; {c1}; hub_key=k")
+        check("a page of a stand-in dev server through the listener, from a paired browser that sends its device cookie", s == 200 and s2 == 302 and s3 == 200 and b"a dev server" in body, (s, t, s2, s3, body[:200]))
+        check("…the dev server never received hub_device (nor the listener's own cookies)", seen_dev and not any("hub_device" in ck or "__hub_" in ck or "hub_key" in ck for _, ck in seen_dev), seen_dev)
+        sets = [v for k, v in h3 if k.lower() == "set-cookie"]
+        check("…and its Set-Cookie: hub_device=… never reaches the browser (its own cookie does)", sets and not any(v.strip().startswith("hub_device") for v in sets) and any(v.startswith("dev_own=") for v in sets), sets)
+    finally:
+        dev.shutdown()
+        call("PUT", "/api/settings", {"feature_browser": False}, cookie=c1)
 
     # ── 9. a restart: a pending pairing is cancelled, the devices are kept ──
     s, a, _ = call("POST", "/api/access/pair/code", {}, cookie=c1)
