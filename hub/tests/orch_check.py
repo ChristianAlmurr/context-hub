@@ -1036,8 +1036,10 @@ try:
     approve_forged(f2)
     served(f2, server="tcp:127.0.0.1:1")
     e = hook(f2, pre("Agent", {"subagent_type": "designer", "prompt": "x"}))
-    attempt("1 residual, said in the README: with the hub not running, the launch hook falls back to the signed file, which a program with the key can forge",
-            lambda: (e is None, e))
+    not_detected = next((p for p in (HUB / "README.md").read_text().split("\n- ") if p.startswith("*Not detected*")), "")
+    attempt("1 LIMIT, not a guard (README 'Not detected' says it): with nothing listening at the hub's address the hooks read the signed copy, so a "
+            "person.json signed with a key the session read is believed. This fails the day that gap closes: then change the README with it",
+            lambda: (e is None and "forge" in not_detected and "hub down" in not_detected, (e, not_detected[:300])))
     unserved()
     # the small-plans switch in meta.json
     SETTINGS["orch_small_plans"] = False

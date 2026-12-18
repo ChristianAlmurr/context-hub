@@ -1801,21 +1801,37 @@ what you decided (approvals, answers, stops, resumes): it keeps its own record, 
 `<state>/orch-ledger/<sid>.json` (signed with the key in `<state>/orch-key`, bound to the session), and writes a signed
 copy, `person.json`, into the session's folder; the copy's signed body names the session (`sid`), and holds the plan
 version and each gate's id, so a copy moved to another session or another gate counts for nothing. The page, the state
-row and evidence come from the server's record. The hooks ask the running hub (`GET /api/orch/<sid>/person?token=`,
-over loopback or its socket, with the owner's login or key from the config as any request needs, the session's id and
-its token); they read `person.json` only when nothing listens at the hub's address (it isn't running), and when the hub
-is there but can't confirm (a wrong token, an error, more than 4 seconds) the launch or the resume is refused, never let
-through. The token is in the session's own environment, so the session can read and replay it: it gets that session's
-decisions, nothing else, and changes nothing.
+row and evidence come from the server's record. The hooks ask the running hub (`GET /api/orch/<sid>/person?token=&nonce=`,
+over loopback or its socket, with the owner's login or key from the config as any request needs, the session's id, its
+token and a fresh random nonce). The hub proves its answer: it sends the answer as text with an HMAC (the same key)
+over the session id, that nonce and the exact text, and the hook checks it before believing a word. So a listener the
+session started at the hub's address (its socket file deleted and bound again, or its port while the hub is down)
+can't stand in for the hub, and an answer of the hub's played back later carries an old nonce: both count as "the hub
+can't confirm". The hooks read `person.json` only when nothing listens at the hub's address (it isn't running); when
+something answers but can't confirm (a wrong token, no proof or a wrong one, an error, more than 4 seconds) the launch,
+the resume or a role's own tool call (whether you stopped it is asked too) is refused, saying why, never let through. The token is in the session's
+own environment, so the session can read and replay it: it gets that session's decisions, nothing else, and changes
+nothing.
 
 - *Prevented*, for a session whose tools are asked about or refused: settings deny Edit (which covers Write; Claude Code
   ignores `Write(path)` rules) on `<state>/orch/**`, `<state>/orch-ledger/**`, `<state>/evidence/**` and the key, and
-  Read of the key and the record. The Bash hook refuses a command that reaches those files, judged by what the shell
-  would reach: `~` and variables expanded, a `cd` followed, braces and globs resolved against the disk, a
-  `--flag=value`'s value, links followed; a folder above the state folder inside your home counts too. Code run inline
-  (`python3 -c`, `bash -c`, `eval`, a heredoc into an interpreter) is refused when it names the state folder,
-  `HUB_STATE`, `HUB_ORCH`, `HUB_ROLES_FILE`, the key or the record. Words are words: `grep -rn HUB_STATE hub/*.py`,
-  `HUB_STATE=/tmp/x python3 …` and `git commit -m "document the orch-key file"` pass.
+  Read of the key and the record. The Bash hook (`hub_shell.py`) refuses a command that reaches those files or the
+  roles' key and record (`roles-key`, `roles-ledger.json`), read as the shell reads it: quoting (`$'…'` too), `~`,
+  variables (`${X:-…}` and the like; set by an assignment, `export`, `declare`, `printf -v`, `read <<<` or a `for`
+  loop), a substitution whose output it can work out (`printf`, `echo`, `pwd`, a heredoc through `cat`, `git rev-parse
+  --show-toplevel`, …), a `cd` (`CDPATH`, `git -C`, `tar -C`), braces and globs against the disk, a `--flag=value`'s or
+  a `src:dst`'s parts, links, and letter case where the file system ignores it (APFS); a folder above the state folder
+  inside your home counts too. Code run inline or piped into an interpreter (`python3 -Ic`, `bash -lc`, `perl -le`,
+  `timeout 9 python3 -c`, `env … python3 -c`, `echo … | python3`, `source <(…)`, `ssh host "…"`, `find -exec`) is read:
+  shell code as commands, other code refused when it names the state folder, `HUB_STATE`, `HUB_ORCH`,
+  `HUB_ROLES_FILE`, a key or a record. It *asks you* (one sentence saying why) when it can't read a command ahead of
+  time inside one that reads or writes files: a word built at run time it can't work out, `eval` of one, code piped in
+  from a command it can't follow; and for a recursive read or write rooted at a folder that holds the state folder,
+  your home and `/` included (`find ~ …`, `grep -r … ~`, `rsync -a ~/ …`, `cat ~/**/…`, `ln -s / …`), unless `find
+  -maxdepth` keeps it shallower. Words are words: `grep -rn HUB_STATE hub/*.py`, `HUB_STATE=/tmp/x python3 …`,
+  `git commit -m "document the orch-key file"`, `echo $(date)` and `cd $(git rev-parse --show-toplevel) && ls` pass;
+  over 117 ordinary commands of a coding session (`orch_check.py`) it asks for 2. The Bash guard is a second line, not
+  the wall: the wall is the hub's own record and its proof.
 - *Detected while the hub runs*, not prevented: a program running as you can write any file of yours, and a session
   allowed to run commands without asking (Skip permissions, or a command you allow) is such a program; inline code can
   build a path from pieces no hook sees, and a script file it wrote isn't read at all. So it can read the key and write
@@ -1823,18 +1839,25 @@ decisions, nothing else, and changes nothing.
   questions (`runs/`, `gates/`, which its scripts write). The hub keeps its record in memory from its start, notes each
   question and run the first time it sees them (each look: the state loop, a page, a hook's question; and `hub_step.py
   wait` tells the running hub the moment it opens a question), compares the files with it each time it looks, and puts
-  back its own: an open question deleted or rewritten, a run deleted, a step taken back, an unanswered wait cleared. The
+  back its own: an open question deleted or rewritten, a run deleted, a step taken back, an unanswered wait cleared, a
+  role you stopped set going again in its run file (its `end`, `stopped_by` or `state`: your stop is decided from the
+  hub's record, `stopped`, asked of the hub as every decision is, so the role's messages and its own tools stay
+  refused, and it never ends finished while your stop holds). The
   session's page shows each change as "Changed outside the hub: not your approval" (`outside` in `GET
   /api/orch/<sid>`), evidence gets a `changed-outside` row by `outside`, and Settings › Health a line
   (`hub_orch.health_row()`). Such an approval or answer never shows as yours and, as far as the hooks are concerned,
   starts or wakes nothing: they ask the hub, which answers from its own record, questions included.
-- *Not detected*: anything written while the hub isn't running. The hub believes its signed record when it starts, and
-  the hooks fall back to `person.json` and the session's files while no hub listens, so a program with the key can forge
-  an approval or an answer then, and it counts (`orch_check.py` shows it, labelled residual). Nor a question the hub
-  never saw: one opened while the hub wasn't running or didn't answer `hub_step.py wait` within 2 seconds, and deleted
-  (or its run's wait cleared) before the hub's next look. The same program can also call the hub's own API as
-  you while it runs (see Access): that is recorded in `person-actions.jsonl` as done in your name, and the hub can't
-  tell it from you.
+- *Not detected*: what a program does once it has read the key. Reading it takes commands that run without asking
+  (Skip permissions, a command you allow), an "ask" you said yes to, or code that builds the path from pieces nothing
+  reads ahead of time (a script file it wrote, inline code that computes the name). With the key and the hub down, it can
+  forge an approval, an answer or a resume in `person.json`, and it counts: the hooks read that copy while no hub
+  listens (`orch_check.py` checks this limit, labelled LIMIT, and fails the day it closes). With the key and the hub on a
+  Unix socket, it can also take the socket's path and answer in the hub's place with a proof of its own making. Without
+  the key, with the hub down: an older signed copy of your own decisions put back (from before you withdrew an
+  approval or stopped a role) counts too. The hub believes its signed record when it starts. Nor a question the hub never
+  saw: one opened while the hub wasn't running or didn't answer `hub_step.py wait` within 2 seconds, and deleted (or its
+  run's wait cleared) before the hub's next look. The same program can also call the hub's own API as you while it runs
+  (see Access): that is recorded in `person-actions.jsonl` as done in your name, and the hub can't tell it from you.
 
 Every session the hub starts is denied Edit on the roles folder beside the config and on `<state>/orch/**`, Read and
 Edit of the roles' and the orchestrator's keys (`roles-key`, `orch-key`), and Edit of their records (`roles-ledger.json`,
@@ -1850,7 +1873,7 @@ hub restarts: everything is in files. A compaction or a resume: `SessionStart` h
 open gates. A role's worktree is removed while it waits: the resumed role and the orchestrator are told, with the
 branch. Two rows that may run at once touch the same files: marked on the plan, and an Edit/Write note tells a role
 when another running role changed that file. Usage runs out: nothing is lost; the plan, runs and gates stay on disk.
-You stop one role or everything: the runs end "stopped", a stopped role's writes and its resume are refused, an open
+You stop one role or everything: the runs end "stopped", a stopped role's tools and its resume are refused, an open
 question stays open, and nothing is deleted. **Resume one role** that ended not finished or stopped: the orchestrator is
 told (now, or at its next hook if busy) to SendMessage that agent id, with why it stopped; a role you stopped may be
 woken from then on (in the hub's record). Refused while its question is open ("Answer its question first": your answer
