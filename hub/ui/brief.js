@@ -242,6 +242,8 @@
         BEGIN.map(([title, help, text, draw]) => h("button", { type: "button", class: "rv-row", onclick: () => { const mineText = tidy(box.value) && !BEGIN.some((b) => b[2] === box.value); box.value = mineText ? `${box.value.trimEnd()}\n\n${text}` : text; box.dispatchEvent(new Event("input")); gap(); box.scrollIntoView({ block: "nearest" }); } }, drawing(draw), h("span", { class: "br-two" }, h("strong", { textContent: title }), h("span", { textContent: help }))))),
       past);
 
+    const tpl = window.hubTemplates ? window.hubTemplates.inBrief({ box, sheet: ask.querySelector(".br-ask"), project: () => name, choose: (to) => { name = to; saved.set("brief.project", name); drawAsk(); loadBook(); } }) : null;  // ui/templates.js
+
     async function begin(more) {
       const task = tidy(box.value);
       if (writing() || begin.busy || !task || !name) return;
@@ -620,8 +622,9 @@
 
     // ── which tab, which brief ──
     const goTab = (id, focus) => { go(id === "playbook" ? "#/brief/playbook" : job && job.state === "done" && job.brief && !job.brief.question ? `#/brief/${job.id}` : "#/brief"); if (focus) requestAnimationFrame(() => { const el = document.getElementById(id === "playbook" ? "br-t-book" : "br-t-write"); if (el) el.focus(); }); };
+    const third = () => (window.hubTemplates ? window.hubTemplates.tabFor(false) : null);  // Templates, while its switch is on (ui/templates.js)
     const drawTabs_ = () => fill(tabs, [["write", "br-t-write", "br-write", "Write a brief"], ["playbook", "br-t-book", "br-book", "Playbook"]].map(([id, at, panel, text]) => h("button", { type: "button", role: "tab", id: at, "aria-controls": panel, "aria-selected": tab === id ? "true" : "false", tabIndex: tab === id ? 0 : -1, textContent: text, onclick: () => goTab(id),
-      onkeydown: (e) => { if (e.key === "ArrowLeft" || e.key === "ArrowRight") { e.preventDefault(); goTab(id === "write" ? "playbook" : "write", true); } } })));
+      onkeydown: (e) => { if (e.key === "ArrowLeft" || e.key === "ArrowRight") { e.preventDefault(); const t3 = tabs.querySelector("#br-t-tpl"); if (t3 && ((id === "write" && e.key === "ArrowLeft") || (id === "playbook" && e.key === "ArrowRight"))) { go("#/brief/templates"); requestAnimationFrame(() => { const el = document.getElementById("br-t-tpl"); if (el) el.focus(); }); } else goTab(id === "write" ? "playbook" : "write", true); } } })), third());
     const sync = () => {
       const at = route().tab || "", next = at === "playbook" ? "playbook" : "write", turned = next !== tab;
       if (turned) {
@@ -648,8 +651,8 @@
       if (got.write && tidy(box.value)) requestAnimationFrame(() => { if (here()) begin(); });
     };
     const seen = new ResizeObserver(() => { if (!here()) return; const was = slim; place(); fit(); if (was !== slim) { if (data) drawBook(); if (stage.startsWith("brief:")) drawWays(); } });
-    page.update = () => { if (stage.startsWith("brief:") && orchWanted() !== orchOn) { stage = ""; drawStage(); } take(); sync(); const moved = settleProject(); if (stage === "ask") { drawAsk(); drawRecent(); } if (moved || loadedFor !== name) { loadedFor = name; loadBook(); } };
-    page.leave = () => { clearTimeout(timer); seen.disconnect(); document.removeEventListener("pointerdown", outside, true); };
+    page.update = () => { if (stage.startsWith("brief:") && orchWanted() !== orchOn) { stage = ""; drawStage(); } take(); sync(); if (tpl) tpl.update(); if (!tabs.querySelector("#br-t-tpl") !== !third()) drawTabs_(); const moved = settleProject(); if (stage === "ask") { drawAsk(); drawRecent(); } if (moved || loadedFor !== name) { loadedFor = name; loadBook(); } };
+    page.leave = () => { if (tpl) tpl.leave(); clearTimeout(timer); seen.disconnect(); document.removeEventListener("pointerdown", outside, true); };
     setTop([tail("Brief"), tabs], [], true);
     edgeCue(tabs)();
     bind(() => stage === "ask" && tab === "write" ? [["⌘↩", "write the brief"]] : orchOn && stage.startsWith("brief:") && tab === "write" ? [["⌘↩", "start"]] : []);
