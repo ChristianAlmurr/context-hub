@@ -16,7 +16,7 @@ The model doesn't change; what a role is given does. The spine only:
 Off (Settings › Features › Learning, or Orchestrator and roles): every /api/learn address is a 404, and nothing is read
 or written. A project in `learning_skip` is left out of everything here.
 """
-import calendar, hashlib, json, os, re, threading, time
+import calendar, difflib, hashlib, json, os, re, threading, time, unicodedata
 from pathlib import Path
 
 import hub_base as base
@@ -184,7 +184,9 @@ def words(now: dict, change: dict) -> dict:
         at = ids.index(change["after"])
         prev, nxt = now["steps"][at], (now["steps"][at + 1]["name"] if at + 1 < len(ids) else "Done means")
         new = _step(after, change["step"]["id"])
-        return {"old": f"After “{prev['name']}”: “{nxt}”", "new": f"After “{prev['name']}”: a new step, “{new['name']}”: {new['do']}"}
+        # Every word Yes writes is here: the name, its id, what it does, what it produces, and its gate with each item.
+        return {"old": f"After “{prev['name']}”: “{nxt}”",
+                "new": f"After “{prev['name']}”: a new step, “{new['name']}” ({new['id']}). {new['do']} It produces: {new['produces']}. Then: {_gate_words(new)}"}
     if op == "step-edit":
         a, b = _step(now, change["step"]), _step(after, change["step"])
         label = STEP_LABEL[change["field"]]
@@ -192,9 +194,16 @@ def words(now: dict, change: dict) -> dict:
     if op == "done-add":
         return {"old": "Done means: " + (" · ".join(now.get("done") or []) or "nothing yet"), "new": "Done means: " + " · ".join(after["done"])}
     if op == "instructions":
-        old = change.get("old") or ""
-        return {"old": f"What it cares about: {old}" if old else "What it cares about: nothing on this yet",
-                "new": f"What it cares about: {change.get('new', '').strip()}" if change.get("new", "").strip() else "What it cares about: these words taken out"}
+        old, now_text = change.get("old") or "", now.get("instructions") or ""
+        if not old:
+            return {"old": "What it cares about: nothing on this yet", "new": f"What it cares about: {change.get('new', '').strip()}"}
+        # The whole line the old words sit in, as it is and as it would be: the page marks the words that change.
+        at = now_text.index(old)
+        start, end = now_text.rfind("\n", 0, at) + 1, now_text.find("\n", at + len(old))
+        end = len(now_text) if end < 0 else end
+        line = now_text[start:end]
+        new_line = line.replace(old, change.get("new", "").strip(), 1)
+        return {"old": f"What it cares about: {line}", "new": f"What it cares about: {new_line}" if new_line.strip() else "What it cares about: this line taken out"}
     if op == "skill":
         if change.get("how") == "step":
             a, b = _step(now, change["step"]), _step(after, change["step"])
@@ -235,14 +244,115 @@ def project_names() -> list:
     return [s.name for s in hub.stores()]
 
 
+HIDDEN = dict.fromkeys(map(ord, "\u00ad\u180e\u200b\u200c\u200d\u200e\u200f\u2060\u2061\u2062\u2063\u2064\ufeff"))
+EMAIL = re.compile(r"[^\s@]+@[^\s@]+\.[^\s@]+")
+URL = re.compile(r"\b[a-z][a-z0-9+.-]*://|\bwww\.", re.I)
+PATH = re.compile(r"(?:^|[\s(\"'“‘`])(?:~/|/[^\s/]+/)")
+
+
+def letters(text: str) -> str:
+    """Letters and digits only, lower case, after NFKC and with zero-width characters taken out: "Harbor_API",
+    "harbor api" and "har\u200bbor-api" all read harborapi."""
+    return "".join(ch for ch in unicodedata.normalize("NFKC", str(text or "")).translate(HIDDEN).casefold() if ch.isalnum())
+
+
 def _names_a_project(text: str, projects: list) -> str:
-    low = text.casefold()
-    return next((p for p in projects if re.search(rf"(?<![a-z0-9-]){re.escape(p.casefold())}(?![a-z0-9-])", low)), "")
+    flat = letters(text)
+    for p in projects:
+        mine = letters(p)
+        if len(mine) >= 4 and mine in flat:
+            return p
+        # A very short name would be found inside ordinary words: for those, the whole word.
+        if mine and len(mine) < 4 and re.search(rf"(?<![^\W_]){re.escape(mine)}(?![^\W_])", re.sub(r"[_\-.\s]+", " ", unicodedata.normalize("NFKC", str(text)).translate(HIDDEN).casefold())):
+            return p
+    return ""
+
+
+def not_for_everywhere(text: str, projects: list) -> str:
+    """Why these words can't go to every project ("" when they can): a project's name, an email address, a web address or
+    a path. A client's name can't be known by code: the person reads the words."""
+    clash = _names_a_project(text, projects)
+    if clash:
+        return f"they name the project {clash}"
+    if EMAIL.search(text):
+        return "they hold an email address"
+    if URL.search(text):
+        return "they hold a web address"
+    if PATH.search(text):
+        return "they hold a path"
+    return ""
+
+
+def weaker(now: dict, change: dict) -> str:
+    """What a change takes away from the checks a role has ("" when it takes nothing): a wait that stops waiting, items
+    gone from a list it checks."""
+    if not isinstance(change, dict) or change.get("op") != "gate":
+        return ""
+    step = next((s for s in now.get("steps") or [] if s.get("id") == change.get("step")), None)
+    if step is None:
+        return ""
+    if step.get("gate") == "wait" and change.get("gate") != "wait":
+        return f"“{step.get('name')}” would no longer wait for you"
+    if step.get("gate") == "check" and change.get("gate") == "check":
+        kept = {" ".join(str(i).split()).casefold() for i in change.get("list") or [] if isinstance(i, str)}
+        gone = [i for i in step.get("checklist") or [] if i.casefold() not in kept]
+        if gone:
+            return f"“{step.get('name')}” would no longer check {' · '.join(gone)}"
+    return ""
+
+
+_FIXED = re.compile(r"^(## .*|Do them in order\.|Your final message gives each of these as proof:|Before you record it, check each of these, .*|Then wait for the person\.)$")
+_PIECES = (re.compile(r"^(.*) \(step ([a-z0-9-]+)\)$"), re.compile(r"^- (.*)$"), re.compile(r"^It must produce: (.*)$"),
+           re.compile(r"^Open the (.+) skill for this step, with the Skill tool, when you get here\.$"),
+           re.compile(r"^Wait for the person only if (.*)\. Otherwise record it as done and carry on\.$"))
+_NAMES = (re.compile(r"^Read in full at your start: (.*)\.$"), re.compile(r"^You may use: (.*)\. Open one with the Skill tool when you need it\.$"))
+
+
+def _role_lines(r: dict) -> list:
+    return [re.sub(r"^\d+\. ", "", line.strip()) for line in hub_roles.render(r, hub=False, skills=True).split("\n")]
+
+
+def unshown(now: dict, after: dict, shown: str) -> str:
+    """The first words Yes would write into the role that the page doesn't show ("" when it shows them all): each line the
+    role's own text gains, less the hub's fixed wording, must be in the shown new words."""
+    seen = " ".join(shown.split()).casefold()
+    was, will = _role_lines(now), _role_lines(after)
+    had = {n for line in was for m in (p.match(line) for p in _NAMES) if m for n in m[1].split(", ")}  # skills named already
+    for tag, _a, _b, j1, j2 in difflib.SequenceMatcher(None, was, will, autojunk=False).get_opcodes():
+        for line in will[j1:j2] if tag in ("insert", "replace") else []:
+            if not line or _FIXED.match(line):
+                continue
+            pieces = next((list(m.groups()) for m in (p.match(line) for p in _PIECES) if m), None)
+            if pieces is None:
+                named = next((m for m in (p.match(line) for p in _NAMES) if m), None)
+                pieces = [n for n in named[1].split(", ") if n not in had] if named else [line]
+            for piece in pieces:
+                if " ".join(piece.split()).casefold() not in seen:
+                    return piece
+    return ""
+
+
+_ROWS = {}
+
+
+def rows_in(path: Path) -> list:
+    """One project's evidence rows, read once and kept while the file is as it was (its time and size)."""
+    try:
+        st = path.stat()
+    except OSError:
+        _ROWS.pop(str(path), None)
+        return []
+    held = _ROWS.get(str(path))
+    if held and held[0] == (st.st_mtime_ns, st.st_size):
+        return held[1]
+    found = [r for r in hub_orch.lines_of(path) if isinstance(r, dict)]
+    _ROWS[str(path)] = ((st.st_mtime_ns, st.st_size), found)
+    return found
 
 
 def _evidence_lines(project: str, rid: str, tokens: list) -> list:
     """The cases the item names, as sentences the hub can stand behind: from its own evidence rows, never the dream's words."""
-    rows = [r for r in hub_orch.lines_of(STATE / "evidence" / f"{project}.jsonl") if isinstance(r, dict)]
+    rows = rows_in(STATE / "evidence" / f"{project}.jsonl")
     out, seen = [], set()
     for token in tokens[:8]:
         token = token.strip()
@@ -280,7 +390,28 @@ def _stamp(*parts) -> str:
     return hashlib.sha256(json.dumps(parts, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:16]
 
 
-def proposal_of(project: str, file: str, written, item: dict, lines: list, projects: list) -> dict:
+def answers() -> dict:
+    """The hub's own record of the person's answers, by project, proposal file and item id. An `answered:` line in a
+    proposal is only a copy for reading: a dream could write one, so it never counts as an answer here."""
+    try:
+        found = json.loads((STATE / "learning" / "answers.json").read_text())
+    except (OSError, ValueError):
+        return {}
+    return found if isinstance(found, dict) else {}
+
+
+def answer_key(project: str, file: str, item: str) -> str:
+    return f"{project}/{file}/{item}"
+
+
+def _note_answer(project: str, p: dict, said: str):
+    held = answers()
+    held[answer_key(project, p["proposal"], p["id"])] = {"said": said, "at": int(time.time())}
+    (STATE / "learning").mkdir(parents=True, exist_ok=True)
+    _write(STATE / "learning" / "answers.json", held)
+
+
+def proposal_of(project: str, file: str, written, item: dict, lines: list, projects: list, said_already: dict = None) -> dict:
     d = _details(lines, item["line"])
     named = ROLE_TARGET.match(item.get("file") or "")
     rid = named[1] if named else ""
@@ -288,9 +419,11 @@ def proposal_of(project: str, file: str, written, item: dict, lines: list, proje
     p = {"id": item["id"], "project": project, "proposal": file, "role": rid, "name": rid, "title": item.get("quote") or "", "why": d.get("why", ""),
          "seen": d.get("seen", ""), "row": d.get("row", ""), "old": "", "new": "", "also": [], "evidence": _evidence_lines(project, rid, re.split(r"[,;]\s*", d.get("evidence", ""))),
          "size": None, "scope_default": "project", "stale": False, "stale_why": "", "can": {"project": False, "everywhere": False, "why_not": ""},
-         "written": written, "watch": watch, "version": None, "changed_since": False}
-    if d.get("answered"):
-        p["said"] = "yes" if d["answered"].startswith("yes") else "no"
+         "written": written, "watch": watch, "version": None, "changed_since": False, "weaker": ""}
+    answered = (said_already or {}).get(answer_key(project, file, item["id"]))
+    if isinstance(answered, dict) and answered.get("said") in ("yes", "no"):
+        p["said"] = answered["said"]
+    p["_change"] = change
     held = hub_roles._state(rid) if rid and rid in hub_roles.ids() else None
     role = hub_roles._usable(held)[0] if held else None
     if role is None:
@@ -312,7 +445,15 @@ def proposal_of(project: str, file: str, written, item: dict, lines: list, proje
                 now = apply(now, more)
             limit = here.get("limit", hub_roles.LIMIT)
             p["size"] = {"used": hub_roles.size(here), "limit": limit, "after": hub_roles.size(after)}
-            if p["size"]["after"] > limit:
+            p["weaker"] = weaker(here, change)
+            hidden = unshown(here, after, " ".join([p["new"]] + [a["new"] for a in p["also"]]))
+            if _editable(after) == _editable(here):
+                p.update(stale=True, stale_why="Nothing would change: the role says this already.")
+            elif any(weaker(here, more) for more in change.get("also") or []):
+                p.update(stale=True, stale_why="This can't be applied: what it also changes takes away a check, and that is never made to make room.")
+            elif hidden:
+                p.update(stale=True, stale_why=f"This can't be applied: it would write words into the role that aren't shown here (“{hidden[:80]}”).")
+            elif p["size"]["after"] > limit:
                 p.update(stale=True, stale_why=f"It would take the {p['name']} to {p['size']['after']:,} characters, over its limit of {limit:,}.")
             else:
                 hub_roles.check({k: after[k] for k in hub_roles.EDITABLE if k in after}, rid=rid)
@@ -323,16 +464,34 @@ def proposal_of(project: str, file: str, written, item: dict, lines: list, proje
     if not p["stale"]:
         p["can"]["project"] = True
         try:
+            # Everywhere only when the role there reads the same for this change: the words shown are the words written.
+            same = words(role, change) == said and [words(r0, m) for r0, m in _walk(role, change.get("also") or [])] == p["also"]
             apply(role, change)
-            p["can"]["everywhere"] = True
+            p["can"]["everywhere"] = bool(same)
+            if not same:
+                p["can"]["why_not"] = f"Everywhere, the {p['name']} reads differently, so this fits only {project}."
         except Refused:
             p["can"]["why_not"] = f"Everywhere, the {p['name']} reads differently, so this fits only {project}."
         shown = " ".join([p["new"]] + [a["new"] for a in p["also"]])
-        clash = _names_a_project(shown, projects)
-        if clash and p["can"]["everywhere"]:
-            p["can"].update(everywhere=False, why_not=f"The new words name the project {clash}, so they can change it only there.")
-    p["stamp"] = _stamp(p["id"], p["version"], p["old"], p["new"], p["also"], hub_roles._project_state(rid, project)["version"])
+        why_not = not_for_everywhere(shown, projects)
+        if why_not and p["can"]["everywhere"]:
+            p["can"].update(everywhere=False, why_not=f"The new words can change it only in {project}: {why_not}.")
+    p["plain"] = not not_for_everywhere(f"{p['title']} {p['why']}", projects)  # the title and why may travel with an everywhere yes
+    p["stamp"] = _stamp(p["id"], p["version"], p["old"], p["new"], p["also"], p.get("weaker") or "", hub_roles._project_state(rid, project)["version"], change)
     return p
+
+
+def _walk(role: dict, more: list):
+    """Each of `also`'s changes with the role as it is when that change comes."""
+    out, now = [], role
+    for m in more:
+        out.append((now, m))
+        now = apply(now, m)
+    return out
+
+
+def public(p: dict) -> dict:
+    return {k: v for k, v in p.items() if not k.startswith("_")}
 
 
 def proposals_of(project: str) -> list:
@@ -346,11 +505,11 @@ def proposals_of(project: str) -> list:
         return []
     try:
         dream = hub.read_dream(project, held["name"])
-        lines = (store / "dreams" / held["name"]).read_text(errors="ignore").split("\n")
+        lines = (store / "dreams" / held["name"]).read_text(errors="ignore").splitlines()  # as hub_data.parse_proposal splits it
     except (Refused, OSError):
         return []
-    projects = project_names()
-    return [proposal_of(project, held["name"], held.get("written"), item, lines, projects)
+    projects, said = project_names(), answers()
+    return [proposal_of(project, held["name"], held.get("written"), item, lines, projects, said)
             for section in dream.get("sections", []) if section.get("kind") == "roles" for item in section.get("items", [])]
 
 
@@ -365,7 +524,7 @@ def all_proposals() -> list:
 
 
 def listing() -> dict:
-    found = all_proposals()
+    found = [public(p) for p in all_proposals()]
     return {"proposals": found, "waiting": sum(1 for p in found if not p.get("said"))}
 
 
@@ -380,7 +539,7 @@ def rows_all() -> list:
     for path in paths:
         if path.stem in away:
             continue
-        out += [r for r in hub_orch.lines_of(path) if isinstance(r, dict) and isinstance(r.get("kind"), str)]
+        out += [r for r in rows_in(path) if isinstance(r.get("kind"), str)]
     return out
 
 
@@ -442,15 +601,18 @@ def title_of(sid) -> str:
         meta = json.loads((hub.META / f"{sid}.json").read_text())
     except (OSError, ValueError):
         return ""
-    return str(meta.get("title") or "")[:120] if isinstance(meta, dict) else ""
+    title = " ".join(str(meta.get("title") or "").split()) if isinstance(meta, dict) else ""
+    return title if len(title) <= 80 else title[:79].rstrip() + "…"
 
 
 def since(lesson: dict, rows: list) -> dict:
+    """The runs that started after the yes (a run under way then had the role as it was), at the lesson's version or
+    later, in its project when it was said yes to in one project."""
     after = (lesson.get("from") or {}).get("at") or 0
-    mine = [r for r in rows if r.get("role") == lesson.get("role") and (base_at(r) or 0) >= after
-            and (lesson.get("scope") != "project" or r.get("project") == lesson.get("project"))
-            and (lesson.get("scope") == "project" or not isinstance(r.get("version"), int) or r["version"] >= (lesson.get("version") or 0))]
-    cases = [{"at": run["first"], "project": run["project"], "run": run["run"], "came_back": returned(run, lesson.get("watch"))} for run in runs_of(mine) if ending(run)]
+    mine = [r for r in rows if r.get("role") == lesson.get("role") and (lesson.get("scope") != "project" or r.get("project") == lesson.get("project"))]
+    runs = [run for run in runs_of(mine) if run["first"] >= after
+            and all(not isinstance(r.get("version"), int) or r["version"] >= (lesson.get("version") or 0) for r in run["rows"])]
+    cases = [{"at": run["first"], "project": run["project"], "run": run["run"], "came_back": returned(run, lesson.get("watch"))} for run in runs if ending(run)]
     return {"runs": len(cases), "came_back": sum(c["came_back"] for c in cases), "cases": cases}
 
 
@@ -498,7 +660,7 @@ def lessons_of(rid: str, rows: list) -> list:
             found = json.loads(path.read_text())
         except (OSError, ValueError):
             continue
-        if not isinstance(found, dict) or found.get("role") != rid or (found.get("scope") == "project" and found.get("project") in away):
+        if not isinstance(found, dict) or found.get("role") != rid or found.get("reopened") or (found.get("scope") == "project" and found.get("project") in away):
             continue
         count = since(found, rows)
         out.append({**found, "since": count, "words": help_words(count)})
@@ -509,7 +671,7 @@ def for_role(rid: str) -> dict:
     if not isinstance(rid, str) or not hub_roles.ID.match(rid) or rid not in hub_roles.ids():
         raise NotHere("There's no role called that.")
     rows = rows_all()
-    return {"proposals": [p for p in all_proposals() if p["role"] == rid], "doing": doing(rid, rows), "lessons": lessons_of(rid, rows)}
+    return {"proposals": [public(p) for p in all_proposals() if p["role"] == rid], "doing": doing(rid, rows), "lessons": lessons_of(rid, rows)}
 
 
 # ── the person's answers ──
@@ -533,7 +695,7 @@ def _mark(project: str, p: dict, yes: bool, said: str):
     path = hub.open_only(store, p["proposal"], "answered")
     with hub.write_lock:
         text = path.read_text()
-        lines = text.split("\n")
+        lines = text.splitlines(keepends=True)  # the same lines hub_data.parse_proposal counts, each kept as it was
         item = next((i for s in hub.parse_proposal(text)["sections"] if s["kind"] == "roles" for i in s["items"] if i["id"] == p["id"]), None)
         if item is None:
             raise Refused("That proposal changed. Open the role again.", reason="gone")
@@ -541,12 +703,15 @@ def _mark(project: str, p: dict, yes: bool, said: str):
         j = at + 1
         while j < len(lines) and lines[j].startswith("      "):
             if lines[j].strip().startswith(kit.ANSWERED):
-                raise Refused("You answered this already.", reason="answered")
+                del lines[j]  # not the hub's (its own record is answers.json, and this item has no answer there): a dream's line goes
+                continue
             j += 1
         lines[at] = re.sub(r"^- \[[ xX]\]", "- [x]" if yes else "- [ ]", lines[at], count=1)
-        lines.insert(j, f"      {kit.ANSWERED} {said}")
+        if j and not lines[j - 1].endswith(("\n", "\r")):
+            lines[j - 1] += "\n"
+        lines.insert(j, f"      {kit.ANSWERED} {said}\n")
         spare = path.with_name(path.name + ".tmp")
-        spare.write_text("\n".join(lines))
+        spare.write_text("".join(lines))
         os.replace(spare, path)
 
 
@@ -568,12 +733,16 @@ def yes(project: str, item: str, body: dict) -> dict:
         if scope == "everywhere" and not p["can"]["everywhere"]:
             raise Refused(p["can"]["why_not"] or "This can change the role only in this project.", reason="scope")
         rid = p["role"]
-        change = _json(_details_of(project, p)["change"])
+        change = p["_change"]  # the very change the stamp was made from: one read
         held = hub_roles._state(rid)
         role, why_not = hub_roles._usable(held)
         if role is None:
             raise Refused(why_not)
-        why = f"{p['title']}"[:150] + f" (the dream's proposal {p['proposal']})"
+        # The why goes to History, and an everywhere lesson to every project's dream: a title that names a project, an
+        # address or a path stays out of those, and the hub's own sentence stands in for it.
+        plain = scope == "project" or p.get("plain")
+        stand_in = time.strftime("From a dream, %-d %B %Y", time.localtime())
+        why = (f"{p['title']}"[:150] if plain else stand_in) + f" (the dream's proposal {p['proposal']})"
         if scope == "everywhere":
             after = apply(role, change)
             answer = hub_roles.save(rid, {"base": held["version"], "role": _editable(after), "why": why}, source="dream")
@@ -590,24 +759,55 @@ def yes(project: str, item: str, body: dict) -> dict:
             version, before = held["version"], held["version"]
         at = time.time()
         where = "everywhere" if scope == "everywhere" else f"in {project}"
+        _note_answer(project, p, "yes")
         _mark(project, p, True, f"yes in the hub, {where}, version {version if scope == 'everywhere' else own_now}")
         lid = f"l{int(at * 1000)}"
         lesson = {"id": lid, "role": rid, "name": p["name"], "version": version, "before": before, "scope": scope, **({"project": project, "own_version": own_now, "own_before": own_before} if scope == "project" else {}),
-                  "what": p["title"], "from": {"project": project, "proposal": p["proposal"], "at": int(at), "item": p["id"], "why": p["why"], "seen": p["seen"]},
+                  "what": p["title"] if plain else stand_in, "from": {"project": project, "proposal": p["proposal"], "at": int(at), "item": p["id"], "why": p["why"] if plain else "", "seen": p["seen"]},
                   "watch": p["watch"] if isinstance(p["watch"], dict) else {}}
         folder().mkdir(parents=True, exist_ok=True)
         _write(folder() / f"{lid}.json", lesson)
     said = (f"The {p['name']} is at version {version}. New sessions use it; running ones keep theirs." if scope == "everywhere"
-            else f"In {project} the {p['name']} has the change now (its own version {own_now}). New sessions there use it; running ones keep theirs.")
-    return {"role": rid, "version": version, "lesson": {**lesson, "since": {"runs": 0, "came_back": 0, "cases": []}, "words": help_words({"runs": 0, "came_back": 0})}, "said": said}
+            else f"In {project} the {p['name']} has the change now. New sessions there use it; running ones keep theirs.")
+    return {"role": rid, "version": version, "weaker": p.get("weaker") or "", "lesson": {**lesson, "since": {"runs": 0, "came_back": 0, "cases": []}, "words": help_words({"runs": 0, "came_back": 0})}, "said": said}
 
 
-def _details_of(project: str, p: dict) -> dict:
-    lines = (hub.store_of(project) / "dreams" / p["proposal"]).read_text(errors="ignore").split("\n")
-    item = next((i for s in hub.parse_proposal("\n".join(lines))["sections"] if s["kind"] == "roles" for i in s["items"] if i["id"] == p["id"]), None)
-    if item is None:
-        raise Refused("That proposal changed. Open the role again.", reason="gone")
-    return _details(lines, item["line"])
+def _reopen(project: str, file: str, item: str) -> bool:
+    """Undo after a yes: the item waits again, as before the press, while its proposal is the open one. The hub's answer
+    goes, the tick and the `answered:` copy come out of the proposal. False when that can't be done (the proposal was
+    applied or dismissed, or the item is no longer in it)."""
+    key = answer_key(project, file, item)
+    held = answers()
+    if not isinstance(held.get(key), dict) or held[key].get("said") != "yes" or not ITEM_ID.match(str(item or "")):
+        return False
+    try:
+        store = hub.store_of(project)
+        record = kit.record_of(store)
+        if not any(r["state"] == "open" and r["name"] == file for r in record["proposals"]):
+            return False
+        path = hub.open_only(store, file, "answered")
+    except (Refused, OSError):
+        return False
+    with hub.write_lock:
+        text = path.read_text()
+        lines = text.splitlines(keepends=True)
+        found = next((i for s in hub.parse_proposal(text)["sections"] if s["kind"] == "roles" for i in s["items"] if i["id"] == item), None)
+        if found is None:
+            return False
+        at = found["line"]
+        j = at + 1
+        while j < len(lines) and lines[j].startswith("      "):
+            if lines[j].strip().startswith(kit.ANSWERED):
+                del lines[j]
+                continue
+            j += 1
+        lines[at] = re.sub(r"^- \[[xX]\]", "- [ ]", lines[at], count=1)
+        spare = path.with_name(path.name + ".tmp")
+        spare.write_text("".join(lines))
+        os.replace(spare, path)
+        held.pop(key, None)
+        _write(STATE / "learning" / "answers.json", held)
+    return True
 
 
 def _write(path: Path, data: dict):
@@ -621,6 +821,7 @@ def no(project: str, item: str, body: dict = None) -> dict:
     hub.the_person("answer a role proposal")
     with _lock:
         p = _find(project, item)
+        _note_answer(project, p, "no")
         _mark(project, p, False, "no in the hub")
     hub.record_action(project, "role-no", f"Said no to a change to the {p['name']}: {p['title']}")
     return {"said": f"The {p['name']} stays as it was. The same proposal won't come back unless it happens again."}
@@ -658,9 +859,13 @@ def undo(lid: str, body: dict = None) -> dict:
             answer = hub_roles.back(rid, {"version": lesson.get("before"), "base": held["version"]})
             version = answer["version"]
             said = f"The {name} is back to version {lesson.get('before')}, as version {version}. Nothing is lost."
-        lesson["undone"] = int(time.time())
+        came = lesson.get("from") or {}
+        reopened = _reopen(came.get("project"), came.get("proposal"), came.get("item"))
+        if reopened:
+            said = f"Taken back. The {name} is as it was."
+        lesson.update(undone=int(time.time()), reopened=reopened)
         _write(path, lesson)
-    return {"said": said, "role": rid, "version": version, "lesson": lid}
+    return {"said": said, "role": rid, "version": version, "lesson": lid, "reopened": reopened}
 
 
 def route(method, parts, query, body):

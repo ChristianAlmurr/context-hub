@@ -667,8 +667,9 @@ two projects, the lesson's motion moment, Home's "What happened" lines.
   are numbered on. Without it the template is byte for byte as before. The instructions for using `_roles.md` are at its
   own head, and `dream.md` points at it in one sentence (it is held under 19,000 bytes). `_roles.md` also carries rows of
   no role (a pull request's) under "Not tied to a role".
-- **More of `p`.** `stamp` (a hash of the item, the role's version, the old and new words, `also` and the project's own
-  version), `stale_why`, `can.why_not`, `changed_since` (the role's `changed` is after the proposal's `written`),
+- **More of `p`.** `stamp` (a hash of the item, the role's version, the old and new words, `also`, `weaker`, the
+  change itself and the project's own version; the yes applies that very change, from the same read), `weaker` (what
+  the change takes away from the role's checks, or ""), `plain` (the title and why pass the everywhere check), `stale_why`, `can.why_not`, `changed_since` (the role's `changed` is after the proposal's `written`),
   `version`, `written`, `watch`. `also[]` is `[{old, new}]` per extra change. `evidence[]` is `[{text, at, session,
   link}]`, made by the hub from its own evidence rows matched by the item's session ids, dates or run ids; never the
   dream's words. A token it can't find is said so. `link` is `#/s/<session>` only when that session is known here.
@@ -676,12 +677,21 @@ two projects, the lesson's motion moment, Home's "What happened" lines.
   item, an answered one (`reason: "answered"`), one whose proposal closed (`"gone"`) and one of a project in
   `learning_skip` are refused. **Everywhere** is refused (`reason: "scope"`) when the change doesn't fit the role as it is
   everywhere (it fits only that project's own version) or its new words name a hub project.
-- **The dream's ledger** is the proposal itself: the hub writes `      answered: yes in the hub, <where>, version <n>`
+- **The person's answers** are the hub's own file, `<state>/learning/answers.json`: `{"<project>/<proposal>/<item>":
+  {said, at}}`. `p.said` comes from it alone. Undo of a yes while that proposal is open removes the answer, unticks the
+  item and takes the `answered:` copy out (`reopened: true` in its answer, and the lesson, marked `reopened`, is no
+  longer listed); once the proposal is applied or dismissed it can't reopen (`reopened: false`).
+- **The dream's ledger** reads a copy in the proposal: the hub writes `      answered: yes in the hub, <where>, version <n>`
   under the item and ticks it, or `      answered: no in the hub` and leaves it unticked (under the store's write lock,
   open proposals only). `answered:` lines are left out of the kit's and the hub's item ids. When the proposal is
   applied or dismissed, the kit's record drops an answered yes, counts an answered no as one of the item's noes, and
   carries an unanswered role item to the next dream without a no (it isn't the person's no); none of them waits in the
-  record. The Dreams page's tick refuses a line under `## Roles`.
+  record. A role item's noes are held against `dream_proposal.role_key` (role, op, step, and the change's words in
+  letters and digits), not its title. The Dreams page's tick refuses a line under `## Roles`. A dream's own
+  `answered:` line is replaced by the hub's when the person answers. The hub reads a proposal's lines with
+  `splitlines()`, as `hub_data.parse_proposal` counts them.
+- **Seen once** passes `proposal_check` only with `seen: 1/N` and a line of its own: `corrected: "<the person's words,
+  quoted>"` or `severe: <why>`.
 - **Lesson `l`** also holds `name`, and for a project's change `own_version` and `own_before`. **Undo** of a project's
   change goes back to `own_before` through `hub_roles.project_back`, or clears the project's version
   (`hub_roles.clear_project`) when there was none; of an everywhere change through `hub_roles.back` to `before`. Either is
@@ -691,7 +701,10 @@ two projects, the lesson's motion moment, Home's "What happened" lines.
   (`run-not-finished`, `run-stopped`), accepted the first time (`run-finished`). A run with none of those is not counted.
   `since.runs` isn't capped at ten: the sentence goes on counting ("It hasn't come back in 12 runs"), the squares show
   the last 20. Ten runs or more: "14 runs. 9 were accepted the first time, 3 were sent back, 2 you changed." Rows of a
-  project in `learning_skip` are never read.
+  project in `learning_skip` are never read. A lesson counts a run only when the run's first row is after the yes and
+  each of its rows is at the lesson's version or later (evidence rows carry the role's version, not a project's own,
+  so a project's lesson is held to the time of the yes). A bad line in an evidence file is skipped alone
+  (`hub_orch.lines_of`), and `hub_orch.append_line` starts on a fresh line after a file cut off mid-line.
 
 ## Phase 4. Templates
 
