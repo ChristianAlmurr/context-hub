@@ -481,6 +481,20 @@ Changed after the second review (pages and fixes):
   it reads the command as words and asks for any `gh` call outside a short list that only reads, and for any
   `git push` that is not a plain push of the current branch. What it still can't see is in `hub/README.md`.
 
+Shapes the tracker added while building the list above (additive):
+- `POST …/send` without a `stamp` answers 400 ("A send carries the stamp its message came with"); with one that no
+  longer matches, 409 `{error, changed: true}`, also when a ticked comment is no longer on it.
+- `requests[]` rows also keep `text` (the person's words, for evidence), `why` (with `failed`), and the hub's own
+  bookkeeping while queued (`give`, `given`, `snippet`, `from`, `logged`): the pages need only `state` and `why`.
+- `to.busy` may be `"asking"` (a question or permission prompt on its screen), with `can_send: false` and a `text`
+  that says so. A send to an open idle session with no prompt on its screen is refused with a sentence, nothing recorded.
+- `to` may be `{how: "session", session: <the follow-up session an earlier request started>}`, its `text` saying
+  "To the follow-up session an earlier request started", while that session is open or resumable.
+- `checks[]` may carry `log_tries` (fetches tried, three at most) and `cancelled: true` (a run cancelled; after a
+  failure it is not a new one). The record keeps `failing` `{key: since}`, so a check that failed and passes after a
+  pass with no checks still says it passed after failing.
+- A record file whose times aren't numbers is read as unreadable (left as it is, said once in the log).
+
 `/api/state`: a session's row carries `prs: [row]` when it has any, and the state carries `prs: {waiting, open}`. Both
 come from memory; a page's poll never starts `gh`.
 

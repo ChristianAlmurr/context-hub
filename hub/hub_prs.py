@@ -19,7 +19,7 @@ the session that made it.
 Everything GitHub or a transcript supplied is text from outside: the pages set it as text, and an agent only gets it in
 a fenced file (attach/), never in the message.
 """
-import contextlib, json, os, re, secrets, subprocess, threading, time
+import contextlib, hashlib, json, os, re, secrets, shlex, subprocess, threading, time
 from pathlib import Path
 
 import hub_base
@@ -64,6 +64,8 @@ FIX = {"no-gh": "Install the GitHub command line (brew install gh), then sign in
 READY_WAIT = 90           # seconds a resumed session has to show Claude's input before a request gives up on it
 AGAIN = 5                 # seconds within which the same request pressed twice answers the first one
 PING_AGE = 24 * 3600      # an event not yet pinged (the hub stopped mid-pass) is pinged after a restart, up to this old
+SETTLE = 60               # seconds a session may sit idle with pasted words it didn't take before the request fails
+LOG_TRIES = 3             # a failed check's log is asked for on this many passes at most
 
 # Seams for the tests: a setting's value, and how words reach a session (sid, text) -> None.
 SETTING = None
@@ -77,6 +79,10 @@ _force = set()        # ids asked about now by the person (…/check)
 _recent = {}          # (id, kind, text) -> (at, answer): a second press of the same request
 _states = {}          # session id -> (state, at), from the last /api/state (hub_data.sessions_state's own reading)
 _origins = {}         # folder -> (at, "https://host/owner/repo" lowercased, or "")
+_unreadable = {}      # path -> mtime of a record file already said to be unreadable
+_send_gates = {}      # id -> a lock: one send at a time per pull request
+_delivering = set()   # (id, at) of requests this process is still handing over (waiting for a resumed session)
+_idle = {}            # (id, at) -> since when the session sat idle without taking pasted words
 
 
 # ── the switch ──
@@ -180,7 +186,10 @@ def records() -> list:
             kept = _cache.get(path)
             if not kept or kept[0] != stamp:
                 rec = read_json(path)
-                if not isinstance(rec, dict) or not isinstance(rec.get("id"), str) or rec["id"].count("/") != 3:
+                if not isinstance(rec, dict) or not isinstance(rec.get("id"), str) or rec["id"].count("/") != 3 or not _sane(rec):
+                    if _unreadable.get(path) != stamp:  # said once per change of the file, never each pass
+                        _unreadable[path] = stamp
+                        print(f"error: pull requests: {path.name} can't be read as a record, so it is left as it is", flush=True)
                     continue
                 fixed = _canonical(rec, path)
                 if fixed is None:
@@ -195,6 +204,18 @@ def records() -> list:
         for gone in [p for p in _cache if p not in seen]:
             _cache.pop(gone, None)
     return out
+
+
+def _sane(rec: dict) -> bool:
+    """Every time in it is a number (or absent), and its lists are lists: anything else is a file the hub didn't write."""
+    number = lambda v: v is None or (isinstance(v, (int, float)) and not isinstance(v, bool))
+    if not all(number(rec.get(k)) for k in ("first_seen", "asked_at", "answered_at", "ended_at", "stopped", "number")):
+        return False
+    for key in ("events", "requests", "checks", "comments", "reviews", "sessions"):
+        if rec.get(key) is not None and not isinstance(rec.get(key), list):
+            return False
+    return all(isinstance(e, dict) and number(e.get("at")) for e in rec.get("events") or []) and \
+        all(isinstance(r, dict) and number(r.get("at")) for r in rec.get("requests") or [])
 
 
 def record(rid: str):
@@ -542,7 +563,7 @@ def read_pr(pr: dict) -> dict:
     rollup = commit.get("statusCheckRollup") if isinstance(commit.get("statusCheckRollup"), dict) else {}
     checks, keys = [], {}
     for node in _nodes(rollup.get("contexts")):
-        workflow = ""
+        workflow, cancelled = "", False
         if node.get("__typename") == "StatusContext":
             word = {"SUCCESS": "passed", "FAILURE": "failed", "ERROR": "failed", "PENDING": "running", "EXPECTED": "running"}.get(node.get("state"))
             name, link, at, job = _s(node.get("context")), _s(node.get("targetUrl"), 500), _s(node.get("createdAt"), 40), None
@@ -555,6 +576,7 @@ def read_pr(pr: dict) -> dict:
                 word = {"SUCCESS": "passed", "NEUTRAL": "passed", "SKIPPED": "passed", "FAILURE": "failed", "TIMED_OUT": "failed",
                         "CANCELLED": "failed", "ACTION_REQUIRED": "failed", "STARTUP_FAILURE": "failed", "STALE": "failed"}.get(conclusion)
             name, link, at, job = _s(node.get("name")), _s(node.get("detailsUrl"), 500), _s(node.get("completedAt") or node.get("startedAt"), 40), _num(node.get("databaseId"))
+            cancelled = status == "COMPLETED" and conclusion == "CANCELLED"
             suite = node.get("checkSuite") if isinstance(node.get("checkSuite"), dict) else {}
             app = _s((suite.get("app") or {}).get("slug") if isinstance(suite.get("app"), dict) else "", 100)
             run = suite.get("workflowRun") if isinstance(suite.get("workflowRun"), dict) else {}
@@ -565,7 +587,7 @@ def read_pr(pr: dict) -> dict:
             if keys[key] > 1:
                 key = f"{key}#{keys[key]}"
             checks.append({"name": name, "key": key, "state": word, "at": at, "link": link if link.startswith("https://") else "",
-                           **({"workflow": workflow} if workflow else {}), **({"job": job} if job else {})})
+                           **({"workflow": workflow} if workflow else {}), **({"job": job} if job else {}), **({"cancelled": True} if cancelled else {})})
     comments = []
     for thread in _nodes(pr.get("reviewThreads")):
         for c in _nodes(thread.get("comments")):
@@ -618,6 +640,7 @@ def apply(rec: dict, got: dict, login: str) -> list:
         return False
 
     olds = [c for c in rec.get("checks") or [] if isinstance(c, dict) and c.get("name")]
+    failing = {k: v for k, v in (rec.get("failing") or {}).items() if isinstance(k, str)} if isinstance(rec.get("failing"), dict) else {}
     old_checks = {c["key"]: c for c in olds if c.get("key")}
     by_name = {}
     for c in olds:
@@ -630,20 +653,28 @@ def apply(rec: dict, got: dict, login: str) -> list:
             same = by_name.get(c["name"]) or []
             before = same[0] if len(same) == 1 else {}
         mark = c.get("job") or c["at"] or got["head"][:12]
-        failed_before = before.get("state") == "failed" or bool(before.get("failed_since"))  # failed since it last passed, through running
+        # failed since it last passed: through running, and through a pass that saw no checks at all (a new head)
+        failing_since = before.get("failed_since") or failing.get(c["key"])
+        failed_before = before.get("state") == "failed" or bool(failing_since)
         if c["state"] == "failed":
-            c["failed_since"] = before.get("failed_since") or now_iso()
-            if before.get("state") == "failed" and before.get("log") and before.get("job") == c.get("job"):
-                c["log"] = before["log"]
-            if before.get("state") != "failed" or before.get("job") != c.get("job"):
+            c["failed_since"] = failing_since or now_iso()
+            if before.get("state") == "failed" and before.get("job") == c.get("job"):
+                for kept in ("log", "log_tries"):
+                    if before.get(kept):
+                        c[kept] = before[kept]
+            if c.get("cancelled") and failed_before:
+                pass  # a run cancelled after a failure (a re-run stopped): not a new failure
+            elif before.get("state") != "failed" or before.get("job") != c.get("job"):
                 c["_new_failure"] = True
                 add(f"check-failed:{c['key']}:{mark}", "check-failed", f"A check failed: {c['name']}", "hub")
         elif c["state"] == "running":
             if failed_before:
-                c["failed_since"] = before.get("failed_since") or now_iso()
+                c["failed_since"] = failing_since or now_iso()
         elif c["state"] == "passed" and failed_before:
             add(f"check-passed:{c['key']}:{mark}", "check-passed", f"A check passed after failing: {c['name']}", "hub")
         checks.append(c)
+    present = {c["key"] for c in checks}
+    rec["failing"] = {**{k: v for k, v in failing.items() if k not in present}, **{c["key"]: c["failed_since"] for c in checks if c.get("failed_since")}}
     known = {c.get("id") for c in rec.get("comments") or [] if isinstance(c, dict)}
     for c in got["comments"]:
         c["can_write"] = c.pop("association", "") in CAN_WRITE
@@ -850,11 +881,15 @@ def asked_now(host: str, recs: list):
                     fresh["login"] = login
                 if first:
                     _first_answer(fresh, got, login)
-                fresh_logs = [(c["key"], c["job"]) for c in fresh["checks"] if c.pop("_new_failure", None) and c.get("job") and not c.get("log")]
+                for c in fresh["checks"]:
+                    c.pop("_new_failure", None)
+                # every failed check without its log, asked again on later passes until it is there, LOG_TRIES at most
+                fresh_logs = [(c["key"], c["job"]) for c in fresh["checks"] if c.get("state") == "failed" and c.get("job") and not c.get("log")
+                              and int(c.get("log_tries") or 0) < LOG_TRIES]
                 save(fresh)
                 record_events(fresh, added)
                 if fresh_logs and not fresh.get("stopped"):
-                    logs.append((fresh["id"], fresh["host"], fresh["owner"], fresh["repo"], fresh_logs[:3]))
+                    logs.append((fresh["id"], fresh["host"], fresh["owner"], fresh["repo"], fresh_logs))
         for rid, h, owner, repo, jobs in logs:  # gh again: outside the lock
             got_logs = {key: fetch_log(h, owner, repo, job) for key, job in jobs}
             with _lock:
@@ -862,11 +897,18 @@ def asked_now(host: str, recs: list):
                 if not fresh:
                     continue
                 for c in fresh.get("checks") or []:
-                    if got_logs.get(c.get("key")) and c.get("state") == "failed" and not c.get("log") and any(c.get("job") == j for k, j in jobs if k == c.get("key")):
-                        c["log"] = got_logs[c["key"]]
+                    if c.get("key") in got_logs and c.get("state") == "failed" and not c.get("log") and any(c.get("job") == j for k, j in jobs if k == c.get("key")):
+                        c["log_tries"] = int(c.get("log_tries") or 0) + 1
+                        if got_logs[c["key"]]:
+                            c["log"] = got_logs[c["key"]]
                 save(fresh)
         _status(host, said, "" if said == "ok" else err[:300])
         if said != "ok":
+            with _lock:  # the ones a later request would have asked: GitHub can't be asked now, for them too
+                for rec in recs[start + PER_REQUEST:]:
+                    fresh = record(rec["id"]) or rec
+                    fresh.update(said=said, asked_at=asked)
+                    save(fresh)
             return
 
 
@@ -1011,6 +1053,7 @@ def tick(now: float = None):
             _status(host, "no-gh")
             continue
         asked_now(host, recs)
+    settle()
     ping(untold())
 
 
@@ -1139,11 +1182,14 @@ def _alive(sid: str) -> bool:
 
 
 def _busy(sid: str) -> str:
-    """"working", "typed" or "" for a live session."""
+    """"asking" (a permission prompt or a question on its screen), "working", "typed" or "" for a live session."""
     target = f"hub-{sid}"
     try:
         import hub_status
-        if hub_status.working_in(hub.pane_of(target)):
+        screen = hub.pane_of(target)
+        if hub_status.dialog_in(screen):
+            return "asking"
+        if hub_status.working_in(screen):
             return "working"
         return "typed" if hub.typed_now(target) else ""
     except Exception:
@@ -1230,6 +1276,9 @@ def target(rec: dict, kind: str) -> dict:
     return out
 
 
+ASKING = "It is asking you something on its screen: answer it there first, then send."
+
+
 def _target(rec: dict, kind: str) -> dict:
     if kind == "review":
         return {"how": "reviewer", "session": None, "role": "reviewer", "name": "Reviewer", "open": False, "busy": "",
@@ -1237,8 +1286,8 @@ def _target(rec: dict, kind: str) -> dict:
     sid = (rec.get("sessions") or [None])[0]
     meta = _meta(sid) if sid else None
     if meta is None:
-        return {"how": "new-session", "session": None, "open": False, "busy": "",
-                "text": "To a new session on the branch. The session that made it is gone from the hub. The new one gets the brief, the diff and this pull request's history."}
+        return _follow_up(rec) or {"how": "new-session", "session": None, "open": False, "busy": "",
+                                   "text": "To a new session on the branch. The session that made it is gone from the hub. The new one gets the brief, the diff and this pull request's history."}
     title = str(meta.get("title") or sid)
     alive = _alive(sid)
     claude = alive and _claude_here(sid)
@@ -1253,21 +1302,44 @@ def _target(rec: dict, kind: str) -> dict:
                 return {"how": "orchestrator", "session": sid, "role": rec.get("role"), "name": name, "open": True, "busy": "", "claude": False,
                         "text": f"To the {name} that built this, through the orchestrator of '{title}'. Claude isn't running in that session now: "
                                 "your request is kept for the orchestrator and handed to it when the session starts again."}
-            return {"how": "orchestrator", "session": sid, "role": rec.get("role"), "name": name, "open": alive, "busy": busy, "claude": claude,
-                    "text": f"To the {name} that built this, through the orchestrator of '{title}'." + (wait if alive else " The session is closed; it will be resumed.")}
-        return {"how": "new-role", "session": None, "role": rec.get("role"), "name": name, "open": False, "busy": "",
-                "text": f"To a new {name}, on the branch. The {name} that built this can't be woken: {why}. The new one gets the brief, the diff and this pull request's history."}
+            out = {"how": "orchestrator", "session": sid, "role": rec.get("role"), "name": name, "open": alive, "busy": busy, "claude": claude,
+                   "text": f"To the {name} that built this, through the orchestrator of '{title}'." + (wait if alive else " The session is closed; it will be resumed.")}
+            if busy in ("asking", "typed"):
+                out.update(can_send=False, text=f"To the {name} that built this, through the orchestrator of '{title}'. "
+                                                + (ASKING if busy == "asking" else "Something is typed in it: send or clear it there first."))
+            return out
+        return _follow_up(rec) or {"how": "new-role", "session": None, "role": rec.get("role"), "name": name, "open": False, "busy": "",
+                                   "text": f"To a new {name}, on the branch. The {name} that built this can't be woken: {why}. The new one gets the brief, the diff and this pull request's history."}
+    if alive or not closed_why:
+        return _plain_target(sid, title, "the session that made it", alive, claude, busy)
+    return _follow_up(rec) or {"how": "new-session", "session": None, "open": False, "busy": "",
+                               "text": f"To a new session on the branch. The session that made it can't be resumed: {closed_why}. The new one gets the brief, the diff and this pull request's history."}
+
+
+def _plain_target(sid: str, title: str, who: str, alive: bool, claude: bool, busy: str) -> dict:
     if alive and not claude:
         return {"how": "session", "session": sid, "open": True, "busy": "", "claude": False, "can_send": False,
                 "text": f"Claude isn't running in '{title}' now: its window shows a shell. Close the session in the hub, then send again: it will be resumed."}
     if alive:
-        typed = " Something is typed in it: send or clear it there first." if busy == "typed" else ""
-        return {"how": "session", "session": sid, "open": True, "busy": busy, "claude": True, "can_send": busy != "typed",
-                "text": f"To the session that made it, '{title}'." + wait + typed}
-    if not closed_why:
-        return {"how": "session", "session": sid, "open": False, "busy": "", "text": f"To the session that made it, '{title}'. It is closed; it will be resumed, and your request goes once Claude is ready."}
-    return {"how": "new-session", "session": None, "open": False, "busy": "",
-            "text": f"To a new session on the branch. The session that made it can't be resumed: {closed_why}. The new one gets the brief, the diff and this pull request's history."}
+        wait = " The session is busy: your request waits its turn, next in line." if busy == "working" else ""
+        stop = " Something is typed in it: send or clear it there first." if busy == "typed" else f" {ASKING}" if busy == "asking" else ""
+        return {"how": "session", "session": sid, "open": True, "busy": busy, "claude": True, "can_send": busy not in ("typed", "asking"),
+                "text": f"To {who}, '{title}'." + wait + stop}
+    return {"how": "session", "session": sid, "open": False, "busy": "", "text": f"To {who}, '{title}'. It is closed; it will be resumed, and your request goes once Claude is ready."}
+
+
+def _follow_up(rec: dict):
+    """The follow-up session an earlier request started for it (newest first), while it is there: open, or closed and
+    resumable. None when there is none, and a new one starts as before."""
+    for sid in reversed((rec.get("sessions") or [])[1:]):
+        meta = _meta(sid)
+        if meta is None or meta.get("kind", "claude") != "claude":
+            continue
+        alive = _alive(sid)
+        if alive or not _resumable(meta):
+            claude = alive and _claude_here(sid)
+            return _plain_target(sid, str(meta.get("title") or sid), "the follow-up session an earlier request started", alive, claude, _busy(sid) if claude else "")
+    return None
 
 
 # ── the message, and what goes with it ──
@@ -1283,7 +1355,11 @@ def prefilled(rec: dict, kind: str, ticked: list) -> str:
         failed = [c for c in rec.get("checks") or [] if c.get("state") == "failed"]
         named = [c["name"] for c in failed if PLAIN_NAME.match(c["name"]) and len(c["name"].split()) <= 6]
         what = (f"The check '{named[0]}' fails" if len(failed) == 1 and named else f"{len(failed)} checks fail" if len(failed) > 1 else "A check fails")
-        return (f"{what} on pull request #{n}{branch}. Its log is attached. Find the cause and fix it in the code, not in the test. {RULES}")
+        logs = [c for c in failed if c.get("log")]
+        said = ("Its log is attached." if len(failed) == 1 else "Their logs are attached.") if logs and len(logs) == len(failed) else \
+            "The logs the hub could fetch are attached; read the others with gh run view --log-failed." if logs else \
+            "The hub couldn't fetch its log: read it with gh run view --log-failed."
+        return (f"{what} on pull request #{n}{branch}. {said} Find the cause and fix it in the code, not in the test. {RULES}")
     if kind == "comments":
         count = len(ticked)
         return (f"Address the {count} comment{'s' if count != 1 else ''} I ticked on pull request #{n}{branch}. Each is attached with its file and line. "
@@ -1318,6 +1394,8 @@ def attached_words(rec: dict, kind: str, ticked: list) -> str:
     if kind == "fix":
         failed = [c for c in rec.get("checks") or [] if c.get("state") == "failed"]
         lines = sum(len((c.get("log") or "").splitlines()) for c in failed)
+        if not lines:
+            return "the failing check's name (its log couldn't be fetched)" if len(failed) == 1 else f"the {len(failed)} failing checks' names (no log could be fetched)"
         return (f"the failing check's name and the {lines} lines of its log" if len(failed) == 1 else f"the {len(failed)} failing checks' names and {lines} lines of their logs")
     if kind == "comments":
         return f"the {len(ticked)} comment{'s' if len(ticked) != 1 else ''} you ticked, each with its file, line and code"
@@ -1350,8 +1428,18 @@ def message(rid: str, body: dict) -> dict:
     """POST …/message: the message as it would go, and who it would reach. Sends nothing, writes nothing."""
     rec = _rec(rid)
     kind, ticked = _kind_and_ticks(rec, body, for_send=False)
-    return {"to": target(rec, kind), "text": prefilled(rec, kind, ticked), "attached": attached_words(rec, kind, ticked),
-            "comments": ticked, "rules": RULES}
+    to = target(rec, kind)
+    return {"to": to, "text": prefilled(rec, kind, ticked), "attached": attached_words(rec, kind, ticked),
+            "comments": ticked, "rules": RULES, "stamp": stamp_of(rec, kind, ticked, to)}
+
+
+def stamp_of(rec: dict, kind: str, ticked: list, to: dict) -> str:
+    """What a message was made of, as one opaque string: the head commit, the state, the attached text (logs, ticked
+    comments' words, whether each is still open) and who it reaches. …/send refuses when it no longer matches."""
+    comments = {c.get("id"): c for c in rec.get("comments") or [] if isinstance(c, dict)}
+    held = [rec.get("head"), rec.get("state"), kind, list(ticked), [[t, (comments.get(t) or {}).get("open")] for t in ticked],
+            outside_items(rec, kind, ticked) if all(t in comments for t in ticked) else None, to.get("how"), to.get("session")]
+    return hashlib.sha256(json.dumps(held, sort_keys=True, default=str).encode()).hexdigest()[:32]
 
 
 def _rec(rid: str) -> dict:
@@ -1406,11 +1494,16 @@ def ask_settings(sid: str, base_path: str, rid: str = None) -> str:
         if rid and rid.count("/") == 3:
             allow.append(f"Read(/{folder}/prs/attach/{path_of(rid).stem}/**)")
         deny += [f"Edit(/{folder}/prs/*.json)", f"Edit(/{folder}/prs/settings/**)", f"Edit(/{folder}/prs/attach/**)"]
-    held = {**base, "permissions": {**perms, "ask": ask, "allow": list(dict.fromkeys(allow)), "deny": list(dict.fromkeys(deny))}}
+    # The rules match spellings; the hook reads the command as words (hub_ask_hook.py), so the two together ask more.
+    hooks = {name: list(entries) for name, entries in (base.get("hooks") or {}).items()} if isinstance(base.get("hooks"), dict) else {}
+    hooks["PreToolUse"] = hooks.get("PreToolUse", []) + [ASK_HOOK]
+    held = {**base, "permissions": {**perms, "ask": ask, "allow": list(dict.fromkeys(allow)), "deny": list(dict.fromkeys(deny))}, "hooks": hooks}
     path = SETTINGS / f"{sid}.json"
     write_json(path, held)
     return str(path)
 
+
+ASK_HOOK = {"matcher": "Bash", "hooks": [{"type": "command", "command": f"/usr/bin/python3 -S {shlex.quote(str(Path(__file__).resolve().parent / 'hub_ask_hook.py'))}"}]}
 
 # Asked before it runs, in a session a request started or resumed. Claude Code matches a Bash rule against each command
 # of a chain; what these can't catch (another spelling, a script, a mode that skips permissions) is in the README.
@@ -1480,111 +1573,296 @@ def _paste(sid: str, text: str):
     hub.paste_prompt(f"hub-{sid}", text, f"hub-pr-{sid}")
 
 
-def _set_request(rid: str, at: float, state: str, why: str = ""):
-    """A request's state once it is known: sent when it reached Claude, failed or queued with a true sentence."""
+def _change(rid: str, at: float, **fields):
+    """Fields of one request, while it is still queued (a final state is never changed)."""
     with _lock:
         fresh = record(rid)
-        if not fresh:
-            return
-        for req in fresh.get("requests") or []:
-            if req.get("at") == at:
-                req["state"] = state
-                if why:
-                    req["why"] = why
+        req = next((r for r in (fresh or {}).get("requests") or [] if r.get("at") == at), None)
+        if req is None or req.get("state") != "queued":
+            return None
+        req.update(fields)
         save(fresh)
+        return req
 
 
-def _deliver(rid: str, at: float, sid: str, give, fallback=None, wait: float = None):
-    """Give the words once Claude runs in the session and is ready for them, never into a shell. Within `wait` seconds
-    (a resume) it waits for that; past it, `fallback` (the orchestrator's queue) or the request fails, saying why."""
-    def run():
-        end = time.time() + (READY_WAIT if wait is None else wait)
-        while True:
-            if _ready_now(sid):
-                give()
-                _set_request(rid, at, "sent")
-                return
-            if time.time() >= end:
-                break
-            time.sleep(0.5)
-        if fallback is not None:
-            fallback()
-            _set_request(rid, at, "queued", "Claude wasn't ready in the session, so it is kept for the orchestrator and handed to it when the session next starts.")
+def _finish(rid: str, at: float, state: str, why: str = ""):
+    """A request reaches its end: sent, failed (with why) or started-new. Evidence and the action log say this state,
+    once; a request that has ended already stays as it is."""
+    with _lock:
+        fresh = record(rid)
+        req = next((r for r in (fresh or {}).get("requests") or [] if r.get("at") == at), None)
+        if req is None or req.get("logged"):
+            return
+        if req.get("state") == "queued" or req.get("state") == state:
+            req["state"] = state
+            if why:
+                req["why"] = why
+        req["logged"] = True
+        req.pop("give", None)
+        save(fresh)
+        _idle.pop((rid, at), None)
+    evidence(fresh, "pr-request", "person", text=req.get("text") or "",
+             more={"kind": req.get("kind"), "how": req.get("how"), "state": req["state"], "session": req.get("session"), **({"why": req["why"]} if req.get("why") else {})})
+    with contextlib.suppress(Exception):
+        hub.record_action(fresh.get("project") or "", f"pull request: {req.get('kind')}", f"{rid} → {req.get('session') or 'new'} ({req['state']})")
+
+
+def _snippet(text: str) -> str:
+    return " ".join(text.split())[:60]
+
+
+def _strings(value):
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for v in value.values():
+            yield from _strings(v)
+    elif isinstance(value, list):
+        for v in value:
+            yield from _strings(v)
+
+
+def _taken(req: dict) -> bool:
+    """The session took the words: they are in its transcript after where it stood at the press (its next turn, a
+    queued prompt Claude Code handed in, or the orchestrator's hook giving it the tell)."""
+    sid, snippet = req.get("session"), req.get("snippet")
+    path = hub.transcript_of(sid) if sid and snippet else None
+    if path is None:
+        return False
+    try:
+        size = path.stat().st_size
+        start = int(req.get("from") or 0)
+        start = 0 if start > size else start
+        with open(path, "rb") as f:
+            f.seek(max(0, size - READ_MOST) if size - start > READ_MOST else start)
+            chunk = f.read(READ_MOST)
+    except (OSError, ValueError):
+        return False
+    first = snippet.split(" ")[0].encode()
+    for raw in chunk.splitlines():
+        if first not in raw:
+            continue
+        with contextlib.suppress(ValueError):
+            if snippet in " ".join(" ".join(_strings(json.loads(raw))).split()):
+                return True
+    return False
+
+
+def _told_waits(req: dict) -> str:
+    """For an orchestrator: "handed" when its tell file shows the words given to it, "waiting" while they wait there
+    for its next hook, "" when they are not there."""
+    with contextlib.suppress(Exception):
+        import hub_orch
+        o = hub_orch.find(STATE, req.get("session"))
+        if o is None:
+            return ""
+        for row in reversed(hub_orch.lines_of(o.dir / "tell.jsonl")):
+            if row.get("kind") == "pr" and req.get("snippet") and req["snippet"] in " ".join(str(row.get("text") or "").split()):
+                return "handed" if row.get("delivered") else "waiting"
+    return ""
+
+
+def settle(rid: str = None):
+    """Every queued request brought to its end where that can be known now: the loop runs it each pass, and once a
+    request was handed over a thread runs it each second for a while. Never sends anything."""
+    for rec in records() if rid is None else [r for r in [record(rid)] if r]:
+        for req in list(rec.get("requests") or []):
+            if req.get("state") == "queued":
+                _settle_one(rec["id"], req)
+            elif req.get("state") in ("sent", "failed", "started-new") and not req.get("logged") and req.get("give") is None and "snippet" in req:
+                _finish(rec["id"], req["at"], req["state"], req.get("why", ""))
+
+
+def _settle_one(rid: str, req: dict):
+    at, sid, give = req.get("at"), req.get("session"), req.get("give")
+    key = (rid, at)
+    if key in _delivering:
+        return  # this process is still handing it over
+    if give is None and "snippet" not in req:
+        return _finish(rid, at, "failed", "The hub lost track of this request before it could follow one to its end, so it can't say whether it reached the session.")
+    if give == "waiting":
+        return _finish(rid, at, "failed", "The hub restarted while it waited for the session to be ready, so nothing was sent. Send it again.")
+    if _taken(req) or (give in ("told", "queued-tell") and _told_waits(req) == "handed"):
+        return _finish(rid, at, "sent")
+    if give == "giving":
+        return _finish(rid, at, "failed", "The hub restarted while it handed your request over, and it didn't see the session take it.")
+    if give in ("told", "queued-tell") and _told_waits(req) == "waiting":
+        return  # in the orchestrator's tell file: its next hook hands it over, also after a restart
+    if not sid or not _alive(sid):
+        return _finish(rid, at, "failed", "The session closed before it took your request, so it didn't reach Claude. Send it again.")
+    if give == "pasted":
+        if _ready_now(sid):
+            since = _idle.setdefault(key, time.time())
+            if time.time() - since >= SETTLE:
+                return _finish(rid, at, "failed", "The session waited for input and never took your request, so it didn't reach Claude. Send it again.")
         else:
-            _set_request(rid, at, "failed", "Claude wasn't running and ready in the session, so nothing was sent. Send it again once the session is open.")
+            _idle.pop(key, None)
+
+
+def _watch(rid: str, at: float, seconds: float = 30):
+    """Settle one request each second for a while after it was handed over (the loop does it later too)."""
+    def run():
+        end = time.time() + seconds
+        while time.time() < end:
+            settle(rid)
+            fresh = record(rid)
+            if not any(r.get("at") == at and r.get("state") == "queued" for r in (fresh or {}).get("requests") or []):
+                return
+            time.sleep(1)
+    if PASTE is not None:
+        settle(rid)
+    else:
+        threading.Thread(target=run, daemon=True).start()
+
+
+def _deliver(rid: str, at: float, sid: str, give, fallback=None):
+    """Give the words once Claude runs in the resumed session and is ready for them, never into a shell; within
+    READY_WAIT seconds, else the orchestrator's queue (fallback) or the request fails, saying why. `give` returns how
+    they went: "pasted" or "told". Memory only: after a restart, settle fails a request still waiting here."""
+    def run():
+        try:
+            end = time.time() + READY_WAIT
+            while True:
+                if _ready_now(sid):
+                    if _change(rid, at, give="giving") is None:
+                        return
+                    how = give()
+                    _change(rid, at, give=how, given=time.time())
+                    break
+                if time.time() >= end:
+                    if fallback is not None:
+                        fallback()
+                        _change(rid, at, give="queued-tell")
+                    else:
+                        _finish(rid, at, "failed", "Claude wasn't running and ready in the session within 90 seconds, so nothing was sent. Send it again once the session is open.")
+                    break
+                time.sleep(0.5)
+        finally:
+            _delivering.discard((rid, at))
+        _watch(rid, at)
     if PASTE is not None:
         run()
     else:
         threading.Thread(target=run, daemon=True).start()
 
 
+def _resume(rid: str, at: float, session: str):
+    """Resume the session for a request; it is this process's to hand over from now (settle leaves it alone)."""
+    _delivering.add((rid, at))
+    try:
+        hub.resume_session(session, ask=rid)
+    except BaseException:
+        _delivering.discard((rid, at))
+        raise
+
+
 def send(rid: str, body: dict) -> dict:
-    """POST …/send: the person's press. The message goes to whom target() says. Words are pasted only where Claude Code
-    runs and is ready; a session being resumed gets them once it is, and the request says queued until then."""
+    """POST …/send: the person's press, with the stamp …/message gave. One at a time per pull request: a second press
+    with the same words gets the first one's answer. Words are pasted only where Claude Code runs and is ready; a
+    request handed over says queued until the hub sees the session take it, then sent, or failed with why."""
     hub.the_person("pull request: send a request")
+    rid = _rec(rid)["id"]
+    with _lock:
+        gate = _send_gates.setdefault(rid, threading.Lock())
+    with gate:
+        return _send(rid, body)
+
+
+def _send(rid: str, body: dict) -> dict:
     rec = _rec(rid)
-    rid = rec["id"]
-    kind, ticked = _kind_and_ticks(rec, body, for_send=True)
+    if not isinstance(body, dict):
+        raise Malformed("The request is a JSON object.")
     text = body.get("text")
     if not isinstance(text, str) or not text.strip():
         raise Malformed("Write the message first.")
     if len(text) > MESSAGE_MOST:
         raise Refused(f"That message is over {MESSAGE_MOST} characters. Make it shorter.")
+    if body.get("kind") == "comments" and not isinstance(body.get("comments"), list):
+        raise Malformed("Say which comments, by their ids.")
+    if not isinstance(body.get("stamp"), str) or not body["stamp"]:
+        raise Malformed("A send carries the stamp its message came with. Open the message again.")
+    try:
+        kind, ticked = _kind_and_ticks(rec, body, for_send=False)
+    except Malformed:
+        raise
+    except Refused as refused:
+        raise Refused(str(refused), changed=True)
     again = (rid, kind, text.strip(), tuple(ticked))
     with _lock:
         held = _recent.get(again)
         if held and time.time() - held[0] < AGAIN:
             return held[1]  # the same press twice: the first one's answer, nothing sent again
     to = target(rec, kind)
+    if body["stamp"] != stamp_of(rec, kind, ticked, to):
+        raise Refused("What this request would send changed since the message was opened. Look at it again.", changed=True)
+    kind, ticked = _kind_and_ticks(rec, body, for_send=True)
     if not to["can_send"]:
         raise Refused(to["text"])
+    session = to.get("session")
+    if to["how"] == "session" and to["open"] and to.get("busy") != "working" and not _ready_now(session):
+        raise Refused("Claude isn't ready for input in that session now (no prompt on its screen). Look at it, then send again.")
     attached = _attach(rec, kind, ticked)
     whole = _whole(rec, text, attached, kind, to)
     at = time.time()
-    state, session, later = "sent", to.get("session"), None
+    path = hub.transcript_of(session) if session else None
+    req = {"at": at, "kind": kind, "to": to["text"], "how": to["how"], "state": "queued", "session": session, "head": rec.get("head"),
+           "text": text.strip(), "snippet": _snippet(text), "from": path.stat().st_size if path and path.exists() else 0,
+           **({"comments": ticked} if ticked else {}), **({"file": str(attached)} if attached else {})}
+    later = None
     if to["how"] == "orchestrator":
         import hub_orch
         o = hub_orch.find(STATE, session)
         wrapped = _wrapped(rec, whole)
         if to["open"] and to.get("claude"):
-            hub_orch.tell(o, wrapped, kind="pr")  # pasted when nothing is typed, else queued for its next hook
-            state = "queued" if to["busy"] else "sent"
+            hub_orch.tell(o, wrapped, kind="pr")  # pasted (Claude Code queues it while it works), or kept for its next hook
+            req["give"] = "told"
         elif to["open"]:
             hub_orch.queue_tell(o, wrapped, "pr")  # Claude left its pane: handed over when the session starts again
-            state = "queued"
+            req["give"] = "queued-tell"
         else:
-            hub.resume_session(session, ask=rid)
-            state = "queued"
-            later = lambda: _deliver(rid, at, session, lambda: hub_orch.tell(o, wrapped, kind="pr"), fallback=lambda: hub_orch.queue_tell(o, wrapped, "pr"))
+            req["give"] = "waiting"
+            _resume(rid, at, session)
+
+            def give():
+                hub_orch.tell(o, wrapped, kind="pr")
+                return "told"
+            later = lambda: _deliver(rid, at, session, give, fallback=lambda: hub_orch.queue_tell(o, wrapped, "pr"))
     elif to["how"] == "session":
         if to["open"]:
-            state = "queued" if to["busy"] == "working" else "sent"
-            later = lambda: _deliver(rid, at, session, lambda: _paste(session, whole), wait=0) if to["busy"] != "working" else \
-                (_paste(session, whole) if PASTE is not None else threading.Thread(target=_paste, args=(session, whole), daemon=True).start())
+            _paste(session, whole)  # at the prompt, or into Claude Code's own queue while it works
+            req.update(give="pasted", given=time.time())
+            if to.get("busy") != "working" and PASTE is None and not hub.typed_now(f"hub-{session}"):
+                req["state"] = "sent"  # it was at its prompt and the words left the input: Claude has them
+            elif to.get("busy") != "working" and PASTE is not None:
+                req["state"] = "sent"
         else:
-            hub.resume_session(session, ask=rid)
-            state = "queued"
-            later = lambda: _deliver(rid, at, session, lambda: _paste(session, whole))
+            req["give"] = "waiting"
+            _resume(rid, at, session)
+
+            def give():
+                _paste(session, whole)
+                return "pasted"
+            later = lambda: _deliver(rid, at, session, give)
     else:
-        session, state = _start_new(rec, to, whole), "started-new"
-        if session and session not in rec.get("sessions", []):
-            rec.setdefault("sessions", []).append(session)
+        session = _start_new(rec, to, whole)
+        req.update(state="started-new", session=session)
     with _lock:
         fresh = record(rid) or rec
-        fresh["sessions"] = list(dict.fromkeys((fresh.get("sessions") or []) + (rec.get("sessions") or [])))
-        fresh.setdefault("requests", []).append({"at": at, "kind": kind, "to": to["text"], "how": to["how"], "state": state, "session": session,
-                                                 "head": fresh.get("head"), **({"comments": ticked} if ticked else {}), **({"file": str(attached)} if attached else {})})
+        if session and session not in (fresh.get("sessions") or []) and req["state"] == "started-new":
+            fresh.setdefault("sessions", []).append(session)
+        fresh.setdefault("requests", []).append(req)
         words = {"fix": "You asked for the failing check to be fixed", "comments": f"You sent {len(ticked)} comment{'s' if len(ticked) != 1 else ''} to an agent",
                  "conflicts": "You asked for the conflict to be resolved", "review": "You asked a fresh Reviewer for a review"}[kind]
-        event(fresh, f"request:{at:.3f}", "request", words + (" (next in line)" if state == "queued" else " (a new session)" if state == "started-new" else ""), "you", at=at, told=False)
+        event(fresh, f"request:{at:.3f}", "request", words + (" (next in line)" if req["state"] == "queued" else " (a new session)" if req["state"] == "started-new" else ""), "you", at=at, told=False)
         save(fresh)
+    if req["state"] != "queued":
+        _finish(rid, at, req["state"])
     if later:
         later()
+    elif req["state"] == "queued":
+        _watch(rid, at)
     fresh = record(rid) or fresh
-    state = next((r["state"] for r in fresh.get("requests") or [] if r.get("at") == at), state)
-    evidence(fresh, "pr-request", "person", text=text.strip(), more={"kind": kind, "how": to["how"], "state": state, "session": session})
-    with contextlib.suppress(Exception):
-        hub.record_action(fresh.get("project") or "", f"pull request: {kind}", f"{rid} → {session or 'new'} ({state})")
+    state = next((r["state"] for r in fresh.get("requests") or [] if r.get("at") == at), req["state"])
     answer = {"ok": True, "state": state, "session": session, "to": to}
     with _lock:
         _recent[again] = (time.time(), answer)

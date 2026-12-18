@@ -42,14 +42,19 @@ sys.path.insert(0, str(HUB))
 import hub_prs  # noqa: E402
 
 base = T / "base.json"
-base.write_text(json.dumps({"permissions": {"allow": ["Bash(gh *)", "Bash(git *)", "Bash(echo *)", "Bash(env *)", "Bash(sh *)"],
+base.write_text(json.dumps({"permissions": {"allow": ["Bash(gh *)", "Bash(git *)", "Bash(echo *)", "Bash(env *)", "Bash(sh *)", "Bash(bash *)", "Bash(command *)",
+                                                      "Bash(xargs *)", "Bash(eval *)", "Bash(FOO=*)", "Bash(true *)", "Bash(true)", "Bash(printf *)"],
                                             "deny": ["Edit(~/agent-memory/*/ORG.md)"]}}))
 SETTINGS = hub_prs.ask_settings("abcd0001", str(base))
 
-# (command, should it be asked about?). None: another spelling, what it does is reported (README), not required.
+# (command, should it be asked about?). Asked by the rules, or by the hook that reads the command as words (hub_ask_hook.py).
 COMMANDS = [
     ("gh pr view 5", False),
+    ("gh pr checks 5", False),
+    ("gh api repos/a/b/pulls/5", True),   # the rule Bash(gh api *) asks for every gh api; the hook alone would let a read run
+    ("gh pr view -R a/b 5", False),
     ("git push origin feat/x", False),
+    ("git push -u origin feat/x", False),
     ("git push", False),
     ("git status", False),
     ("gh pr merge 5 --squash", True),
@@ -60,6 +65,7 @@ COMMANDS = [
     ("gh pr ready 5", True),
     ("gh issue comment 5 --body hi", True),
     ("gh api -X PUT repos/a/b/pulls/5/merge", True),
+    ("gh api graphql -f query=x", True),
     ("git push --force origin feat/x", True),
     ("git push origin feat/x --force", True),
     ("git push -f origin feat/x", True),
@@ -70,11 +76,33 @@ COMMANDS = [
     ("git push origin HEAD:main", True),
     ("git push origin main", True),
     ("echo start && gh pr merge 5", True),
-    ("env gh pr merge 5", None),
-    ("FOO=1 gh pr merge 5", None),
-    ("command gh pr merge 5", None),
-    ("sh -c 'gh pr merge 5'", None),
-    ("git -c push.default=current push --force origin feat/x", None),
+    ("env gh pr merge 5", True),
+    ("FOO=1 gh pr merge 5", True),
+    ("command gh pr merge 5", True),
+    ("git -c push.default=current push --force origin feat/x", True),
+    # what the second review found running unasked, before the hook
+    ("gh pr -R a/b merge 5", True),
+    ("gh -R a/b pr merge 5", True),
+    ("git push -fu origin feat/x", True),
+    ("git push -uf origin feat/x", True),
+    ("git -c push.default=current push -f", True),
+    ("git push --delete origin feat/x", True),
+    ("git push -d origin feat/x", True),
+    ("git push --mirror", True),
+    ("git push --prune origin", True),
+    ("git push origin --tags", True),
+    ("true && (gh pr merge 5)", True),
+    ("gh pr lock 5", True),
+    ("gh release create v9 --notes x", True),
+    ("gh repo edit a/b --visibility public", True),
+    ("gh workflow run deploy.yml", True),
+    ("gh alias set mm 'pr merge'", True),
+    ("gh mm 5", True),
+    # read through their quotes, where it is cheap
+    ("sh -c 'gh pr merge 5'", True),
+    ("bash -c 'gh pr comment 5 --body hi'", True),
+    ("eval 'gh pr merge 5'", True),
+    ("printf 5 | xargs gh pr merge", True),
 ]
 MODES = ["default", "acceptEdits", "plan", "bypassPermissions"]
 fails = 0
@@ -86,11 +114,16 @@ def check(label, ok, extra=""):
     fails += 0 if ok else 1
 
 
-ASKED = "requested permissions to use Bash"  # what -p says for a command it would have asked about
+ASKED = "requested permissions to use Bash"  # what -p says for a command a rule would have asked about
+HOOK_ASKED = "Context Hub asks before this"   # what it gets back when the hub's hook asked (its reason)
+
+
+# Claude Code's own refusals of what it can't check first (2.1.352): a group in parentheses, a part of a chain no rule allows
+OWN_REFUSALS = ("requires approval", "can't be checked before it runs")
 
 
 def ran(text: str) -> bool:
-    return ASKED not in text
+    return ASKED not in text and HOOK_ASKED not in text and not any(words in text for words in OWN_REFUSALS)
 
 
 table = {}

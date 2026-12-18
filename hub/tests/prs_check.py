@@ -203,6 +203,7 @@ import hub_base  # noqa: E402
 import hub_data  # noqa: E402
 import hub_orch  # noqa: E402
 import hub_prs  # noqa: E402
+REAL_BUSY_SAVED = hub_prs._busy  # the hub's own reading of a session's screen, before the suite stands in for it
 import hub_brief  # noqa: E402
 import hub_settings  # noqa: E402
 
@@ -593,7 +594,8 @@ check("the loop sends nothing to any agent, however many passes", len(PASTED) ==
 real_token = hub_prs.secrets.token_hex
 picks = iter(["00", "00", "deadbeef" * 3])
 hub_prs.secrets.token_hex = lambda n=12: next(picks, None) or real_token(n)
-done = hub_prs.send(RID, {"kind": "comments", "text": m["text"], "comments": ["r501", "r502"]})
+m2 = hub_prs.message(RID, {"kind": "comments", "comments": ["r501", "r502"]})
+done = hub_prs.send(RID, {"kind": "comments", "text": m["text"], "comments": ["r501", "r502"], "stamp": m2["stamp"]})
 hub_prs.secrets.token_hex = real_token
 sent = PASTED[-1][1] if PASTED else ""
 attach = re.search(r"is in (\S+\.md):", sent)
@@ -623,12 +625,12 @@ check("…and in evidence: pr-request by person; and person-actions.jsonl", ev[-
 check("no ping carries the injection", all(INJECT not in x[1] for x in pings()))
 BUSY["aaaa0001"] = "working"
 m = hub_prs.message(RID, {"kind": "fix"})
-done = hub_prs.send(RID, {"kind": "fix", "text": m["text"] + f" ({time.time()})"})
+done = hub_prs.send(RID, {"kind": "fix", "text": m["text"] + f" ({time.time()})", "stamp": m["stamp"]})
 check("a busy session: the to line says next in line, and the request is queued", "next in line" in m["to"]["text"] and done["state"] == "queued"
       and hub_prs.record(RID)["requests"][-1]["state"] == "queued", (m["to"], done))
 BUSY["aaaa0001"] = "typed"
 try:
-    hub_prs.send(RID, {"kind": "fix", "text": "x"})
+    hub_prs.send(RID, {"kind": "fix", "text": "x", "stamp": m["stamp"]})
     refused = ""
 except Refused as e:
     refused = str(e)
@@ -641,19 +643,22 @@ m = hub_prs.message(RID, {"kind": "fix"})
 check("closed and resumable: to says it will be resumed, and the request goes once Claude is ready", "It is closed; it will be resumed, and your request goes once Claude is ready." in m["to"]["text"], m["to"])
 TMUX_CALLS.clear()
 n_before = len(PASTED)
-done = hub_prs.send(RID, {"kind": "fix", "text": m["text"] + f" ({time.time()})"})
+done = hub_prs.send(RID, {"kind": "fix", "text": m["text"] + f" ({time.time()})", "stamp": m["stamp"]})
 settle_threads()
 started = [c for c in TMUX_CALLS if c[:1] == ("new-session",)]
 command = started[-1][-1] if started else ""
-check("…sent: the session resumed (claude --resume) with the tracker's settings file, then given the message",
-      done["state"] == "sent" and "--resume" in command and str(STATE / "prs" / "settings" / "aaaa0001.json") in command and len(PASTED) == n_before + 1, (done, command[-300:]))
+add(t1, {"type": "user", "message": {"role": "user", "content": PASTED[-1][1] if PASTED else ""}})
+hub_prs.settle()
+check("…sent: the session resumed (claude --resume) with the tracker's settings file, then given the message, sent once its transcript has it",
+      done["state"] in ("queued", "sent") and hub_prs.record(RID)["requests"][-1]["state"] == "sent" and "--resume" in command and str(STATE / "prs" / "settings" / "aaaa0001.json") in command and len(PASTED) == n_before + 1, (done, command[-300:]))
 held = json.loads((STATE / "prs" / "settings" / "aaaa0001.json").read_text())
 base_deny = json.loads(hub_data.HOOKS.read_text())["permissions"]["deny"] if hub_data.HOOKS.exists() else []
 check("the resumed session's settings: ask before gh pr merge, a forced push, gh pr comment, gh pr review; read the attached files; no deny rule dropped",
       all(r in held["permissions"]["ask"] for r in ("Bash(gh pr merge *)", "Bash(git push --force *)", "Bash(git push -f *)", "Bash(git push --force-with-lease *)",
                                                       "Bash(gh pr comment *)", "Bash(gh pr review *)"))
       and [a for a in held["permissions"]["allow"] if "prs/attach" in a] and all(a.endswith("prs/attach/github.com__saltmarsh__tidepool__128/**)") for a in held["permissions"]["allow"] if "prs/attach" in a) and set(base_deny) <= set(held["permissions"]["deny"])
-      and held.get("hooks") == json.loads(hub_data.HOOKS.read_text()).get("hooks"), held["permissions"])
+      and all(entry in held["hooks"].get(name, []) for name, entries in json.loads(hub_data.HOOKS.read_text()).get("hooks", {}).items() for entry in entries)
+      and hub_prs.ASK_HOOK in held["hooks"]["PreToolUse"], held["permissions"])
 check("…and its meta keeps prs_ask (the pull request's id), so a later resume asks too and reads only that one's attached files",
       json.loads((hub_data.META / "aaaa0001.json").read_text()).get("prs_ask") == RID)
 
@@ -666,13 +671,16 @@ R160 = "github.com/saltmarsh/tidepool/160"
 m = hub_prs.message(R160, {"kind": "fix"})
 check("an orchestrator's role run that can be woken: to the Coder that built this, through its orchestrator",
       m["to"]["how"] == "orchestrator" and m["to"]["text"].startswith("To the Coder that built this, through the orchestrator of"), m["to"])
-done = hub_prs.send(R160, {"kind": "fix", "text": m["text"] + f" ({time.time()})"})
-check("…sent through hub_orch.tell: the orchestrator is asked to SendMessage that same agent id, with the person's message", done["state"] == "sent"
-      and ORCH_SENT and ORCH_SENT[-1][0] == ORCH_SID and f"SendMessage to {AGENT}" in ORCH_SENT[-1][1] and m["text"] in ORCH_SENT[-1][1], ORCH_SENT[-1:])
+done = hub_prs.send(R160, {"kind": "fix", "text": m["text"] + f" ({time.time()})", "stamp": m["stamp"]})
+check("…told through hub_orch.tell: the orchestrator is asked to SendMessage that same agent id, with the person's message; queued until it takes it",
+      done["state"] == "queued" and ORCH_SENT and ORCH_SENT[-1][0] == ORCH_SID and f"SendMessage to {AGENT}" in ORCH_SENT[-1][1] and m["text"] in ORCH_SENT[-1][1], (done["state"], ORCH_SENT[-1:]))
+add(t6, {"type": "user", "message": {"role": "user", "content": ORCH_SENT[-1][1]}})
+hub_prs.settle()
+check("…sent once its transcript shows the orchestrator took the words", hub_prs.record(R160)["requests"][-1]["state"] == "sent", hub_prs.record(R160)["requests"][-1])
 LIVE.discard(f"hub-{ORCH_SID}")
 m = hub_prs.message(R160, {"kind": "fix"})
 n_before = len(ORCH_SENT)
-done = hub_prs.send(R160, {"kind": "fix", "text": m["text"] + f" ({time.time()})"})
+done = hub_prs.send(R160, {"kind": "fix", "text": m["text"] + f" ({time.time()})", "stamp": m["stamp"]})
 settle_threads()
 check("…closed: the session is resumed (the ask rules on), then the orchestrator told, also after the close", "The session is closed; it will be resumed." in m["to"]["text"]
       and len(ORCH_SENT) == n_before + 1 and (STATE / "prs" / "settings" / f"{ORCH_SID}.json").exists(), m["to"])
@@ -681,7 +689,7 @@ m = hub_prs.message(R160, {"kind": "fix"})
 check("the role's record gone from Claude Code: to a new Coder on the branch, and says why", m["to"]["how"] == "new-role"
       and m["to"]["text"].startswith("To a new Coder, on the branch. The Coder that built this can't be woken: Claude Code no longer has its record."), m["to"])
 TMUX_CALLS.clear()
-done = hub_prs.send(R160, {"kind": "fix", "text": m["text"] + f" ({time.time()})"})
+done = hub_prs.send(R160, {"kind": "fix", "text": m["text"] + f" ({time.time()})", "stamp": m["stamp"]})
 started = [c for c in TMUX_CALLS if c[:1] == ("new-session",)]
 command = started[-1][-1] if started else ""
 new_sid = done.get("session")
@@ -692,7 +700,7 @@ check("…sent: a new session as the Coder role, in a worktree, with the tracker
 check("…the new session joins the tracker's sessions, after the one that made it", hub_prs.record(R160)["sessions"][:1] == [ORCH_SID] and new_sid in hub_prs.record(R160)["sessions"])
 m = hub_prs.message(R160, {"kind": "review"})
 TMUX_CALLS.clear()
-done = hub_prs.send(R160, {"kind": "review", "text": m["text"]})
+done = hub_prs.send(R160, {"kind": "review", "text": m["text"], "stamp": m["stamp"]})
 started = [c for c in TMUX_CALLS if c[:1] == ("new-session",)]
 check("Review: a fresh Reviewer session that reports to you and posts nothing on GitHub", m["to"]["text"] == "To a new Reviewer, on the branch. It reports to you and posts nothing on GitHub."
       and "Post nothing on GitHub" in m["text"] and done["state"] == "started-new" and started and "--disallowedTools" in started[-1][-1], (m, done))
@@ -701,7 +709,7 @@ hub_prs.follow_again("github.com/saltmarsh/tidepool/130")
 m = hub_prs.message("github.com/saltmarsh/tidepool/130", {"kind": "conflicts"})
 check("the session that made it is gone: to a new session on the branch", m["to"]["how"] == "new-session" and m["to"]["text"].startswith("To a new session on the branch."), m["to"])
 try:
-    hub_prs.send("github.com/saltmarsh/tidepool/130", {"kind": "fix", "text": "x"})
+    hub_prs.send("github.com/saltmarsh/tidepool/130", {"kind": "fix", "text": "x", "stamp": hub_prs.message("github.com/saltmarsh/tidepool/130", {"kind": "fix"})["stamp"]})
     refused = ""
 except Refused as e:
     refused = str(e)
@@ -938,7 +946,7 @@ def finding_5():
     m = hub_prs.message(K, {"kind": "fix"})
     n = len(PASTED)
     try:
-        hub_prs.send(K, {"kind": "fix", "text": m["text"]})
+        hub_prs.send(K, {"kind": "fix", "text": m["text"], "stamp": m["stamp"]})
         refused = ""
     except Refused as e:
         refused = str(e)
@@ -949,7 +957,7 @@ def finding_5():
     ready, wait_was = hub_prs._ready_now, hub_prs.READY_WAIT
     hub_prs._ready_now, hub_prs.READY_WAIT = (lambda sid: False), 0.5
     try:
-        done = hub_prs.send(K, {"kind": "fix", "text": m["text"] + " (again)"})
+        done = hub_prs.send(K, {"kind": "fix", "text": m["text"] + " (again)", "stamp": m["stamp"]})
     finally:
         hub_prs._ready_now, hub_prs.READY_WAIT = ready, wait_was
     last = hub_prs.record(K)["requests"][-1]
@@ -1072,13 +1080,13 @@ def finding_14():
     check("14 a check named --no-verify and a branch named -rf stay out of the message (in the fenced file only)",
           "--no-verify" not in m["text"] and "-rf" not in m["text"] and m["text"].startswith("A check fails"), m["text"])
     n = len(PASTED)
-    first = hub_prs.send(K, {"kind": "fix", "text": m["text"]})
-    second = hub_prs.send(K, {"kind": "fix", "text": m["text"]})
+    first = hub_prs.send(K, {"kind": "fix", "text": m["text"], "stamp": m["stamp"]})
+    second = hub_prs.send(K, {"kind": "fix", "text": m["text"], "stamp": m["stamp"]})
     check("14 the same request pressed twice within a few seconds: the first one's answer, sent once, one request recorded",
           second == first and len(PASTED) == n + 1 and len(hub_prs.record(K)["requests"]) == 1, (len(PASTED) - n, len(hub_prs.record(K)["requests"])))
     hub_prs.stop_tracking(K)
     try:
-        hub_prs.send(K, {"kind": "fix", "text": "another"})
+        hub_prs.send(K, {"kind": "fix", "text": "another", "stamp": hub_prs.message(K, {"kind": "fix"})["stamp"]})
         refused = ""
     except Refused as e:
         refused = str(e)
@@ -1115,6 +1123,317 @@ def finding_14():
 
 for name, fn in (("1", finding_1), ("2", finding_2), ("3", finding_3), ("4", finding_4), ("5", finding_5), ("6", finding_6), ("7", finding_7),
                  ("8", finding_8), ("10", finding_10), ("11", finding_11), ("12", finding_12), ("14", finding_14)):
+    block(name, fn)
+hub_prs.stop()
+
+
+# ══ 9c. what the second review found (each block failed on the code at a4ebbcc) ══
+def mine(number, sid, prs=None, logs=None, **more):
+    """A pull request a fresh hub session opened, followed and answered once."""
+    K = f"github.com/saltmarsh/tidepool/{number}"
+    t = session(sid)
+    github({K: prs or failing(number, 70000 + number)}, logs=logs if logs is not None else {str(70000 + number): standin_gh.LOG}, **more)
+    add(t, pr_link(number))
+    hub_prs.discover()
+    ask()
+    return K, t
+
+
+def wait(test, seconds):
+    end = time.time() + seconds
+    while time.time() < end:
+        if test():
+            return True
+        time.sleep(0.1)
+    return False
+
+
+def said_back(fn):
+    try:
+        fn()
+        return None
+    except Refused as error:
+        return error
+
+
+def finding_m2():
+    K, t = mine(401, "abcd0401")
+    BUSY["abcd0401"] = "working"
+    m = hub_prs.message(K, {"kind": "fix"})
+    n = len(PASTED)
+    done = hub_prs.send(K, {"kind": "fix", "text": m["text"], "stamp": m["stamp"]})
+    check("M2 to a working session: pasted at once (Claude Code queues it), the request says queued", done["state"] == "queued" and len(PASTED) == n + 1, done["state"])
+    BUSY.pop("abcd0401")
+    add(t, {"type": "user", "message": {"role": "user", "content": PASTED[-1][1]}})
+    ask()
+    check("M2 …and sent once the session's transcript shows it took the words (its next turn)", hub_prs.record(K)["requests"][-1]["state"] == "sent", hub_prs.record(K)["requests"][-1])
+    held = hub_prs.SETTLE
+    hub_prs.SETTLE = 0
+    try:
+        m = hub_prs.message(K, {"kind": "fix"})
+        BUSY["abcd0401"] = "working"
+        hub_prs.send(K, {"kind": "fix", "text": m["text"] + " (a second one)", "stamp": m["stamp"]})
+        BUSY.pop("abcd0401")
+        ask()
+        ask()
+    finally:
+        hub_prs.SETTLE = held
+    last = hub_prs.record(K)["requests"][-1]
+    check("M2 a pasted request the session went idle without taking: failed, saying it didn't reach Claude (never queued for good)",
+          last["state"] == "failed" and "didn't reach Claude" in last.get("why", ""), last)
+    ev = [e for e in hub_orch.lines_of(STATE / "evidence" / "tidepool.jsonl") if e.get("kind") == "pr-request" and e.get("pr") == K]
+    check("S2 evidence says each request's final state: sent, then failed", [(e.get("more") or {}).get("state") for e in ev] == ["sent", "failed"], [(e.get("more") or {}).get("state") for e in ev])
+    hub_prs.stop_tracking(K)
+
+    # (b) the hub restarts while it waits for a resumed session to be ready
+    K, t = mine(402, "abcd0402")
+    LIVE.discard("hub-abcd0402")
+    m = hub_prs.message(K, {"kind": "fix"})
+    n = len(PASTED)
+    ready, wait_was = hub_prs._ready_now, hub_prs.READY_WAIT
+    hub_prs._ready_now, hub_prs.READY_WAIT = (lambda sid: False), 4
+    pressed = threading.Thread(target=lambda: hub_prs.send(K, {"kind": "fix", "text": m["text"], "stamp": m["stamp"]}))
+    pressed.start()
+    wait(lambda: (hub_prs.record(K).get("requests") or [{}])[-1].get("state") == "queued", 3)
+    importlib.reload(hub_prs)  # a restart: the delivery thread's memory is gone
+    repatch()
+    hub_prs.settle()
+    hub_prs._ready_now = lambda sid: True  # Claude is ready now, in the new process: still nothing goes
+    pressed.join(10)
+    hub_prs.settle()
+    last = hub_prs.record(K)["requests"][-1]
+    check("M2 the hub restarted inside the wait: the request failed, saying nothing was sent; the words never went later, never twice",
+          last["state"] == "failed" and "restarted" in last.get("why", "") and len(PASTED) == n, (last, len(PASTED) - n))
+    hub_prs._ready_now, hub_prs.READY_WAIT = ready, wait_was
+    LIVE.add("hub-abcd0402")
+    hub_prs.stop_tracking(K)
+
+
+def finding_m3():
+    K, t = mine(403, "abcd0403", prs=standin_gh.pr(number=403, checks=[], threads=[
+        {"resolved": False, "comments": [{"id": 4031, "by": "tomas", "association": "MEMBER", "body": "First words.", "path": "a.py", "line": 3, "hunk": "+x", "at": "2026-12-18T10:00:00Z"}]},
+        {"resolved": False, "comments": [{"id": 4032, "by": "tomas", "association": "MEMBER", "body": "Other words.", "path": "b.py", "line": 4, "hunk": "+y", "at": "2026-12-18T10:01:00Z"}]}]))
+    m = hub_prs.message(K, {"kind": "comments", "comments": ["r4031"]})
+    check("M3 …/message answers a stamp", isinstance(m.get("stamp"), str) and len(m["stamp"]) >= 16, m.get("stamp"))
+    no = said_back(lambda: hub_prs.send(K, {"kind": "comments", "text": m["text"], "comments": ["r4031"]}))
+    check("M3 a send without a stamp is refused", isinstance(no, hub_base.Malformed), no)
+    s = json.loads(SCENARIO.read_text())
+    s["prs"][K]["threads"][0]["comments"][0]["body"] = "Edited on GitHub after the message opened."
+    standin_gh.write(SCENARIO, s)
+    ask()
+    n, asks = len(PASTED), len(hub_prs.record(K).get("requests") or [])
+    no = said_back(lambda: hub_prs.send(K, {"kind": "comments", "text": m["text"], "comments": ["r4031"], "stamp": m["stamp"]}))
+    check("M3 a ticked comment edited on GitHub since: refused with changed, nothing sent or recorded",
+          no is not None and no.more.get("changed") is True and len(PASTED) == n and len(hub_prs.record(K).get("requests") or []) == asks, (no, getattr(no, "more", None)))
+    m = hub_prs.message(K, {"kind": "comments", "comments": ["r4032"]})
+    s["prs"][K]["threads"][1]["resolved"] = True
+    standin_gh.write(SCENARIO, s)
+    ask()
+    no = said_back(lambda: hub_prs.send(K, {"kind": "comments", "text": m["text"], "comments": ["r4032"], "stamp": m["stamp"]}))
+    check("M3 a ticked thread resolved since: refused with changed", no is not None and no.more.get("changed") is True and len(PASTED) == n, no)
+    s["prs"][K]["checks"] = [{"name": "test", "status": "COMPLETED", "conclusion": "FAILURE", "id": 74031, "url": "", "at": "2026-12-18T11:00:00Z"}]
+    s["logs"] = {"74031": "E   AssertionError: one\n", "74032": "E   AssertionError: another\n"}
+    standin_gh.write(SCENARIO, s)
+    ask()
+    m = hub_prs.message(K, {"kind": "fix"})
+    s["prs"][K]["head"] = "0403ffffeeeeddddcccc"
+    s["prs"][K]["checks"][0]["id"] = 74032
+    standin_gh.write(SCENARIO, s)
+    ask()
+    no = said_back(lambda: hub_prs.send(K, {"kind": "fix", "text": m["text"], "stamp": m["stamp"]}))
+    check("M3 the head moved (its attachment would hold another log): refused with changed", no is not None and no.more.get("changed") is True and len(PASTED) == n, no)
+    m = hub_prs.message(K, {"kind": "fix"})
+    hub_data.META.joinpath("abcd0403.json").unlink()  # the session is gone: a send now would start a new one
+    no = said_back(lambda: hub_prs.send(K, {"kind": "fix", "text": m["text"], "stamp": m["stamp"]}))
+    check("M3 who it reaches changed (the session went away; it would start a new session unseen): refused with changed",
+          no is not None and no.more.get("changed") is True and len(hub_prs.record(K).get("requests") or []) == asks, no)
+    hub_prs.stop_tracking(K)
+
+
+def finding_s1():
+    K, t = mine(404, "abcd0404")
+    m = hub_prs.message(K, {"kind": "fix"})
+    slow = hub_prs.PASTE
+    hub_prs.PASTE = lambda sid, text: (time.sleep(0.6), PASTED.append((sid, text)))
+    n = len(PASTED)
+    answers = []
+    try:
+        two = [threading.Thread(target=lambda: answers.append(hub_prs.send(K, {"kind": "fix", "text": m["text"], "stamp": m["stamp"]}))) for _ in range(2)]
+        for one in two:
+            one.start()
+        for one in two:
+            one.join(10)
+    finally:
+        hub_prs.PASTE = slow
+    check("S1 two sends of the same request at once: sent once, one request, both get the first one's answer",
+          len(PASTED) == n + 1 and len(hub_prs.record(K)["requests"]) == 1 and len(answers) == 2 and answers[0] == answers[1], (len(PASTED) - n, len(hub_prs.record(K)["requests"])))
+    hub_prs.stop_tracking(K)
+
+
+def finding_s2():
+    K, t = mine(405, "abcd0405")
+    ready = hub_prs._ready_now
+    hub_prs._ready_now = lambda sid: False  # Claude runs, nothing works or is typed, but no prompt shows
+    try:
+        m = hub_prs.message(K, {"kind": "fix"})
+        no = said_back(lambda: hub_prs.send(K, {"kind": "fix", "text": m["text"], "stamp": m["stamp"]}))
+    finally:
+        hub_prs._ready_now = ready
+    ev = [e for e in hub_orch.lines_of(STATE / "evidence" / "tidepool.jsonl") if e.get("kind") == "pr-request" and e.get("pr") == K]
+    check("S2 Claude running but no prompt on its screen: refused with a sentence, nothing recorded, no evidence of a send",
+          no is not None and "isn't ready" in str(no) and not hub_prs.record(K).get("requests") and not ev, (no, ev))
+    hub_prs.stop_tracking(K)
+
+
+def finding_s3():
+    K = "github.com/saltmarsh/tidepool/406"
+    four = standin_gh.pr(number=406, checks=[{"name": f"test {n}", "status": "COMPLETED", "conclusion": "SUCCESS", "id": 74060 + n, "url": "", "at": "2026-12-18T11:00:00Z"} for n in range(4)])
+    github({K: four})
+    hub_prs.follow_link({"url": link(406)})
+    ask()
+    github({K: standin_gh.pr(number=406, checks=[{**c, "conclusion": "FAILURE", "id": 74160 + n} for n, c in enumerate(four["checks"])])},
+           logs={str(74160 + n): f"E   AssertionError: number {n}\n" for n in range(4)})
+    ask()
+    rec = hub_prs.record(K)
+    check("S3 four new failures in one pass: each gets its log (not three at most)", sum(1 for c in rec["checks"] if c.get("log")) == 4,
+          [(c["name"], bool(c.get("log"))) for c in rec["checks"]])
+    hub_prs.stop_tracking(K)
+    K = "github.com/saltmarsh/tidepool/407"
+    github({K: standin_gh.pr(number=407)})
+    hub_prs.follow_link({"url": link(407)})
+    ask()
+    github({K: failing(407, 74070)}, logs={})  # the one call for its log misses
+    ask()
+    m = hub_prs.message(K, {"kind": "fix"})
+    check("S3 …/message never says a log is attached when none is", "Its log is attached" not in m["text"] and "couldn't fetch its log" in m["text"]
+          and "couldn't be fetched" in m["attached"], (m["text"], m["attached"]))
+    github({K: failing(407, 74070)}, logs={"74070": "E   AssertionError: at last\n"})
+    ask()
+    check("S3 a log that missed is asked for again on a later pass", "at last" in (hub_prs.record(K)["checks"][0].get("log") or ""), hub_prs.record(K)["checks"][0])
+    hub_prs.stop_tracking(K)
+    K = "github.com/saltmarsh/tidepool/412"
+    github({K: standin_gh.pr(number=412)})
+    hub_prs.follow_link({"url": link(412)})
+    ask()
+    github({K: failing(412, 74120)}, logs={})
+    before = len([c for c in standin_gh.calls(CALLS) if c["argv"][:2] == ["run", "view"]])
+    for _ in range(5):
+        ask()
+    tries = len([c for c in standin_gh.calls(CALLS) if c["argv"][:2] == ["run", "view"]]) - before
+    check("S3 …three tries at most", tries == 3 and hub_prs.record(K)["checks"][0].get("log_tries") == 3, tries)
+    hub_prs.stop_tracking(K)
+
+
+def finding_s4():
+    K = "github.com/saltmarsh/tidepool/408"
+    github({K: standin_gh.pr(number=408)})
+    hub_prs.follow_link({"url": link(408)})
+    ask()
+    n = len(pings())
+    github({K: failing(408, 74080)})
+    ask()
+    github({K: standin_gh.pr(number=408, head="0408beefbeefbeef", checks=[])})  # the new head, before its checks appear
+    ask()
+    github({K: standin_gh.pr(number=408, head="0408beefbeefbeef", checks=[{"name": "test (macos, py3.9)", "status": "COMPLETED", "conclusion": "SUCCESS", "id": 74081, "url": "", "at": "2026-12-18T11:09:00Z"}])})
+    ask()
+    said = [p[1] for p in pings()[n:]]
+    check("S4 failed, a new head with no checks yet, then passed: it pings that it passed after failing", said == ["#408: a check failed", "#408: a check passed after failing"], said)
+    hub_prs.stop_tracking(K)
+
+
+def finding_s5():
+    import hub_ask_hook
+    held = json.loads(Path(hub_prs.ask_settings("abcd0499", str(hub_data.HOOKS))).read_text())
+    check("S5 the settings a request writes carry the hub's Bash hook (and keep the rules)", hub_prs.ASK_HOOK in held["hooks"]["PreToolUse"]
+          and "Bash(gh pr merge *)" in held["permissions"]["ask"])
+    asked = ["gh pr -R a/b merge 5", "gh -R a/b pr merge 5", "git push -fu origin feat/x", "git push -uf origin feat/x", "git -c push.default=current push -f",
+             "git push --delete origin feat/x", "git push -d origin feat/x", "git push --mirror", "git push --prune origin", "git push origin --tags",
+             "true && (gh pr merge 5)", "gh pr lock 5", "gh release create v9 --notes x", "gh repo edit a/b --visibility public", "gh workflow run deploy.yml",
+             "gh alias set mm 'pr merge'", "sh -c 'gh pr merge 5'", "eval 'gh pr merge 5'", "printf 5 | xargs gh pr merge", "echo \"unclosed"]
+    ran = ["gh pr view 5", "gh pr checks 5 --watch", "gh run view 9 --log-failed", "git push", "git push -u origin feat/x", "git status", "gh api repos/a/b/pulls/5"]
+    out = lambda c: subprocess.run(["/usr/bin/python3", "-S", str(HUB / "hub_ask_hook.py")], input=json.dumps({"tool_name": "Bash", "tool_input": {"command": c}}),
+                                   capture_output=True, text=True, timeout=10).stdout
+    wrong = [c for c in asked if '"ask"' not in out(c)] + [c for c in ran if out(c).strip()]
+    check("S5 the hook asks for each command the second review found running unasked, and stays quiet for reads and a plain push", not wrong, wrong)
+
+
+def finding_also():
+    # a request's follow-up session is where the next one goes
+    K, t = mine(409, "abcd0409")
+    hub_data.META.joinpath("abcd0409.json").unlink()
+    session("abcd0410")
+    with hub_prs._lock:
+        rec = hub_prs.record(K)
+        rec["sessions"] = ["abcd0409", "abcd0410"]
+        hub_prs.save(rec)
+    m = hub_prs.message(K, {"kind": "fix"})
+    check("ALSO after a follow-up session was started, a request reaches it, not another new one", m["to"]["how"] == "session" and m["to"]["session"] == "abcd0410", m["to"])
+    hub_prs.stop_tracking(K)
+    # a permission dialog on its screen
+    screen = ("⏺ Bash(gh pr view 5)\n\n Bash command\n\n   gh pr merge 5\n   Merge it\n\n Do you want to proceed?\n ❯ 1. Yes\n   2. No, and tell Claude what to do differently (esc)\n")
+    pane, typed = hub_data.pane_of, hub_data.typed_now
+    hub_data.pane_of, hub_data.typed_now = (lambda target: screen), (lambda target: "")
+    try:
+        busy = REAL_BUSY("abcd0410")
+    finally:
+        hub_data.pane_of, hub_data.typed_now = pane, typed
+    BUSY["abcd0410"] = busy
+    K, t = mine(410, "abcd0410")
+    m = hub_prs.message(K, {"kind": "fix"})
+    BUSY.pop("abcd0410", None)
+    check("ALSO a permission dialog on its screen: the page says it is asking you something, not that something is typed",
+          busy == "asking" and m["to"]["can_send"] is False and "asking you something" in m["to"]["text"] and "typed" not in m["to"]["text"], (busy, m["to"]))
+    hub_prs.stop_tracking(K)
+    # more than 40 open with GitHub unreachable
+    for n in range(1, 46):
+        hub_prs.save({**hub_prs.blank("github.com", "batch", "down", n, None, "link"), "said": "ok", "asked_at": 1.0})
+    github({}, mode="offline")
+    before = time.time()
+    ask()
+    stale = [n for n in range(1, 46) if hub_prs.record(f"github.com/batch/down/{n}")["said"] != "offline" or hub_prs.record(f"github.com/batch/down/{n}")["asked_at"] < before]
+    check("ALSO 45 open and GitHub unreachable: every one says offline and when it was asked, past the first 40 too", not stale, stale[:5])
+    for n in range(1, 46):
+        hub_prs.stop_tracking(f"github.com/batch/down/{n}")
+    github({})
+    # a record whose time isn't a number
+    bad = STATE / "prs" / "github.com__batch__bad__1.json"
+    bad.write_text(json.dumps({**hub_prs.blank("github.com", "batch", "bad", 1, None, "link"), "events": [{"id": "x", "at": "\"><script>1</script>", "kind": "comment", "text": "x", "by": "outside"}]}))
+    import io, contextlib as cl
+    said = io.StringIO()
+    raised = None
+    with cl.redirect_stdout(said):
+        for _ in range(3):
+            try:
+                hub_prs.tick()
+            except Exception as error:  # noqa: BLE001
+                raised = error
+    check("ALSO a record whose time isn't a number: read as unreadable and said once, the loop never fails on it",
+          raised is None and said.getvalue().count("can't be read as a record") == 1 and hub_prs.record("github.com/batch/bad/1") is None, (raised, said.getvalue()[-300:]))
+    bad.unlink()
+    # a run cancelled after a failure
+    K = "github.com/saltmarsh/tidepool/411"
+    github({K: standin_gh.pr(number=411)})
+    hub_prs.follow_link({"url": link(411)})
+    ask()
+    n = len(pings())
+    github({K: failing(411, 74110)})
+    ask()
+    github({K: standin_gh.pr(number=411, checks=[{"name": "test (macos, py3.9)", "status": "COMPLETED", "conclusion": "CANCELLED", "id": 74111, "url": "", "at": "2026-12-18T11:02:00Z"}])})
+    ask()
+    check("ALSO a run cancelled after a failure is not a new failure: one ping", [p[1] for p in pings()[n:]] == ["#411: a check failed"], pings()[n:])
+    hub_prs.stop_tracking(K)
+    # hub_sync's gh, in a second instance
+    import hub_sync
+    held = os.environ.pop("HUB_GH")
+    try:
+        check("ALSO hub_sync, in a second instance without HUB_GH, runs no gh either", hub_sync.tool("gh") is None)
+    finally:
+        os.environ["HUB_GH"] = held
+
+
+REAL_BUSY = REAL_BUSY_SAVED
+for name, fn in (("M2", finding_m2), ("M3", finding_m3), ("S1", finding_s1), ("S2", finding_s2), ("S3", finding_s3), ("S4", finding_s4),
+                 ("S5", finding_s5), ("ALSO", finding_also)):
     block(name, fn)
 hub_prs.stop()
 
