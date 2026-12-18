@@ -427,6 +427,21 @@ Each of these was wrong in a PNG and is fixed in the mock-up and the spec.
      half the screen's height. Why: the promise is "you read the message before it goes"; at 390 the sixth line
      was cut in half, and typing landed in front of the first word.
 
+### After the second pass on phase 2, 18 Dec
+
+126. **Several things waiting at once: one sheet leads and the rest are "Also:" lines under it** (the builder's
+     fallback, accepted as the pattern). Why: four sheets would make four primary buttons; one headline with quiet
+     lines keeps one thing to do first and hides nothing. One change to it: the comments line shows the comments
+     ("Show them") and never opens a message. Seen on #149: "Address comments" opened "Address the 11 comments I
+     ticked" with eleven comments attached that the page had never shown and nobody had ticked. That breaks "you
+     read it before it goes", and would carry a comment from someone without write access the day one is among them.
+127. **In the send flow focus never falls to the top of the page.** Seen: after Send (click and ⌘↵), on opening a
+     step that can't send, and on Esc from a step opened by an "Also" line, focus was on `body`. Where it goes is in
+     2.4.
+128. **A request whose end the hub didn't see reads "may not have reached", not "didn't reach".** Seen on #146 and
+     #148: the line said "Your request didn't reach the session." over a notice saying the hub can't say whether
+     it did. Nothing is guessed, in either direction.
+
 ### After the one pass on phase 4 (templates), 18 Dec
 
 Numbered from 140: 126 to 128 were written on the phase 2 branch after this one was cut, and the gap keeps the

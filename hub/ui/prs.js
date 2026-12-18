@@ -339,6 +339,10 @@
   // A request still in hand: sent after the last thing that came from GitHub.
   const inHand = (rec) => { const r = lastRequest(rec); return r && (r.state === "failed" || r.state === "queued" || (Number(r.at) || 0) >= lastOutsideAt(rec)) ? r : null; };
   const DOING = { fix: "is fixing a check", comments: "is addressing the comments", conflicts: "is resolving the conflicts", review: "is reviewing it" };
+  // A request whose end the hub didn't see: it may have reached the session or not (the tracker's words for a lost
+  // request, or a hand-over a restart cut short), and a queued one long past its time. Not "didn't reach".
+  const UNSURE = /lost track|didn't see the session take it/i;
+  const unsure = (q) => !!q && ((q.state === "failed" && UNSURE.test(String(q.why || ""))) || (q.state === "queued" && Date.now() / 1000 - (Number(q.at) || 0) >= 120));
   const stateLine = (rec) => {
     if (rec.said === "not-found") return "This pull request can't be found on GitHub any more. It stays in History.";
     if (rec.not_yours) return "Someone else opened this pull request.";
@@ -348,6 +352,7 @@
     if (rec.said === "no-access" && rec.state === "open") return "GitHub won't show this pull request to you now.";
     if (rec.said === "not-checked" && rec.state === "open") return "Not checked yet.";
     const r = inHand(rec), w = waitsOf(rec);
+    if (unsure(r)) return "Your request may not have reached the session.";
     if (r && r.state === "failed") return "Your request didn't reach the session.";
     if (r && r.state === "queued" && Date.now() / 1000 - (Number(r.at) || 0) < 120) return "Your request waits its turn: it goes once the session is ready.";
     if (r && w.for === "agent") return `${r.kind === "review" ? "A Reviewer" : rec.role ? `The ${roleName(rec.role)}` : "An agent"} ${K.own(DOING, r.kind) || "is at work on it"}.`;
@@ -449,9 +454,11 @@
     // The message, in place of the buttons: what would go, to whom, editable; sent only from Send.
     const tickedIds = (r) => openComments(r).filter((c) => tickOf(c)).map((c) => c.id);
     const tickOf = (c) => { const t = K.own(st.ticks, String(c.id)); return t === undefined ? !!c.can_write : t; };
-    const openMsg = async (kind) => {
+    const OPENER = { comments: "address", conflicts: "resolve", review: "review", fix: "fix" };
+    const openMsg = async (kind, from) => {
       const r = rec();
       if (!r) return;
+      st.from = from || OPENER[kind] || "fix";
       const comments = kind === "comments" ? tickedIds(r) : [];
       st.msg = { kind, comments, busy: true, err: "", note: "", to: null, attached: null, stamp: null, prefill: "", area: null, sending: false, refreshing: false };
       paintSheet();
@@ -471,7 +478,8 @@
         setMsg(st.msg);
       } catch (e) { if (st.msg) { st.msg.busy = false; st.msg.err = e.off ? "Pull requests is switched off." : e.message; } }
       paintSheet();
-      if (st.msg && st.msg.area) { const a = st.msg.area; grow(a); a.focus(); a.setSelectionRange(a.value.length, a.value.length); }
+      if (st.msg && st.msg.to && !toParts(st.msg.to).canSend) { const w = sheetBox.querySelector("[data-said=cant-send]"); if (w) w.focus(); }
+      else if (st.msg && st.msg.area) { const a = st.msg.area; grow(a); a.focus(); a.setSelectionRange(a.value.length, a.value.length); }
     };
     // What shows of an open message, set in place: what goes with it, the line that says what changed, Send.
     const setMsg = (m) => {
@@ -517,9 +525,10 @@
     const cancel = () => {
       const kind = st.msg && st.msg.kind;
       st.msg = null;
+      if (document.activeElement && sheetBox.contains(document.activeElement)) document.activeElement.blur();  // the redraw isn't held by the field
       letGo();
       paintSheet();
-      const back = sheetBox.querySelector(`[data-key="${kind === "comments" ? "address" : kind === "conflicts" ? "resolve" : kind === "review" ? "review" : "fix"}"]`);
+      const back = sheetBox.querySelector(`[data-key="${st.from || OPENER[kind] || "fix"}"]`) || sheetBox.querySelector(`[data-key="${OPENER[kind] || "fix"}"]`);
       if (back) back.focus();
     };
     const send = async () => {
@@ -533,10 +542,11 @@
         const got = await api.post(`${apiPath(id)}/send`, { kind: m.kind, text, comments: m.comments, ...(m.stamp ? { stamp: m.stamp } : {}) });
         st.sent = { at: Date.now() / 1000, kind: m.kind, state: String(got.state || "sent"), session: typeof got.session === "string" ? got.session : "", to: m.to };
         st.msg = null;
+        if (document.activeElement && sheetBox.contains(document.activeElement)) document.activeElement.blur();  // else the redraw waits on the field
         letGo();
         await loadRec(id);
         repaint();
-        const said = sheetBox.querySelector(".or-said");
+        const said = sheetBox.querySelector(".or-said, [data-said=failed], [data-said=unsure]");
         if (said) said.focus();
       } catch (e) {
         m.sending = false;
@@ -553,7 +563,7 @@
     const msgStep = (r) => {
       const m = st.msg;
       if (!m.busy && m.to && !toParts(m.to).canSend) return hk("div", { class: "pr-msg", role: "group", "aria-label": "Nothing can be sent" },
-        hk("p", { class: "or-warn", "data-said": "cant-send" }, icon("warn"), hk("span", {}, toParts(m.to).text || "Nothing can be sent for it now.")),
+        hk("p", { class: "or-warn", "data-said": "cant-send", tabindex: "-1", onkeydown: (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); cancel(); } } }, icon("warn"), hk("span", {}, toParts(m.to).text || "Nothing can be sent for it now.")),
         hk("div", { class: "hm-acts" }, hk("button", { type: "button", class: "btn big", "data-key": "cancel", onclick: cancel }, "Cancel")));
       if (m.busy) return hk("div", { class: "pr-msg", "aria-busy": "true" }, hk("span", { class: "sr-only" }, "Writing the message"), hk("span", { class: "skel", style: "--w:62%;margin:0" }), hk("span", { class: "skel", style: "--w:100%;height:96px;margin:0" }));
       if (!m.area) return hk("div", { class: "pr-msg" }, hk("div", { class: "fail-line", role: "alert" }, hk("span", {}, `The message didn't load: ${lowerLead(m.err)}`), hk("button", { type: "button", class: "btn", onclick: () => openMsg(m.kind) }, "Try again"), hk("button", { type: "button", class: "btn quiet", "data-key": "cancel", onclick: cancel }, "Cancel")));
@@ -571,6 +581,9 @@
       // What the record says of the last request, once it has it; the press's own answer only until then.
       const kept = inHand(r), s = kept && (!st.sent || (Number(kept.at) || 0) >= st.sent.at - 5) ? kept : st.sent || kept;
       if (!s) return null;
+      if (unsure(s)) return hk("div", { class: "or-warn", role: "status", tabindex: "-1", "data-said": "unsure" }, icon("warn"),
+        hk("span", {}, `Not confirmed, ${K.clock(Number(s.at) || 0)}. The hub lost track of this request before it saw it arrive, so it can't say whether it reached the session. `,
+          r.state === "open" && !r.stopped ? hk("button", { type: "button", class: "rv-link", "data-key": "try-again", onclick: () => { st.sent = null; st.retry = Number(s.at) || 0; openMsg(s.kind || "fix"); } }, "Try again") : null));
       if (s.state === "failed") return hk("div", { class: "or-warn", role: "status", tabindex: "-1", "data-said": "failed" }, icon("warn"),
         hk("span", {}, `Not sent ${K.clock(Number(s.at) || 0)}. ${String(s.why || "The session wasn't ready.")} `,
           r.state === "open" && !r.stopped ? hk("button", { type: "button", class: "rv-link", "data-key": "try-again", onclick: () => { st.sent = null; st.retry = Number(s.at) || 0; openMsg(s.kind || "fix"); } }, "Try again") : null));
@@ -601,9 +614,15 @@
     const alsoLines = (r, lead) => {
       if (st.msg) return null;
       const items = [], cm = openComments(r).length, by = [...new Set((r.reviews || []).filter((v) => v.state === "changes").map((v) => String(v.by || "someone")))];
-      if (lead !== "conflicts" && r.conflict) items.push(["it has a conflict with its base", "Resolve conflicts", "also-conflicts", () => openMsg("conflicts")]);
-      if (cm) items.push([`${plural(cm, "comment")} ${cm === 1 ? "is" : "are"} open`, "Address comments", "also-comments", () => openMsg("comments")]);
-      if (by.length) items.push([`${by.join(" and ")} asked for changes`, "Review", "also-review", () => openMsg("review")]);
+      if (lead !== "conflicts" && r.conflict) items.push(["it has a conflict with its base", "Resolve conflicts", "also-conflicts", () => openMsg("conflicts", "also-conflicts")]);
+      const failed = failedChecks(r).length;
+      if (lead !== "fix" && failed) items.push([failed === 1 ? "a check failed" : `${failed} checks failed`, "Fix checks", "also-fix", () => openMsg("fix", "also-fix")]);
+      // The comments are shown to tick before anything is sent: their sheet leads (decision 126), never a message.
+      if (lead !== "comments" && cm) items.push([`${plural(cm, "comment")} ${cm === 1 ? "is" : "are"} open`, "Show them", "also-comments", () => {
+        st.lead = "comments"; paintSheet();
+        const h = sheetBox.querySelector("#pr-sheet-h"); if (h) { h.setAttribute("tabindex", "-1"); h.focus(); }
+      }]);
+      if (by.length) items.push([`${by.join(" and ")} asked for changes`, "Review", "also-review", () => openMsg("review", "also-review")]);
       return items.length ? hk("div", { class: "pr-also" }, items.map(([words, label, key, run]) => hk("p", { class: "or-note" }, `Also: ${words} · `, hk("button", { type: "button", class: "rv-link", "data-key": key, onclick: run }, label)))) : null;
     };
     const sheetOf = (r) => {
@@ -642,7 +661,7 @@
         hk("p", { class: "or-note" }, `${secs(r.first_seen) ? `It was added at ${K.clock(secs(r.first_seen))}. ` : ""}Nothing is known about it until GitHub answers.`),
         hk("div", { class: "hm-acts" }, hk("button", { type: "button", class: "btn primary big", "data-key": "check-sheet", onclick: (e) => checkNow(id, e.currentTarget) }, "Check now"), ghButton(r)));
       const failed = failedChecks(r), comments = openComments(r);
-      if (failed.length) {
+      if (failed.length && !(st.lead === "comments" && comments.length)) {
         const c = failed[0];
         return hk("section", { class: "rv-sheet pr-sheet", "aria-labelledby": "pr-sheet-h" },
           hk("p", { class: "k" }, hk("span", { class: "tag warn" }, "Failed check"), hk("code", {}, checkName(c, r)), failed.length > 1 ? hk("span", {}, `and ${failed.length - 1} more`) : null),
@@ -652,7 +671,7 @@
           acts(r, hk("button", { type: "button", class: "btn primary big", "data-key": "fix", onclick: () => openMsg("fix") }, "Fix checks"), ghButton(r)),
           st.msg || sentLine(r) ? null : hk("p", { class: "or-note" }, `Fix checks shows you the message first. ${NOTE_SENT}`), alsoLines(r, "fix"));
       }
-      if (r.conflict) return hk("section", { class: "rv-sheet pr-sheet", "aria-labelledby": "pr-sheet-h" },
+      if (r.conflict && !(st.lead === "comments" && comments.length)) return hk("section", { class: "rv-sheet pr-sheet", "aria-labelledby": "pr-sheet-h" },
         hk("p", { class: "k" }, hk("span", { class: "tag warn" }, "Conflict"), r.base ? hk("code", {}, String(r.base)) : null),
         hk("h2", { id: "pr-sheet-h" }, "It conflicts with its base, so it can't be merged as it is"),
         acts(r, hk("button", { type: "button", class: "btn primary big", "data-key": "resolve", onclick: () => openMsg("conflicts") }, "Resolve conflicts"), ghButton(r)),
@@ -669,10 +688,11 @@
         };
         return hk("section", { class: "rv-sheet pr-sheet", "aria-labelledby": "pr-sheet-h" },
           hk("p", { class: "k" }, `${plural(comments.length, "open comment")} · tick the ones to send`),
-          hk("h2", { id: "pr-sheet-h" }, "Address the comments you tick"),
+          hk("h2", { id: "pr-sheet-h", tabindex: "-1" }, "Address the comments you tick"),
           hk("div", { class: "pr-cms" }, comments.map((c) => commentEl(c, tickOf(c), onTick))),
           acts(r, address, hk("button", { type: "button", class: "btn big", "data-key": "review", onclick: () => openMsg("review") }, "Review"), ghButton(r)),
-          st.msg || sentLine(r) ? null : hk("p", { class: "or-note" }, "You read the message before it goes. The agent may push to this branch. It doesn't reply to people unless you ask."));
+          st.msg || sentLine(r) ? null : hk("p", { class: "or-note" }, "You read the message before it goes. The agent may push to this branch. It doesn't reply to people unless you ask."),
+          st.lead === "comments" ? alsoLines(r, "comments") : null);
       }
       const changes = (r.reviews || []).filter((v) => v.state === "changes"), approved = waitsOf(r).for === "you" && /approved/.test(waitsOf(r).why || "");
       if (changes.length || approved) {
@@ -793,9 +813,14 @@
       const f = F.rec[id] || { data: null, err: "", status: 0 }, r = f.data;
       top(r);
       const said = r && (inHand(r) || st.sent), known = !!(said && said.session && typeof session === "function" && session(said.session));
-      const local = { msg: st.msg && [st.msg.kind, st.msg.busy, st.msg.err, !!st.msg.area, st.msg.sending, JSON.stringify(st.msg.to)], sent: st.sent, why: st.whySaid, follow: [st.followBusy, st.followErr], known };
+      const local = { lead: st.lead, msg: st.msg && [st.msg.kind, st.msg.busy, st.msg.err, !!st.msg.area, st.msg.sending, JSON.stringify(st.msg.to)], sent: st.sent, why: st.whySaid, follow: [st.followBusy, st.followErr], known };
       K.redrawIfChanged("pr:head", { r: r && [r.owner, r.repo, r.gh, r.not_yours, r.title, r.state, r.stopped, r.said, r.answered_at, waitsOf(r), r.checks, r.comments, r.reviews, r.conflict, r.requests, r.events, r.draft, r.project], err: f.err, status: f.status }, () => drawHead(r, f), failBox);
-      K.redrawIfChanged("pr:sheet", { r, err: f.err, status: f.status, local }, () => drawSheet(r, f), sheetBox);
+      // A redraw that replaces the focused line (the Sent line, a notice) puts the focus on its new copy, not the page.
+      K.redrawIfChanged("pr:sheet", { r, err: f.err, status: f.status, local }, () => {
+        const a = document.activeElement, said = a && sheetBox.contains(a) && a.dataset && a.dataset.said;
+        drawSheet(r, f);
+        if (said && !sheetBox.contains(document.activeElement)) { const n = sheetBox.querySelector(`[data-said="${said}"]`) || sheetBox.querySelector(".or-said, [data-said=failed], [data-said=unsure]"); if (n) n.focus(); }
+      }, sheetBox);
       K.redrawIfChanged("pr:checks", r && r.checks, () => drawChecks(r), checksSec);
       K.redrawIfChanged("pr:tl", r && r.events, () => drawTl(r), tlSec);
       K.redrawIfChanged("pr:facts", { r: r && [r.pings, r.made_by, r.role, r.role_version, r.sessions, r.found, r.brief, r.branch, r.base, r.answered_at, r.state, r.stopped], s: r && (r.sessions || []).map((x) => { const s = session(x); return s ? [s.title, s.alive] : null; }) }, () => drawFacts(r), aside);
