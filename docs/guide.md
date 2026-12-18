@@ -154,6 +154,14 @@ the session that made the pull request; with an orchestrator, to the same role t
 agent opened by pasting its link; **Stop tracking** asks nothing and can be undone. A ping reaches you with the page
 closed, through the project store's `notify.sh` (Settings › Features › **Pull requests**; needs GitHub's `gh`).
 
+**Start from a template.** A request you make often can be kept with blanks for what changes, and Brief's third tab,
+**Templates** (`g t`), lists yours. **Use it** opens Brief with the request filled in and each blank a field; nothing
+starts until you press Start. Keep any brief as one, or press **Find patterns**: after you tick which projects it may
+read (none is ticked at first), it reads only what you typed there and proposes a template when you asked for the same
+kind of thing in three sessions on two different days, showing your own words with their dates. **Yes**, **Edit
+first** or **No**; after two noes it stays away. Go to and New session list templates too, and Brief offers one in a
+quiet line when what you type fits it (Settings › Features › **Templates**; looking every week is a switch, off).
+
 **Record a lesson.** When an agent hits a trap and finds the fix, the protocol in `CLAUDE.md` tells it to write one
 line, with its evidence:
 
@@ -236,6 +244,11 @@ kept. Keep is the default.
   reaches an agent only in a file fenced as data from outside, only after your press; a comment from someone who
   can't write to the repository goes only if you tick it. A session a request starts or resumes asks you before it
   merges, force-pushes, or comments on GitHub. More in [hub/README.md](../hub/README.md#pull-requests).
+- **Templates.** A template is a file beside the hub's config, saved as you type, with its earlier versions. The pattern
+  finder reads only the archive's lines you typed (and what you chose when asked), each session's first task and your
+  saved briefs, in the projects you ticked, new since its last run, through the kit's redaction, then asks Claude once
+  with no tools and a $2 cap. Code, not the model, checks each pattern: every quote must be in your lines, three
+  sessions on two days, no words of another project. More in [hub/README.md](../hub/README.md#templates).
 - **Helpers in worktrees.** A helper that Claude Code starts in a worktree of its own (`isolation: "worktree"`, or
   `claude --worktree`) reaches the same memory and starts from the commit of the session that launched it. Two
   settings do it, written by the installer and by every sync: `worktree.symlinkDirectories: ["memory"]` and
@@ -473,6 +486,10 @@ tier, and stores shared between machines (the lock is a local file lock).
   script gets past them; auto mode wasn't tested. Pings are macOS notifications unless you change the store's
   `notify.sh` to reach a phone; there is no web push. One made by someone else that a session only looked at is set
   aside, not followed. Only github.com and hosts `gh` is signed in to.
+- Templates: a later pattern search reads only what is new, so a pattern whose three sessions fall on both sides of a
+  search shows up only once three are new together. A quote the model paraphrased is dropped, not fixed. A project
+  whose store doesn't archive sessions gives only its briefs. Proposals are answered on the Templates page, not on
+  Home, and Brief is the only place that offers a matching template while you type.
 - A role that names a skill which isn't installed still starts without it. The hub warns on the role's page, before a
   start and in the plan, but can't make Claude Code refuse.
 - Dreams cost usage. The due rule keeps them rare; raise its numbers if they find little.

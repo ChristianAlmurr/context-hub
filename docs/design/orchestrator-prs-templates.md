@@ -18,7 +18,7 @@ Updated at the end of each phase. A fresh session reads this section first.
 | 1 | Orchestrator, roles, Settings › Roles, Brief, evidence | `feat/orch-1-roles` | built, pull request open (on phase 0's branch) |
 | 2 | Pull request tracker | `feat/orch-2-prs` | built, pull request open (on phase 1's branch) |
 | 3 | Learning: evidence → proposals → did it help | `feat/orch-3-learning` | designed below |
-| 4 | Templates | `feat/orch-4-templates` | designed below |
+| 4 | Templates | `feat/orch-4-templates` | spine built, before review (see "Interfaces of phase 4", "What the build added") |
 | 5 | Roles as full sessions; a role's view of memory | not in this build | see "Phase 5" |
 
 **How the build is run.** The base is `origin/main` at `221dc71`. Work happens in a git worktree of its own
@@ -721,6 +721,29 @@ Templates page and one row on Home that opens it.
 
 **Not in this phase** (decision 12): the matching line outside Brief, proposing an update to a template the person
 keeps changing, answering a proposal on Home, a motion moment.
+
+**What the build added where the contract was silent** (the simplest thing, 18 Dec 2026):
+- Ids are ten hex characters the hub makes; anything else in an address is a 404, never a path. A template that isn't
+  there is a 404 ("That template isn't here."), as is an unknown run.
+- A template also holds `home` (the project it came from, for "Only in …" after sharing), `kept_at`, `edited` and
+  `proposal` (the proposal it came from). `versions` is a list inside the file: before a change, the template as it
+  was is kept there when the last change is ten minutes old or more (typing is one version), the last 30.
+- Delete moves the file to `<config>/templates/removed/<id>.json`; `restore` moves it back.
+- An answered proposal moves to `proposals/answered/<id>.json` with `answered: yes|no`. `POST
+  /api/templates/proposals/<id>/undo` undoes a Yes: its template is moved aside and the proposal waits again.
+- `noes.json` counts a refusal under the pattern's key and under `name:<its name's words, sorted>`, so a renamed key
+  with the same words is still kept away.
+- `notes.json`: the last run's patterns that aren't a repeated job, `{key, name, kind: role|memory|org, project, line}`.
+- A run row also has `by` (you or weekly), `why` (`{reason: count}` of what was kept out), `notes`, `since` and
+  `failed`. A run with nothing new runs no Claude and says "Nothing new to read since the last look." A failed run
+  writes only its row: no proposal, no note, no cursor.
+- `GET /api/templates` also answers `weekly`. `find` is refused with `reason: "none-ticked"`. `share` takes `{every:
+  false, project}` to name another project. `match` answers `{}` when none fits.
+- The cursor is per project: `{files: {<session file>: person lines read}, briefs: <newest brief time read>}`; what a
+  run left out for room stays unread.
+- In the pages, `#/brief/templates[/<id>]` is Brief's route with `tab: "templates"` (so the nav marks Brief), drawn by
+  `ui/templates.js`; `#/brief?t=<id>` is Brief's own page with the template. `window.hubTemplates = {routeOf, page,
+  tabFor, inBrief, needRows, needs, palette, keyGroup, chord, on, newSessionLink}`.
 
 ## Phase 5. Only if the earlier phases show a need
 

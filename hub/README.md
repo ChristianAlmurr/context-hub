@@ -696,6 +696,87 @@ technique without a command can't be counted, so the page doesn't guess.
 
 `tests/brief_check.py` covers all of it with a stand-in `claude`, so it costs nothing.
 
+## Templates
+
+A template is a request you make often, kept with blanks for what changes: "Add a {name} page to settings. It lets a
+person {what it sets}." It lives in Brief, as its third tab (**Templates**, `g t`). Picking one opens Brief with the
+request filled in and each blank a field inside the sentence; nothing starts by itself, and what starts is Brief's own
+Start. `hub_templates.py`; the pages are `ui/templates.js` and `ui/templates.css`, with one-line hooks in `ui/brief.js`
+(the third tab, a picked template, the quiet line) and `ui/app.js` (the route, Home's row, Go to, New session's "From
+a template", `g t`). Switched by Settings › Features › **Templates** (on), with **Look for patterns every week** (off)
+under it. Off: every `/api/templates` route answers 404, no thread runs, Brief has two tabs, nothing is read, and your
+templates stay on disk. Design and contract: `docs/design/orchestrator-prs-templates.md`, "Phase 4".
+
+**Stored.** A template is `<config dir>/templates/<id>.json`, beside `config.json` like the roles (your settings for
+the whole hub): `{id, name, use_when, request, blanks: [{name, hint}], starts, roles, done, project (null: every
+project), home, seen?, quotes?, used, last_used, from: proposal | brief | you, kept_at, edited, versions}`. It saves as
+you type; a pause of ten minutes or more starts a new version, and the one before is kept in `versions` (the last 30),
+each of which **Bring it back** restores. Delete moves the file to `templates/removed/`, so Undo brings it back whole.
+The finder's own files are in `<state>/templates/`: `allowed.json` (the projects it may read: none until you tick
+one), `proposals/<id>.json` (answered ones move to `proposals/answered/`), `noes.json`, `cursor.json`, `notes.json`
+(the last run's patterns that aren't a repeated job) and `runs.jsonl` (one row per run: `{at, by, projects, sessions,
+lines, found, kept_out, why, cost, seconds, said, failed?}`).
+
+**The finder** runs when you press **Find patterns**, or once a week while that switch is on (a light timer thread in
+the server, there only while the switch is on; it runs when the last run is a week old). It reads only what you typed,
+in the projects you ticked, new since the last run:
+
+- the kit archive's `**user**:` and `**user answer**:` entries (`~/.local/state/agent-memory/sessions/<store>/<session>.md`),
+  each session's first task (its `title:`), and the saved briefs' `task`;
+- never a tool's output, an agent's words, a compaction summary, the hub's own prompts, a subagent's file
+  (`<parent>--<stem>.md`), what an orchestrator wrote to a role, or anything of a project you didn't tick.
+
+Every line goes through the kit's redaction (`agent-memory-kit/scripts/redact.py`, under each store's own
+`reject.txt`; in a child process, because a store's rule gets a time limit that needs a main thread). A failure there
+stops the run before anything is sent. Then one `claude -p` with no tools, no MCP servers, no hooks, no slash commands
+and no saved session, in an empty folder, with the hub's own system prompt (`templates.md`), a JSON schema and a cap of
+$2.00 (`--max-budget-usd`), as Brief's writer runs; the model is Brief's (Settings › New sessions › Model that writes
+a brief). The lines are fenced as data (`<lines>`, each session with an id, its project and its day), and it is told
+what you refused twice, and what each project's dreams record as refused twice (`dreams/proposals.json`), so it
+doesn't propose them again. With nothing new to read it doesn't run Claude at all and says so.
+
+**Code decides, not the model.** A pattern is kept only when every quote it gives is found word for word in the lines
+given for the session it names (12 characters at least), and its sessions are three or more on two or more days.
+A pattern seen in one project belongs to that project and may hold no word that only another ticked project's lines
+have, nor another project's name; one seen in two or more ticked projects is offered in every project. A pattern
+refused twice, under its key or its name's words, stays away. Anything dropped is counted in the run's `kept_out`, by
+reason. With none kept the run says it hasn't seen enough ("Two requests looked alike. A pattern needs three sessions on
+two different days."). A pattern that isn't a repeated job (how a kind of work is done, a fact about one project,
+something you always want) becomes one plain line on the page saying where it belongs (a role, project memory,
+`ORG.md` or Steering) and changes nothing.
+
+**Proposals.** Each is a sheet at the top of the Templates page and one row on Home that opens it: your own words from
+three sessions with their dates, then the request with its blanks. **Yes, keep it** (`y`), **Edit first**, **No**
+(`n`). Yes says "Kept as …" with Open it and Undo (the template is moved aside and the proposal waits again). Two noes
+to the same pattern and it stays away.
+
+| Method | Path | Body | Answer |
+|---|---|---|---|
+| GET | `/api/templates[?project=]` | | `{templates, proposals, notes, allowed, projects, last, weekly, job?}`; with `project`, its own and every project's |
+| POST | `/api/templates/allowed` | `{projects}` | `{allowed}`; only projects that exist |
+| POST | `/api/templates/find` | | `{job}`; refused "None is ticked. …" (`reason: none-ticked`) or "It is already looking." |
+| GET | `/api/templates/job/<id>` | | `{id, state: finding \| done \| failed, said, found?}` |
+| POST | `/api/templates/proposals/<id>/yes` | `{edits?}` | the template |
+| POST | `/api/templates/proposals/<id>/no`, `…/undo` | | refused, counted; undo a Yes |
+| POST | `/api/templates` | `{from_brief}` or `{name, request, use_when?, done?, starts?, roles?, project?}` | the template |
+| GET, PUT, DELETE | `/api/templates/<id>` | PUT: the fields that changed | the template; DELETE moves it aside |
+| POST | `/api/templates/<id>/restore`, `…/share`, `…/used` | share: `{every: bool, project?}` | the template |
+| GET | `/api/templates/match?project=&q=` | | `{id, name}` or `{}`: the template whose name and "use it when" share two words or more, and a third of theirs, with what is typed; in code, no model |
+
+**Cost.** Each run is one request on your Claude plan: a few cents for a few hundred lines with Sonnet, more with Opus,
+never more than $2.00. The page shows what each run read and found; `runs.jsonl` has its cost.
+
+**Limits.** A later run reads only what is new, so a pattern whose sessions fall on both sides of a run is seen only
+once three of them are new together. At most 120,000 characters are given per run, newest sessions first; the rest
+waits for the next run. The archive is the kit's: a project whose store doesn't archive sessions gives only its briefs.
+A quote is found by its exact words (case and spacing aside), so a pattern the model paraphrased is dropped, not
+fixed. Not built yet (decision 12): answering a proposal in place on Home, the matching line outside Brief, proposing
+an update to a template you keep changing the same way, and links from a quote to its session.
+
+`tests/templates_check.py` checks the backend offline with a stand-in `claude` that records what it was given;
+`tests/templates_browser_check.py` checks the pages on a lab (`--seed [--state found|empty|finding|enough|failed|many]`
+leaves a gallery, `--shots` takes every state at five widths in both themes).
+
 ## The Dream Catcher
 
 **Dream Catcher**, pinned under Home in the sidebar with its own mark, is a Claude session on call that works through
