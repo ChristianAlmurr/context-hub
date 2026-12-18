@@ -432,10 +432,12 @@ try:
     check("M2: y with the sheet out of view answers nothing", out and api("GET", "/api/learn")[1].get("waiting") == 3 and not c.js("!!document.querySelector('.lp-said')"), (out, api("GET", "/api/learn")[1].get("waiting")))
     check("M2: …it brings the sheet into view, with the focus on its Yes", c.wait("document.activeElement?.dataset?.key === 'lp-yes' && (() => { const r = document.activeElement.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; })()", 3),
           c.js("document.activeElement && document.activeElement.outerHTML.slice(0, 100)"))
-    c.js("document.querySelector('.ro-head [data-edit], input, textarea')?.focus()")
-    if c.js("!!document.activeElement && document.activeElement.matches('input, textarea, [contenteditable]')"):
-        c.key("y")
-        check("M2: y while a field has the focus answers nothing", api("GET", "/api/learn")[1].get("waiting") == 3)
+    # A field of its own, so the y typed into it changes nothing of the role's (a role's own fields keep a draft).
+    c.js("(() => { document.querySelector('[data-key=lp-yes]').scrollIntoView({ block: 'center' }); const f = document.createElement('input'); f.id = 'lp-test-field'; f.setAttribute('aria-label', 'test'); document.querySelector('.lp-box').after(f); f.focus(); })()")
+    time.sleep(1.1)
+    c.key("y")
+    check("M2: y while a field has the focus answers nothing", api("GET", "/api/learn")[1].get("waiting") == 3 and c.js("document.getElementById('lp-test-field')?.value") == "y")
+    c.js("document.getElementById('lp-test-field')?.remove()")
     br.close(c)
     c = look("#/settings/roles/coder", width=390, mobile=True)
     time.sleep(1.1)
