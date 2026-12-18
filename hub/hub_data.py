@@ -79,7 +79,7 @@ def prepare():
     # Their keys and records: the keys are never read, the records never written, by any session the hub starts.
     roles_deny += [rule for path in dict.fromkeys((str(STATE), os.path.realpath(STATE))) for rule in (
         f"Read(/{path}/roles-key)", f"Edit(/{path}/roles-key)", f"Edit(/{path}/roles-ledger.json)",
-        f"Read(/{path}/orch-key)", f"Edit(/{path}/orch-key)", f"Edit(/{path}/orch-ledger/**)")]
+        f"Read(/{path}/orch-key)", f"Edit(/{path}/orch-key)", f"Edit(/{path}/orch-ledger/**)", f"Edit(/{path}/access/**)")]  # access: paired devices
     titles["permissions"]["deny"] = roles_deny
     text = json.dumps({**titles, **tree, "hooks": {name: hook for name in names}})
     if not HOOKS.exists() or HOOKS.read_text() != text:  # running sessions read this file, so it is never seen half written

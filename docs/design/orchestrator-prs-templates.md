@@ -19,6 +19,7 @@ Updated at the end of each phase. A fresh session reads this section first.
 | 2 | Pull request tracker | `feat/orch-2-prs` | built, pull request open (on phase 1's branch) |
 | 3 | Learning: evidence → proposals → did it help | `feat/orch-3-learning` | built, pull request open (on phase 2's branch) |
 | 4 | Templates | `feat/orch-4-templates` | built, pull request open (on phase 3's branch) |
+| after 4 | Paired devices: changes only from browsers paired at the Mac | `feat/orch-5-access` | built (on phase 4's branch) |
 | 5 | Roles as full sessions; a role's view of memory | not in this build | see "Phase 5" |
 
 **How the build is run.** The base is `origin/main` at `221dc71`. Work happens in a git worktree of its own
@@ -875,6 +876,28 @@ keeps changing, answering a proposal on Home, a motion moment.
 - `POST …/used` goes through `the_person`. A PUT sends only the fields the person changed.
 - Pages: `inBrief(...).stops()` is asked by Brief before it sends; with an empty blank nothing is posted. The band's
   link is "Edit as text". New session's link sits in its quiet row (`.more-agents`).
+
+## Paired devices (after phase 4)
+
+Phase 1 left one gap open: any program running as the owner can call the hub's API with the sign-in header and
+approve a plan "as the person" (hub/README.md, Orchestrator, "What this can't prevent"). This closes it. The spec is
+`docs/design/orchestrator/spec.md`, "Phase 5. Paired devices", with decisions 160 to 173 in
+`docs/design/orchestrator/decisions.md`; how it works and what it doesn't close is hub/README.md, Access, "Paired
+devices".
+
+- `hub/hub_access.py` holds the devices (a salted hash of each cookie, `<state>/access/devices.json`), the switch
+  `access_paired_only` (a setting kept there, like the Dream Catcher's), the codes (in memory only), the attempts
+  (`attempts.jsonl`) and the gate `server.py` asks before every route: with the switch on, a write without a paired
+  device's cookie is 403 `{error, unpaired: true}`.
+- The first code is shown only on the Mac's screen (osascript, its words on stdin), so the first pairing needs the
+  person at the Mac. `HUB_PAIR_SHOW` replaces the dialog on a second instance only, for tests.
+- The running hub's memory is the authority for the devices and the switch; a file changed outside it is put back
+  with a line. Across a restart the files are believed.
+- `<state>/access/` is a protected place (hub_shell `NAMES`, the orchestrator's and every session's deny rules).
+- Pages: `hub/ui/access.js` and `access.css` (Settings › Access, the pairing block, the unpaired line before the
+  press on a plan, a gate, a role or template proposal and Settings, after it everywhere else, Home's row).
+- Tests: `hub/tests/access_check.py` (offline) and `hub/tests/access_browser_check.py` (a lab, a gallery with
+  `--seed`).
 
 ## Phase 5. Only if the earlier phases show a need
 

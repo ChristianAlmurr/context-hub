@@ -133,6 +133,7 @@
     // ── the proposal sheet (4.2) ──
     const proposal = () => (F.data && F.data.proposals && F.data.proposals[0]) || null;
     const answer = async (kind, p, edits) => {
+      if (window.hubAccess && hubAccess.keyBlocked(sheetBox)) return;
       try {
         if (kind === "yes") {
           const t = await api.post(`/api/templates/proposals/${P_(p.id)}/yes`, edits ? { edits } : {});
@@ -190,10 +191,11 @@
         hk("div", { class: "tp-quotes", role: "list" }, (p.quotes || []).map(quoteRow)),
         hk("div", { class: "dr-why" }, hk("b", {}, "It would read"), reqView(p.request),
           hk("p", { class: "dr-from" }, `The blanks are what differed between your ${word(n)} requests. ${startsWords(p)} ${belongsWords(p)}`)),
+        window.hubAccess ? hubAccess.need("answer", sheetBox) : null,  // not paired: said before the press (ui/access.js)
         hk("div", { class: "tp-acts" },
-          hk("button", { type: "button", class: "btn primary big", "data-key": "tp-yes", onclick: () => answer("yes", p) }, "Yes, keep it", hk("kbd", {}, "y")),
+          hk("button", { type: "button", class: "btn primary big", "data-key": "tp-yes", "aria-disabled": (window.hubAccess && hubAccess.locked()) ? "true" : undefined, onclick: () => answer("yes", p) }, "Yes, keep it", hk("kbd", {}, "y")),
           hk("button", { type: "button", class: "btn big", "data-key": "tp-edit", onclick: () => { st.editing = { id: p.id, name: p.name, use_when: p.use_when || "", request: p.request }; paint(true); requestAnimationFrame(() => { const f = sheetBox.querySelector("[data-key=tp-edit-name]"); if (f) f.focus(); }); } }, "Edit first"),
-          hk("button", { type: "button", class: "btn big", "data-key": "tp-no", onclick: () => answer("no", p) }, "No", hk("kbd", {}, "n"))),
+          hk("button", { type: "button", class: "btn big", "data-key": "tp-no", "aria-disabled": (window.hubAccess && hubAccess.locked()) ? "true" : undefined, onclick: () => answer("no", p) }, "No", hk("kbd", {}, "n"))),
         hk("p", { class: "or-note" }, "After two noes to the same pattern, it stays away."),
         F.data.proposals.length > 1 ? hk("p", { class: "or-note" }, `${plural(F.data.proposals.length - 1, "more proposal")} after this one.`) : null));
     };
@@ -318,7 +320,7 @@
         return;
       }
       K.redrawIfChanged("tp:said", [st.saidKind, st.saidText, st.saidOpen, st.saidUndo], drawSaid, said);
-      K.redrawIfChanged("tp:sheet", [d.proposals, st.editing && st.editing.id], drawSheet, sheetBox);
+      K.redrawIfChanged("tp:sheet", [d.proposals, st.editing && st.editing.id, window.hubAccess ? hubAccess.locked() : false], drawSheet, sheetBox);
       K.redrawIfChanged("tp:list", d.templates, drawList, listBox);
       K.redrawIfChanged("tp:notes", d.notes, drawNotes, notesBox);
       if (!st.ticking) drawMay();

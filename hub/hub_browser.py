@@ -26,6 +26,7 @@ Health says when it is missing. At the desk on this Mac, the listener's loopback
 import asyncio, concurrent.futures, hashlib, hmac, html, http.client, json, os, re, secrets, socket, ssl, subprocess, threading, time
 from urllib.parse import parse_qs, quote, urlsplit
 
+import hub_access
 import hub_base as base
 import hub_settings
 
@@ -58,7 +59,7 @@ HOSTNAMES = {HOSTNAME, "127.0.0.1", "localhost"}
 INSTANCE = secrets.token_hex(8)  # /__hub/ping says it, so Health knows the answer came from this listener
 SECRET = secrets.token_bytes(32)  # tickets, passes and port cookies; new at each start
 PASS, PORT_COOKIE = "__hub_pv", "__hub_port"
-OURS = {PASS, PORT_COOKIE, "hub_key"}  # never sent to a dev server, never set by one
+OURS = {PASS, PORT_COOKIE, "hub_key", hub_access.COOKIE}  # never sent to a dev server, never set by one (a paired device's too)
 TICKET_TTL, PASS_TTL = 120, 12 * 3600
 HOP = {"connection", "keep-alive", "proxy-connection", "proxy-authenticate", "proxy-authorization", "te", "trailer", "transfer-encoding", "upgrade", "expect"}
 

@@ -554,7 +554,37 @@ class Lab:
         return {"HOME": str(self.home), "PATH": path, "HUB_PORT": str(self.port), "HUB_PREVIEW_PORT": str(self.port + 1), "HUB_STATE": str(self.state),
                 "HUB_TMUX": self.socket, "HUB_CONFIG": str(self.config), "HUB_KIT": str(KIT), "HUB_JOBS": str(self.jobs), "HUB_CDP_PORT": str(self.cdp),
                 "AGENT_KIT_NO_SCHEDULE": "1", "AGENT_MEMORY_LAUNCHCTL": "none", "LANG": "en_US.UTF-8", "TMPDIR": os.environ.get("TMPDIR", "/tmp"),
-                "HUB_GH": str(self.home / ".local" / "bin" / "gh")}  # a second instance runs only the gh HUB_GH names (hub_prs.gh_bin): the stand-in
+                "HUB_GH": str(self.home / ".local" / "bin" / "gh"),  # a second instance runs only the gh HUB_GH names (hub_prs.gh_bin): the stand-in
+                "HUB_PAIR_SHOW": str(self.dir / "pair-show")}  # a pairing code goes to <folder>/pair-code.txt, never a dialog on the screen (hub_access.py)
+
+    # The stand-in for the Mac's pairing dialog (hub_access.py, on a second instance only): `show <file>` keeps the code
+    # in <folder>/pair-code.txt and the words in pair-shown.jsonl; `close` is noted in pair-closed.log. <folder>/pair-mode
+    # says how "the person" answers: empty (Done at once), notme, fail (no screen), wait (it stays up until closed).
+    def pair_show(self):
+        self.dir.mkdir(parents=True, exist_ok=True)
+        path = self.dir / "pair-show"
+        path.write_text(f"""#!/usr/bin/python3
+import json, sys, time
+from pathlib import Path
+lab = Path({str(self.dir)!r})
+if sys.argv[1] == "close":
+    with open(lab / "pair-closed.log", "a") as f:
+        f.write(time.strftime("%H:%M:%S") + " close\\n")
+    sys.exit(0)
+words = json.loads(Path(sys.argv[2]).read_text())
+(lab / "pair-code.txt").write_text(words["code"].replace(" ", ""))
+with open(lab / "pair-shown.jsonl", "a") as f:
+    f.write(json.dumps(words) + "\\n")
+mode = (lab / "pair-mode").read_text().strip() if (lab / "pair-mode").exists() else ""
+if mode == "fail":
+    sys.exit(1)
+if mode == "notme":
+    time.sleep(0.3)
+    print("button returned:Not me, gave up:false")
+if mode == "wait":
+    time.sleep(300)
+""")
+        path.chmod(0o755)
 
     def setup(self):
         self.dir.mkdir(parents=True, exist_ok=True)
@@ -585,6 +615,7 @@ class Lab:
             (self.home / "agent-memory" / name / "notify.sh").write_text(f"#!/bin/sh\n# The lab's: a ping is a line in {self.dir}/pings.log, never a notification.\nprintf '%s\\t%s\\t%s\\n' \"$(date +%H:%M:%S)\" \"$1\" \"$2\" >> \"{self.dir}/pings.log\"\n")
         self.config.write_text(json.dumps({"login": LOGIN, "origin": self.origin, "updates": False, "settings": {}}))
         self.jobs.mkdir(exist_ok=True)
+        self.pair_show()
         (self.dir / "env.sh").write_text("export " + " ".join(f"{k}={v}" for k, v in env.items() if k not in ("PATH", "LANG", "TMPDIR")) + "\n")
         return "set up"
 
@@ -622,6 +653,7 @@ class Lab:
     def start(self):
         if self.pid():
             return "already running"
+        self.pair_show()
         log = open(self.dir / "hub.log", "a")
         proc = subprocess.Popen(["/usr/bin/python3", "server.py"], cwd=HUBDIR, env=self.env(), stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
         (self.dir / "hub.pid").write_text(str(proc.pid))
@@ -635,6 +667,8 @@ class Lab:
         shutil.rmtree(self.state, ignore_errors=True)
         (self.dir / "pings.log").unlink(missing_ok=True)
         (self.dir / "gh-calls.log").unlink(missing_ok=True)
+        for name in ("pair-code.txt", "pair-shown.jsonl", "pair-closed.log", "pair-mode"):
+            (self.dir / name).unlink(missing_ok=True)
         if (self.home / ".local" / "bin").is_dir():
             self.gh(scenario={"mode": "ok", "login": "mira", "delay": 0, "prs": {}, "logs": {}})
         cfg = json.loads(self.config.read_text())

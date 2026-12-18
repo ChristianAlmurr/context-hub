@@ -84,6 +84,13 @@ A seventh, `HUB_PREVIEW_PORT`, is optional: the port of the instance's preview l
 device preview"), the hub's port + 1 when unset. Set it when that port is taken; a listener that can't bind says so in
 the log and in Health, and the hub runs on without it.
 
+An eighth, `HUB_PAIR_SHOW`, is for tests and second instances only: the path of a program that is given a pairing
+code instead of the Mac's dialog (`<program> show <file>`, the file holding the dialog's words, deleted a moment
+later; `<program> close` when the code is used, cancelled or runs out). The tests' stand-in (`browser_kit.Lab`) keeps
+the code in the lab's folder so no test ever shows a real dialog. The installed hub ignores it (it is honoured only
+on a second instance) and launchd's hub doesn't have it. It changes where a code is shown, nothing else: no variable
+pairs a device or turns the protection off.
+
 It answers only requests that carry that login and that Host, as a hub behind Tailscale Serve does (a config with a `key` and no `login` works as on the installed hub too). Stop it by its PID, then end
 its terminals with `tmux -L agent-hub-2 kill-server`.
 
@@ -1971,8 +1978,11 @@ can't be read is asked about too ("this request's address is in a file the hub c
 port on any loopback spelling counts (`127.1`, `2130706433`, `0x7f000001`, `[::1]`, `[::ffff:127.0.0.1]`, `0.0.0.0`,
 `localhost.`, any case). Any program on this Mac running as you can call the hub's API with your sign-in header, so
 the Bash guard can only ask about the spellings it can see; a decision made that way is recorded in
-`person-actions.jsonl` as yours and shown on the page as yours. Closing this needs the hub to tell a press in your
-browser from a local program's request, which this build does not do. A `claude -p` or another agent's CLI started from Bash runs
+`person-actions.jsonl` as yours and shown on the page as yours. Paired devices (README, Access) close this: with
+"Changes only from paired devices" on, an approval or an answer needs the cookie of a browser you paired at the Mac's
+screen, which the session's Bash can't read from the config, so a call like that is refused (403). A program that
+reads the browser's cookie store or drives a paired browser can still act as it, and while no device is paired the
+gap is as it was. A `claude -p` or another agent's CLI started from Bash runs
 without the orchestrator's hooks. Stopping the hub (or its launchd job, or killing its process) only makes the guards
 refuse. A role with Bash, the read-only Reviewer
 included, can change files with a command. Claude Code deletes transcripts after `cleanupPeriodDays` (30 by default): a
@@ -2384,10 +2394,87 @@ secret the same program could read. What it does instead:
   says so on Dreams.
 - One function, `the_person` in `hub_data.py`, is asked before each of these. Today it decides nothing more than the
   three values already did. A real proof that you are there (a password, Touch ID) goes in that one place.
+- Paired devices (below) close the biggest part of this: with "Changes only from paired devices" on, a change needs a
+  cookie that no program on this Mac can read from the config.
 - The same holds for an orchestrator session's decisions (README, Orchestrator): a session allowed to run commands
   without asking is a program running as you. It can approve its own plan or answer its own question through the API
   (logged as done in your name), or write the signed files directly (put back, and shown as "Changed outside the hub:
   not your approval", while the hub runs; believed if written while it doesn't).
+
+### Paired devices
+
+A **paired device** is a browser that holds a secret only it and the hub know: the cookie `hub_device` (HttpOnly, so
+no page script reads it; SameSite=Strict; Secure over https; a year, renewed at most once a day as it is used). The
+hub keeps only a salted SHA-256 of it, with the device's name and when it was paired and last used, in
+`<state>/access/devices.json` (0600, written whole). Settings › Access › Paired devices lists them; there you rename
+one, remove one (with Undo for a few seconds), remove all others, and turn the switch **Changes only from paired
+devices** on or off (`access_paired_only`).
+
+- **The switch** is off until the first device is paired, and pairing the first one turns it on. Removing the last
+  device turns it off (it asks first). While it is on, every write the page can make (POST, PUT, PATCH, DELETE) needs
+  a paired device's cookie; without one the answer is 403 `{"error": "This browser isn't paired", "unpaired": true}`
+  and the page says so beside what was pressed. Reading stays open: an unpaired browser sees everything.
+- **Pairing at the Mac.** With no device paired, Pair this browser asks the Mac to show a 6-digit code in a dialog
+  ("Context Hub pairing code", with **Not me** and **Done**); type it into that browser. The code works once, for two
+  minutes, and only for the request that asked for it. It is never in an answer, a log, the state folder or a test's
+  evidence; the dialog's words go to `osascript` on its standard input, not its arguments. One dialog at a time;
+  three wrong codes cancel it and the next code can be asked for a minute later; five codes in ten minutes is the
+  most. After three requests in a row that ended without a pairing (wrong codes, run out, cancelled, Not me), the
+  next waits ten minutes, then twice as long each time up to a day, and each code takes one wrong try meanwhile; a
+  pairing ends the wait. So guessing alone for a year has under one chance in a thousand (the check works it out:
+  about 380 guesses at one in a million each). If no one is logged in at the Mac or its screen is locked, there is no dialog and nothing can be paired:
+  **the first pairing needs the Mac's screen.**
+- **Pairing away from the Mac.** On a paired device, Pair another device shows a code (it can't be selected or
+  copied: programs on this Mac can read the clipboard); type it on the new device's Pair this browser.
+- **A request nobody finished** (it ran out, was cancelled, refused with Not me, or took three wrong codes) leaves a
+  line in `<state>/access/attempts.jsonl`, a row on Home and a line in the section. A pairing that succeeded leaves
+  none, even after a wrong try.
+- **What stays open without a cookie:** every GET; the pairing routes themselves (`POST /api/access/pair/start`,
+  `/pair/finish`, `/pair/cancel`) and Undo of a removal (`POST /api/access/devices/<id>/undo`, which needs the token
+  the removal answered with, kept in memory for 10 seconds); the hooks' question `GET /api/orch/<sid>/person`, proved
+  by the session's own token; and five writes that only keep the page's own place, never change anything of yours:
+  `POST /api/reads`, `/api/settings/seen`, `/api/settings/welcome`, `/api/settings/tour`, `/api/terminal/test`.
+  Changing the switch, pairing another device, renaming and removing need a paired device once one exists.
+- **The running hub is the authority.** It keeps the device list and the switch in memory; a `devices.json` or a
+  switch value changed by something else while it runs is put back at its next look, with a line ("The paired
+  devices were changed outside the hub", "The switch was changed outside the hub"). Across a restart, the hub
+  believes `devices.json` only if it is the copy it wrote itself: beside each of its writes it keeps
+  `devices.json.hub`, the same text with an HMAC made with the roles key (`<state>/roles-key`, which the
+  orchestrator's guards and the Bash guard already protect). A file that doesn't match is set aside
+  (`devices.json.damaged-<time>`) and the marked copy put back, with the same line. With no copy that verifies, or a
+  file that can't be read, no device is believed: the protection is off, and Home and the section say so ("The
+  paired devices couldn't be read, so the protection is off. Pair this browser again.") until a browser is paired.
+  A device record of the wrong shape is dropped with a line; nothing in either file gives an error page.
+- **Nothing outside the page pairs or unpairs.** No command, config line, environment variable or link can pair a
+  device or turn the protection off. `HUB_PAIR_SHOW` (A second instance) only changes where a code is shown, only on a
+  second instance, and launchd's hub doesn't have it. `<state>/access/` is a protected place for the Bash guard and
+  every hub session's deny rules, like the orchestrator's records.
+
+**What it closes, and what it doesn't.** It closes the gap the section above describes: a program running as you
+that reads the config can no longer approve a plan, answer a question, change a setting or save `ORG.md` through the
+hub's API, because it has the login and the Host but not a paired browser's cookie. What remains possible:
+
+- a program that reads the browser's own cookie store, or drives a paired browser (through the screen, a screen
+  reader's interface or the browser's debugging port), acts as that browser;
+- a stolen, unlocked paired device is a paired device until you remove it on Settings › Access;
+- the terminal: with the switch on an unpaired browser's terminal only watches (tmux's read-only client; what it
+  types or sizes is dropped), but a program running as you can drive tmux directly anyway
+  (`tmux -L agent-hub send-keys`), or write the files the hub reads (put back while it runs, as above);
+- the files across a restart: a program running as you that can read the roles key can mark a `devices.json` of its
+  own, and it can cause the restart itself (stop the hub; launchd starts it again), so the mark catches an ordinary
+  edit and not that;
+- any other server on the hub's host: cookies belong to a host, not a port, so a paired browser that opens a page on
+  the same host at another port (a dev server opened directly, not through the hub's preview) sends it `hub_device`
+  too. The preview listener strips it and never lets a dev server set it; a page opened directly gets it;
+- the page itself: a program that can edit the files under `hub/ui/` runs its own script inside the paired browser
+  the next time the page loads, and acts as that browser.
+
+`tests/access_check.py` checks the server offline (its own hub in a temporary folder on port 8766 and its preview
+listener on 8767, or `--port`; a stand-in dialog; a fake clock for the times): every family of write refused without a cookie and let through with one, the exempt routes, codes, limits,
+Not me, Undo, a change outside the hub, a damaged or unmarked file at start, two cookies, concurrent finishes, the
+growing wait and its year's bound, the terminal's socket, a dev server behind the preview listener. `tests/access_browser_check.py` is the same
+in the page on a lab (`--seed none` or `--seed paired` leaves a gallery; `--clear`), with the shared checks of
+`tests/browser_kit.py` at every width and in both themes.
 
 **Repos the hub never runs git or jj in.** `NO_VCS` in `hub_base.py` is the config's `"no_vcs"` list: repos that
 aren't only yours, such as a partner's repo where the kit's files stay untracked on purpose, or a shared company

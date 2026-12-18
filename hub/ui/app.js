@@ -94,7 +94,7 @@ const api = async (path, body) => {
   const options = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
   const response = await fetch(path, options).catch(() => { throw known(NO_ANSWER); });
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw Object.assign(known(data.error || NO_ANSWER), { status: response.status, held: !!data.held, reason: data.reason || "", devices: data.devices, folder: data.folder || "", git: !!data.git, plain: data.plain || "", detail: data.detail || "" });
+  if (!response.ok) throw Object.assign(known(data.error || NO_ANSWER), { status: response.status, unpaired: !!data.unpaired, held: !!data.held, reason: data.reason || "", devices: data.devices, folder: data.folder || "", git: !!data.git, plain: data.plain || "", detail: data.detail || "" });
   return data;
 };
 const upload = async (path, file) => {
@@ -128,7 +128,7 @@ function toast(text, sticky, link) {
   clearTimeout(toast.timer);
   if (!sticky) toast.timer = setTimeout(hideToast, noticeLeft("toast", 5000));
 }
-const explain = (error) => toast(error.known ? error.message : "That didn't work. Reload the page and try again.", true);
+const explain = (error) => error.unpaired ? null : toast(error.known ? error.message : "That didn't work. Reload the page and try again.", true);
 const guard = (fn) => async (...args) => { try { return await fn(...args); } catch (error) { explain(error); } };
 // One press, one action: the button says what it's doing and can't fire twice.
 const once = (word, fn, button) => {
@@ -988,7 +988,7 @@ const drawSide = () => {
 // Everything that needs you, everywhere or in one project, as one number: each session that asks or stopped, each dream
 // proposal, each dream question and each approved change only you can apply. Home's line, its row and the Overview say it.
 const dreamsNeed = (p) => (openReview(p) ? 1 : 0) + (p.needs || 0) + ((p.waits && p.waits.you) || 0);
-const needsCount = (name) => attentionCounts(name ? sessionsOf(name) : S.sessions).needs + (window.hubOrch ? window.hubOrch.moreNeeds(name ? sessionsOf(name) : S.sessions) : 0) + S.projects.filter((p) => !name || p.name === name).reduce((n, p) => n + dreamsNeed(p), 0) + (window.hubPrs ? window.hubPrs.needs(name) : 0) + (window.hubLearn ? window.hubLearn.needs(name) : 0) + (window.hubTemplates && !name ? window.hubTemplates.needs() : 0);  // a pull request that waits for you (ui/prs.js); a dream's proposal to change a role (ui/learn.js); a template proposal (ui/templates.js)
+const needsCount = (name) => attentionCounts(name ? sessionsOf(name) : S.sessions).needs + (window.hubOrch ? window.hubOrch.moreNeeds(name ? sessionsOf(name) : S.sessions) : 0) + S.projects.filter((p) => !name || p.name === name).reduce((n, p) => n + dreamsNeed(p), 0) + (window.hubPrs ? window.hubPrs.needs(name) : 0) + (window.hubLearn ? window.hubLearn.needs(name) : 0) + (window.hubTemplates && !name ? window.hubTemplates.needs() : 0) + (window.hubAccess && !name ? window.hubAccess.needRows().length : 0);  // a pull request that waits for you (ui/prs.js); a dream's proposal to change a role (ui/learn.js); a template proposal (ui/templates.js)
 const homeNeeds = () => needsCount();
 const goToRow = () => h("button", { type: "button", class: "nav side-go", "data-key": "goto", onclick: () => { closeSide(); openPalette(); } },
   slot(uiIcon("find")), h("span", { class: "label", textContent: "Go to" }), h("kbd", { class: "side-kbd", "aria-hidden": "true", textContent: "⌘K" }));
@@ -3149,7 +3149,8 @@ function pageNow() {
   const prsPart = window.hubPrs ? hubPrs.homePart() : null;  // "Pull requests", after Finished (ui/prs.js)
   // Each list on its own: a session that goes from Working to Needs you fades in there, it doesn't fly across the page.
   const motions = [queueMotion(() => needs.el, { ...QUEUE_ROWS, rows: "[data-nav]" }), queueMotion(() => work.body), queueMotion(() => done.body)];
-  main.append(needs.el, lostBox, work.el, done.el, prsPart && prsPart.el, told.el);
+  const accessBox = h("div", { class: "hm-access" });  // "This browser isn't paired", above what needs you (ui/access.js)
+  main.append(accessBox, needs.el, lostBox, work.el, done.el, prsPart && prsPart.el, told.el);
   aside.append(startBox, offers, boardBox, places.el, foot);
   root.append(line, firstRun, h("div", { class: "rv-two" }, main, aside));
   view.append(root);
@@ -3188,7 +3189,7 @@ function pageNow() {
   ["focusin", "focusout"].forEach((name) => root.addEventListener(name, () => setTimeout(drawStatus)));
 
   const gather = () => {
-    rows.needs = [...needRowsOf(S.sessions), ...S.projects.flatMap((p) => dreamRows(p, false)).map((row) => ({ ...row, state: "needs" })), ...(window.hubPrs ? hubPrs.needRows() : []), ...(window.hubLearn ? hubLearn.needRows() : []), ...(window.hubTemplates ? hubTemplates.needRows() : [])];
+    rows.needs = [...needRowsOf(S.sessions), ...S.projects.flatMap((p) => dreamRows(p, false)).map((row) => ({ ...row, state: "needs" })), ...(window.hubPrs ? hubPrs.needRows() : []), ...(window.hubLearn ? hubLearn.needRows() : []), ...(window.hubTemplates ? hubTemplates.needRows() : []), ...(window.hubAccess ? hubAccess.needRows() : [])];  // a pairing nobody finished (ui/access.js)
     rows.working = [...S.sessions.filter((s) => s.state === "working" || s.state === "closing").sort((a, b) => b.created - a.created).map((s) => ({ ...rowOf(s), p: ownerOf(s) })),
       ...S.projects.filter((p) => p.dreaming).map((p) => ({ nav: `d:${p.name}`, href: `#/p/${P(p.name)}/dreams`, state: "dreaming", title: "Dreaming", line: p.batch ? `Reading ${countOf(p.batch, "session")}` : "Reading the latest sessions", p }))];
     rows.done = S.sessions.filter((s) => isDone(s) && attentionKind(s) !== "needs").map((s) => { const row = { ...rowOf(s), p: ownerOf(s), read: isRead(s) }; row.onRead = () => toggleRead(row); return row; }).sort((a, b) => (b.at || 0) - (a.at || 0));
@@ -3271,6 +3272,7 @@ function pageNow() {
     if (!any) { line.textContent = "Nothing here yet"; compose = null; at = ""; fill(startBox); }
     else if (!compose || (at && !project(at)) || (!at && S.projects.length === 1)) { const want = saved.get("home.project", ""); startIn(project(want) ? want : S.projects.length === 1 ? S.projects[0].name : ""); }
     gather();
+    if (differs(accessBox, window.hubAccess ? hubAccess.locked() : false) && !accessBox.contains(document.activeElement)) fill(accessBox, window.hubAccess ? hubAccess.homeLine() : null);
     if (any) { const text = lineOf(); if (line.textContent !== text) line.textContent = text; }
     // The last one is dealt with: the line says so with a tick, and the marks settle into place, once.
     const asked = any ? homeNeeds() : 0, over = wasAsked > 0 && !asked;
@@ -4475,6 +4477,7 @@ const termCopied = () => {
     drop() { clearTimeout(timer); },
   };
 };
+window.addEventListener("hub:access", () => { liveTerms.forEach((t) => t.onAccess && t.onAccess()); document.querySelectorAll(".chat-view").forEach((v) => v.drawLock && v.drawLock()); });
 let parkTimer = 0;
 document.addEventListener("visibilitychange", () => {
   clearTimeout(parkTimer);
@@ -4544,8 +4547,23 @@ function openTerminal(s) {
     send(quietMessage());
   };
   const output = termOutput(term);
-  term.onData((d) => send({ t: "i", d }));
-  term.onResize(({ cols, rows }) => send({ t: "r", c: cols, r: rows }));
+  term.onData((d) => { if (!state.watching) send({ t: "i", d }); });
+  term.onResize(({ cols, rows }) => { if (!state.watching) send({ t: "r", c: cols, r: rows }); });
+  // Paired devices: with the protection on, an unpaired browser's socket only watches (the hub says so when it opens).
+  // The line sits over the foot of the terminal; once this browser is paired, the socket opens again and types.
+  const watchBox = h("div", { class: "term-need", hidden: true });
+  const drawWatch = () => {
+    const line = state.watching && window.hubAccess ? hubAccess.need("message", state) : null;
+    watchBox.hidden = !line;
+    if (line && line.parentNode !== watchBox) watchBox.replaceChildren(line);
+    if (!line) watchBox.replaceChildren();
+  };
+  state.onAccess = () => {
+    if (!state.watching || !window.hubAccess || hubAccess.locked()) return;
+    state.watching = false; drawWatch();
+    if (state.ws && state.ws.readyState < 2) { const old = state.ws; state.ws = null; old.onclose = null; old.close(); }
+    if (state.started && !state.parked && !state.closed) connect();  // opened again with the cookie: this one types
+  };
   // A terminal that connects quietly with nothing on its screen yet takes tmux's first screen before it goes quiet, so
   // it has something to show the moment it is chosen (and after a phone's chat let it go: the screen stays).
   const connect = () => {
@@ -4556,13 +4574,13 @@ function openTerminal(s) {
     ws.binaryType = "arraybuffer";
     state.ws = ws;
     ws.onopen = () => {
-      state.retry = 0; output.restart(); setLink("open");  // the last screen stays until tmux's first draw replaces it, in one frame
+      state.retry = 0; output.restart(); setLink("open"); state.watching = false; drawWatch();  // the last screen stays until tmux's first draw replaces it, in one frame
       // Chosen or put behind the chat while it was connecting: the server hears what the URL no longer says.
       if (state.quiet ? asked.nosize !== (state.quiet === "nosize") : asked.mute || asked.nosize) send(quietMessage());
     };
     let first = !asked.mute;
     ws.onmessage = (event) => {
-      if (typeof event.data === "string") { if (event.data.includes('"reset"')) output.restart(); return; }
+      if (typeof event.data === "string") { if (event.data.includes('"reset"')) output.restart(); if (event.data.includes('"watch"')) { state.watching = true; drawWatch(); } return; }
       output.take(new Uint8Array(event.data));
       state.drawn = true;
       if (first) { first = false; if (state.quiet) setTimeout(() => { if (state.quiet && state.ws === ws) send(quietMessage()); }, 120); }  // the screen's first draw, then quiet
@@ -4624,7 +4642,7 @@ function openTerminal(s) {
     state.opened = true;
     term.open(host);
     state.renderer = termRenderer(term);
-    host.append(linkSay, bar, copied.el);
+    host.append(linkSay, bar, watchBox, copied.el);
     touchScroll();
     dressTerm(state);
     fit.fit();
@@ -6029,7 +6047,8 @@ function pageSession(startLayout) {
     // While Claude asks, its question is the one place to type: the message box and its send step aside (.asking), and
     // the keys button joins the question's own row.
     const row = h("div", { class: "chat-row" }, keysBtn, attach, input, send);
-    const dock = h("div", { class: "chat-dock" }, note, keyRow, tray, row);
+    const lockBox = h("div", { class: "chat-need" });  // Paired devices: the line under the box while this browser isn't paired
+    const dock = h("div", { class: "chat-dock" }, note, keyRow, tray, lockBox, row);
     dock.addEventListener("dragover", (e) => { if ([...e.dataTransfer.types].includes("Files")) { e.preventDefault(); dock.classList.add("dropping"); } });
     dock.addEventListener("dragleave", (e) => { if (!dock.contains(e.relatedTarget)) dock.classList.remove("dropping"); });
     dock.addEventListener("drop", (e) => { e.preventDefault(); dock.classList.remove("dropping"); addFiles(e.dataTransfer.files); });
@@ -6051,7 +6070,7 @@ function pageSession(startLayout) {
     const jump = h("button", { type: "button", class: "chat-jump", title: "Newest message", "aria-label": "Go to the newest message", hidden: true,
       onclick: () => { log.dataset.stuck = "1"; log.scrollTo({ top: log.scrollHeight, behavior: stillMotion() ? "auto" : "smooth" }); jump.hidden = true; jump.classList.remove("fresh"); } }, uiIcon("down"));
     let drawnTo = 0;
-    const viewBox = h("div", { class: "chat-view", id: `chat-${id}`, role: "tabpanel", "aria-label": "Chat" }, h("div", { class: "chat-scroll" }, log, jump), dock);
+    const viewBox = h("div", { class: "chat-view", id: `chat-${id}`, role: "tabpanel", "aria-label": "Chat", "data-pd-at": "" }, h("div", { class: "chat-scroll" }, log, jump), dock);
     entry.body.append(viewBox);
     let data = null, sending = false, shownAsk = "", pending = null, autoKeys = false;
     const panel = questionPanel(id, { tools: () => [keysBtn], onSent: () => { shownAsk = ""; tick(); setTimeout(loadPeek, 150); setTimeout(loadPeek, 800); setTimeout(loadRecord, 900); } });
@@ -6074,11 +6093,19 @@ function pageSession(startLayout) {
     const paintSend = () => {
       const stop = stops();
       if (send.classList.contains("stop") !== stop) { send.classList.toggle("stop", stop); fill(send, uiIcon(stop ? "stop" : "send")); send.title = stop ? "Stop Claude" : "Send"; send.setAttribute("aria-label", send.title); }
-      send.disabled = stop ? false : sending || (!input.value.trim() && !ready().length) || attached.some((a) => a.state === "up") || !!blocked(); input.placeholder = blocked() || (window.hubOrch && window.hubOrch.placeholder(id)) || (sessionWorking() ? "Queue a message" : "Message Claude");
+      send.disabled = stop ? false : sending || (!input.value.trim() && !ready().length) || attached.some((a) => a.state === "up") || !!blocked() || !!(window.hubAccess && hubAccess.locked()); input.placeholder = blocked() || (window.hubOrch && window.hubOrch.placeholder(id)) || (sessionWorking() ? "Queue a message" : "Message Claude");
     };
     const sessionWorking = () => (session(id) || {}).state === "working";
     const say_ = (text) => { note.hidden = !text; note.textContent = text || ""; };
     input.addEventListener("input", () => { fit(); keepDraft(); paintSend(); say_(""); });
+    // Unpaired with the protection on: the box is read-only (what's in it stays, as the draft) and the line says why.
+    viewBox.drawLock = () => {
+      const line = window.hubAccess ? hubAccess.need("message", lockBox) : null;
+      if (line) { if (line.parentNode !== lockBox) lockBox.replaceChildren(line); } else lockBox.replaceChildren();
+      input.readOnly = !!line;
+      paintSend();
+    };
+    viewBox.drawLock();
     // On a phone Return makes a new line, as in any messaging app; ⌘↩ sends. At a desk Return sends and ⇧↩ is a new line.
     input.addEventListener("keydown", (e) => {
       // A Return that ends a word being composed (Japanese, Chinese, Korean, or a dictation's suggestion) only commits
@@ -6094,6 +6121,7 @@ function pageSession(startLayout) {
     // The words leave the box the moment you send, so what you type next is never wiped when the send comes back. If it
     // fails they come back into an empty box, with the reason; a box you have typed in again keeps what you typed.
     const sendNow = async () => {
+      if (window.hubAccess && hubAccess.keyBlocked(dock)) return;  // unpaired: the Return answers nothing and the focus goes to the line
       if (attached.some((a) => a.state === "up")) { say_("Wait for the upload to finish."); return; }
       const files_ = ready();
       const words = input.value, typed = words.trim();
@@ -6118,7 +6146,7 @@ function pageSession(startLayout) {
         if (pending) pending.remove();
         pending = null;
         if (!input.value.trim()) { input.value = words; fit(); }
-        say_(error.known ? error.message : NO_ANSWER);
+        if (!error.unpaired) say_(error.known ? error.message : NO_ANSWER);  // unpaired: the line above the box says it, with its button
       } finally { sending = false; send.removeAttribute("aria-busy"); paintSend(); }
     };
     send.onclick = () => { if (stops()) { pressKey(id, "esc"); say("Stopping Claude"); } else sendNow(); };
@@ -8897,7 +8925,7 @@ const BUILT_IN_MODELS = MODELS.slice();  // the picker's own list, for when Sett
 const putSettings = async (body) => {
   const response = await fetch("/api/settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).catch(() => { throw known(NO_ANSWER); });
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw Object.assign(known(data.error || NO_ANSWER), { status: response.status });
+  if (!response.ok) throw Object.assign(known(data.error || NO_ANSWER), { status: response.status, unpaired: !!data.unpaired });
   return data;
 };
 const announceSettings = () => window.dispatchEvent(new Event("hub:settings"));
@@ -8970,7 +8998,7 @@ const SETTING_LEADS = {
   keyboard: "Every key the hub knows, the same as the ? sheet. The key that leaves a terminal is yours to choose.",
   sync: "Your agents' memory on each of your devices. What they learn on one reaches the others.",
   health: "What's wrong with the config, and whether the parts the hub needs are in place.",
-  access: "Who can reach this hub, and where. These are set by install.sh, so they're only shown here.",
+  access: "Who can reach this hub, where, and which browsers may change things.",
   about: "The version you run, what changed, and how to support the project.",
 };
 const ACCENTS = [["", "Cobalt"], ["#7c5cff", "Violet"], ["#0891b2", "Ocean"], ["#d97706", "Amber"], ["#64748b", "Slate"]];
@@ -9793,7 +9821,7 @@ function pageSettings() {
   };
   const save = async (changes, name = Object.keys(changes)[0]) => {
     try { await saveSettings(changes); sayIn(name, "Saved"); draw(true); return true; }
-    catch (error) { unpreviewSettings(); sayIn(name, error.message, true); draw(true); return false; }
+    catch (error) { unpreviewSettings(); if (!error.unpaired) sayIn(name, error.message, true); draw(true); return false; }  // unpaired: the line under the row says it, once
   };
   const radioKeys = (e) => {
     if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) return;
@@ -9967,7 +9995,8 @@ function pageSettings() {
       const a = settingsData.access;
       const fact = (label, text) => h("div", { class: "set-row" }, h("div", { class: "set-label" }, h("span", { class: "set-name", textContent: label })), h("div", { class: "set-control" }, h("code", { class: "set-fact", textContent: text || "—" })));
       return [fact("Way in", a.way === "tailscale" ? "Tailscale, as one login" : "This Mac only, with a key"), a.way === "tailscale" ? fact("Login", a.login) : null, fact("Address", a.origin), fact("Port", String(a.port)), fact("Kept in", a.config),
-        h("p", { class: "set-note", textContent: a.way === "tailscale" ? "Change them by running install.sh again." : "Change them by running install.sh again. The key is never shown here; install.sh --new-key makes a new one." })];
+        h("p", { class: "set-note", textContent: a.way === "tailscale" ? "Those five are set by install.sh; run it again to change them." : "Those four are set by install.sh; run it again to change them. The key is never shown here; install.sh --new-key makes a new one." }),
+        window.hubAccess ? hubAccess.section() : null];  // Paired devices (ui/access.js)
     },
     about: () => {
       if (!about) return h("div", { class: "empty-line", role: "status", textContent: "Loading…" });
@@ -9994,7 +10023,7 @@ function pageSettings() {
     if (!settingsData) { fill(body, h("div", { class: "empty-line", role: "status", textContent: "Loading settings…" })); return; }
     const tab = tabNow();
     const problems = (health ? health.config.filter((p) => p.level !== "info").length + health.parts.filter((p) => p.ok === false).length : settingsData.problems.filter((p) => p.level !== "info").length);
-    const now = JSON.stringify([tab, listOnly(), syncTrouble(syncs.data), settingsData.values, S.projects.map((p) => [p.name, p.display, !!p.start]), notifyState(), problems, !!health, !!about, editingModels && editingModels.length, typeof window.hubPlaySound, tab === "roles" ? location.hash : "", window.hubLearn ? hubLearn.waiting() : 0]);
+    const now = JSON.stringify([tab, listOnly(), syncTrouble(syncs.data), settingsData.values, S.projects.map((p) => [p.name, p.display, !!p.start]), notifyState(), problems, !!health, !!about, editingModels && editingModels.length, typeof window.hubPlaySound, tab === "roles" ? location.hash : "", window.hubLearn ? hubLearn.waiting() : 0, window.hubAccess ? hubAccess.locked() : false]);
     if (!force && now === sig) return;
     sig = now;
     if (tab !== shownTab) {
@@ -10017,7 +10046,17 @@ function pageSettings() {
     if (window.hubRoles && hubRoles.hide()) { body.classList.remove("wide"); setKeys(); }
     if (list) { fill(body); return; }
     const current = SETTING_PAGES().find((s) => s.id === tab);
-    fill(body, h("h2", { class: "set-title", textContent: current.title }), h("p", { class: "set-lead", textContent: SETTING_LEADS[tab] || "" }), h("div", { class: `set-rows set-${tab}` }, (sections[tab] || (() => schemaRows(tab)))()));
+    // Not paired: one line under the lead, except on Access, whose own section says it with its button.
+    const refill = () => {
+      const was = document.activeElement;
+      fill(body, h("h2", { class: "set-title", textContent: current.title }), h("p", { class: "set-lead", textContent: SETTING_LEADS[tab] || "" }), window.hubAccess && tab !== "access" ? hubAccess.need("settings") : null, h("div", { class: `set-rows set-${tab}` }, (sections[tab] || (() => schemaRows(tab)))()));
+      if (was && was !== document.body && was.isConnected && document.activeElement !== was && body.contains(was)) was.focus({ preventScroll: true });  // a part kept across the refill (Access's section) keeps its focus
+    };
+    // Paired devices: a field of its section (the code, a new name) keeps the focus while a poll would refill the page:
+    // the refill waits until the field is left or the press ends (hubKit's rule), then draws the newest.
+    const pd = body.querySelector(".pd-section");
+    if (pd && window.hubKit && tab === "access" && shownTab === "access") hubKit.redrawIfChanged("settings-access", [now, force ? Date.now() : 0], refill, pd);
+    else refill();
   };
   const follow = () => draw(false);
   window.addEventListener("hub:settings", follow);
@@ -11200,7 +11239,7 @@ window.addEventListener("keydown", (e) => {
     return;
   }
   // This listener runs first (capture). Esc inside something that closes itself on Esc is that thing's, not "go up a page".
-  if (key === "Escape" && e.target.closest && e.target.closest(".review, .peek-pop, .line-note-edit, .side-panel, .ro-line, .or-row.lift, .or-edit, .or-confirm, .or-sheet, .pr-msg")) return;
+  if (key === "Escape" && e.target.closest && e.target.closest(".review, .peek-pop, .line-note-edit, .side-panel, .ro-line, .or-row.lift, .or-edit, .or-confirm, .or-sheet, .pr-msg, .pd-confirm, .pd-pair")) return;  // .pd-*: Paired devices' confirms and pairing blocks (ui/access.js)
   const crewDetail = key === "Escape" && !isTyping(e.target) && !document.querySelector(".crew-sheet") && document.querySelector(".crew-layer.with-detail:not([hidden])");
   if (crewDetail && crewDetail.crewClose) { e.preventDefault(); crewDetail.crewClose(); return; }  // a helper's detail closes before the page goes up
   const crewIn = key === "Escape" && !isTyping(e.target) && !document.querySelector(".crew-sheet") && e.target.closest && e.target.closest(".crew-layer:not([hidden])");

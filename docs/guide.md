@@ -169,6 +169,14 @@ kind of thing in three sessions on two different days, showing your own words wi
 first** or **No**; after two noes it stays away. Go to and New session list templates too, and Brief offers one in a
 quiet line when what you type fits it (Settings › Features › **Templates**; looking every week is a switch, off).
 
+**Pair your browsers.** Any program on your Mac that runs as you can call the hub as you, and so answer a plan in your
+name. At the Mac, open **Settings › Access** and press **Pair this browser**: the Mac shows a 6-digit code in a dialog;
+type it into the page. That turns on **Changes only from paired devices**: from then on a browser you haven't paired
+reads everything and changes nothing, and says so before you press. To pair your phone or another computer, press
+**Pair another device** on a paired one and type its code on the new device. A request nobody finished shows on Home.
+The first pairing needs the Mac's screen; removing the last device turns the protection off again (Undo for a few
+seconds).
+
 **Record a lesson.** When an agent hits a trap and finds the fix, the protocol in `CLAUDE.md` tells it to write one
 line, with its evidence:
 
@@ -306,7 +314,10 @@ The longer explanation is in [docs/how-it-works.md](how-it-works.md). The full r
   model, and may write only to its own folder in the hub's state.
 - **The hub is a shell.** Its terminals are full shell access as you. It listens on 127.0.0.1 only and needs the key
   cookie (or, behind Tailscale Serve, your Tailscale login), the right Host, and for writes the right Origin. Other
-  programs running as you can read the key, as they could use your shell anyway.
+  programs running as you can read the key, as they could use your shell anyway. Paired devices (Settings › Access)
+  close the part that matters most: with "Changes only from paired devices" on, a change needs the cookie of a browser
+  you paired at the Mac's screen, which no program reads from the config. A program that reads a browser's own cookie
+  store, or drives the browser, can still act as it.
 
 ## Configuration
 
