@@ -118,6 +118,9 @@ SCHEMA = [
        help="A session can plan a small team of roles and show you the plan first. Off: sessions start as today, and Settings › Roles is hidden. Your roles are kept."),
     _s("orch_small_plans", "features", "Small plans start by themselves", "switch", False, group="team", parent="feature_orchestrator",
        help="A plan with one role besides a Reviewer, working only in the session's folder, starts without asking. Larger plans always ask."),
+    # ── pull requests (hub_prs.py): followed until merged or closed, with a loop of its own while this is on ──
+    _s("feature_prs", "features", "Pull requests", "switch", True, group="team",
+       help="Follow each pull request a session opens until it is merged or closed, and tell you when it needs you. Off: nothing is asked of GitHub, and the pull request pages are hidden. What was followed is kept."),
     # ── tabs ──
     _s("feature_tabs", "features", "Session tabs", "switch", True, help="Open sessions as tabs along the top, like a browser."),
     _s("tabs_hide_single", "features", "Hide the tab bar with one tab", "switch", True, help="It comes back when you open a second session."),
@@ -654,6 +657,14 @@ def _parts() -> list:
     try:
         import hub_orch
         row = hub_orch.health_row()
+    except Exception:  # Health still lists the rest
+        row = None
+    if row:
+        rows.append(row)
+    # ── pull requests ── the GitHub command line: a quiet note while nothing is followed, a cross with its fix once something is (none while the feature is off)
+    try:
+        import hub_prs
+        row = hub_prs.health_row()
     except Exception:  # Health still lists the rest
         row = None
     if row:

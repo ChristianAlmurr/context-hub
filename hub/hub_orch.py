@@ -418,7 +418,10 @@ def open_gates(o: Orch, person: dict, rid: str = None, gates: list = None) -> li
 # ── evidence for learning (phase 3 reads it) ──
 
 KINDS = ("plan-approved", "plan-changed", "plan-refused", "gate-answered", "step-sent-back", "run-not-finished",
-         "run-finished", "run-stopped", "run-resumed", "review-finding", "changed-outside")
+         "run-finished", "run-stopped", "run-resumed", "review-finding", "changed-outside",
+         # pull requests (hub_prs.py): what happened to one, and what the person asked of an agent for it
+         "pr-opened", "pr-check-failed", "pr-check-passed", "pr-comment", "pr-review", "pr-conflict", "pr-request", "pr-merged",
+         "pr-closed", "pr-closed-why")
 BY = ("person", "hub", "reviewer", "outside")
 
 

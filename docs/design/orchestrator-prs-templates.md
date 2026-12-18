@@ -411,8 +411,28 @@ POST …/stop   …/follow                stop tracking, and its undo
 POST …/message {kind, comments[]}     -> {to, text, attached}: the message as it would go. Sends nothing
 POST …/send {kind, text, comments[]}  sends it; -> {state, session}
 POST …/why {reason, words}            one closed without merging; also "skip"
-row = {id, number, title, project, role?, state, draft, waits, said, answered_at, sessions[]}
+row = {id, number, title, project, role?, state, draft, waits, said, answered_at, sessions[], stopped, host, owner, repo}
 ```
+
+Added while building (additive; nothing above changed meaning):
+- A row also carries `stopped` (a stopped one is in `history`), and `host`, `owner`, `repo` to build the page's address.
+  `history` holds merged, closed, stopped and not-found ones, newest first; `open` the rest, waiting for you first, then
+  oldest. `gh` also has `text` (gh's own words, for a tooltip) and `following` (how many are open).
+- `GET` of one record also has `to_review` (who Review reaches), `made_by` `{session, title, orchestrator, alive,
+  closed, folder, worktree}` (or `{session, gone: true}`), and `gh` `{said, at, fix}`. `to` is
+  `{how: "orchestrator"|"session"|"new-role"|"new-session"|"reviewer", session, role?, name?, open, busy, text}`: `text`
+  is the sentence the page shows. `POST …/message` answers `{to, text, attached, comments, rules}`: `comments` are the
+  ids ticked by default (open ones from people who can write). An address that matches no record answers 404 with
+  "That pull request isn't followed here."
+- A record also keeps `head`, `pushed` (the last commit and its date), `ended_at` once merged or closed, and
+  `requests[]` rows also hold `how`, `head`, the ticked `comments` and the attached `file`. `events[].told`: `true` once
+  pinged, `false` for what never pings (yours, the hub's own, quiet kinds). A garbage answer from GitHub reads as
+  `said: "offline"` (with gh's words in `gh.text`).
+- Event kinds: `seen`, `check-failed`, `check-passed`, `comment`, `review`, `approved`, `changes`, `conflict`,
+  `conflict-gone`, `merged`, `closed`, `reopened`, `draft`, `request`, `stopped`, `follow`.
+- `POST …/check` answers at once `{ok, asking: true}`; the loop asks within a second and the record changes.
+- `POST …/send` refuses with a sentence when something is typed in the target session (nothing can queue behind it);
+  while it works, the message goes into Claude Code's own queue (`state: "queued"`).
 
 `/api/state`: a session's row carries `prs: [row]` when it has any, and the state carries `prs: {waiting, open}`. Both
 come from memory; a page's poll never starts `gh`.
