@@ -62,6 +62,7 @@ import machine_check
 import memwrite
 import needs
 import own_notes
+import role_evidence
 import topic_context
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -72,7 +73,8 @@ MAX_WHY, MAX_NEED = 300, 450
 SHAPE_ROUNDS = 2  # lists of shape problems one dream is given
 ROUNDS = "_shape-rounds"  # in the batch: how many it has had
 OWN = "Claude's own notes"
-ORDER = ("Summary", needs.HEADING, "Proposed changes", "ORG.md and Steering", OWN, "Scratchpads", "Inbox items", "Trend", dream_proposal.UNCHECKED)
+ROLES = "Roles"  # how a role of Context Hub works: the person answers each in the hub (role_evidence.py, hub/hub_learn.py)
+ORDER = ("Summary", needs.HEADING, "Proposed changes", ROLES, "ORG.md and Steering", OWN, "Scratchpads", "Inbox items", "Trend", dream_proposal.UNCHECKED)
 MOVED = ("Rejected", "Not carried over")  # sections and lines that belong in the side file
 MEMORY_LINE = ("add", "edit", "merge")  # the actions whose quoted line is a line memory will hold
 NOT_CARRIED = re.compile(r"^- (?P<note>.+?) — .+ — stale: .+$")
@@ -198,6 +200,13 @@ as the line starts, date included (`- [2026-11-03] The cache`). The Summary's re
 - [ ] 5. project/<file>.md — retire — "<exact line>"
       why: <what replaced it> · evidence: <ids>
       superseded: <what replaced it, in a few words>
+## Roles (how a role works; your yes is given in the hub)
+<only when memory/dreams/_batch/_roles.md is there. One item per change to a role, in the shape below; nothing else in this section.>
+- [ ] 6. role:<id> — change — "<what would change, as an action>"
+      why: <two sentences> · seen: <k>/<N> sessions · evidence: <session ids or evidence dates>
+      row: <skipped | unskilled | never | unclear>
+      change: <one JSON object: {{"op":"gate","step":"<id>","gate":"check","list":[…]}}, {{"op":"gate","step":"<id>","gate":"wait"}}, {{"op":"step-add","after":"<id>","step":{{"id","name","do","produces","gate"}}}}, {{"op":"step-edit","step":"<id>","field":"do|produces","to":"…"}}, {{"op":"done-add","text":"…"}}, {{"op":"instructions","old":"<exact words, or empty to add>","new":"…"}}, {{"op":"skill","skill":"<name>","how":"may|always|step","step":"<id>"}}; a full role's adds "also":[<what is merged or removed>]>
+      watch: <one JSON object: {{"kinds":["review-finding",…],"step":"<id>","words":["…"]}}, step and words when they narrow it>
 ## ORG.md and Steering (yours to change)
 - [ ] 6. <ORG.md or Steering> — add|edit|delete — "<exact new line, exact replacement line, or the line to delete>"
       why: <what is no longer true> · evidence: <the file:line or command that shows it>
@@ -404,6 +413,58 @@ def pathing(where: str, item, section: str) -> list:
                     f"{topic_context.GLOBS} at most, each {topic_context.GLOB} characters at most with {topic_context.STARS} `**` at most")] if wrong else []
 
 
+ROLE_TARGET = re.compile(r"^role:([a-z][a-z0-9-]{0,38}[a-z0-9])$")
+SEEN = re.compile(r"(?:^|·)\s*seen:\s*(\d+)\s*/")
+SAID_SO = re.compile(r"\bsevere\b|\bcorrect(?:ed|ion|s)\b", re.I)  # once is enough when it was severe, or the person corrected it
+
+
+def role_item(where: str, item, section: str) -> list:
+    """What is wrong with an item of `## Roles`: a change to one of Context Hub's roles that the person answers in the hub.
+    Its change must parse and fit the role and its steps as they are now, it must have been seen twice (or be severe, or
+    corrected by the person), and a role it would take past its limit must say what it merges or removes (`also`)."""
+    form = "`role:<id> — change — \"<what would change>\"`, then why:, row:, change: and watch: lines"
+    if not section.startswith(ROLES):
+        return [(where, f"is a change to a role outside `## {ROLES} …`: it goes in that section")]
+    named = ROLE_TARGET.match(item.target)
+    if not named or item.action != "change" or unquoted(item.rest) is None:
+        return [(where, f"is not written as a role item ({form})")]
+    rid, found = named[1], []
+    if item.ticked and not (item.detail("answered") or "").startswith("yes"):
+        found.append((where, "is a role item that is ticked: only the person answers one, in the hub"))
+    why, row, change, watch = (item.detail(name) for name in ("why", "row", "change", "watch"))
+    if why is None:
+        found.append((where, "is a role item with no why: line"))
+    if row not in role_evidence.ROWS:
+        found.append((where, f"says which row it is with `row: <{' | '.join(role_evidence.ROWS)}>`, and it doesn't"))
+    seen = SEEN.search(why or "")
+    if not (seen and int(seen[1]) >= 2) and not SAID_SO.search(why or ""):
+        found.append((where, "was seen once: a role changes for a mistake seen twice, or once when its why says it was severe or the person corrected it"))
+    try:
+        watched = json.loads(watch) if watch is not None else None
+    except ValueError:
+        watched = None
+    if not isinstance(watched, dict) or not all(isinstance(k, str) for k in watched.get("kinds") or []):
+        found.append((where, "has no watch: line of one JSON object ({\"kinds\": [...], \"step\"?, \"words\"?}), so nobody could tell whether it helped"))
+    if not role_evidence.on(MEM.name):
+        return found + [(where, "proposes a change to a role, and the hub's Learning is off for this project (or there is no hub): take the item out")]
+    now = role_evidence.role(rid, MEM.name)
+    if now is None:
+        return found + [(where, f"names {rid}, which is not a role the hub has: take the item out")]
+    parsed, bad = role_evidence.parse_change(change)
+    if parsed is None:
+        return found + [(where, bad + " (`change: {\"op\": …}` on one line)")]
+    try:
+        after = role_evidence.apply(now, parsed)
+    except role_evidence.Unfit as unfit:
+        return found + [(where, f"has a change that doesn't fit the role as it is now: {unfit}")]
+    used, limit = role_evidence.size(after), role_evidence.limit_of(now)
+    if used > limit and not parsed.get("also"):
+        found.append((where, f"would take {rid} to {used:,} characters, over its limit of {limit:,}: say what it merges or removes, in `also`"))
+    elif used > limit:
+        found.append((where, f"would still leave {rid} at {used:,} characters, over its limit of {limit:,}, with what `also` takes out: take out more"))
+    return found
+
+
 def items(text: str, claims: dict, own: bool) -> tuple:
     """(what is wrong with single items, {note: checked facts in its carry item}, {note: items of the last section that name it})."""
     found, carried, unchecked = [], {}, {}
@@ -414,6 +475,9 @@ def items(text: str, claims: dict, own: bool) -> tuple:
             found.append((f"line {item.line + 2}", f"is a why of {len(why):,} characters; {MAX_WHY} at most: the finding in a few words, then seen, cost and evidence"))
         if item.raw is not None or item.kind == "needs":
             continue  # what is ticked and can't be read as an item is refused when applied; a tick under what needs the person is named by layout()
+        if item.kind == "role" or ROLE_TARGET.match(item.target):
+            found += role_item(where, item, section)
+            continue
         if item.kind == "carry":
             note = item.target[len("notes "):].strip() if item.target.startswith("notes ") else None
             rows = [(at, row) for at, row in enumerate(item.details, item.line + 2) if row and not row.startswith("why:")]
