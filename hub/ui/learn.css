@@ -1,0 +1,88 @@
+/* Learning (ui/learn.js): a dream's proposal at the top of a role's page, "How it is doing" on it, and a role item's card
+   on the Dreams page. What app.css (.rv-sheet, .dr-title, .dr-lead, .dr-diff, .dr-why, .dr-from, .set-sub, .tag), roles.css
+   (.or-warn, .or-note) and orch.css (.or-said, .or-kicker) have is used as it is. Tokens only, square corners, spacing
+   4 8 12 16 24 32. No font: shorthand (it turns code ligatures back on). Motion 160 ms; reduced motion gets the end state. */
+
+:where(.lp-sheet, .lp-doing, .lp-card) :where(p, h3, h4, ul) { margin: 0; }
+
+/* ── The proposal ── */
+.lp-box:empty { display: none; }
+.lp-box { margin-bottom: 24px; display: grid; gap: 12px; }
+.lp-sheet { padding: 16px 20px 20px; animation: lp-in 160ms ease-out both; }
+.lp-sheet .or-kicker { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; color: var(--soft); font-size: calc(13 * var(--tp)); line-height: calc(18 * var(--tp)); }
+.lp-sheet .or-kicker b { color: var(--ink); font-weight: 500; }
+.lp-where { display: inline-block; max-width: 100%; overflow-wrap: anywhere; }  /* the name moves to the next line whole; only a name longer than the line breaks */
+.lp-sheet .or-kicker > span:not(.lp-more) { flex: 1 1 0; min-width: 0; }  /* the orb keeps its place beside the words on a phone */
+.lp-sheet .lp-more { margin-inline-start: auto; color: var(--faint); }
+.lp-sheet .dr-title { margin-top: 8px; }
+.lp-sheet .dr-words { overflow-wrap: break-word; word-break: normal; }
+.lp-sheet .dr-row.del .dr-sign { color: color-mix(in srgb, var(--trouble) 70%, var(--ink)); }  /* the rose alone is under 4.5:1 on its wash in the dark theme */
+.lp-also { margin-top: 16px !important; color: var(--soft); font-size: calc(13 * var(--tp)); line-height: calc(18 * var(--tp)); }
+.lp-also + .dr-diff { margin-top: 8px; }
+.lp-since { margin-top: 8px !important; }
+.lp-sheet .or-warn { margin-top: 16px; }
+.lp-ev { list-style: none; padding: 0; margin-top: 8px !important; display: grid; gap: 4px; font-size: calc(13 * var(--tp)); line-height: calc(18 * var(--tp)); }
+.lp-ev li { padding-inline-start: 12px; position: relative; overflow-wrap: break-word; }
+.lp-ev li::before { content: ""; position: absolute; inset-inline-start: 0; top: calc(8 * var(--tp)); width: 4px; height: 4px; background: var(--faint); }
+.lp-sheet .dr-from + .dr-from { margin-top: 4px; }
+.lp-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
+.lp-acts kbd { color: inherit; opacity: .72; }
+.lp-acts .btn[disabled] { opacity: .5; cursor: not-allowed; }
+.lp-said { padding: 12px 16px; background: var(--raise); box-shadow: 0 0 0 1px var(--line2); animation: lp-in 160ms ease-out both; align-items: flex-start; }
+.lp-said svg { margin-top: calc(2 * var(--tp)); }
+.lp-said .rv-link { white-space: nowrap; }
+
+/* ── How it is doing ── */
+.lp-doing { scroll-margin-top: 16px; }
+.lp-sum { color: var(--ink); font-size: calc(15 * var(--tp)); line-height: calc(22 * var(--tp)); max-width: 64ch; }
+.lp-cases { list-style: none; padding: 0; margin-top: 12px !important; }
+.lp-case { display: grid; grid-template-columns: 8px minmax(0, 1fr) auto; column-gap: 12px; align-items: baseline; padding: 8px 0; box-shadow: inset 0 1px 0 var(--line); font-size: calc(13 * var(--tp)); line-height: calc(18 * var(--tp)); color: var(--soft); }
+.lp-case b { color: var(--ink); font-weight: 500; overflow-wrap: break-word; }
+.lp-case-t { min-width: 0; overflow-wrap: break-word; }
+.lp-case-d { color: var(--faint); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.lp-sq { display: inline-block; width: 8px; height: 8px; flex: none; align-self: center; }
+.lp-sq.accepted { background: var(--done); }
+.lp-sq.sent-back, .lp-sq.not-finished { box-shadow: inset 0 0 0 2px var(--trouble); }
+.lp-sq.changed { background: var(--accent-ink); transform: rotate(45deg) scale(.85); }
+.lp-sq.back { background: var(--trouble); transform: rotate(45deg) scale(.85); }
+.lp-older { margin-top: 8px; }
+.lp-doing .set-sub { margin-top: 24px; }
+.lp-none { max-width: 64ch; }
+.lp-lesson { padding: 12px 8px; box-shadow: inset 0 1px 0 var(--line); }
+.lp-lesson.undone .lp-what { color: var(--soft); }
+.lp-what { color: var(--ink); font-weight: 500; font-size: calc(14 * var(--tp)); line-height: calc(20 * var(--tp)); overflow-wrap: break-word; }
+.lp-from { margin-top: 4px !important; color: var(--soft); font-size: calc(13 * var(--tp)); line-height: calc(18 * var(--tp)); }
+.lp-lesson .set-sub { margin: 12px 0 4px; }
+.lp-help { display: grid; gap: 8px; font-size: calc(13 * var(--tp)); line-height: calc(18 * var(--tp)); color: var(--soft); }
+.lp-help > b { color: var(--ink); font-weight: 500; font-size: calc(14 * var(--tp)); }
+.lp-help > b.trouble { color: var(--trouble); }
+.lp-runs { display: flex; flex-wrap: wrap; gap: 4px; }
+.lp-note { max-width: 64ch; }
+.lp-note .bad, .lp-help .bad { color: var(--trouble); }
+
+/* ── The Dreams page ── */
+.lp-dreams { display: grid; gap: 12px; margin-top: 16px; }
+.lp-card { padding: 12px 16px 16px; }
+.lp-card .or-kicker { color: var(--soft); font-size: calc(13 * var(--tp)); line-height: calc(18 * var(--tp)); }
+.lp-card .or-kicker b { color: var(--ink); font-weight: 500; }
+.lp-card-t { margin-top: 4px !important; color: var(--ink); font-size: calc(15 * var(--tp)); line-height: calc(22 * var(--tp)); overflow-wrap: break-word; }
+.lp-card-m { margin-top: 8px !important; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; color: var(--soft); font-size: calc(13 * var(--tp)); line-height: calc(18 * var(--tp)); }
+.lp-skip { margin-top: 16px; }
+.lp-skip-btn { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 0; color: var(--soft); text-align: left; }
+.lp-skip-btn:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 2px; }
+
+@keyframes lp-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .lp-sheet, .lp-said { animation: none; } }
+
+/* ── A phone: every control 44 px, the actions full width ── */
+@media (max-width: 760px), (pointer: coarse) and (max-height: 500px) {
+  .lp-sheet { padding: 12px 16px 16px; }
+  .lp-acts .btn { min-height: 44px; flex: 1 1 auto; justify-content: center; }
+  .lp-acts .btn.primary { flex-basis: 100%; }
+  .lp-acts kbd { display: none; }
+  .lp-skip-btn { min-height: 44px; }
+  .lp-card .btn, .lp-older, .lp-note > .rv-link, .lp-said .rv-link { min-height: 44px; display: inline-flex; align-items: center; }
+  .ro-jump [data-key=jump-doing] { min-height: 44px; display: inline-flex; align-items: center; }
+  .lp-case { grid-template-columns: 8px minmax(0, 1fr); }
+  .lp-case-d { grid-column: 2; }
+}

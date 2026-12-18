@@ -232,7 +232,9 @@
     if (!id) { bind([["j k", "move"], ["↵", "open"], ["n", "new role"], ["esc", "back"]], { n: () => go("#/settings/roles/new"), Escape: up }); return; }
     const grips = () => [...R.root.querySelectorAll(".ro-step .or-grip")];
     const step = (by) => { const all = grips(); if (!all.length) return; const at = all.indexOf(document.activeElement.closest && document.activeElement.closest(".ro-step") ? document.activeElement.closest(".ro-step").querySelector(".or-grip") : null); const next = all[at < 0 ? (by > 0 ? 0 : all.length - 1) : Math.max(0, Math.min(all.length - 1, at + by))]; next.focus(); next.scrollIntoView({ block: "nearest" }); };
-    bind([["e", "change the text in focus"], ["t", "try it"], ["j k", "steps"], ["space", "lift a step"], ["⌥↑ ⌥↓", "move it"], ["esc", "back"]], {
+    const learn = window.hubLearn && hubLearn.keys(id);  // y and n while a dream's proposal waits here (ui/learn.js)
+    bind(() => [...(learn ? hubLearn.keys(id).hints : []), ["e", "change the text in focus"], ["t", "try it"], ["j k", "steps"], ["space", "lift a step"], ["⌥↑ ⌥↓", "move it"], ["esc", "back"]], {
+      ...(learn ? learn.map : {}),
       e: () => { const at = document.activeElement, box = at && at.closest && at.closest(".ro-step, .ro-head, .ro-cares, .ro-end, .ro-gate"); const t = (box || R.root).querySelector("[data-edit]"); if (t) { t.focus(); caretEnd(t); } },
       j: () => step(1), k: () => step(-1), Escape: up,
       t: () => { const b = R.root.querySelector("[data-key=ro-try]:not([disabled])"); if (b) b.click(); },
@@ -331,7 +333,9 @@
     const w = where();
     // fill keeps focus on controls only; the head (focus after leaving a text, after Use them) is kept here.
     const at = document.activeElement, keep = at && R.root.contains(at) && at.dataset && (at.dataset.key === "ro-head" || at.matches("[data-edit]")) ? at.dataset.key : null;
+    const kept = at && at.closest && at.closest(".lp-box");  // ui/learn.js's sheet is kept and put back by the draw: so is its focus
     fill(R.root, ...(w.id ? rolePage(w.id) : listPage()));
+    if (kept && at.isConnected && document.activeElement !== at) at.focus({ preventScroll: true });
     // fill keeps focus on controls only: the head and a text changed in place get theirs back here.
     if (keep && document.activeElement !== R.root.querySelector(`[data-key="${CSS.escape(keep)}"]`)) { const el = R.root.querySelector(`[data-key="${CSS.escape(keep)}"]`); if (el) { el.focus({ preventScroll: true }); if (el.matches("[data-edit]")) caretEnd(el); } }
     // A focus asked for before the page could draw it (n, Make it) lands once it is there.
@@ -394,7 +398,7 @@
       roleMark(r.mark, 30),
       h("span", { class: "ro-txt" },
         h("span", { class: "t" }, h("span", { dir: "auto", textContent: r.name }), r.draft ? tag("Draft") : null, r.off ? tag("Off") : null,
-          missingN ? tag(`${plural(missingN, "skill")} missing`, "warn") : null, r.outside ? tag("Changed outside the hub", "warn") : null),
+          missingN ? tag(`${plural(missingN, "skill")} missing`, "warn") : null, r.outside ? tag("Changed outside the hub", "warn") : null, window.hubLearn ? hubLearn.tagFor(r.id) : null),
         h("span", { class: "w", dir: "auto", textContent: r.use_when })),
       h("span", { class: "m", "aria-hidden": "true" }, stepsLine(r.gates || [], stepsWords(r.steps, r.waits)),
         h("span", {}, `${plural(r.steps, "step")} · version `, h("span", { class: "mono", textContent: r.version }), runs !== null ? [" · ", h("span", { class: "mono", textContent: runs }), runs === 1 ? " run" : " runs"] : null)));
@@ -440,9 +444,10 @@
     if (!d) return [h("div", { class: "ro-head", "aria-busy": "true" }, h("span", { class: "skel", style: "width:40px;height:40px;margin:0" }), h("span", { class: "skel", style: "--w:40%;height:20px;margin:0" })), skeleton("Loading the role")];
     if (!d.role) return [failLine(`${nameOf(id) || id} couldn't be read: ${d.broken}. Its last good version is in its history.`), historySection(id, d)];
     const e = edOf(id), r = e.draft;
-    return [head(id, d, e), warnings(id, d, e), summary(r), jump(id, d, e),
+    const learn = window.hubLearn;  // a dream's proposal at the top, and "How it is doing" (ui/learn.js)
+    return [learn ? learn.sheet(id) : null, head(id, d, e), warnings(id, d, e), summary(r), jump(id, d, e),
       h("div", { class: "ro-two" }, h("div", { style: "min-width:0" }, cares(id), line(id)), facts(id, d, e)),
-      skillsSection(id), receivesSection(id), historySection(id, d), bar(id)];
+      skillsSection(id), receivesSection(id), learn ? learn.doing(id) : null, historySection(id, d), bar(id)];
   };
   const head = (id, d, e) => {
     const r = e.draft, saved_ = d.role;
@@ -516,6 +521,7 @@
   const jump = (id, d, e) => h("nav", { class: "ro-jump", "aria-label": "On this page" },
     h("a", { class: "rv-link", href: `#/settings/roles/${id}/skills`, "data-key": "jump-skills" }, "Skills", h("span", { class: "mono", textContent: skillNames(e.draft).length })),
     h("a", { class: "rv-link", href: `#/settings/roles/${id}/receives`, "data-key": "jump-receives", textContent: "What it receives" }),
+    window.hubLearn ? hubLearn.jumpLink(id) : null,  // ui/learn.js
     h("a", { class: "rv-link", href: `#/settings/roles/${id}/history`, "data-key": "jump-history" }, "History", h("span", { class: "mono", textContent: (d.history || []).length })));
   // Five lines until asked for more (decision 89); focus in the text shows all of it.
   const cares = (id) => {
@@ -1169,5 +1175,8 @@
   // Go to and the key sheet, while the feature is on.
   const keyGroup = () => ["Roles", [["g r", "Roles, in Settings"], ["n", "On the list: a new role"], ["e", "On a role: change the text in focus"], ["j k", "On a role: the next or previous step"], ["space", "On a step's handle: lift it, then drop it"], ["↑ ↓", "Move the lifted step"], ["⌥↑ ⌥↓", "Move a step without lifting it"], ["esc", "Put a lifted step back"]]];
 
-  window.hubRoles = { show, hide, keyGroup, ownText, differences };
+  // ui/learn.js: draw again when its proposals change (never under a press or typed text); read a role again after a yes.
+  const redraw = () => { if (live() && !busy()) settle(draw); };
+  const reload = async (id) => { R.list = null; if (!live()) return; if (where().id === id) { await loadRole(id); if (live() && where().id === id && !busy()) settle(draw); } else if (!where().id) { await loadList(); } };
+  window.hubRoles = { show, hide, keyGroup, ownText, differences, redraw, reload };
 })();
