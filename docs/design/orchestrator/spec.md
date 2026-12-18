@@ -917,6 +917,29 @@ isn't followed here." + "Follow it" when the address is whole, "All pull request
   knows the session, without a reload. The buttons are away only while the request is in hand (waiting to send, or
   its session at work). Once the line above says "It waits for you" again, the Sent line stays as what was done and
   the buttons are back under it [120]. The session panel's tab offers the same as the page, never more.
+- **Several things wait at once** [126]. One sheet leads, by this order: a failed check, a conflict, open comments,
+  changes asked for. Under its note, past a hairline, `.pr-also`: one `p.or-note` for each other thing, "Also: it
+  has a conflict with its base · Resolve conflicts", "Also: 11 comments are open · Show them", "Also: tomas asked for
+  changes · Review" (`.rv-link`; 44 px rows on a phone). Resolve conflicts and Review open the message step, headed
+  by a `.k` with the action's name so the sheet above isn't read as its subject. **Show them never opens a message**:
+  it makes the comments sheet the leading one (its `.k`, `h2`, the comments to tick, its buttons; focus on its
+  `h2`), and the failed check becomes "Also: a check failed · Fix checks" under it. Comments go to an agent only
+  after they were shown and ticked.
+- **Where focus goes** [127]. Opening the step: the field; when nothing can be sent, the warning itself. Esc or
+  Cancel: the button or "Also" link that opened it. After Send: the Sent line. A send that is refused: the field.
+  Never the top of the page.
+- **A send that is refused.** One `.or-warn` between the field and the buttons, the words kept, focus in the field:
+  "This pull request changed while you wrote. Read the message again, then send." If it was finished underneath,
+  the sheet of the finished state leads with `.or-warn.pr-unsent`: the icon, the sentence and "Your words, not
+  sent:" on one line across the block, and under them, at the sentence's left edge, the words in a `pre.txt` that
+  wraps (full width of the block, 8 px above). Nothing overlaps at any width.
+- **A request whose end the hub didn't see** [128]: the line is "Your request may not have reached the session.",
+  the notice "Not confirmed, 08:47. The hub lost track of this request before it saw it arrive, so it can't say
+  whether it reached the session. Try again". "Didn't reach" and "Not sent" are for a request the hub knows was
+  not sent.
+- **Ticking under an open message.** The button and the lock line follow the ticks. The message's default words
+  name no count ("Address the comments I ticked on pull request #131 …"), so words you edited never state a number
+  that is no longer true. With none ticked the button is off and reads "Tick a comment to send".
 - **Comments to address.** `.k` "3 open comments · tick the ones to send"; `h2` "Address the comments you tick"; each
   comment a `label.pr-cm`: a checkbox, who (`b`) and `file:line` (mono), the words, the code it is on (`pre.txt`). A
   comment from someone without write access is **unticked**, tagged `.tag.warn` "No write access", with "From someone
