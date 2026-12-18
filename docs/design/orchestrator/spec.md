@@ -1179,6 +1179,206 @@ which makes a 44 px target without changing the line.
 
 ---
 
+## Phase 5. Paired devices
+
+**What it is for.** A program on the Mac that runs as you can call the hub with your sign-in and answer a plan in
+your name. A browser you have paired holds a secret no program can read, and with the protection on the hub takes a
+change only from such a browser. An unpaired browser still reads everything.
+
+**Shape.** One section on Settings › Access and one small block, `.pd-pair`, that opens in place wherever pairing is
+asked for. No nav row, no page of its own, no dialog of the hub's own [160]. New classes take the prefix `pd-`. The
+mechanism (codes, cookie, refusals) is the builder's contract; where its names differ from the ones here, its names
+win and the words on screen stay.
+
+**Words used everywhere.** "Paired" and "not paired" (never "trusted", "authorised", "verified"). "This browser" for
+the one he is in; "device" in the list. "The Mac" is the Mac the hub runs on. A code is always shown as two groups of
+three, "418 207", and read out digit by digit (`aria-label="4 1 8, 2 0 7"`).
+
+### 5.1 Settings › Access, the section
+
+The page's lead changes to: "Who can reach this hub, where, and which browsers may change things." The five facts
+(Way in, Login, Address, Port, Kept in) and their note stay first, with the note now reading "Those five are set by
+install.sh; run it again to change them." Then `h3.set-sub` **Paired devices** (`id="paired"`, so
+`#/settings/access/paired` scrolls to it and puts focus on the heading), then, in this order:
+
+1. **The lead**, one sentence, `.set-help` 13/18 `--soft`, only while no device is paired: "A program on this Mac
+   that runs as you could answer a plan in your name; pair this browser and only paired browsers can change
+   anything."
+2. **The row "This browser"** (`.set-row`): what it is and the one action.
+3. **The switch row** "Changes only from paired devices" [162].
+4. **An attempt nobody finished** (`.pd-odd`), when there is one (5.6).
+5. **The list** (`.pd-list`), when at least one device is paired (5.5).
+
+| State | "This browser" row | Switch row | List |
+|---|---|---|---|
+| None paired (where everyone starts after the update) | help "Not paired." · `.btn.primary` **Pair this browser** | off and `aria-disabled`; help "Off until a device is paired. Pairing the first one turns it on." | not drawn; no heading count |
+| Paired, protection on | help "Paired 18 Dec as “Safari on Mac”." · `.btn` **Pair another device** (not primary: nothing waits) | on; help "On. A browser that isn't paired can read everything and change nothing." | this browser first, `.tag` "This browser" |
+| Paired, protection off (he turned it off) | as above | off; help "Off. Anything that reaches the hub as you can change things, paired or not." | as above |
+| Protection on, this browser not paired | help "Not paired. It can read everything here and change nothing." · `.btn.primary` **Pair this browser** | on and `aria-disabled`; help "Only a paired browser can change this." | read only: no Rename, no Remove, no "Remove all others" [171] |
+| Loading | the row's help reads "Checking…" for at most the first draw; no button until it is known (never a flash of "Not paired" on a paired browser) | not drawn | not drawn |
+| The hub didn't answer | `.fail-line`: "The hub didn't answer, so this can't show which devices are paired. Nothing was changed." + **Try again** (focus stays on it) | not drawn | the last list it had, if any, greyed to `--soft` with "As of 14:02" |
+
+The first pairing turns the switch on by itself; the toast says so: "Paired as “Safari on Mac”. Changes now come
+only from paired devices." The switch is his after that: turning it off needs no confirm (it is his setting, and
+one press turns it back on), the help line above says what off means, and devices stay paired.
+
+One thing with weight on the page: **Pair this browser** is primary only while this browser isn't paired.
+
+### 5.2 Pairing this browser (`.pd-pair`)
+
+A block in the flow, directly under the row or line whose button opened it; `role="group"` labelled by its title;
+max width 420 px, padding 16, a 1 px `--line2` edge, gap 12; opens in 160 ms (height and opacity; reduced motion:
+at once). The button that opened it stays where it was, `aria-expanded`. **Esc is Cancel, and focus goes back to
+that button** [143]. One `.pd-pair` at a time in the whole page.
+
+**Parts, top to bottom.** Title 15/20 600 · one line 13/18 `--soft` saying where the code is · the field · the
+"until" line · **Pair** (`.btn.primary`, enabled at six digits) and **Cancel** (`.btn.quiet`) · on a phone both are
+44 px high and Pair comes first.
+
+**The field** [161]. One `input.pd-code`, not six boxes: `inputmode="numeric"`, `autocomplete="one-time-code"`,
+`aria-labelledby` the title, `aria-describedby` the "until" line and any error. Mono 20/26, `letter-spacing: .12em`,
+9ch wide plus padding, 44 px high on a phone. It takes digits, drops everything else as it is typed or pasted
+("418 207", "418-207" and "418207" all work) and shows what it holds as "418 207". The sixth digit sends it (typed
+or pasted); Enter and **Pair** do the same. While the hub checks: the field is read-only, Pair is `aria-busy`,
+nothing else moves.
+
+**Where the code comes from** [164].
+
+- *No device is paired yet.* Pressing **Pair this browser** asks the Mac at once. Title "Type the code on your
+  Mac's screen" · line "The Mac is showing 6 digits. Type them here and nowhere else." · until-line "It works until
+  14:04." (a clock time, never a countdown [165]). Focus is in the field. Under the buttons, 13/18 `--soft`: "Not
+  at the Mac? The first device has to be paired there. Nothing is locked meanwhile: with no device paired the hub
+  works as before."
+- *A device is paired already.* Pressing it asks the Mac for nothing. Title "Pair this browser" · line "Type the 6
+  digits from a paired device: there, open Settings › Access and press Pair another device." · the field, focused ·
+  then a quiet row: "At the Mac? **Show the code on its screen**" (`.btn.quiet`); pressing it asks the Mac and the
+  title and line become the ones above · then, 13/18 `--soft`: "No paired device with you and not at the Mac? Then
+  this browser can't be paired now. Everything stays readable; pair it when you're back at the Mac."
+
+| State | What shows | Focus |
+|---|---|---|
+| Wrong code | the field keeps the digits, selected, `aria-invalid`; `.fail-line` under it (`role="alert"`, said once): "That isn't the code. 2 tries left." then "1 try left." No shake | in the field; typing replaces |
+| Three wrong | "Three wrong codes, so that code is cancelled. You can ask for a new one at 14:05." The field is emptied and read-only; **Ask for a new code** is `aria-disabled` until that minute, then enabled by itself (the line then reads "You can ask for a new code now.") | on Ask for a new code |
+| Code ran out | "That code ran out at 14:04. Nothing was paired." + **Show a new code** (at the Mac) or, with a device paired, "Ask the paired device for a new one." | on the button, or the field |
+| Refused at the Mac | "The request was refused at the Mac. Nothing was paired." + **Ask again** | on Ask again |
+| The Mac can't show it | "The Mac couldn't show the code: its screen is locked or nobody is logged in at it. Unlock it and try again." + **Try again** | on Try again |
+| The hub didn't answer | `.fail-line`: "The hub didn't answer, so nothing was paired. Your code may still work: try again before 14:04." + **Try again**; the digits are kept | on Try again |
+| Paired | the block closes (160 ms); `[role=status]` toast as in 5.1, or from the second device on: "Paired as “Safari on iPhone”." | back on the control he came from (5.4), or on Settings › Access on this browser's new row |
+
+**Cancel** withdraws the code (the Mac's dialog closes) and closes the block. Leaving the page does the same.
+
+### 5.3 The Mac's dialog
+
+It is the only place a code from the Mac is ever shown. Its content, whatever macOS means the builder uses (if the
+means has one bold line and one small paragraph, the code is the bold line):
+
+- **Title:** "Context Hub pairing code"
+- **The code, the largest thing in it:** "418 207"
+- **One sentence:** "“Safari on iPhone” asked for it at 14:02: type it only into the hub's page in that browser,
+  never into a session, a terminal or a chat."
+- **Small, under it:** "If you didn't just ask to pair, press Not me. It works until 14:04."
+- **Buttons:** **Not me** (cancels the code at once; 5.6) and **Done** (the default; only closes the dialog).
+
+The browser's name is what the browser said about itself, so it is in quotation marks and is not offered as proof;
+the sentence that protects him is "If you didn't just ask" [167]. The dialog closes by itself when the code is
+used, cancelled or runs out. One dialog at a time: a second request while one shows waits for it, and is told "The
+Mac is already showing a code for another request. Try again in a moment."
+
+### 5.4 Where a change is refused
+
+With the protection on, an unpaired browser is in a mode, and a mode is said before he presses in the places he
+goes to in order to act [170]. The words are one line, `.pd-need`: 13/18, `--ink`, a 2 px `--trouble` edge on the
+left, padding 8 12, with one action, **Pair this browser** (`.btn`, 44 px on a phone), which opens `.pd-pair`
+directly under the line.
+
+| Where | Before he presses | The line |
+|---|---|---|
+| A plan's sheet, a gate, a role proposal, a template proposal, a memory change on Dreams, lifting a stop | the answer buttons stay in place and are `aria-disabled`; the line sits directly above the action row. The answer keys (`1` `2` `3`, `y` `n`) answer nothing and move focus to the line. In the plan's sheet the sticky foot lets go while `.pd-pair` is open, as it does for a row's edit | "This browser isn't paired, so it can read this and not answer it." |
+| A session's message box | the box is read-only (its text is kept as a draft), the line replaces the hint row under it | "This browser isn't paired, so it can't write to a session." |
+| Every Settings page, Roles and a role | one line under the page's lead; the controls stay as they are | "This browser isn't paired: settings can be read here, not changed." |
+| Home | the first line of the needs list; it is not counted as a need and has no rose mark | "This browser isn't paired: it can read everything and change nothing." |
+| Anything else (start, close, rename, mark done, a setting's control, Find patterns…) | nothing up front | after the press, the line appears directly under that control's row: "This browser isn't paired, so that wasn't done." The control goes back to what it was (a switch flips back in 120 ms); focus moves to **Pair this browser**. Where a row has no room under it, the same words go in the toast with the same button |
+
+Rules:
+
+- **Nothing is sent again after pairing** [163]. The block closes, every `.pd-need` on the page goes, the disabled
+  answers come alive, focus is back on the control he pressed (or the first answer), and the toast reads "Paired.
+  This browser can change things now." He presses the answer himself.
+- A refusal never navigates, never opens Settings, and never loses what he typed.
+- One refusal line at a time for the "anything else" kind: a new one replaces the old.
+- With the protection off, or on a paired browser, none of this exists: no line, no class, no request (5.7).
+
+### 5.5 The list
+
+`.pd-list`, rows `div.pd-dev` (grid `1fr auto`, padding 12 8, a 1 px `--line2` rule between). This browser first,
+then by last use, newest first.
+
+- **Name** 14/20 600 + `.tag` "This browser". The default comes from the browser and system: "Safari on iPhone",
+  "Chrome on Mac"; a default that is taken gets a number ("Safari on Mac 2").
+- **Facts** 13/18 `--soft`, one line, two on a phone: "Paired 18 Dec, 14:03 · Last used just now" ("2 h ago",
+  "11 Dec"; never since pairing: "Not used yet"; over 90 days: "Last used 12 Sep, 3 months ago").
+- **Right** (under the facts on a phone, 44 px each): **Rename** and **Remove**, both `.btn.quiet`.
+
+**Rename** turns the name into a field (40 characters at most, the name selected) with **Save** and **Cancel**;
+Enter saves, Esc cancels, focus returns to Rename either way. An empty name puts the default back. A poll never
+redraws a row that is being renamed.
+
+**Remove** [168]:
+
+| Removing | What happens |
+|---|---|
+| Another device, others remain | at once; the row closes in 160 ms; toast "Removed “Safari on iPhone”. **Undo**" for 8 s; focus to the next row's Remove, or to the row above |
+| This browser, others remain | the same, and the toast says what changed: "Removed this browser. It can't change anything here now. **Undo**". Undo still works from it for those 8 s |
+| The last one | a confirm in the row first (`.pd-confirm`, `role="group"`): "This is the last paired device. Removing it turns “Changes only from paired devices” off: a program on this Mac that runs as you could change things again, until you pair a device." · **Remove and turn it off** · **Keep it** (focus starts here). Then the toast with Undo, which puts the device and the switch back |
+
+**Remove all others**, a `.btn.quiet` under the list, drawn from two other devices up. A confirm in place that
+names them: "Remove 3 devices? Safari on iPhone, Chrome on Mac, Firefox on Mac. They can read and change nothing
+until you pair them again." · **Remove 3** · **Keep them** (focus starts here). Then one toast: "Removed 3 devices.
+**Undo**".
+
+**Pair another device** (`.pd-give`, opens under the "This browser" row like `.pd-pair`): title "Type this on the
+other device" · the code, mono 28/32 (24/28 under 360 px), `--ink` · "On the other device open this hub, press Pair
+this browser and type it. It works once, until 14:04." · 13/18 `--soft`: "Type it; copying is off, because programs
+on this Mac can read what you copy." · **Cancel this code**. The code can't be selected and there is no Copy [166].
+When the other device pairs, the block becomes one line, "Paired: “Safari on iPhone”." (`role="status"`), its row
+appears in the list, and focus stays where it was. Ran out: "That code ran out. Nothing was paired." + **Show a new
+code**. Esc is Cancel this code.
+
+### 5.6 A pairing nobody finished
+
+Any request for a code that doesn't end in a pairing leaves a mark: it ran out, was cancelled, was refused at the
+Mac, or took three wrong codes. A request that ends in a pairing leaves none, however many wrong tries came first
+[169].
+
+- **In the section** (`.pd-odd`, above the list, 13/18, `--soft` with the time in `--ink`): "Something asked to pair
+  on 18 Dec, 14:02 and didn't finish. It called itself “Safari on iPhone”. Nothing was paired." + **That was me**
+  (`.btn.quiet`), which takes the line away. Refused at the Mac: "…on 18 Dec, 14:02. You refused it at the Mac."
+  Several: only the newest, ending "…and 2 more times since 16 Dec."
+- **On Home**, one row in the needs list, once: "Something asked to pair and didn't finish" · "18 Dec, 14:02 ·
+  nothing was paired". Enter opens `#/settings/access/paired`. It goes when he opens that section or presses
+  **That was me** on the row, and never comes back for the same attempt; attempts made before he looked fold into
+  the one row ("3 times since 14:02").
+
+The words don't accuse: most of these are him, cancelling.
+
+### 5.7 Off, sizes, motion, reading
+
+- **Off means no trace.** No device paired and the switch off: nothing outside Settings › Access differs from
+  today by a pixel, and the hub asks nothing extra.
+- **Phone, 390 and 320.** Every `.set-row` here stacks (label, help, control). Buttons 44 px high; in a row of two
+  they share the width at 320. The code field and the shown code fit 320 with 16 px to spare each side. Nothing
+  scrolls sideways. `.pd-pair` inside the plan's sheet uses the sheet's own padding, no second edge.
+- **Both themes.** Tokens only: the field is the hub's field, `.pd-need`'s edge is `--trouble`, the shown code is
+  `--ink` on the page's ground. No new colour, no rounded corner.
+- **Motion.** A block opens or closes in 160 ms, a removed row in 160 ms, a switch that is put back in 120 ms.
+  Reduced motion: all at once.
+- **Reading.** Errors are `role="alert"` and said once; results are `role="status"`. The "until" time is not live.
+  Focus is never left on `body`: each state in 5.2 and 5.5 names where it goes.
+- **Polls.** While `.pd-give` is open the page asks every 2 s whether the code was used; while `.pd-pair` shows a
+  code from the Mac it learns "refused" the same way. A poll never moves the field, the code or a row in edit.
+
+---
+
 ## Checks a builder should run before asking for design review
 
 1. Every screen at 1440, 1024, 900 (side panel open), 390 and 320, in Midnight ink and Paper: nothing scrolls

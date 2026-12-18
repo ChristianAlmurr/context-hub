@@ -494,6 +494,52 @@ numbers apart when the branches meet.
      one in another project · From a template"), not under the Start bar. Why: it is a way to fill the box, and
      under the primary button it read as a stray footer link.
 
+### Paired devices (phase 5), the spec, 18 Dec
+
+Numbered from 160: 150 to 155 belong to phase 3.
+
+160. **Paired devices is one section on Settings › Access, and pairing is a block that opens in place, never a
+     dialog of the hub's own.** Why: "return to where he was" then costs nothing, the plan's sheet never gets a
+     second dialog on top, and one block is built and checked once for every place a change can be refused.
+161. **The code goes in one field, not six boxes.** Why: paste, the keyboard's own code suggestion, Backspace and a
+     screen reader all work in one field without code of ours; six boxes break each of them unless every case is
+     rebuilt by hand. It shows as "418 207" and sends itself at the sixth digit.
+162. **The switch reads "Changes only from paired devices", not "Decisions…".** Why: it stops every change (a
+     message to a session, a setting, a start, a close), and a name that says "decisions" would make the first
+     refused message read as a fault.
+163. **Nothing is sent again after pairing; he presses the answer himself.** Why: the point of the feature is that a
+     change is a press in a paired browser. A press made before pairing and replayed after it is a change nobody
+     made in a paired browser, and the plan may have changed in between.
+164. **With a device already paired, "Pair this browser" asks the Mac for nothing until he says he is at it.** With
+     none paired it asks at once. Why: from a phone away from the Mac the dialog would open unseen and be logged as
+     an attempt nobody finished; with none paired the Mac is the only source, so the extra press would be noise.
+165. **A code's life is a clock time ("It works until 14:04"), never a countdown.** Why: a ticking number is motion
+     that says nothing new, and a live region would read it out every second.
+166. **A code shown in a paired page has no Copy and can't be selected.** Why: programs on the Mac can read the
+     clipboard, which is the reader this feature exists to keep out. The page says so in one line.
+167. **The Mac's dialog quotes the browser's name, says where the code may be typed and where never, and has "Not
+     me".** Why: the name is what the browser said about itself and a program can say anything, so the dialog leans
+     on "if you didn't just ask" instead; "never into a session, a terminal or a chat" is the one way a program
+     could get the code, by asking him for it.
+168. **Remove has Undo everywhere, this browser included; a confirm comes first only when the removal turns the
+     protection off (the last device) or takes several at once.** Focus starts on keeping. Why: one rule for the
+     person, and a question only where the result is more than the row he pressed.
+169. **Every request that doesn't end in a pairing leaves the quiet line; one that ends in a pairing leaves none,
+     however many wrong tries.** The words don't accuse, and "That was me" takes it away. Why: a cancelled request
+     is as much a signal as one that ran out, and a wrong digit followed by the right code can only be the person
+     at the Mac's screen.
+170. **Not paired, with the protection on, is said before the press where he goes to act** (an answer, the message
+     box, a Settings page, Home's first line) **and after the press everywhere else.** The answer keys answer
+     nothing there. Why: finding out after typing a message or pressing Approve is the worst moment to learn it,
+     and marking every control in the hub would shout.
+171. **An unpaired browser sees the device list without Rename or Remove.** Why: the row above says why and offers
+     the one thing it can do; a list of controls that all refuse is noise on the page that matters most.
+172. **Away from the Mac with no paired device, the page says he can't pair now, and offers no way round.** No
+     command, config line or link turns the protection off or pairs a device. Why: whatever he could run, a program
+     running as him could run.
+173. **Settings › Access's lead becomes "Who can reach this hub, where, and which browsers may change things."**
+     Why: "only shown here" stopped being true of the page; it stays true of the five facts and their note.
+
 ### Open, with the default taken
 
 - Does the merge (moment 4) read at 460 ms? Three beats, timed but never watched at speed; if not, drop a beat or allow it 600 ms. Default: 460 ms.
