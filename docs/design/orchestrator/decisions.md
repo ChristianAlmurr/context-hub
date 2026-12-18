@@ -427,6 +427,30 @@ Each of these was wrong in a PNG and is fixed in the mock-up and the spec.
      half the screen's height. Why: the promise is "you read the message before it goes"; at 390 the sixth line
      was cut in half, and typing landed in front of the first word.
 
+### After the one pass on phase 4 (templates), 18 Dec
+
+Numbered from 140: 126 to 128 were written on the phase 2 branch after this one was cut, and the gap keeps the
+numbers apart when the branches meet.
+
+140. **A picked template is not sent with an empty blank.** Write my brief (and ⌘↵) with a blank left empty sends
+     nothing: focus goes to the first empty blank and one line says which. Why: seen on the running page, the
+     request went to Claude as "Keep the {tone} of the other pages." A raw placeholder in the person's own request
+     is a mistake nobody chose. To leave a blank out on purpose there is "Edit as text".
+141. **The band's second action is "Edit as text", not "Clear".** It turns the sentence into Brief's plain field
+     with what was filled in kept; that is what "write over it" promised, and "Clear" reads as throwing it away.
+142. **A blank's field grows with what is typed**, from 14ch to the width of the sentence. Why: "what it sets" is a
+     phrase by nature, and at a fixed 120 px most of it was hidden in the request the person is asked to read
+     before starting.
+143. **Esc in a field of these pages does what the field's Cancel does, and focus stays put.** In the filter it
+     empties the filter and shows every row again (focus stays in the field); in "Edit first" it cancels the edit
+     (focus back on Edit first). Seen: Esc emptied the filter's field and left one row showing; Esc left the
+     proposal's form open with focus on `body`.
+144. **Brief's tabs keep the current one in view, and the first reads "Write" under 360 px.** Seen at 320: on the
+     Templates page its own tab was cut to "Tem".
+145. **New session's "From a template" sits with the other quiet links under the box** ("Add another agent · Add
+     one in another project · From a template"), not under the Start bar. Why: it is a way to fill the box, and
+     under the primary button it read as a stray footer link.
+
 ### Open, with the default taken
 
 - Does the merge (moment 4) read at 460 ms? Three beats, timed but never watched at speed; if not, drop a beat or allow it 600 ms. Default: 460 ms.
