@@ -190,6 +190,11 @@ def seed_all():
     rows += runs("atlas-notes", "copy-editor", v["copy-editor"], t0 + 86400, 8)
     rows += runs("harbor-api", "migrator", v["migrator"], t0 + 86400, 8, back=(2, 5))
     write_rows(rows)
+    # Three of the runs' sessions are still in the hub, so their rows carry the session's title (made-up, ended).
+    meta = LAB.state / "sessions"
+    meta.mkdir(parents=True, exist_ok=True)
+    for sid, title in (("5eed0000", "Check the berth order tables"), ("5eed0001", "Tidy the ferry timetable import"), ("5eed0002", "Review the harbour fees change")):
+        (meta / f"{sid}.json").write_text(json.dumps({"id": sid, "project": "harbor-api", "repo": str(LAB.home / "projects" / "harbor-api"), "title": title, "kind": "claude", "created": int(t0)}))
     lesson("l1797000000000", "researcher", "Researcher", v["researcher"], max(0, v["researcher"] - 1), now - 60, "Name the source of every number", {"kinds": ["review-finding"], "words": ["source"]})
     lesson("l1797000000001", "reviewer", "Reviewer", v["reviewer"], v["reviewer"] - 1, t0 + 2 * 3600 - 10, "Read the tests before the code", {"kinds": ["review-finding"], "words": ["empty state"]}, project="harbor-api")
     lesson("l1797000000002", "copy-editor", "Copy editor", v["copy-editor"], v["copy-editor"] - 1, t0 + 86400 - 10, "Check every case against the list", {"kinds": ["review-finding"], "step": "states"}, project="atlas-notes")
@@ -284,6 +289,17 @@ def focus_said(c):
     return bool(c.js(said))
 
 
+def down(c, key, repeat=False):
+    """A key pressed and held: keyDown only (autoRepeat for the repeats a held key sends)."""
+    c.call("Input.dispatchKeyEvent", type="keyDown", key=key, code=f"Key{key.upper()}", text=key, windowsVirtualKeyCode=ord(key.upper()), autoRepeat=repeat)
+    time.sleep(0.15)
+
+
+def up(c, key):
+    c.call("Input.dispatchKeyEvent", type="keyUp", key=key, code=f"Key{key.upper()}", windowsVirtualKeyCode=ord(key.upper()))
+    time.sleep(0.15)
+
+
 def text(c, sel):
     return c.js(f"(document.querySelector({json.dumps(sel)}) || {{}}).innerText || ''") or ""
 
@@ -308,10 +324,12 @@ try:
     check("…seen in 2 of 3 sessions, so it changes the Designer in tidepool only; the evidence is the hub's", "Seen in 2 of 3 sessions" in words and "in tidepool only" in words and "The Reviewer found: No other pattern was looked at for the notifications page" in words, words[:600])
     check("…where it came from and the size of the role", "From the dream in tidepool" in words and "of 8,000 characters" in words, words[-300:])
     check("…Yes in tidepool (y), No (n), and the quiet Everywhere", text(c, "[data-key=lp-yes]").startswith("Yes, change it in tidepool") and text(c, "[data-key=lp-no]").startswith("No") and text(c, "[data-key=lp-every]") == "Everywhere")
+    check("…Everywhere is named for what it does: Yes, change it everywhere", c.js("document.querySelector('[data-key=lp-every]').getAttribute('aria-label')") == "Yes, change it everywhere")
     check("the roles page's own parts are all still there, under the sheet", c.js("!!document.querySelector('.ro-head') && !!document.querySelector('#ro-doing') && !!document.querySelector('[data-key=jump-doing]')"))
     br.close(c)
     c = look("#/settings/roles/notes-keeper")
     words = text(c, ".lp-sheet")
+    check("S3: the words a change adds are marked, as the Dreams page marks them", c.js("(document.querySelector('.lp-sheet .dr-row.add ins.dr-word')?.textContent || '').includes('Each decision names who made it')"), words[:300])
     check("the role is full: a second diff for what it also changes, and the size before and after", c.js("document.querySelectorAll('.lp-sheet .dr-diff').length") == 2 and "The role is full, so to make room" in words and "of 1,000 characters; with the change" in words, words[:600])
     br.close(c)
     c = look("#/settings/roles/coder")
@@ -347,9 +365,12 @@ try:
     check("…pressed, the project is kept out: in the setting, and its proposals leave Home's count", kit.waited(lambda: api("GET", "/api/settings")[1].get("values", {}).get("learning_skip") == ["tidepool"], 5)
           and kit.waited(lambda: api("GET", "/api/learn")[1].get("waiting") == 2, 5), api("GET", "/api/settings")[1].get("values", {}).get("learning_skip"))
     check("…and the switch says so", c.wait("document.querySelector('[data-key=learn-skip]')?.getAttribute('aria-pressed') === 'false'", 5))
+    check("…the focus stays on the switch", c.wait("document.activeElement?.dataset?.key === 'learn-skip'", 3), c.js("document.activeElement && document.activeElement.outerHTML.slice(0, 100)"))
     shot(c, "dreams-kept-out-1440")
     c.click("[data-key=learn-skip]")
     check("…pressed again, it is back in", kit.waited(lambda: api("GET", "/api/learn")[1].get("waiting") == 4, 5))
+    check("…and the focus is still on the switch", c.wait("document.querySelector('[data-key=learn-skip]')?.getAttribute('aria-pressed') === 'true' && document.activeElement?.dataset?.key === 'learn-skip'", 5),
+          c.js("document.activeElement && document.activeElement.outerHTML.slice(0, 100)"))
     br.close(c)
 
     # ── a poll never eats a press: the Yes of a full role, pressed while the page polls ──
@@ -363,18 +384,66 @@ try:
     c = look("#/settings/roles/designer")
     check("y and n are in the key hints while a proposal waits", "yes" in (text(c, "#status") or "") and c.js("[...document.querySelectorAll('#status kbd')].some(k => k.textContent === 'y')"), text(c, "#status"))
     c.js("document.activeElement && document.activeElement.blur && document.activeElement.blur()")
-    c.key("y")
+    time.sleep(1.1)
+    c.js("document.activeElement && document.activeElement.blur && document.activeElement.blur()")
+    down(c, "y")
+    for _ in range(4):
+        down(c, "y", repeat=True)
     check("y: said yes, in tidepool, with Undo", c.wait("(document.querySelector('.lp-said')?.innerText || '').includes('In tidepool the Designer has the change now')", 6) and c.js("!!document.querySelector('[data-key=lp-undo]')"), text(c, ".lp-box"))
+    check("M3: holding y said yes once, to this proposal only", api("GET", "/api/learn")[1].get("waiting") == 2, api("GET", "/api/learn")[1].get("waiting"))
+    check("the one-project Yes line has no version number in it", text(c, ".lp-said").startswith("In tidepool the Designer has the change now. New sessions there use it; running ones keep theirs."), text(c, ".lp-said"))
     check("…the focus is on what was said, and stays there once the role is read again", focus_said(c), c.js("document.activeElement && document.activeElement.className"))
     check("…written as tidepool's own version, source dream", (role("designer").get("projects") or {}).get("tidepool") is not None)
     shot(c, "after-yes-1440")
     check("…Home's count is one less", kit.waited(lambda: api("GET", "/api/learn")[1].get("waiting") == 2, 5), api("GET", "/api/learn")[1].get("waiting"))
-    c.click("[data-key=lp-undo]")
-    check("Undo: it is as it was, and Undo is gone", c.wait("(document.querySelector('.lp-said')?.innerText || '').includes('is as it was before the change') && !document.querySelector('[data-key=lp-undo]')", 6), text(c, ".lp-box"))
+    c.click("[data-key=lp-undo]")  # y is still held down
+    check("Undo: one line says Taken back. The Designer is as it was., and Undo is gone", c.wait("(document.querySelector('.lp-said[role=status]')?.innerText || '').trim() === 'Taken back. The Designer is as it was.' && !document.querySelector('[data-key=lp-undo]')", 6), text(c, ".lp-box"))
     check("…tidepool's own version is gone", kit.waited(lambda: not (role("designer").get("projects") or {}).get("tidepool"), 5), role("designer").get("projects"))
+    check("…the proposal is back, with the focus on its Yes", c.wait("document.activeElement?.dataset?.key === 'lp-yes' && !!document.querySelector('.lp-sheet')", 8), c.js("document.activeElement && document.activeElement.outerHTML.slice(0, 120)"))
+    check("…and the count goes up again", kit.waited(lambda: api("GET", "/api/learn")[1].get("waiting") == 3, 5), api("GET", "/api/learn")[1].get("waiting"))
+    time.sleep(1.2)
+    down(c, "y")
+    check("M3: after an answer, no key answers until the key has come up (the proposal on screen over a second)", not c.wait("!!document.querySelector('[data-key=lp-undo]')", 1.5) and api("GET", "/api/learn")[1].get("waiting") == 3, text(c, ".lp-box")[:200])
+    up(c, "y")
+    down(c, "y")
+    check("M3: …once it has come up, y answers", c.wait("!!document.querySelector('[data-key=lp-undo]')", 5) and api("GET", "/api/learn")[1].get("waiting") == 2, api("GET", "/api/learn")[1].get("waiting"))
+    up(c, "y")
+    c.click("[data-key=lp-undo]")
+    c.wait("document.activeElement?.dataset?.key === 'lp-yes'", 8)
+    down(c, "y")
+    check("M3: a proposal on screen less than a second: y (released before) answers nothing", not c.wait("!!document.querySelector('[data-key=lp-undo]')", 0.6) and api("GET", "/api/learn")[1].get("waiting") == 3, api("GET", "/api/learn")[1].get("waiting"))
+    up(c, "y")
+    br.close(c)
+    c = look("#/p/tidepool/dreams")
+    card = c.js("[...document.querySelectorAll('.lp-card')].map(x => x.innerText.replace(/\\s+/g, ' ')).find(t => t.includes('Designer')) || ''")
+    check("…the Dreams card is as before: answered on the role's page, Open the Designer", "A change to a role is answered on the role's page." in card and "Open the Designer" in card and "You said" not in card, card)
+    br.close(c)
+    c = look("#/settings/roles/designer/doing", "document.querySelector('.lp-doing .lp-sum')")
+    check("…and nothing is listed under What it learned", c.js("document.querySelectorAll('.lp-lesson').length") == 0 and "Nothing yet" in text(c, ".lp-doing"), text(c, ".lp-doing")[-300:])
+    br.close(c)
+
+    # ── M2: a key answers only what you can see ──
+    c = look("#/settings/roles/designer/history", "document.querySelector('.lp-sheet')")
+    time.sleep(1.1)
+    c.js("window.scrollTo(0, document.body.scrollHeight); document.querySelectorAll('*').forEach(e => { if (e.scrollHeight > e.clientHeight + 10) e.scrollTop = e.scrollHeight; }); document.activeElement && document.activeElement.blur && document.activeElement.blur()")
+    time.sleep(0.3)
+    out = c.js("(() => { const r = document.querySelector('[data-key=lp-yes]').getBoundingClientRect(); return r.bottom < 0 || r.top > innerHeight; })()")
+    c.key("y")
+    check("M2: y with the sheet out of view answers nothing", out and api("GET", "/api/learn")[1].get("waiting") == 3 and not c.js("!!document.querySelector('.lp-said')"), (out, api("GET", "/api/learn")[1].get("waiting")))
+    check("M2: …it brings the sheet into view, with the focus on its Yes", c.wait("document.activeElement?.dataset?.key === 'lp-yes' && (() => { const r = document.activeElement.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; })()", 3),
+          c.js("document.activeElement && document.activeElement.outerHTML.slice(0, 100)"))
+    c.js("document.querySelector('.ro-head [data-edit], input, textarea')?.focus()")
+    if c.js("!!document.activeElement && document.activeElement.matches('input, textarea, [contenteditable]')"):
+        c.key("y")
+        check("M2: y while a field has the focus answers nothing", api("GET", "/api/learn")[1].get("waiting") == 3)
     br.close(c)
     c = look("#/settings/roles/coder", width=390, mobile=True)
+    time.sleep(1.1)
     c.js("document.activeElement && document.activeElement.blur && document.activeElement.blur()")
+    if not c.js("(() => { const r = document.querySelector('[data-key=lp-yes]').getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; })()"):
+        c.key("n")  # below the fold on a phone: this one only brings the sheet into view
+        check("M2: on a phone, n with Yes below the fold answers nothing, and brings it into view", not c.js("!!document.querySelector('.lp-said')") and c.wait("document.activeElement?.dataset?.key === 'lp-yes'", 3))
+        time.sleep(1.1)
     c.key("n")
     check("n: said no, and the role stays as it was", c.wait("(document.querySelector('.lp-said')?.innerText || '').includes('stays as it was')", 6), text(c, ".lp-box"))
     check("…the focus is on what was said, and stays there once the role is read again", focus_said(c), c.js("document.activeElement && document.activeElement.className"))
@@ -382,7 +451,7 @@ try:
     shared(c, "after no at 390")
     br.close(c)
     c = look("#/settings/roles/designer", "document.querySelector('.lp-doing .lp-sum')")
-    check("a new visit: no Undo any more (it is in History), and no proposal waiting", not c.js("!!document.querySelector('[data-key=lp-undo]') || !!document.querySelector('.lp-sheet')"), text(c, ".lp-box"))
+    check("a new visit: no Undo any more (it is in History); the proposal taken back waits again", not c.js("!!document.querySelector('[data-key=lp-undo]')") and c.js("!!document.querySelector('.lp-sheet')"), text(c, ".lp-box"))
     br.close(c)
 
     # ── How it is doing, and Did it help ──
@@ -396,6 +465,8 @@ try:
     check("…the three kinds of square differ in shape: filled, hollow, turned", c.js("['accepted', 'sent-back', 'changed'].every(k => !!document.querySelector('.lp-case .lp-sq.' + k))") and c.js("getComputedStyle(document.querySelector('.lp-sq.changed')).transform !== 'none' && getComputedStyle(document.querySelector('.lp-sq.sent-back')).backgroundColor !== getComputedStyle(document.querySelector('.lp-sq.accepted')).backgroundColor"))
     c.click("[data-key=lp-older]")
     check("…Older shows the rest", c.wait("document.querySelectorAll('.lp-case').length === 14", 3))
+    titles = c.js("[...document.querySelectorAll('.lp-case-t b')].map(b => b.textContent)") or []
+    check("a run whose session the hub still has is named by its title; the others read A run on <date>", "Check the berth order tables" in titles and any(t.startswith("A run on ") for t in titles), titles[:6])
     check("…a lesson with 12 runs since: It hasn't come back in 12 runs, 12 squares", "It hasn't come back in 12 runs" in text(c, ".lp-help") and c.js("document.querySelectorAll('.lp-runs .lp-sq').length") == 12, text(c, ".lp-lesson"))
     check("…the squares are one image with the count in words", c.js("document.querySelector('.lp-runs').getAttribute('role')") == "img" and c.js("document.querySelector('.lp-runs').getAttribute('aria-label')") == "12 runs since, none came back")
     br.close(c)
@@ -408,9 +479,41 @@ try:
     before = role("copy-editor")["version"]
     c.click("[data-key^=lp-back-]")
     check("…Go back: a new version as it was before, and the lesson says it was taken back", c.wait("(document.querySelector('.lp-lesson')?.innerText || '').includes('You took it back on')", 8) and role("copy-editor")["version"] == before + 1, [text(c, ".lp-lesson"), role("copy-editor")["version"]])
+    check("…the focus is on that line", c.wait("(document.activeElement?.dataset?.key || '').startsWith('lp-took-')", 5), c.js("document.activeElement && document.activeElement.outerHTML.slice(0, 120)"))
+    check("…and a lesson taken back shows only that: no Did it help?", "Did it help?" not in text(c, ".lp-lesson") and not c.js("!!document.querySelector('.lp-lesson .lp-help')"), text(c, ".lp-lesson"))
     br.close(c)
     c = look("#/settings/roles/illustrator/doing")
     check("a role that hasn't run and learned nothing: says both", text(c, ".lp-sum") == "It hasn't run yet." and "Nothing yet. When a dream sees the same trouble more than once" in text(c, ".lp-none"), text(c, ".lp-doing"))
+    br.close(c)
+
+    # ── the count beside Home is right from the first draw, on every page ──
+    c = look("#/")
+    c.wait("document.querySelectorAll('[data-nav^=\"learn:\"]').length > 0", 8)
+    time.sleep(1)
+    full = c.js("document.querySelector('.nav[data-key=home] .count')?.textContent || ''")
+    br.close(c)
+    started_at = time.time()
+    c = look("#/settings/appearance")
+    on_time = c.wait(f"(document.querySelector('.nav[data-key=home] .count')?.textContent || '') === {json.dumps(full)}", 4)
+    check("the count beside Home is whole within a few seconds on a page that isn't Home", bool(full) and on_time, (full, c.js("document.querySelector('.nav[data-key=home] .count')?.textContent"), round(time.time() - started_at, 1)))
+    br.close(c)
+
+    # ── S9: a change that takes a check away ──
+    harbor = LAB.home / "agent-memory" / "harbor-api" / "dreams" / "2026-12-17-proposal.md"
+    body = harbor.read_text()
+    weak = item(9, "researcher", "Stop waiting when the question is unclear", '{"op":"gate","step":"question","gate":"check","list":["The question is written down"]}', "Twice the question was clear and the wait cost a day.")
+    harbor.write_text(body.replace("\n## Trend", "\n" + weak + "\n## Trend", 1) if "\n## Trend" in body else body.rstrip("\n") + "\n" + weak + "\n")
+    hubs = [x for x in api("GET", "/api/learn/role/researcher")[1].get("proposals", []) if x.get("title") == "Stop waiting when the question is unclear"]
+    check("S9: the hub reads a change that takes a wait away as weaker", hubs and "would no longer wait" in hubs[0].get("weaker", ""), hubs)
+    c = look("#/settings/roles/researcher")
+    if c.js("!!document.querySelector('[data-key=lp-weaker]')") is False and hubs:
+        # the stale proposal from atlas-notes comes first: No on it, so this one is shown
+        c.click("[data-key=lp-no]")
+        c.wait("!!document.querySelector('[data-key=lp-weaker]')", 8)
+    check("S9: one plain warning line above the diff: This takes away a check", c.wait("(document.querySelector('[data-key=lp-weaker]')?.innerText || '').startsWith('This takes away a check:')", 6)
+          and c.js("document.querySelector('[data-key=lp-weaker]').compareDocumentPosition(document.querySelector('.lp-sheet .dr-diff')) & 4"), text(c, ".lp-sheet")[:300])
+    check("S9: …No leads, Yes doesn't stand out", c.js("document.querySelector('[data-key=lp-no]').classList.contains('primary') && !document.querySelector('[data-key=lp-yes]').classList.contains('primary')"))
+    shot(c, "takes-a-check-away-1440")
     br.close(c)
 
     # ── 44 px targets and no sideways scroll at 390 and 320, in both themes ──

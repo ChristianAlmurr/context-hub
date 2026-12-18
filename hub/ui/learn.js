@@ -13,7 +13,9 @@
   const plural = K.plural;
   const api = K.client("learning");
   const on = () => K.featureOn("learning") === true && (typeof feature !== "function" || feature("orchestrator"));
-  const L = { list: null, listAt: 0, listBusy: false, role: K.bag(), said: K.bag(), els: K.bag(), seenRole: "", scrolled: "", timer: 0, older: K.bag() };
+  const L = { list: null, listAt: 0, listBusy: false, role: K.bag(), said: K.bag(), els: K.bag(), seenRole: "", scrolled: "", timer: 0, older: K.bag(), shownAt: K.bag(), released: true };
+  // A key held down answers once, and after an answer the next proposal waits for the key to come up (see keys below).
+  document.addEventListener("keyup", () => { L.released = true; }, true);
 
   // ── Words ──
   const day = (at) => (typeof dayOf === "function" ? dayOf(at) : new Date(at * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "short" }));
@@ -24,12 +26,15 @@
   const n_ = (v) => Number(v || 0).toLocaleString("en-GB");
   const END = { accepted: "Accepted the first time", "sent-back": "Sent back", changed: "You changed its direction", "not-finished": "Didn't finish" };
   const keyOf = (p) => `${p.project}:${p.id}`;
-  const waitingOf = (rows) => (rows || []).filter((p) => !p.said && !K.own(L.said, keyOf(p)));
+  // Answered here, on this page, and not taken back (an Undo reopens the item: it waits again).
+  const answeredHere = (p) => { const s = K.own(L.said, keyOf(p)); return !!s && s.kind !== "undone"; };
+  const waitingOf = (rows) => (rows || []).filter((p) => !p.said && !answeredHere(p));
 
   // ── The server ──
   const redrawAround = () => {
     if (K.holding()) { setTimeout(redrawAround, 400); return; }
     if (typeof page !== "undefined" && page && page.update) page.update();
+    if (typeof patchSide === "function") patchSide();  // the count beside Home, in the sidebar and on a phone
     if (window.hubRoles && hubRoles.redraw) hubRoles.redraw();
   };
   const freshList = (force) => {
@@ -63,7 +68,7 @@
       nav: `learn:${keyOf(p)}`, kind: "learn", go: true, href: `#/settings/roles/${encodeURIComponent(p.role)}`, state: "needs", title: String(p.title || `A change to ${the(p)}`), what: "Role proposal",
       say: `Role proposal · ${p.name}`, lineP: name ? null : projectOf(p.project), at: p.written }));
   };
-  const needs = (name) => (on() ? waitingOf(allProposals()).filter((p) => !name || p.project === name).length : 0);
+  const needs = (name) => (on() ? (freshList(), waitingOf(allProposals()).filter((p) => !name || p.project === name).length) : 0);  // asked from the first draw, so the count is right on every page
   // The roles list: "1 proposal" on a role a proposal waits for.
   const tagFor = (id) => { if (!on()) return null; freshList(); const n = waitingFor(id); return n ? hk("span", { class: "tag warn", textContent: plural(n, "proposal") }) : null; };
 
@@ -94,7 +99,7 @@
     if (!els) return;
     const d = roleData(id);
     const said = Object.keys(L.said).map((k) => L.said[k]).filter((s) => s.role === id);
-    const shownP = d ? (d.proposals || []).filter((p) => !p.said && !K.own(L.said, keyOf(p))) : [];
+    const shownP = d ? (d.proposals || []).filter((p) => !p.said && !answeredHere(p)) : [];
     K.redrawIfChanged(`lp-sheet:${id}`, [on(), shownP, said, K.own(els.err, "x") || ""], () => drawSheet(id, els, shownP, said), els.sheet);
     K.redrawIfChanged(`lp-doing:${id}`, [on(), d && d.doing, d && d.lessons, K.own(L.older, id) || false, K.own(els.err, "back") || "", (K.own(L.role, id) || {}).err || ""], () => drawDoing(id, els, d), els.doing);
     if (d && typeof drawStatus === "function" && document.contains(els.sheet)) drawStatus();  // y and n join the key hints once a proposal is known
@@ -105,13 +110,22 @@
   const drawSheet = (id, els, list, said) => {
     const out = said.map((s) => saidLine(id, s));
     const p = list[0];
-    if (p) out.push(proposalSheet(id, p, list.length - 1, K.own(els.err, "x")));
+    if (p) { out.push(proposalSheet(id, p, list.length - 1, K.own(els.err, "x"))); if (!K.own(L.shownAt, p.id)) L.shownAt[p.id] = Date.now(); }
     els.sheet.replaceChildren(...out.filter(Boolean));
   };
-  const saidLine = (id, s) => hk("p", { class: "or-said lp-said", role: "status", tabIndex: -1, "data-key": `lp-said-${s.key}` }, s.kind === "yes" && !s.undone ? tick() : null,
+  const saidLine = (id, s) => hk("p", { class: "or-said lp-said", role: "status", tabIndex: -1, "data-key": `lp-said-${s.key}` }, s.kind === "yes" ? tick() : null,
     hk("span", {}, s.text, " ", s.kind === "yes" && !s.undone && s.lesson ? hk("button", { type: "button", class: "rv-link", "data-key": "lp-undo", textContent: "Undo", onclick: (e) => undo(id, s, e.currentTarget) }) : null,
       s.kind === "yes" && !s.undone ? [" · ", hk("a", { class: "rv-link", href: `#/settings/roles/${encodeURIComponent(id)}/doing`, "data-key": "lp-to-doing", textContent: "How it is doing" })] : null));
-  const diffRow = (sign, label, words) => hk("div", { class: `dr-row ${sign === "+" ? "add" : "del"}` }, hk("span", { class: "dr-sign", "aria-label": label, textContent: sign }), hk("span", { class: "dr-words", dir: "auto", textContent: words }));
+  const diffRow = (sign, label, words) => hk("div", { class: `dr-row ${sign === "+" ? "add" : "del"}` }, hk("span", { class: "dr-sign", "aria-label": label, textContent: sign }),
+    hk("span", { class: "dr-words", dir: "auto" }, ...(Array.isArray(words) ? words : [String(words || "")])));
+  // Old and new, with the words that change marked as the Dreams page marks them (app.js wordRuns).
+  const marked = (old, now) => {
+    if (typeof wordRuns !== "function" || !old || !now) return [old, now];
+    const both = wordRuns(old, now);  // null when the two share little: then they are shown whole, nothing marked
+    if (!both) return [old, now];
+    const [was, will] = both, runs = (rs, tag) => rs.map(([text, changed]) => (changed && text.trim() ? hk(tag, { class: "dr-word", textContent: text }) : text));
+    return [runs(was, "del"), runs(will, "ins")];
+  };
   const proposalSheet = (id, p, more, err) => {
     const here = shown(p.project), every = !!(p.can && p.can.everywhere), size = p.size || null;
     const ev = (p.evidence || []).filter((e) => e && e.text);
@@ -121,9 +135,10 @@
       hk("p", { class: "or-kicker" }, typeof orbOf === "function" ? orbOf(`learn:${p.id}`, "asks") : null, hk("span", {}, hk("b", { textContent: "Proposal" }), " from the dream in ", hk("span", { class: "lp-where", textContent: here })), more > 0 ? hk("span", { class: "lp-more", textContent: `${more} more after this one` }) : null),
       hk("h3", { class: "dr-title", id: `lp-t-${p.id}`, dir: "auto", textContent: p.title || `A change to ${the(p)}` }),
       p.why ? hk("p", { class: "dr-lead", dir: "auto", textContent: p.why }) : null,
-      p.old || p.new ? hk("div", { class: "dr-diff", role: "group", "aria-label": "The change" }, diffRow("−", "Now", p.old), diffRow("+", "Proposed", p.new)) : null,
+      p.weaker && !p.stale ? hk("div", { class: "or-warn lp-weaker", role: "note", "data-key": "lp-weaker" }, glyph("warn"), hk("span", { textContent: `This takes away a check: ${p.weaker}.` })) : null,
+      p.old || p.new ? hk("div", { class: "dr-diff", role: "group", "aria-label": "The change" }, ...((m) => [diffRow("−", "Now", m[0]), diffRow("+", "Proposed", m[1])])(marked(p.old, p.new))) : null,
       (p.also || []).length ? [hk("p", { class: "lp-also", textContent: "The role is full, so to make room the dream also proposes:" }),
-        hk("div", { class: "dr-diff", role: "group", "aria-label": "What it also changes" }, p.also.flatMap((a) => [diffRow("−", "Now", a.old), diffRow("+", "Proposed", a.new)]))] : null,
+        hk("div", { class: "dr-diff", role: "group", "aria-label": "What it also changes" }, p.also.flatMap((a) => { const m = marked(a.old, a.new); return [diffRow("−", "Now", m[0]), diffRow("+", "Proposed", m[1])]; }))] : null,
       p.changed_since && !p.stale ? hk("p", { class: "or-note lp-since", textContent: `${cap(the(p))} has changed since this was proposed. The old words above are as they are now.` }) : null,
       p.stale ? hk("div", { class: "or-warn", role: "note", "data-key": "lp-stale" }, glyph("warn"), hk("span", { textContent: p.stale_why || "This no longer fits the role, so it can't be said yes to." })) : null,
       hk("div", { class: "dr-why" },
@@ -133,26 +148,34 @@
         !p.stale && !every && p.can && p.can.why_not ? hk("p", { class: "dr-from", textContent: p.can.why_not }) : null),
       err ? hk("div", { class: "or-warn", role: "alert", "data-key": "lp-err" }, glyph("warn"), hk("span", { textContent: err })) : null,
       hk("div", { class: "lp-acts" },
-        hk("button", { type: "button", class: "btn primary", "data-key": "lp-yes", disabled: !!p.stale, title: p.stale ? "It no longer fits the role" : undefined, onclick: (e) => yes(id, p, "project", e.currentTarget) }, `Yes, change it in ${here}`, hk("kbd", { textContent: "y" })),
-        hk("button", { type: "button", class: "btn", "data-key": "lp-no", onclick: (e) => no(id, p, e.currentTarget) }, "No", hk("kbd", { textContent: "n" })),
-        every && !p.stale ? hk("button", { type: "button", class: "btn quiet", "data-key": "lp-every", onclick: (e) => yes(id, p, "everywhere", e.currentTarget) }, "Everywhere") : null));
+        // A change that takes a check away leads with No: Yes is still there, never the one that stands out.
+        hk("button", { type: "button", class: p.weaker ? "btn" : "btn primary", "data-key": "lp-yes", disabled: !!p.stale, title: p.stale ? "It no longer fits the role" : undefined, onclick: (e) => yes(id, p, "project", e.currentTarget) }, `Yes, change it in ${here}`, hk("kbd", { textContent: "y" })),
+        hk("button", { type: "button", class: p.weaker ? "btn primary" : "btn", "data-key": "lp-no", onclick: (e) => no(id, p, e.currentTarget) }, "No", hk("kbd", { textContent: "n" })),
+        every && !p.stale ? hk("button", { type: "button", class: "btn quiet", "data-key": "lp-every", "aria-label": "Yes, change it everywhere", onclick: (e) => yes(id, p, "everywhere", e.currentTarget) }, "Everywhere") : null));
   };
   const cap = (t) => (t ? t[0].toUpperCase() + t.slice(1) : "");
   const busyButton = (btn, words) => { if (!btn) return () => {}; const was = btn.textContent, kids = [...btn.childNodes]; btn.disabled = true; btn.setAttribute("aria-busy", "true"); btn.textContent = words; return () => { if (!btn.isConnected) return; btn.disabled = false; btn.removeAttribute("aria-busy"); btn.replaceChildren(...kids); if (!kids.length) btn.textContent = was; }; };
   const focusSaid = (id, key) => requestAnimationFrame(() => { const els = K.own(L.els, id), el = els && els.sheet.querySelector(`[data-key="lp-said-${CSS.escape(key)}"]`); if (el) el.focus({ preventScroll: false }); });
   // The role is read again after an answer, and its page redrawn: that moves the sheet out and back, which drops the focus.
   // It goes back to what was said, unless you have moved it on since.
-  const afterAnswer = (id, key) => {
+  const afterAnswer = (id, key, focus) => {
     freshRole(id, true); freshList(true);
     if (!(window.hubRoles && hubRoles.reload)) return;
-    Promise.resolve(hubRoles.reload(id)).then(() => { const at = document.activeElement; if (key && (!at || at === document.body)) focusSaid(id, key); }, () => {});
+    Promise.resolve(hubRoles.reload(id)).then(() => { const at = document.activeElement; if (!at || at === document.body) { if (focus) focus(); else if (key) focusSaid(id, key); } }, () => {});
+  };
+  // After a take-back the proposal is open again: the focus goes to its Yes once the role has been read again.
+  const focusYes = (id, tries = 20) => {
+    const els = K.own(L.els, id), b = els && els.sheet.querySelector('[data-key="lp-yes"]');
+    if (b) { b.focus({ preventScroll: false }); return; }
+    if (tries > 0) setTimeout(() => focusYes(id, tries - 1), 150);
   };
   const yes = async (id, p, scope, btn) => {
     const els = elsOf(id), done = busyButton(btn, "Changing…");
     try {
       const a = await api.post(`/api/learn/${encodeURIComponent(p.project)}/${encodeURIComponent(p.id)}/yes`, { scope, stamp: p.stamp });
       delete els.err.x;
-      L.said[keyOf(p)] = { key: p.id, role: id, kind: "yes", text: a.said, lesson: a.lesson && a.lesson.id };
+      L.said[keyOf(p)] = { key: p.id, role: id, kind: "yes", text: a.said, lesson: a.lesson && a.lesson.id, pkey: keyOf(p) };
+      L.released = false;
       if (typeof say === "function") say(a.said);
       drawRole(id); focusSaid(id, p.id); afterAnswer(id, p.id);
     } catch (e) {
@@ -168,6 +191,7 @@
       const a = await api.post(`/api/learn/${encodeURIComponent(p.project)}/${encodeURIComponent(p.id)}/no`, {});
       delete els.err.x;
       L.said[keyOf(p)] = { key: p.id, role: id, kind: "no", text: a.said };
+      L.released = false;
       drawRole(id); focusSaid(id, p.id); afterAnswer(id, p.id);
     } catch (e) { done(); els.err.x = e.message; drawRole(id); }
   };
@@ -175,16 +199,34 @@
     const done = busyButton(btn, "Undoing…");
     try {
       const a = await api.post(`/api/learn/lessons/${encodeURIComponent(s.lesson)}/undo`, {});
-      Object.assign(s, { text: a.said, undone: true });
+      // Reopened: everything as before the press, the proposal back with the focus on its Yes, and one line that says so.
+      Object.assign(s, { text: a.said, undone: true, kind: a.reopened ? "undone" : "yes-undone" });
+      if (a.reopened) delete L.shownAt[s.key];
       if (typeof say === "function") say(a.said);
-      drawRole(id); focusSaid(id, s.key); afterAnswer(id, s.key);
+      drawRole(id);
+      if (a.reopened) afterAnswer(id, s.key, () => focusYes(id)); else { focusSaid(id, s.key); afterAnswer(id, s.key); }
     } catch (e) { done(); Object.assign(s, { text: `${s.text} Undo didn't work: ${e.message}` }); drawRole(id); }
   };
   // y and n on a role's page, while a proposal waits there.
-  const first = (id) => { const d = roleData(id); return d ? (d.proposals || []).find((p) => !p.said && !K.own(L.said, keyOf(p))) : null; };
+  const first = (id) => { const d = roleData(id); return d ? (d.proposals || []).find((p) => !p.said && !answeredHere(p)) : null; };
   const keys = (id) => {
     if (!on() || !id || id === "new") return null;
-    const press = (key) => () => { const els = K.own(L.els, id), b = els && els.sheet.querySelector(`[data-key="${key}"]:not([disabled])`); if (b) { b.focus({ preventScroll: true }); b.click(); } };
+    // A key answers only what you can see: the sheet's Yes inside the window and no field in use. Otherwise y or n brings
+    // the sheet into view and puts the focus on Yes, and answers nothing. A held key answers nothing; after an answer, the
+    // next proposal must have been on screen for a second, and the key released, before a key answers it.
+    const press = (key) => () => {
+      const ev = window.event, p = first(id), els = K.own(L.els, id);
+      if ((ev && ev.repeat) || !p || !els) return;
+      const at = document.activeElement;
+      if (at && at.matches && at.matches("input, textarea, select, [contenteditable]:not([contenteditable='false'])")) return;
+      const yesB = els.sheet.querySelector('[data-key="lp-yes"]');
+      if (!yesB) return;
+      const r = yesB.getBoundingClientRect(), seen = r.width > 0 && r.top >= 0 && r.bottom <= window.innerHeight;
+      if (!seen) { yesB.scrollIntoView({ block: "center" }); yesB.focus({ preventScroll: true }); L.shownAt[p.id] = Date.now(); return; }
+      if (!L.released || Date.now() - (K.own(L.shownAt, p.id) || Date.now()) < 1000) return;
+      const b = els.sheet.querySelector(`[data-key="${key}"]:not([disabled])`);
+      if (b) { b.focus({ preventScroll: true }); b.click(); }
+    };
     return { hints: first(id) ? [["y", "yes"], ["n", "no"]] : [], map: { y: press("lp-yes"), n: press("lp-no") } };
   };
 
@@ -193,8 +235,8 @@
   const doing = (id) => { if (!on() || !id || id === "new") return null; sheet(id); return elsOf(id).doing; };
   const square = (kind, label) => hk("span", { class: `lp-sq ${kind}`, "aria-hidden": label ? undefined : "true", title: label || undefined });
   const caseRow = (c) => hk("li", { class: "lp-case" }, square(c.end),
-    hk("span", { class: "lp-case-t" }, c.title ? hk("b", { dir: "auto", textContent: c.title }) : hk("b", { textContent: "A run" }), ` in ${shown(c.project)}. ${K.own(END, c.end) || ""}.`),
-    hk("span", { class: "lp-case-d", textContent: c.at ? day(c.at) : "" }));
+    hk("span", { class: "lp-case-t" }, c.title ? hk("b", { dir: "auto", textContent: c.title }) : hk("b", { textContent: c.at ? `A run on ${day(c.at)}` : "A run" }), ` in ${shown(c.project)}. ${K.own(END, c.end) || ""}.`),
+    c.title ? hk("span", { class: "lp-case-d", textContent: c.at ? day(c.at) : "" }) : null);
   const drawDoing = (id, els, d) => {
     const err = (K.own(L.role, id) || {}).err;
     const head = hk("header", {}, hk("h2", { id: "lp-doing-h", textContent: "How it is doing" }));
@@ -218,7 +260,11 @@
     const note = l.undone ? `You took it back on ${day(l.undone)}.` : !s.runs ? (scoped ? `No run in ${shown(l.project)} has used it yet.` : `No run has used version ${l.version} yet.`)
       : back ? "The change didn't stop it. The next dream looks at this again." : s.runs < 10 ? `${plural(s.runs, "run")} is few. It reads as cases, not as a rate.` : "";
     const err = K.own(els.err, `back:${l.id}`);
-    return hk("div", { class: `lp-lesson${l.undone ? " undone" : ""}`, "data-key": `lp-lesson-${l.id}` },
+    // Taken back: only that, no "Did it help?" (nothing it did is counted any more).
+    if (l.undone) return hk("div", { class: "lp-lesson undone", "data-key": `lp-lesson-${l.id}` },
+      hk("p", { class: "lp-what", dir: "auto", textContent: l.what || "A change" }),
+      hk("p", { class: "lp-took", tabIndex: -1, "data-key": `lp-took-${l.id}`, textContent: `You took it back on ${day(l.undone)}.` }));
+    return hk("div", { class: "lp-lesson", "data-key": `lp-lesson-${l.id}` },
       hk("p", { class: "lp-what", dir: "auto", textContent: l.what || "A change" }),
       hk("p", { class: "lp-from", textContent: fromWords }),
       hk("h4", { class: "set-sub", textContent: "Did it help?" }),
@@ -230,7 +276,9 @@
   };
   const goBack = async (id, l, btn) => {
     const els = elsOf(id), done = busyButton(btn, "Going back…");
-    try { const a = await api.post(`/api/learn/lessons/${encodeURIComponent(l.id)}/undo`, {}); delete els.err[`back:${l.id}`]; if (typeof say === "function") say(a.said); afterAnswer(id); }
+    // The focus goes to the line that says it was taken back (or, when the proposal opened again, to its Yes).
+    const land = (tries = 20) => { const el = els.doing.querySelector(`[data-key="lp-took-${CSS.escape(l.id)}"]`); if (el) el.focus({ preventScroll: false }); else if (tries) setTimeout(() => land(tries - 1), 150); };
+    try { const a = await api.post(`/api/learn/lessons/${encodeURIComponent(l.id)}/undo`, {}); delete els.err[`back:${l.id}`]; if (typeof say === "function") say(a.said); afterAnswer(id, "", a.reopened ? () => focusYes(id) : land); if (!a.reopened) land(); }
     catch (e) { done(); els.err[`back:${l.id}`] = e.message; L.role[id].at = 0; freshRole(id, true); }
   };
 
@@ -241,7 +289,7 @@
     const rows = allProposals().filter((p) => p.project === name);
     if (!rows.length) return null;
     return hk("section", { class: "lp-dreams", "aria-label": "Changes to roles" }, rows.map((p) => {
-      const said = p.said || (K.own(L.said, keyOf(p)) || {}).kind;
+      const mine = K.own(L.said, keyOf(p)), said = p.said || (mine && (mine.kind === "yes" || mine.kind === "no") ? mine.kind : "");
       return hk("div", { class: "rv-sheet lp-card", "data-key": `lp-card-${p.id}` },
         hk("p", { class: "or-kicker" }, hk("b", { textContent: "Role proposal" }), ` · ${p.name}`),
         hk("p", { class: "lp-card-t", dir: "auto", textContent: p.title }),
@@ -260,6 +308,8 @@
       btn.disabled = false;
       freshList(true);
       redrawAround();
+      // The page draws the switch again: the focus stays on it, both ways.
+      requestAnimationFrame(() => { const again = document.querySelector('[data-key="learn-skip"]'); if (again && document.activeElement !== again) again.focus({ preventScroll: true }); });
     };
     // The whole line is the control (44 px on a phone); the switch inside it is only its picture.
     return hk("div", { class: "lp-skip" },
