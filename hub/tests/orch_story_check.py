@@ -402,7 +402,7 @@ try:
         model.paths = {"SIGNALS": str(SIGNALS), "REPO": str(REPO), "STEP": str(HUB / "hub_step.py"), "PLAN": str(HUB / "hub_plan.py"), "ROLES": str(BOX / "roles")}
         env = {**standin.claude_env(model.url, str(HOME), path=f"{Path(CLAUDE).parent}:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"),
                "HUB_PORT": str(PORT), "HUB_PREVIEW_PORT": str(PORT + 1), "HUB_STATE": str(STATE), "HUB_TMUX": SOCKET, "HUB_CONFIG": str(CONFIG),
-               "HUB_KIT": str(KIT), "HUB_JOBS": str(JOBS), "AGENT_KIT_NO_SCHEDULE": "1", "AGENT_MEMORY_LAUNCHCTL": "none", "LANG": "en_US.UTF-8"}
+               "HUB_KIT": str(KIT), "HUB_JOBS": str(JOBS), "HUB_GH": str(HOME / ".local" / "bin" / "gh"), "AGENT_KIT_NO_SCHEDULE": "1", "AGENT_MEMORY_LAUNCHCTL": "none", "LANG": "en_US.UTF-8"}
         env.pop("TERM", None)  # the hub gives its sessions a real terminal's
         check("the story's hub starts: server.py on its own port, state, socket and config, its sessions pointed at the stand-in",
               bool(start_server(env)), (BOX / "server.log").read_text()[-600:] if (BOX / "server.log").exists() else "")

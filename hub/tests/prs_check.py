@@ -150,7 +150,7 @@ for folder in (HOME / ".local" / "bin", ROOT / "jobs", ROOT / "state" / "events"
 CONFIG = ROOT / "config.json"
 PORT = int(os.environ.get("PRS_CHECK_PORT") or 8710)
 CONFIG.write_text(json.dumps({"login": "you@example.com", "origin": f"http://127.0.0.1:{PORT}", "updates": False, "settings": {"feature_prs": True}}))
-os.environ.update({"HOME": str(HOME), "HUB_PORT": str(PORT), "HUB_STATE": str(ROOT / "state"), "HUB_TMUX": "agent-hub-orch-p2b",
+os.environ.update({"HUB_GH": str(HOME / ".local" / "bin" / "gh"), "HOME": str(HOME), "HUB_PORT": str(PORT), "HUB_STATE": str(ROOT / "state"), "HUB_TMUX": "agent-hub-orch-p2b",
                    "HUB_CONFIG": str(CONFIG), "HUB_KIT": str(KIT), "HUB_JOBS": str(ROOT / "jobs"), "AGENT_KIT_NO_SCHEDULE": "1"})
 for name in ("HUB_ORCH", "HUB_SESSION", "HUB_ROLES_FILE", "GIT_DIR", "CLAUDE_CODE_SESSION_ID", "GH_TOKEN", "GITHUB_TOKEN"):
     os.environ.pop(name, None)
@@ -203,6 +203,10 @@ import hub_brief  # noqa: E402
 import hub_settings  # noqa: E402
 
 Refused = hub_base.Refused
+held_gh = os.environ.pop("HUB_GH")
+check("a second instance never runs a gh it finds on its path: without HUB_GH it has none (the stand-in is in ~/.local/bin)",
+      hub_prs.gh_bin() is None and shutil.which("gh", path=hub_base.ENV["PATH"]))
+os.environ["HUB_GH"] = held_gh
 # Only the stand-in: the hub's search path ends in the usual folders, where a real gh may be. Not here.
 hub_base.ENV["PATH"] = f"{HOME}/.local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 if shutil.which("gh", path="/usr/bin:/bin:/usr/sbin:/sbin"):
@@ -773,7 +777,7 @@ hub_prs.stop()
 # ══ 10. the routes on a real server: 404 while off, the loop with no page open, a clean stop ══
 def serve():
     env = {**{k: v for k, v in os.environ.items() if not k.startswith("HUB_")}, "HUB_PORT": str(PORT), "HUB_PREVIEW_PORT": str(PORT + 1), "HUB_STATE": str(STATE),
-           "HUB_TMUX": "agent-hub-orch-p2b", "HUB_CONFIG": str(CONFIG), "HUB_KIT": str(KIT), "HUB_JOBS": str(ROOT / "jobs"), "HOME": str(HOME),
+           "HUB_TMUX": "agent-hub-orch-p2b", "HUB_CONFIG": str(CONFIG), "HUB_KIT": str(KIT), "HUB_JOBS": str(ROOT / "jobs"), "HOME": str(HOME), "HUB_GH": os.environ["HUB_GH"],
            "PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"}
     log = open(ROOT / "server.log", "a")
     return subprocess.Popen(["/usr/bin/python3", str(HUB / "server.py")], cwd=HUB, env=env, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)

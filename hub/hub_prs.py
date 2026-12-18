@@ -394,11 +394,12 @@ def query_for(recs: list) -> tuple:
 
 
 def gh_bin():
-    """gh on the hub's search path. A second instance may name another in HUB_GH (a lab's stand-in: tests/prs_check.py
-    --seed); the installed hub never reads it."""
-    named = os.environ.get("HUB_GH") if hub_base.SECOND else None
-    if named:
-        return named if os.access(named, os.X_OK) else None
+    """gh on the hub's search path. A second instance (a lab, a test) runs only the gh HUB_GH names, a stand-in
+    (tests/standin_gh.py), and none without it: it never asks GitHub with the person's sign-in. The installed hub never
+    reads HUB_GH."""
+    if hub_base.SECOND:
+        named = os.environ.get("HUB_GH") or ""
+        return named if named and os.access(named, os.X_OK) else None
     return shutil.which("gh", path=ENV.get("PATH"))
 
 
