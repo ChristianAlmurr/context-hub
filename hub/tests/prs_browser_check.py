@@ -100,8 +100,30 @@ def seed_all():
     copy("atlas-notes", 147, "atlas-notes", title="Two checks with one name", waits={"for": "you", "why": "a check failed", "since": now - 400},
          checks=[{"name": "test", "workflow": "CI", "state": "failed", "at": "2026-12-18T09:00:00Z", "link": "", "log": "E   AssertionError: page 2 missing"},
                  {"name": "test", "workflow": "Nightly", "state": "passed", "at": "2026-12-18T09:00:00Z", "link": ""}])
+    hold_states(folder, made)
     mirror()
     return made
+
+
+HELD = "ghe.example.com"  # a made-up second host the lab's loop doesn't ask by itself
+
+
+def hold_states(folder, made):
+    """Two states the loop would overwrite within a minute stay for the designer to see: "gh missing" (tidepool #136)
+    and "not checked yet" (harbor-api #10) move to a second host whose next ask is far off, so only Check now asks
+    about them. github.com keeps its own pace for every other record."""
+    for repo, number in (("tidepool", 136), ("harbor-api", 10)):
+        old = folder / f"github.com__saltmarsh__{repo}__{number}.json"
+        r = json.loads(old.read_text())
+        r.update(id=f"{HELD}/saltmarsh/{repo}/{number}", host=HELD, url=f"https://{HELD}/saltmarsh/{repo}/pull/{number}")
+        (folder / f"{HELD}__saltmarsh__{repo}__{number}.json").write_text(json.dumps(r, indent=1))
+        old.unlink()
+        made[made.index(f"github.com/saltmarsh/{repo}/{number}")] = r["id"]
+    loop = folder / ".loop.json"
+    held = json.loads(loop.read_text()) if loop.exists() else {}
+    hosts = held.get("hosts") if isinstance(held.get("hosts"), dict) else ({"github.com": {k: held.get(k) for k in ("said", "at", "fix", "text", "failures", "asked")}} if held.get("said") else {})
+    hosts[HELD] = {"asked": time.time() + 10 * 365 * 86400, "failures": 0}
+    loop.write_text(json.dumps({"hosts": hosts}))
 
 
 def log_lines(name, log):
@@ -150,7 +172,7 @@ GALLERY = [
     ("A check failed", "#/pr/saltmarsh/tidepool/128"), ("Comments to tick", "#/pr/saltmarsh/tidepool/131"), ("Changes asked for", "#/pr/saltmarsh/tidepool/133"),
     ("A conflict", "#/pr/saltmarsh/atlas-notes/12"), ("Approved", "#/pr/saltmarsh/atlas-notes/14"), ("Waits for a reviewer", "#/pr/saltmarsh/harbor-api/7"),
     ("Checks running", "#/pr/saltmarsh/harbor-api/8"), ("A request sent, its session idle", "#/pr/saltmarsh/tidepool/135"), ("Draft", "#/pr/saltmarsh/atlas-notes/15"),
-    ("A long title", "#/pr/saltmarsh/harbor-api/9"), ("Not checked yet", "#/pr/saltmarsh/harbor-api/10"), ("Merged", "#/pr/saltmarsh/tidepool/120"),
+    ("A long title", "#/pr/saltmarsh/harbor-api/9"), ("Not checked yet", f"#/pr/{HELD}/saltmarsh/harbor-api/10"), ("gh missing", f"#/pr/{HELD}/saltmarsh/tidepool/136"), ("Merged", "#/pr/saltmarsh/tidepool/120"),
     ("Closed, why said", "#/pr/saltmarsh/atlas-notes/9"), ("Closed, why not said", "#/pr/saltmarsh/harbor-api/5"), ("Stopped", "#/pr/saltmarsh/tidepool/118"),
     ("Gone from GitHub", "#/pr/saltmarsh/harbor-api/4"), ("Hostile names", "#/pr/saltmarsh/tidepool/140"), ("Not followed here", "#/pr/saltmarsh/tidepool/999"),
     ("No such address", "#/pr/nothing"), ("No access", "#/pr/saltmarsh/atlas-notes/17"), ("Set aside: not yours", "#/pr/saltmarsh/tidepool/143"),
@@ -355,9 +377,10 @@ try:
     check("Home: Pull requests shows five, then 'N more'", c.wait("document.querySelectorAll('.pr-home .pr-row').length === 5 && !!document.querySelector('.pr-home .pr-more')", 5), c.js("document.querySelector('.pr-home')?.innerText.slice(0, 200)"))
     count = c.js("document.querySelector('.rv-sec:not([hidden]) .n')?.textContent")
     check("Home: Needs you's count includes them", count and int(count) >= len(needs), [count, len(needs)])
-    first = needs[0][len("pr:github.com/"):] if needs else ""
-    c.js(f"document.querySelector('[data-nav=\"pr:github.com/{first}\"]').click()")
-    check("a Needs you row opens the pull request's page", c.wait(f"location.hash === '#/pr/{first}'", 4), [first, c.js("location.hash")])
+    first = needs[0][3:] if needs else ""
+    want = "#/pr/" + (first[len("github.com/"):] if first.startswith("github.com/") else first)
+    c.js(f"document.querySelector('[data-nav=\"pr:{first}\"]').click()")
+    check("a Needs you row opens the pull request's page", c.wait(f"location.hash === '{want}'", 4), [first, c.js("location.hash")])
     br.close(c)
     c = look("#/", "document.querySelector('.pr-home .pr-row')")
     c.js("document.activeElement.blur(); document.getElementById('view').focus()")
@@ -393,6 +416,54 @@ try:
     check("History shows 20, then Older", c.wait("document.querySelectorAll('.pr-history .pr-row').length === 20 && !!document.querySelector('[data-key=pr-older]')", 5), c.js("document.querySelectorAll('.pr-history .pr-row').length"))
     c.click("[data-key=pr-older]")
     check("…Older shows the rest", c.wait("document.querySelectorAll('.pr-history .pr-row').length > 20", 3))
+    check("…and the focus is on the first row it added, not on the page", c.js("document.activeElement === document.querySelectorAll('.pr-history .pr-row')[20]"), c.js("document.activeElement?.outerHTML.slice(0, 90)"))
+    br.close(c)
+
+    # ── 3b. the designer's first pass ──
+    c = look("#/", "document.querySelector('.pr-home .pr-row')")
+    time.sleep(0.8)
+    marks = c.js("[...document.querySelectorAll('.pr-home .pr-sq')].map(e => { const b = e.getBoundingClientRect(); return [Math.round(b.width), Math.round(b.height)]; })") or []
+    check("Home's Pull requests: every square mark 8 by 8, also beside a long title", marks and all(m == [8, 8] for m in marks), marks)
+    check("Home's key hint names 4 while the section is there", "1 2 3 4" in (c.js("document.getElementById('status')?.innerText || document.querySelector('.status, #statusbar, footer')?.innerText") or ""), c.js("document.getElementById('status')?.innerText"))
+    br.close(c)
+    c = look("#/prs/harbor-api", "document.querySelector('.pr-history .pr-row')")
+    gone = c.js("(() => { const r = document.querySelector('.pr-history [data-pr$=\"/harbor-api/4\"]'); return r && [r.querySelector('.pr-waits').textContent, r.getAttribute('aria-label')]; })()") or ["", ""]
+    check("one GitHub no longer knows: its row and its name say 'Not on GitHub any more'", gone[0] == "Not on GitHub any more" and "Not on GitHub any more" in gone[1], gone)
+    closed = c.js("(() => { const r = document.querySelector('.pr-history [data-pr$=\"/harbor-api/3\"]'); return r && [r.querySelector('.pr-waits').textContent, r.getAttribute('aria-label')]; })()") or ["", ""]
+    check("a closed row with no why said: 'Closed without merging', in the row and its name", closed[0] == "Closed without merging" and "Closed without merging." in closed[1], closed)
+    br.close(c)
+    c = look("#/prs/atlas-notes", "document.querySelector('.pr-history .pr-row')")
+    said = "(() => { const r = document.querySelector('.pr-history [data-pr$=\"/atlas-notes/9\"]'); return r && [r.querySelector('.pr-waits').textContent, r.getAttribute('aria-label')]; })()"
+    check("a closed row once you said why: 'Closed: wrong approach', in the row and its name", c.wait(f"(({said}) || [''])[0] === 'Closed: wrong approach' && ({said})[1].includes('Closed: wrong approach.')", 6), c.js(said))
+    br.close(c)
+    c = look(f"#/pr/{HELD}/saltmarsh/harbor-api/10", "document.querySelector('.pr-page .rv-line')?.textContent")
+    check("not checked yet: no wait named, Check now and Open on GitHub, no Review",
+          c.js("document.querySelector('.pr-page .rv-line').textContent") == "Not checked yet." and "GitHub hasn't answered about this pull request yet" in (c.js("document.querySelector('.pr-sheet').innerText") or "")
+          and c.js("!!document.querySelector('[data-key=check-sheet]') && !!document.querySelector('[data-key=github-sheet]') && !document.querySelector('[data-key=review]')"), c.js("document.querySelector('.pr-page')?.innerText.slice(0, 300)"))
+    check("…and the status bar doesn't offer j k on a pull request's page", "move" not in (c.js("document.getElementById('status')?.innerText") or ""), c.js("document.getElementById('status')?.innerText"))
+    br.close(c)
+    c = look("#/pr/saltmarsh/harbor-api/4", "document.querySelector('.pr-facts')")
+    check("not found: no Stop tracking", not c.js("!!document.querySelector('[data-key=stop]')"))
+    br.close(c)
+    c = look("#/pr/saltmarsh/tidepool/120", "document.querySelector('.pr-sheet .k')")
+    check("merged with two checks: 'Both checks passed'", "Both checks passed" in (c.js("document.querySelector('.pr-sheet .k').textContent") or ""), c.js("document.querySelector('.pr-sheet .k')?.textContent"))
+    br.close(c)
+    c = look("#/pr/saltmarsh/tidepool/135", "document.querySelector('.pr-made')")
+    check("made in a session the hub no longer has: one line", c.js("document.querySelector('.pr-made').innerText.trim()") == "A session the hub no longer has", c.js("document.querySelector('.pr-made')?.innerText"))
+    br.close(c)
+    c = look("#/pr/nothing", "document.querySelector('.pr-page .empty')")
+    check("#/pr/nothing: no address pattern written out", "#/pr/<" not in (c.js("document.querySelector('.pr-page').innerText") or ""))
+    br.close(c)
+    # The phone: a plain 44 px icon in the top bar; the message field shows the whole message, caret at the end.
+    c = look("#/pr/saltmarsh/atlas-notes/147", "document.querySelector('[data-key=fix]')", 390, True)
+    gh = c.js("(() => { const e = document.querySelector('#top .pr-top-gh'), b = e.getBoundingClientRect(), s = getComputedStyle(e); return [Math.round(b.width), Math.round(b.height), s.borderTopWidth, s.backgroundColor, e.getAttribute('aria-label')]; })()") or []
+    check("phone top bar: Open on GitHub is a plain 44 px icon button, no box, its name kept", gh[:3] == [44, 44, "0px"] and gh[3] in ("rgba(0, 0, 0, 0)", "transparent") and gh[4] == "Open on GitHub", gh)
+    c.click("[data-key=fix]")
+    c.wait("document.querySelector('.pr-msg textarea')?.value.length > 20", 5)
+    time.sleep(0.3)
+    field = c.js("(() => { const t = document.querySelector('.pr-msg textarea'); return [t.scrollHeight, t.clientHeight, t.selectionStart, t.value.length, innerHeight]; })()") or [1, 0, 0, 1, 1]
+    check("phone message field: the whole message shows (up to half the screen), the caret at its end", (field[0] <= field[1] + 2 or field[1] >= field[4] / 2 - 4) and field[2] == field[3], field)
+    shot(c, "fix-message-390")
     br.close(c)
 
     # ── 3. hostile names, from GitHub's data ──
@@ -409,7 +480,7 @@ try:
     c = look("#/pr/saltmarsh/tidepool/128", "document.querySelector('[data-key=fix]')")
     c.click("[data-key=fix]")
     check("Fix checks: the message, with its To line and what goes with it", c.wait("document.querySelector('.pr-msg textarea')?.value.length > 20", 5)
-          and "To a new session" in (c.js("document.querySelector('.pr-msg .to').textContent") or "") and "fenced as text from outside" in (c.js("document.querySelector('.pr-att')?.textContent") or ""),
+          and "To a new session" in (c.js("document.querySelector('.pr-msg .to').textContent") or "") and c.js("!!document.querySelector('.pr-msg .to b')") and "fenced as text from outside" in (c.js("document.querySelector('.pr-att')?.textContent") or ""),
           c.js("document.querySelector('.pr-msg')?.innerText"))
     check("…and nothing was sent (only …/message was asked)", not [u for u in c.requests if u.endswith("/send")] and [u for u in c.requests if u.endswith("/message")])
     check("…the field has the focus", c.js("document.activeElement.tagName === 'TEXTAREA'"))
@@ -425,6 +496,7 @@ try:
     got = kit.press_survives(c, "[data-key=send]", "page.update && page.update()", "!!document.querySelector('.or-said[data-said=sent]')", wait=0.5)
     check("Send, pressed across a poll: sent, and says so", got is None, got)
     check("…says where it went", "new" in (c.js("document.querySelector('.or-said')?.textContent") or "").lower(), c.js("document.querySelector('.or-said')?.textContent"))
+    check("…and links its session once the hub knows it, without a reload", c.wait("!!document.querySelector('.or-said a[data-key=open-session]')", 15), c.js("document.querySelector('.or-said')?.outerHTML.slice(0, 300)"))
     sent = [u for u in c.requests if u.endswith("/send")]
     check("…one request to …/send, from the Send button", len(sent) == 1, sent)
     rec = api("GET", "/api/prs/github.com/saltmarsh/tidepool/128")[1]
@@ -476,6 +548,8 @@ try:
     r["requests"][-1].update(state="sent", at=time.time())  # pressed after GitHub's last word (the seed's press predates the loop's first answer)
     path.write_text(json.dumps(r, indent=1))
     check("…and once the record says it reached Claude, the page says Sent (the record, not the press)", c.wait("document.querySelector('[data-said=sent]')?.textContent.startsWith('Sent')", 12), c.js("document.querySelector('.pr-sheet')?.innerText"))
+    check("…its session idle and the line 'It waits for you': the Sent line stays, Fix checks is back under it",
+          "waits for you" in (c.js("document.querySelector('.pr-page .rv-line').textContent") or "") and c.wait("!!document.querySelector('[data-said=sent]') && !!document.querySelector('.pr-sheet [data-key=fix]')", 5), c.js("document.querySelector('.pr-sheet')?.innerText"))
     br.close(c)
     # Send pressed twice: sent once. A stopped tracker refuses a send, with its sentence.
     before = len(api("GET", "/api/prs/github.com/saltmarsh/harbor-api/8")[1].get("requests") or [])
@@ -542,6 +616,7 @@ try:
     check("own words survive polls", got is None, got)
     c.click("[data-key=why-save]")
     check("Save: says what you said", c.wait("document.querySelector('.or-said[data-said=why]')?.textContent.includes('not needed any more')", 4), c.js("document.querySelector('.pr-sheet')?.innerText"))
+    check("…without a stop after the closing quote", "”." not in (c.js("document.querySelector('.or-said[data-said=why]').textContent") or ""), c.js("document.querySelector('.or-said[data-said=why]')?.textContent"))
     why = api("GET", "/api/prs/github.com/saltmarsh/harbor-api/5")[1].get("why") or {}
     check("…kept: the reason and your words", why.get("reason") == "not-needed" and "command line" in why.get("words", ""), why)
     br.close(c)
@@ -576,6 +651,7 @@ try:
     kit.waited(lambda: api("GET", "/api/prs/github.com/saltmarsh/harbor-api/7")[1].get("said") == "signed-out", 20)
     c = look("#/pr/saltmarsh/harbor-api/7", "document.querySelector('.pr-fail .fail-line')")
     check("signed out: says so, with gh auth login", "gh auth login" in (c.js("document.querySelector('.pr-fail').innerText") or ""), c.js("document.querySelector('.pr-fail')?.innerText"))
+    check("…one name for the action: Check now, never Check again", "Check again" not in (c.js("document.querySelector('.pr-page').innerText") or "") and "Check now" in (c.js("document.querySelector('.pr-fail').innerText") or ""))
     shot(c, "signed-out-1440")
     br.close(c)
     mirror()

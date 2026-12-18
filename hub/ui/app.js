@@ -3177,7 +3177,7 @@ function pageNow() {
   const byKey = (key) => () => { if (!needs.inside()) jump(key); };  // in the sheet a number is a choice, and the sheet takes it
   const toggleRead = (row) => { if (!row || !row.onRead) return; kept.add(row.sid); setRead([row.sid], !row.read); toast(row.read ? "Marked unread" : "Marked read"); draw(true); };
   page.ownSpace = true;
-  bind(() => needs.inside() ? askHints(needs) : [["1 2 3", "needs you, working, finished"], ["j k", "move"], ["↵", "open"], ["space", "answer or peek"], ["e", "read"], ["i", "prompt"], ["n", "new session"]], {
+  bind(() => needs.inside() ? askHints(needs) : [typeof hubPrs !== "undefined" && hubPrs.homeShown() ? ["1 2 3 4", "needs you, working, finished, pull requests"] : ["1 2 3", "needs you, working, finished"], ["j k", "move"], ["↵", "open"], ["space", "answer or peek"], ["e", "read"], ["i", "prompt"], ["n", "new session"]], {
     n: () => newSession(), N: () => go("#/new"), i: () => compose && compose.focus(), tab: jump, 1: byKey("needs"), 2: byKey("working"), 3: byKey("done"), 4: () => { if (prsPart && !needs.inside()) prsPart.jump(); },
     e: () => toggleRead(rows.done.find((r) => r.nav === navKey)),
     " ": () => { if (!needs.space() && session(navKey)) peekSession(navKey); },

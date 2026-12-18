@@ -144,6 +144,14 @@
   .pr-facts button.rv-link { min-height: 44px; min-width: 44px; padding-inline: 4px; }
   .pr-home .hm-extra .rv-link { display: inline-flex; align-items: center; justify-content: flex-end; min-height: 44px; min-width: 44px; }
   .pr-more { min-height: 44px; }
-  .pr-top-gh { min-width: 44px; min-height: 44px; justify-content: center; }
+  /* The top bar's Open on GitHub: a plain icon button like Search beside it, 44 px, no box (decision 123). */
+  #top .pr-top-gh { width: 44px; height: 44px; min-width: 44px; min-height: 44px; padding: 0; margin: 0; justify-content: center;
+    border: 0; background: none; box-shadow: none; color: var(--soft); }
+  #top .pr-top-gh svg { width: 16px; height: 16px; }
   .pr-top-gh .pr-gh-t { display: none; }
 }
+
+/* The mark's column never shrinks, whatever lays the row out (Home lays rows out as flex). */
+.pr-row > .pr-sq, .pr-row > .row-orb { flex: none; }
+/* The message field grows to its text (prs.js sets its height, up to half the screen). */
+.pr-msg textarea { max-height: 50vh; overflow-y: auto; }
