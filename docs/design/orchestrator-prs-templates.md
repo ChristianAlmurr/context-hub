@@ -360,6 +360,83 @@ is first seen and stays open until the pull request is merged or closed, whateve
 - **The end.** Merged: the tracker closes and the checkout is offered for removal. Closed without merging: one tap for
   why, with room for the person's words, or skip. Both are evidence for phase 3.
 
+### Interfaces between the parts (phase 2)
+
+Two parts are built side by side: the tracker (`hub/hub_prs.py`, every `.py`, `hub/README.md`) and its pages
+(`hub/ui/prs.js`, `prs.css`, the hooks in other `hub/ui` files, the browser suite). What they share is fixed here.
+
+**Switch:** `feature_prs`, "Pull requests", on. Off: every `/api/prs` route answers 404, the loop doesn't run, `gh` is
+never started, `/api/state` carries no `prs`, and no page asks.
+
+**The record,** `<state>/prs/<host>__<owner>__<repo>__<number>.json`, written only by the hub's server:
+
+```
+id            "<host>/<owner>/<repo>/<number>"; the page's address is #/pr/<owner>/<repo>/<number> for github.com
+url, title, branch, base, author, draft
+state         "open" | "merged" | "closed"          only ever from an answer of GitHub's
+project, sessions[], run?, role?, role_version?, brief?     where it came from; a run only when the transcript says so
+found         "transcript" | "command" | "link"
+first_seen, asked_at, answered_at, said   "ok" | "offline" | "no-gh" | "signed-out" | "not-found" | "not-checked"
+checks[]      {name, state: "passed"|"failed"|"running", at, link, log?}     log: the useful lines, when failed
+comments[]    {id, by, can_write, file?, line?, words, code?, at, open}
+reviews[]     {by, can_write, state: "approved"|"changes"|"commented", at}
+conflict      bool
+waits         {for: "you"|"reviewer"|"checks"|"agent"|"draft"|"merged"|"closed", why, since}
+events[]      {id, at, kind, text, by: "you"|"hub"|"outside", told?}       newest last; the id makes a ping once
+requests[]    {at, kind: "fix"|"comments"|"conflicts"|"review", to, state: "sent"|"queued"|"started-new", session}
+stopped       when the person stopped tracking (undone by clearing it)
+why?          {reason, words, at} for one closed without merging
+```
+
+A record authorises nothing, so it is not signed (decision 13). Everything in it that GitHub or a transcript supplied
+is text from outside: the pages set it as text, and an agent only ever gets it fenced.
+
+**Found by,** in this order, and never by a branch name: a `pr-link` line in a hub session's transcript
+(`{type: "pr-link", sessionId, prNumber, prUrl, prRepository}`, checked on this Mac with Claude Code 2.1.351); a
+`gh pr create` result in the transcript; a link the person pasted. A pull request under one session never shows under
+another.
+
+**The loop** is a thread in the server. It runs only while the switch is on and a tracker is open and not stopped; it
+asks about open ones only, all in one `gh api graphql` request, every minute while something moved lately and less
+often when quiet, and backs off on errors. `gh` missing, signed out or offline changes `said` and nothing else.
+
+**Routes** (`hub_prs.route(method, parts, query, body)`; writes are the person's):
+
+```
+GET  /api/prs[?project=]              {open: [row], history: [row], waiting, gh: {said, at, fix}}
+GET  /api/prs/<host>/<owner>/<repo>/<n>   the record, plus to: who a request would reach and how
+POST /api/prs {url}                   follow one by its link
+POST …/check                          ask GitHub now
+POST …/stop   …/follow                stop tracking, and its undo
+POST …/message {kind, comments[]}     -> {to, text, attached}: the message as it would go. Sends nothing
+POST …/send {kind, text, comments[]}  sends it; -> {state, session}
+POST …/why {reason, words}            one closed without merging; also "skip"
+row = {id, number, title, project, role?, state, draft, waits, said, answered_at, sessions[]}
+```
+
+`/api/state`: a session's row carries `prs: [row]` when it has any, and the state carries `prs: {waiting, open}`. Both
+come from memory; a page's poll never starts `gh`.
+
+**A request** goes to the session that made the pull request. With an orchestrator and a known run, the orchestrator
+is asked to wake that same role (`hub_orch.tell` / `queue_tell`, `resume_run`), also after the session was closed
+(the hub resumes it). When the role's record is gone, or the session is, a new one starts on the branch with the
+brief, the diff and the tracker's history, and `to` says so before the person sends. **Review** starts a fresh
+Reviewer session (`POST /api/sessions {role}`), which reports to the person. What others wrote (a log, a comment) goes
+as a file the agent reads, fenced as data from outside; the message itself is the person's, shown and editable first.
+A comment from someone who can't write to the repository goes only when ticked. Sessions a request starts or resumes
+ask before `gh pr merge`, a forced push, and `gh pr comment` / `gh pr review`.
+
+**Pings:** one per pass for what arrived together, through the project store's `notify.sh` (as the Dream Catcher
+does), with the hub's own words only (project, number, what happened), never a comment's. None for the person's own
+actions (the `gh` login), for what was there when the pull request was first seen, or twice for one event.
+
+**Evidence** (new kinds, one writer as before): `pr-opened`, `pr-check-failed`, `pr-check-passed`, `pr-comment`,
+`pr-review`, `pr-conflict`, `pr-request`, `pr-merged`, `pr-closed`, `pr-closed-why`. Others' words are `by: "outside"`.
+
+**Not in this phase** (decision 12): answering in place on Home (a row opens the page), the "nothing moved for a
+week" note, the merge moment, letter keys on the page. Removing a merged pull request's checkout is offered only
+through a removal the hub already has; otherwise the page says where it is.
+
 ## Phase 3. Agents that get better
 
 The model doesn't change; what it is given does. Learning means the right change lands in the right place, and then
