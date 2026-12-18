@@ -155,7 +155,10 @@ def gate_send(o, e):
     approved_at = ((person.get("plan") or {}).get("at") or 0)
     stopped = (person.get("stopped") or {}).get(run["id"])
     lifted = (person.get("resumed") or {}).get(run["id"])  # the person asked for it to go on (hub_orch.resume_run), after the stop
-    if run.get("stopped_by") == "person" and (not stopped or stopped > approved_at) and not (lifted and lifted > (stopped or 0)):
+    # the person's stop is theirs: it holds as their own decisions say (hub_orch.stop_holds), whatever the run file says now;
+    # a run file that says so is believed too, it can only add a stop
+    if hub_orch.stop_holds(person, run["id"]) or (run.get("stopped_by") == "person" and (not stopped or stopped > approved_at)
+                                                   and not (lifted and lifted > (stopped or 0))):
         return deny(f"Context Hub: the person stopped the {name}. Don't wake it unless they ask you to.")
     add, note = "", ""
     answers = person.get("answers") or {}
@@ -423,12 +426,20 @@ def edit_note(o, e, run):
 
 
 def pre(o, e):
+    import hub_orch
     tool = str(e.get("tool_name") or "")
     agent = str(e.get("agent_id") or "")
     run = o.run(agent) if agent else None
     if run is not None:
-        if run.get("end") == "stopped" and tool in ("Bash", "Edit", "Write", "NotebookEdit", "MultiEdit", "Agent", "Task", "SendMessage"):
-            return deny("Context Hub: the person stopped this role. End your turn now; your work so far is kept.")
+        if tool in ("Bash", "Edit", "Write", "NotebookEdit", "MultiEdit", "Agent", "Task", "SendMessage"):
+            stopped = "Context Hub: the person stopped this role. End your turn now; your work so far is kept."
+            if run.get("end") == "stopped":
+                return deny(stopped)
+            person, why = decisions(o)  # the run file is the session's to write: the person's stop is asked of the hub, as decisions are
+            if why:
+                return deny(why)
+            if hub_orch.stop_holds(person, run["id"]):
+                return deny(stopped)
         if not run.get("worktree"):
             tree = _worktree_of(str(e.get("cwd") or ""))
             if tree:
@@ -535,9 +546,16 @@ def subagent_stop(o, e):
         return  # not a role's run (Claude Code's own helpers stop here too), or already ended (stopped by the person)
     report = str(e.get("last_assistant_message") or "")
     name = hub_orch.role_name(o, run.get("role"))
-    asking = hub_orch.open_gates(o, hub_orch.person_now(o), agent)  # the hub's word; if it can't be had, every gate counts as open
+    person = hub_orch.person_now(o)
+    asking = hub_orch.open_gates(o, person, agent)  # the hub's word; if it can't be had, every gate counts as open
     with o.lock():
         run = o.run(agent) or run
+        if hub_orch.stop_holds(person, agent) or run.get("end"):
+            # the person stopped it (their record, whatever the run file says), or it ended meanwhile: it never finishes here
+            if hub_orch.stop_holds(person, agent) and (run.get("end"), run.get("stopped_by")) != ("stopped", "person"):
+                run.update(state="ended", end="stopped", stopped_by="person", ended=run.get("ended") or time.time())
+                o.save_run(run)
+            return
         run["report"] = report[:2000]
         if run.get("state") == "waits" or asking:
             # A role whose question is open ends its turn on purpose, and stays waiting: it never finishes past it,

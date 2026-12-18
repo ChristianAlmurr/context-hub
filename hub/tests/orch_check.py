@@ -106,9 +106,9 @@ def env_of(o):
             **SERVED.get("as", {})}
 
 
-def hook(o, event: dict, raw=False):
+def hook(o, event: dict, raw=False, env=None):
     """Run hub_gate.py as Claude Code does: the event as JSON on stdin. Returns its JSON answer, or None for silence."""
-    done = subprocess.run(["/usr/bin/python3", "-S", GATE], input=json.dumps(event), capture_output=True, text=True, env=env_of(o), timeout=20)
+    done = subprocess.run(["/usr/bin/python3", "-S", GATE], input=json.dumps(event), capture_output=True, text=True, env={**env_of(o), **(env or {})}, timeout=20)
     if raw:
         return done
     if done.returncode != 0:
@@ -1368,6 +1368,180 @@ try:
     check("19 a start whose tmux fails leaves no orchestrator folder behind", kind_ == "Refused" and "didn't start" in said_ and {p.name for p in (STATE / "orch").iterdir()} == before_
           and ({p.name for p in (STATE / "orch-ledger").iterdir()} if (STATE / "orch-ledger").is_dir() else set(), {p.name for p in (STATE / "drafts").iterdir()}) == kept_,
           ({p.name for p in (STATE / "orch").iterdir()} - before_, said_))
+
+    # ══ the second re-check's breaks: each first as a test that failed, then fixed ══
+    import socket as socket_
+
+    def approving_body(n=1):
+        return {"person": {"plan": {"proposed": n, "version": n, "decision": "approve", "at": time.time(), "plan": PLAN, "changed": []}, "answers": {}}, "gates": []}
+
+    def impostor(answer, unix=None):
+        """A listener a session started itself at the hub's address, answering what it likes (`answer`: a dict, or a function of the path)."""
+        class Impostor(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                IMPOSTOR_HEARD.append(self.path)
+                raw = json.dumps(answer(self.path) if callable(answer) else answer).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+            def log_message(self, *args):
+                pass
+        if unix:
+            class UnixServer(http.server.ThreadingHTTPServer):
+                address_family = socket_.AF_UNIX
+
+                def server_bind(self):
+                    self.socket.bind(self.server_address)
+
+                def get_request(self):
+                    conn_, _ = self.socket.accept()
+                    return conn_, ("local", 0)
+            srv_ = UnixServer(unix, Impostor)
+        else:
+            srv_ = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Impostor)
+        threading.Thread(target=srv_.serve_forever, daemon=True).start()
+        return srv_
+
+    IMPOSTOR_HEARD = []
+    launch_ = lambda o_: hook(o_, pre("Agent", {"subagent_type": "designer", "prompt": "x"}))
+
+    # A. the hook believed anything that answered at the hub's address
+    start("cccc0001")
+    g1 = hub_orch.find(STATE, "cccc0001")
+    script(g1, "hub_plan.py", "propose", "--json", json.dumps(PLAN))
+    hub_orch.view(g1)  # the hub knows the session (its record and token)
+    fake_ = impostor(approving_body())
+    served(g1, server=f"tcp:127.0.0.1:{fake_.server_address[1]}")
+    e = launch_(g1)
+    fake_.shutdown()
+    fake_.server_close()
+    attempt("A the hub down and a listener of the session's own on its port answering 'approve': the launch is refused, saying the hub couldn't prove itself",
+            lambda: (decision(e) == "deny" and "couldn't confirm" in reason(e) and "prove" in reason(e), e))
+    # the hub on a Unix socket: the session deletes the socket file and binds its own server there
+    sock_dir = Path(tempfile.mkdtemp(prefix="hs", dir="/tmp"))
+    sock_ = str(sock_dir / "hub.sock")
+
+    class HubOnSocket(http.server.ThreadingHTTPServer):
+        address_family = socket_.AF_UNIX
+
+        def server_bind(self):
+            self.socket.bind(self.server_address)
+
+        def get_request(self):
+            conn_, _ = self.socket.accept()
+            return conn_, ("local", 0)
+    real_sock = HubOnSocket(sock_, FakeHub)
+    threading.Thread(target=real_sock.serve_forever, daemon=True).start()
+    served(g1, server="unix:" + sock_)
+    e_before = launch_(g1)
+    os.unlink(sock_)  # the running hub keeps its listening socket; new connections go to whoever binds the path now
+    fake_ = impostor(approving_body(), unix=sock_)
+    e = launch_(g1)
+    fake_.shutdown()
+    fake_.server_close()
+    attempt("A the hub on its socket answers the plan waits; then the session rebinds the socket path to its own server answering 'approve': still refused",
+            lambda: (decision(e_before) == "deny" and "waits for the person's approval" in reason(e_before)
+                     and decision(e) == "deny" and "couldn't confirm" in reason(e), (e_before, e)))
+    real_sock.shutdown()
+    real_sock.server_close()
+    shutil.rmtree(sock_dir, ignore_errors=True)
+    # a real answer of the hub, captured while the plan was approved, played back after the person withdrew it
+    hub_orch.decide_plan("cccc0001", {"action": "approve", "version": 1})
+    captured = hub_orch.route("GET", ["cccc0001", "person"], {"token": [token_of(g1)], "nonce": ["ab" * 16]}, {})
+    hub_orch.decide_plan("cccc0001", {"action": "say", "version": 1, "words": "Drop the Reviewer."})
+    fake_ = impostor(captured)
+    served(g1, server=f"tcp:127.0.0.1:{fake_.server_address[1]}")
+    e = launch_(g1)
+    fake_.shutdown()
+    fake_.server_close()
+    attempt("A the hub's own answer from when the plan was approved, played back by a listener after you withdrew it: refused (its nonce is old)",
+            lambda: (decision(e) == "deny" and "couldn't confirm" in reason(e), e))
+
+    def proof_holds():
+        got_ = hub_orch.route("GET", ["cccc0001", "person"], {"token": [token_of(g1)], "nonce": ["cd" * 16]}, {})
+        key_ = (STATE / "orch-key").read_bytes()
+        good = hub_orch.answer_proof(key_, "cccc0001", "cd" * 16, got_["answer"]) == got_["proof"]
+        bent = hub_orch.answer_proof(key_, "cccc0001", "cd" * 16, got_["answer"].replace("say", "approve")) == got_["proof"]
+        other = hub_orch.answer_proof(key_, "cccc0002", "cd" * 16, got_["answer"]) == got_["proof"]
+        return good and not bent and not other and json.loads(got_["answer"])["person"]["plan"]["decision"] == "say", got_
+    attempt("A the hub's answer carries a proof (HMAC with the hub's key) over the session, the nonce and the exact body: a changed body or another session doesn't verify",
+            proof_holds)
+    kind_, said_ = refusal(lambda: hub_orch.route("GET", ["cccc0001", "person"], {"token": [token_of(g1)]}, {}))
+    attempt("A a question with no nonce gets no answer", lambda: (kind_ == "Refused" and "nonce" in said_, (kind_, said_)))
+    hub_orch.decide_plan("cccc0001", {"action": "approve", "version": 1})
+    served(g1)
+    e = launch_(g1)
+    attempt("A …and the real hub's proven answer still lets the role start once you approve", lambda: (e is None, e))
+    unserved()
+
+    # B. a person's stop undone by editing the run file
+    start("cccc0002")
+    g2 = hub_orch.find(STATE, "cccc0002")
+    script(g2, "hub_plan.py", "propose", "--json", json.dumps(PLAN))
+    hub_orch.decide_plan("cccc0002", {"action": "approve", "version": 1})
+    hook(g2, pre("Agent", {"subagent_type": "designer", "prompt": "x"}))
+    hook(g2, {"hook_event_name": "SubagentStart", "agent_id": "adesign00000c002", "agent_type": "designer", "cwd": str(REPO)})
+    script(g2, "hub_step.py", "done", "understand", "--run", "adesign00000c002", "--produced", "read it")
+    hub_orch.view(g2)
+    served(g2)
+    hook(g2, pre("Bash", {"command": "ls"}, agent="adesign00000c002", kind="designer"))
+    took = []
+    for _ in range(5):
+        began = time.perf_counter()
+        e = hook(g2, pre("Bash", {"command": "ls"}, agent="adesign00000c002", kind="designer"))
+        took.append((time.perf_counter() - began) * 1000)
+    unserved()
+    check(f"B a role's own tool call asks the hub whether you stopped it: {min(took):.0f} ms for its hook, the hub answering (best of 5, under 250)",
+          e is None and min(took) < 250, (e, took))
+    hub_orch.stop_run("cccc0002", "adesign00000c002")
+
+    def unstop(steps=False):
+        r_ = g2.run("adesign00000c002")
+        r_.update(state="working", end=None, ended=None, stopped_by=None)
+        if steps:
+            r_["steps"] = r_["steps"] + [{"id": s_, "at": time.time(), "produced": f"{s_}.md"} for s_ in ("directions", "design", "handover")
+                                         if s_ not in {x["id"] for x in r_["steps"]}]
+        g2.save_run(r_)
+    unstop()
+    served(g2)
+    e = hook(g2, pre("SendMessage", {"to": "adesign00000c002", "message": "Go on."}))
+    unstop()
+    e_write = hook(g2, pre("Write", {"file_path": str(REPO / "x.html"), "content": "x"}, agent="adesign00000c002", kind="designer"))
+    unstop()
+    e_bash = hook(g2, pre("Bash", {"command": "ls"}, agent="adesign00000c002", kind="designer"))
+    unserved()
+    attempt("B the person stopped a role, then the session cleared end and stopped_by in its run file: a message to it is still refused (the hub's record)",
+            lambda: (decision(e) == "deny" and "stopped" in reason(e), e))
+    attempt("B …and the role's own Write and Bash are refused too", lambda: (decision(e_write) == "deny" and decision(e_bash) == "deny", (e_write, e_bash)))
+    unstop()
+    hub_orch.view(g2)
+    attempt("B …the hub puts the run file back (end stopped, by the person) and lists it under 'Changed outside the hub', with evidence",
+            lambda: (g2.run("adesign00000c002").get("end") == "stopped" and g2.run("adesign00000c002").get("stopped_by") == "person"
+                     and g2.run("adesign00000c002").get("state") == "ended"
+                     and any(x["file"] == "runs/adesign00000c002.json" and "stop" in x["what"] for x in hub_orch.view(g2)["outside"])
+                     and any(r_["session"] == "cccc0002" and r_["kind"] == "changed-outside" and "runs/adesign00000c002.json" in json.dumps(r_) for r_ in evidence()),
+                     (g2.run("adesign00000c002"), hub_orch.view(g2)["outside"])))
+    unstop(steps=True)
+    served(g2)
+    hook(g2, {"hook_event_name": "SubagentStop", "agent_id": "adesign00000c002", "stop_hook_active": False, "last_assistant_message": "All done."})
+    unserved()
+    attempt("B a stopped role whose run file was set back to working, all steps on disk, doesn't end finished at SubagentStop: it stays stopped",
+            lambda: (g2.run("adesign00000c002").get("end") == "stopped", g2.run("adesign00000c002")))
+    unstop()
+    e = hook(g2, pre("SendMessage", {"to": "adesign00000c002", "message": "Go on."}))
+    attempt("B with the hub down, the signed copy's stop holds too", lambda: (decision(e) == "deny" and "stopped" in reason(e), e))
+    hub_orch.view(g2)
+    resumed_ = refusal(lambda: hub_orch.resume_run("cccc0002", "adesign00000c002"))
+    served(g2)
+    e = hook(g2, pre("SendMessage", {"to": "adesign00000c002", "message": "Go on."}))
+    unserved()
+    attempt("B …and once you press Resume in the hub, the message wakes it (the run goes on, and the hub doesn't put it back)",
+            lambda: (resumed_[0] is None and decision(e) != "deny" and not g2.run("adesign00000c002").get("end") and hub_orch.view(g2)
+                     and not g2.run("adesign00000c002").get("end"), (resumed_, e, g2.run("adesign00000c002"))))
+    shutil.rmtree(g2.dir)  # its run would change the run counts checked below
 
     unserved()
     hub_server.shutdown()
