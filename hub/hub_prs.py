@@ -205,7 +205,7 @@ def brief_of(sid: str, meta: dict):
     """The brief a session started from: an orchestrator's own record of it, else a kept brief linked to the session."""
     if meta.get("orch"):
         held = read_json(STATE / "orch" / sid / "meta.json", {}) or {}
-        if re.match(r"^[a-f0-9]{12}$", str(held.get("brief") or "")):
+        if re.match(r"^[A-Za-z0-9_-]{1,64}$", str(held.get("brief") or "")):  # hub_orch keeps the id it was started with
             return held["brief"]
     try:
         import hub_brief
@@ -357,11 +357,11 @@ def discover():
         transcript = hub.transcript_of(sid)
         if transcript is None:
             continue
-        scan(transcript, sid, meta, files)
-        if meta.get("orch"):
+        if meta.get("orch"):  # the roles' own first: Claude Code also writes a role's pull request into the main transcript, as a pr-link
             side = transcript.with_suffix("") / "subagents"
             for sub in sorted(side.glob("agent-*.jsonl")) if side.is_dir() else []:
                 scan(sub, sid, meta, files, agent=sub.stem[len("agent-"):])
+        scan(transcript, sid, meta, files)
     if json.dumps(files, sort_keys=True) != before:
         write_json(FOUND, {"files": files})
 

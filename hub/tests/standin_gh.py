@@ -16,6 +16,7 @@ What it answers
   (the fields hub_prs.FIELDS asks for). One the scenario doesn't hold is `pN: {pullRequest: null}` with a NOT_FOUND error,
   printed with the others' data and exit 1, as gh does.
 - `gh run view --job <id> --log-failed -R <owner>/<repo>`: the scenario's logs[<id>] (exit 1 when there is none).
+- `gh pr create …`: prints the scenario's "created" address (default https://github.com/saltmarsh/tidepool/pull/7), as gh does.
 - `gh --version`, `gh auth status`.
 
 A scenario (JSON):
@@ -217,12 +218,16 @@ def main(argv: list) -> int:
                 data[f"p{n}"] = {"pullRequest": None}
                 errors.append({"type": "NOT_FOUND", "path": [f"p{n}", "pullRequest"], "message": f"Could not resolve to a PullRequest with the number of {values[f'n{n}']}."})
             else:
-                data[f"p{n}"] = {"pullRequest": _shape({"url": f"https://{key.rsplit('/', 1)[0]}/pull/{values[f'n{n}']}".replace(f"{host}/", f"{host}/", 1), **held})}
+                data[f"p{n}"] = {"pullRequest": _shape({"url": f"https://{key.rsplit('/', 1)[0]}/pull/{values[f'n{n}']}", **held})}
             n += 1
         print(json.dumps({"data": data, **({"errors": errors} if errors else {})}))
         if errors:
             sys.stderr.write("GraphQL: " + errors[0]["message"] + "\n")
             return 1
+        return 0
+    if argv[:2] == ["pr", "create"]:
+        url = s.get("created") or "https://github.com/saltmarsh/tidepool/pull/7"
+        sys.stdout.write(f"\nCreating pull request for {s.get('head_branch') or 'a branch'} into main\n\n{url}\n")
         return 0
     if argv[:2] == ["run", "view"] and "--job" in argv:
         job = argv[argv.index("--job") + 1]

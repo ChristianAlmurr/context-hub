@@ -129,7 +129,15 @@ def _sessions():
     base, gen = _base, _base_gen
     _here.on = True
     try:
-        return {**base, "sessions": hub.sessions_state(), "catcher": catcher.summary(), "reads": hub.reads_of(), "triggers": hub_terminal.hits(), "at": time.time()}, gen
+        sessions = hub.sessions_state()
+        try:  # each row's pull requests and the counts, from memory (hub_prs.py), as hub.state() adds them
+            import hub_prs
+            followed = hub_prs.state_part(sessions)
+        except Exception as error:
+            print(f"error: pull requests: {type(error).__name__}: {error}", flush=True)
+            followed = {}
+        base = {k: v for k, v in base.items() if k != "prs"}  # switched off since the whole state was read: none
+        return {**base, "sessions": sessions, **followed, "catcher": catcher.summary(), "reads": hub.reads_of(), "triggers": hub_terminal.hits(), "at": time.time()}, gen
     finally:
         _here.on = False
 
