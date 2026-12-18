@@ -142,7 +142,7 @@ A list `div.ns-parts`; each part is a row, grid `132px 1fr`:
 - **the reason**, always visible, 13/18: "Why: Settings has its own suite, so done is something a command can
   prove." + the source as a quiet tag ("from Tests"). It is Claude's sentence about its own suggestion. When you
   pick something else it stays and reads "Claude suggested a goal: …", and under it the Playbook's own line for what
-  you picked ("A loop repeats on a timer until you stop it.") [6];
+  you picked, led by your choice ("You chose a loop: it repeats on a timer until you stop it.") [6];
 - **More** (a `button`, `aria-expanded`): opens under the row, on a `--raise` ground, the choice's drawing at 64 px ·
   what this choice is, one sentence · **Not when**, one sentence · "How this works, in the Playbook" (to
   `#/brief/playbook`, at that technique). One open at a time.
@@ -223,6 +223,9 @@ Step 5 by How to ask:
 
 With an orchestrator there is no step 5, so a goal or a loop adds its line to step 4 as a third line, 12/16
 `--faint` ("Until: `npm test settings` passes"), and How to ask selects step 4. One request adds nothing.
+With an orchestrator, **A workflow** is drawn off (`aria-disabled`, `--faint`, still focusable) with one line under
+the row, "A workflow is off: an orchestrator does this job itself." The Brief already treats the two as rivals
+(`COMPETES` in `hub_brief.py`). Picking One session turns it back on.
 
 Step 5 also carries the mode, as a third line 12/16 `--faint`, when Mode isn't Plan: "Asks before each change"
 (Ask first), "Edits without asking" (Accept edits), "Doesn't ask" (Auto).
