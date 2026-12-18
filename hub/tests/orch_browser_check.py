@@ -415,7 +415,7 @@ class CDP:
         data = b""
         while b"\r\n\r\n" not in data:
             data += self.s.recv(4096)
-        self.buffer, self.n, self.errors, self.requests, self.bad = data.split(b"\r\n\r\n", 1)[1], 0, [], [], []
+        self.buffer, self.n, self.errors, self.requests, self.bad, self.paused = data.split(b"\r\n\r\n", 1)[1], 0, [], [], [], []
 
     def _read(self, n):
         while len(self.buffer) < n:
@@ -455,6 +455,8 @@ class CDP:
                 self.errors.append("console: " + " ".join(str(a.get("value", a.get("description", ""))) for a in message["params"].get("args", []))[:300])
             if message.get("method") == "Network.requestWillBeSent":
                 self.requests.append(message["params"]["request"]["url"])
+            if message.get("method") == "Fetch.requestPaused":
+                self.paused.append(message["params"]["requestId"])
             if message.get("method") == "Network.responseReceived" and message["params"]["response"].get("status", 0) >= 400:
                 self.bad.append((message["params"]["response"]["status"], message["params"]["response"]["url"]))  # a failed request the console doesn't show
 
@@ -1559,6 +1561,49 @@ try:
     r4.click("[data-key=runas]")
     check("R4-15 the Run as pill opens its list (aria-expanded true) and a second press closes it (false)", opened and r4.wait("!document.querySelector('.or-runas') && document.querySelector('[data-key=runas]').getAttribute('aria-expanded') === 'false'", 4), [opened, r4.js("document.querySelector('[data-key=runas]')?.outerHTML.slice(0, 200)")])
     close(r4)
+
+    # ── R4b: the settings answer late, after the page's first draw: an orchestrator is never drawn as a plain session ──
+    ORCH_SIDS = [sid for kind, sid in S.items() if kind not in ("plain", "runas")]
+    sampler = ("window._plain = []; window._frames = 0; const _orch = " + json.dumps(ORCH_SIDS) + "; const _tick = () => { _frames++; "
+               "document.querySelectorAll('.hm-ask[data-sid]:not([data-own-digits]):not([data-held])').forEach((e) => { if (_orch.includes(e.dataset.sid) && !_plain.includes(e.dataset.sid)) _plain.push(e.dataset.sid); }); "
+               "requestAnimationFrame(_tick); }; requestAnimationFrame(_tick);")
+    # GET /api/settings held back 1.2 s in the page itself, on a load whose address carries hold=1: no CDP pump needed.
+    holder = ("if (location.search.includes('hold=1')) { const _f = window.fetch; window.fetch = (u, o) => /\\/api\\/settings$/.test(String(u)) "
+              "? new Promise((ok, no) => setTimeout(() => _f(u, o).then(ok, no), 1200)) : _f(u, o); }")
+    def late_load(page, n, hash_, hold):
+        page.call("Page.navigate", url=f"{CFG['origin']}/?x={n}{'&hold=1' if hold else ''}{hash_}")
+        return True
+    home_bad, held_n, frames = [], 0, 0
+    for n in range(12):  # each load in a page of its own: in one tab loaded twelve times, the tenth load's settings never came (4 runs of 4, held at the network or in the page)
+        hold = n % 2 == 0
+        hb = page_of(1440, 900, init=sampler + holder)
+        late_load(hb, n, "#/", hold)
+        waited(lambda: hb.js("typeof hub !== 'undefined' && hub.ready"), 30)
+        if hold:
+            held_n += hb.js("typeof settingsData !== 'undefined' && !settingsData && !!document.querySelector('.hm-needs .hm-ask')") is True  # Home drew before the settings came
+        top_orch = hb.wait("(() => { const a = document.querySelector('.hm-needs .hm-ask'); return !!a && a.hasAttribute('data-own-digits') && !!a.querySelector('.or-kind'); })()", 6)
+        time.sleep(1.5)
+        plain = hb.js("_plain") or []
+        stays = hb.js("(() => { const a = document.querySelector('.hm-needs .hm-ask'); return !!a && a.hasAttribute('data-own-digits'); })()")
+        if not (top_orch and stays and not plain):
+            home_bad.append([n, hold, top_orch, stays, plain, hb.js("document.querySelector('.hm-needs .hm-ask')?.innerText.slice(0, 120)"), hb.js("typeof settingsData !== 'undefined' && !!settingsData")])
+        frames += hb.js("_frames") or 0
+        close(hb)
+    check("R4b 12 fresh loads of Home, the settings held back 1.2 s in half: the top card is the orchestrator's every time", not home_bad and held_n >= 3, [held_n, home_bad])
+    check("R4b and in no frame of any load was an orchestrator's session drawn as the plain card (nothing to answer it with as chat)", not home_bad and frames > 0, home_bad)
+    sess_bad, sess_err = [], []
+    for n in range(6):
+        hold = n % 2 == 0
+        sb = page_of(1440, 900, init=holder)
+        late_load(sb, 100 + n, f"#/s/{S['late']}", hold)
+        waited(lambda: sb.js("typeof hub !== 'undefined' && hub.ready"), 30)
+        ok = sb.wait("!!document.querySelector('.pane-strip [data-key=head-plan]') && !!document.querySelector('.chat-log .or-box') && !document.querySelector('.chat-log .or-slot')", 6)
+        if not ok:
+            sess_bad.append([n, hold, sb.js("document.querySelector('.pane-strip')?.innerText"), sb.js("!!document.querySelector('.chat-log .or-box')")])
+        sess_err += sb.errors
+        close(sb)
+    check("R4b 6 fresh loads of a session whose plan waits, settings held back in half: its head has Open the plan and its conversation the plan, every time", not sess_bad, sess_bad)
+    check("R4b the late loads have no console errors", not sess_err, sess_err)
 
     # ── Feature off: no trace, no request ──
     api("PUT", "/api/settings", {"feature_orchestrator": False})

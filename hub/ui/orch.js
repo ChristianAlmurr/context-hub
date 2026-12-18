@@ -13,6 +13,9 @@
   const on = () => known() && feature("orchestrator");
   // The server says itself when the switch is off (orch.off): the page's own copy of the setting may still be loading.
   const has = (s) => !!(s && s.orch) && !s.orch.off && on();
+  // An orchestrator's row while the settings haven't answered: never drawn as a plain session, never answered as one
+  // (a plain card's words would reach the session as chat, past the question's own answer) [R4b].
+  const pending = (s) => !known() && !!(s && s.orch && !s.orch.off);
   const SID = /^[a-f0-9]{8}$/;
   // A role id, a session id, a question's id or a mark is the person's text: it never reaches Object.prototype
   // ("constructor", "__proto__", "toString"…). Plain objects keyed by one are read through own() [R4-M3].
@@ -979,7 +982,42 @@
   // ── Home: one card per session, whatever waits in it [102]: the plan first, then each role's question, oldest
   // first, "1 of 2" in its head; answering one brings the next into the same card. app.js's askSheet hands over to it. ──
   const ordered = (list) => needsOf(list).slice().sort((a, b) => (a.kind === "plan" ? 0 : 1) - (b.kind === "plan" ? 0 : 1) || (a.since || 0) - (b.since || 0));
-  const homeSheet = (first, { inProject, changed: redraw, auto = false }) => {
+  const homeSheet = (first, opts) => {
+    const s = first && first.sid && session(first.sid);
+    return pending(s) && needsOf(s.orch.needs).length ? heldSheet(first, opts) : realSheet(first, opts);
+  };
+  // Home's card for an orchestrator before the settings answer: its head and a loading body, nothing to answer; once
+  // they answer it becomes the orchestrator's card in place (or, the feature off, the plain one), keeping the focus.
+  const heldSheet = (first, opts) => {
+    let row = first, cur = null, left = false;
+    const el = h("section", { class: "hm-ask rv-sheet", "data-nav": row.nav, "data-sid": row.sid, "data-state": "needs", "data-held": "", tabindex: "-1", "aria-busy": "true", "aria-label": `${row.name}, loading` },
+      h("span", { class: "hm-orb" }, rowOrb("needs", ROW_ORB)),
+      h("div", { class: "hm-ask-head" }, h("span", { class: "hm-head" }, h("a", { class: "q-t", href: `#/s/${row.sid}`, "data-key": `sheet:${row.nav}`, dir: "auto", textContent: row.name }))),
+      h("div", { class: "hm-ask-body or-ask" }, h("div", { class: "or-skel", "aria-hidden": "true" }, h("span", { class: "skel", style: "--w:70%" }), h("span", { class: "skel", style: "--w:100%;height:44px" }), h("span", { class: "skel", style: "--w:100%;height:44px" }))));
+    const swap = () => {
+      if (cur || left || !known()) return;
+      window.removeEventListener("hub:settings", swap);
+      cur = realSheet(row, opts) || askSheet(row, opts);
+      const had = el.contains(document.activeElement);
+      if (el.isConnected) el.replaceWith(cur.el);
+      if (had) cur.focus();
+      if (opts && opts.changed) opts.changed();
+    };
+    window.addEventListener("hub:settings", swap);
+    return {
+      get el() { return cur ? cur.el : el; },
+      nav: row.nav,
+      inside: () => cur ? cur.inside() : el.contains(document.activeElement),
+      focus: () => cur ? cur.focus() : el.focus({ preventScroll: true }),
+      press: () => cur ? cur.press() : el.focus({ preventScroll: true }),
+      update(next) { row = next; if (cur) cur.update(next); else swap(); },
+      leave() { left = true; window.removeEventListener("hub:settings", swap); if (cur) cur.leave(); },
+      outcome: () => cur ? cur.outcome() : null,
+      holds: () => cur ? cur.holds() : false,
+      asks: () => cur ? cur.asks() : false,
+    };
+  };
+  const realSheet = (first, { inProject, changed: redraw, auto = false }) => {
     const s = first && first.sid && session(first.sid);
     if (!has(s) || !needsOf(s.orch.needs).length) return null;
     let row = first, body = null, kind = "", gateId = "", left = false, swapTimer = 0, doneHere = 0, headName = "";
@@ -1699,6 +1737,19 @@
     } catch { /* nothing kept */ }
   };
   window.addEventListener("hub:settings", () => setTimeout(prune, 0));
+  // Settings arrived: everything drawn before them as if there were no orchestrator (Home's rows and card, the sidebar's
+  // line, a session's head and its box's placeholder) is drawn again, once [R4b]. Parts that wait by themselves (the
+  // conversation's box, Crew, Run as, New session) do so on the same event.
+  let arrived = false;
+  window.addEventListener("hub:settings", () => {
+    if (arrived || !known()) return;
+    arrived = true;
+    if (!on() || !(S.sessions || []).some((s) => s.orch && !s.orch.off)) return;
+    setTimeout(() => {
+      if (typeof page !== "undefined" && page.update) page.update();
+      if (typeof drawSide === "function") { sideKey = ""; drawSide(); }
+    }, 0);
+  });
   window.addEventListener("load", () => setTimeout(function wait() { if (hub.ready && known()) prune(); else setTimeout(wait, 500); }, 2000));
 
   window.hubOrch = { on, has, line, busy, chatBox, placeholder, sheet: homeSheet, needRow, moreNeeds, crew, later, planKey, picker, runAs, runAsRow, headAct, mark: roleMark, feed, watch };
