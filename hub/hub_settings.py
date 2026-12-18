@@ -9,9 +9,10 @@ written. Access (login, origin, port and the key) is never read or written here:
 Reading is live: the file is read again whenever it changes, so a change made on the page, or by hand, applies at
 once. The rest of config.json still applies at start (hub_base.py), as it always has.
 
-One setting is kept elsewhere: whether the Dream Catcher acts on its verdicts lives in the catcher's own file
+Two settings are kept elsewhere: whether the Dream Catcher acts on its verdicts lives in the catcher's own file
 (hub_catcher.py), which the switch on its page writes. The Settings page reads and writes that same file, so there is
-one place it is kept, not two.
+one place it is kept, not two. And "Changes only from paired devices" (access_paired_only) is the running hub's own,
+in hub_access.py, beside the device list it depends on: a program that edits config.json can't turn it off.
 
 Also here: what is wrong with config.json (diagnostics), how the hub's parts are (health), what changed since the last
 version the person saw, and `server.py --check`, which prints the first two for the terminal.
@@ -181,6 +182,9 @@ SCHEMA = [
     _s("feature_crew", "features", "Crew, Map and your prompt timeline", "switch", True, help="Each session shows what Claude runs beside itself: helpers, workflows, loops, background commands and the goal, with every prompt you sent on a timeline you can go back to."),
     # ── end of features ──
 
+    # ── paired devices (hub_access.py): drawn by ui/access.js on Settings › Access, so not a schema row on any page ──
+    _s("access_paired_only", "access", "Changes only from paired devices", "switch", False, kept="access", hidden=True,
+       help="Only a paired browser can change anything. Pairing the first device turns it on."),
     _s("dream_catcher_auto", "catcher", "Act on its verdicts", "switch", False, kept="catcher",
        help="Off, it only recommends. On, it finishes the queue in your name: fixes, memory, proposals, ORG.md and Steering, the inbox."),
 ]
@@ -352,6 +356,11 @@ def check(name: str, v, others=None):
     raise Malformed(f"{label} can't be set.", name=name)
 
 
+def _paired_only() -> bool:
+    import hub_access  # its own file, under the state folder; the running hub's memory decides
+    return hub_access.on()
+
+
 def _catcher_auto() -> bool:
     import hub_catcher  # imported here: the catcher imports the hub's data, which reads these settings
     return hub_catcher.auto()
@@ -365,6 +374,9 @@ def values() -> dict:
         name = item["name"]
         if item.get("kept") == "catcher":
             out[name] = _catcher_auto()
+            continue
+        if item.get("kept") == "access":
+            out[name] = _paired_only()
             continue
         out[name] = item["default"]
         if name in held:
@@ -380,6 +392,8 @@ def value(name: str):
     item = BY_NAME[name]
     if item.get("kept") == "catcher":
         return _catcher_auto()
+    if item.get("kept") == "access":
+        return _paired_only()
     held = stored()
     if name in held:
         try:
@@ -456,7 +470,7 @@ def write(body: dict) -> dict:
         if not isinstance(raw, dict):
             raise Refused(f"{pasteable(path)} isn't a JSON object, so nothing was written.")
         held = dict(raw.get(KEY)) if isinstance(raw.get(KEY), dict) else {}
-        incoming = {k: v for k, v in body.items() if BY_NAME[k].get("kept") != "catcher"}
+        incoming = {k: v for k, v in body.items() if not BY_NAME[k].get("kept")}
         after_models = check("models", incoming["models"]) if "models" in incoming else _models_held(held)
         checked = {name: check(name, v, {"models": after_models}) for name, v in incoming.items()}
         merged = {**held, **checked}
@@ -475,6 +489,9 @@ def write(body: dict) -> dict:
                 raise Refused("The settings couldn't be written without changing something else, so nothing was written.")
             _replace(path, out)
             _cache["stamp"] = None
+    if "access_paired_only" in body:  # server.py let it through only from a paired browser, once any device is paired
+        import hub_access
+        hub_access.set_on(check("access_paired_only", body["access_paired_only"]))
     if "dream_catcher_auto" in body:
         import hub_catcher
         hub_catcher.set_auto({"auto": check("dream_catcher_auto", body["dream_catcher_auto"])})

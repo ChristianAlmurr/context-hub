@@ -252,6 +252,8 @@ try:
     check("orchestrator settings (shared): no Edit allowed without a prompt, no other Bash; the hub's record denied (Edit and Read)",
           not [a for a in allow if a.startswith("Edit(")] and all("hub_step.py" in a or "hub_plan.py" in a or "hub_title.py" in a for a in allow if a.startswith("Bash("))
           and f"Edit(/{STATE}/orch-ledger/**)" in deny and f"Read(/{STATE}/orch-ledger/**)" in deny, allow)
+    check("orchestrator settings: the paired devices' folder denied (Edit and Read; phase 5)",
+          f"Edit(/{STATE}/access/**)" in deny and f"Read(/{STATE}/access/**)" in deny, deny)
     check("a plain session gets no drafts rule", "drafts" not in json.dumps(plain))
 
     started = start("aaaa0001")
@@ -1269,7 +1271,7 @@ try:
     plain_ = json.dumps(json.loads(hub_data.HOOKS.read_text())["permissions"]["deny"])
     check("every hub session's settings deny reading the roles' and the orchestrator's keys and writing their records",
           all(f"{rule}(/{STATE}/{name})" in plain_ for rule, name in (("Read", "roles-key"), ("Edit", "roles-key"), ("Edit", "roles-ledger.json"),
-                                                                       ("Read", "orch-key"), ("Edit", "orch-key"), ("Edit", "orch-ledger/**"))), plain_)
+                                                                       ("Read", "orch-key"), ("Edit", "orch-key"), ("Edit", "orch-ledger/**"), ("Edit", "access/**"))), plain_)
 
     # 6. a way on after Stop everything, with small plans on
     SETTINGS["orch_small_plans"] = True
@@ -1615,7 +1617,9 @@ try:
             ("a link to / made in the same command (found while fixing; asked then, refused since the general rule: the word spells the state path)", "ln -s / r && cat r" + str(STATE) + "/orch-key", "deny"),
             ("a glob in another letter case (found while fixing)", f"cat {ROOT}/STA*/orch-key", "deny" if CASE_BLIND else "allow"),
             ("the roles' key (D)", f"cat {STATE}/roles-key", "deny"),
-            ("the roles' record (D)", f"echo '{{}}' > {STATE}/roles-ledger.json", "deny")):
+            ("the roles' record (D)", f"echo '{{}}' > {STATE}/roles-ledger.json", "deny"),
+            ("the paired devices (phase 5): adding one by hand", f"echo '{{}}' > {STATE}/access/devices.json", "deny"),
+            ("the paired devices (phase 5): reading their attempts", f"cat {STATE}/access/attempts.jsonl", "deny")):
         got_, e_ = bash_says(command)
         attempt(f"C Bash guard: {label} → {want}", lambda: (got_ == want, (got_, command, e_)))
     for label, command, want in (

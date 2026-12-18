@@ -1098,7 +1098,8 @@ def session_settings(base: dict, state: Path, app: Path = HERE, sid: str = None)
     deny = list(perms.get("deny") or [])
     for folder in _rule_paths(Path(state)):
         deny += [f"Edit({folder}/orch/**)", f"Edit({folder}/evidence/**)", f"Edit({folder}/orch-key)", f"Read({folder}/orch-key)",
-                 f"Edit({folder}/orch-ledger/**)", f"Read({folder}/orch-ledger/**)"]
+                 f"Edit({folder}/orch-ledger/**)", f"Read({folder}/orch-ledger/**)",
+                 f"Edit({folder}/access/**)", f"Read({folder}/access/**)"]  # paired devices (hub_access.py)
         # The session's own drafts folder: where the orchestrator and its roles write a plan, a sentence or a question as
         # a file, so the commands that hand them to hub_plan.py and hub_step.py carry only paths and never ask (an Edit
         # rule covers every file-editing tool). Only its own: another session's drafts are asked about like any file.
