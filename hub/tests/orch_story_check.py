@@ -569,6 +569,8 @@ try:
         check("PR …the orchestrator was asked to SendMessage that same agent id, with the person's message and where the log is (the log itself not in it)",
               bool(told) and f"SendMessage to {coder['id']}" in standin.last_user(told[0]) and "/prs/attach/" in standin.last_user(told[0])
               and "AssertionError" not in standin.last_user(told[0]), told and standin.last_user(told[0])[-600:])
+        # sent once the hub sees the words in the orchestrator's transcript: Claude Code writes it a moment after the model got them
+        wait(lambda: [x for x in (tracker() or {}).get("requests") or [] if x.get("state") != "queued"], 30)
         sent = (tracker() or {}).get("requests") or []
         check("PR …and the request is recorded: kind fix, through the orchestrator, sent", [(x["kind"], x.get("how"), x["state"]) for x in sent] == [("fix", "orchestrator", "sent")], sent)
 
