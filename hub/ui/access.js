@@ -77,7 +77,7 @@
   // ── The shared handler: a refusal for want of pairing, wherever it came from ──
   // The press it answers: the control pressed last (a click, Enter or Space), so the line goes under its row.
   // Its row is kept by what names it too (data-setting, data-key), so a page that drew the row again still finds it.
-  const ROWS = ".pd-dev, .set-row, .rv-row, .ro-item, .tp-item, .tp-row, .dr-change, .qrow, .hm-wait, li";
+  const ROWS = ".pd-dev, .set-row, .rv-row, .ro-item, .tp-item, .tp-row, .dr-change, .dr-acts, .applybar, .qrow, .hm-wait, li";  // .dr-acts, .applybar: a memory change on Dreams
   const rowName = (row) => (row && row.dataset ? (row.dataset.setting ? `[data-setting="${CSS.escape(row.dataset.setting)}"]` : row.dataset.key ? `[data-key="${CSS.escape(row.dataset.key)}"]` : "") : "");
   const notePress = (e) => {
     const t = e.target && e.target.closest && e.target.closest("button, a, [role=switch], [role=button], input, select, textarea");

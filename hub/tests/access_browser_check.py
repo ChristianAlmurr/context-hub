@@ -590,6 +590,17 @@ try:
     c = look("#/settings/sessions", "!!document.querySelector('[data-key=pd-need-settings]')")
     check("…every other Settings page has it under its lead", "settings can be read here, not changed" in text(c, "[data-key=pd-need-settings]"))
     br.close(c)
+    # A memory change on Dreams: its press is in the card's .dr-acts or the .applybar; the refusal's line goes under it, not
+    # at the top of the page (decision 174). Drawn here as the page draws them, and sent a write the hub refuses.
+    c = look("#/", "!!document.querySelector('#view .rv-line')")
+    c.js("""(() => { const card = hubKit.h('section', { class: 'rv-sheet dr-card' }, hubKit.h('p', {}, 'One change'), hubKit.h('div', { class: 'dr-acts' }, hubKit.h('button', { class: 'btn', type: 'button', 'data-key': 'probe-yes', onclick: () => fetch('/api/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: '{}' }) }, 'Do it')));
+      document.getElementById('view').append(card, hubKit.h('div', { class: 'applybar' }, hubKit.h('button', { class: 'btn', type: 'button', 'data-key': 'probe-apply', onclick: () => fetch('/api/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: '{}' }) }, 'Apply'))); })()""")
+    for key, place in (("probe-yes", ".dr-acts"), ("probe-apply", ".applybar")):
+        c.js(f"(() => {{ const b = document.querySelector('[data-key={key}]'); b.focus(); b.dispatchEvent(new PointerEvent('pointerdown', {{ bubbles: true }})); b.click(); }})()")  # the page's own bar may sit over the card here
+        check(f"a memory change on Dreams refused ({place}): the line goes right under the pressed control, the focus on Pair this browser",
+              c.wait(f"(() => {{ const n = document.querySelector('[data-key=pd-need-after]')?.closest('.pd-need-box'); return !!n && !!n.previousElementSibling && n.previousElementSibling.matches('{place}') && document.activeElement?.dataset?.key === 'pd-need-pair'; }})()", 5),
+              [c.js("document.querySelector('[data-key=pd-need-after]')?.closest('.pd-need-box')?.previousElementSibling?.className"), focus_key(c)])
+    br.close(c)
     c = look("#/settings/sessions", "[...document.querySelectorAll('.set-row')].some(r => r.innerText.includes('Give each session its own worktree'))")
     c.js("[...document.querySelectorAll('.set-row')].find(r => r.innerText.includes('Give each session its own worktree')).querySelector('.switch, [role=switch]').setAttribute('data-test', 'press')")
     c.click("[data-test=press]")
