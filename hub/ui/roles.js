@@ -462,7 +462,7 @@
   const warnings = (id, d, e) => {
     const out = [];
     if (d.outside) out.push(failLine(d.outside, null), h("div", { class: "fail-line", style: "box-shadow:none;padding-top:0;margin-top:-8px" },
-      /can't be used|its file is gone|none of its versions/.test(d.outside) ? null : h("button", { type: "button", class: "btn", "data-key": "ro-keep", textContent: "Keep it as a new version", onclick: once("Keeping…", async () => { const a = await post(`/api/roles/${encodeURIComponent(id)}/keep`); afterWrite(id, a); }) }),
+      !(d.outside_can ? d.outside_can.keep : !/can't be used|its file is gone|none of its versions/.test(d.outside)) ? null : h("button", { type: "button", class: "btn", "data-key": "ro-keep", textContent: "Keep it as a new version", onclick: once("Keeping…", async () => { const a = await post(`/api/roles/${encodeURIComponent(id)}/keep`); afterWrite(id, a); }) }),
       d.history && d.history[0] ? h("button", { type: "button", class: "btn", "data-key": "ro-back-out", textContent: `Go back to version ${d.version}`, onclick: once("Going back…", async () => { const a = await post(`/api/roles/${encodeURIComponent(id)}/back`, { version: d.version, base: d.version }); afterWrite(id, a); }) }) : null));
     // A role no session can run (hub_roles._usable): said once, unless the change made outside already says it.
     if (d.unusable && !(d.outside || "").includes(d.unusable)) out.push(h("div", { class: "or-warn", "data-key": "ro-unusable", role: "alert" }, icon("warn"), h("span", {}, `No session can start as this role. ${d.unusable}`)));
