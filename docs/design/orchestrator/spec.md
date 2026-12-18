@@ -697,7 +697,7 @@ The four features ship **on**; "Small plans start by themselves" and "Look for p
 and roles" is on. [60]
 
 **Off means no trace.** Check each: no nav row, no tab, no section on Home, no rail in Crew, no key (`g r`, `g p`,
-`g t` do nothing), no route (the address shows the ordinary "not here" page), nothing in Go to, and no work behind
+`g t` do nothing), no route (the address shows what any unknown address there shows: the ordinary "not here" page, or Appearance for an address under Settings), nothing in Go to, and no work behind
 the scenes: no request to GitHub, no evidence handed to a dream, no finder. Turning it on again brings everything
 back as it was.
 

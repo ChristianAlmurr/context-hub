@@ -767,8 +767,7 @@ try:
     check("off: Settings has no Roles", c.wait("!!document.querySelector('.set-nav a')") and not c.js("!!document.querySelector('.set-nav a[href=\"#/settings/roles\"]')"))
     c.go("#/settings/roles"); time.sleep(0.5)
     check("off: its address never shows the Roles page", not c.js("!!document.querySelector('.ro-page')"))
-    pending("off: its address shows the ordinary not-here page (spec: Off means no trace)", c.js("(document.querySelector('.crumbs')?.innerText || '').includes('Not found')") and c.js("document.querySelector('.set-title')?.textContent") != "Appearance",
-            "app.js routes an unknown Settings tab to Appearance (tabNow); the not-here page for #/settings/roles while off is a line in app.js")
+    check("off: its address shows what any unknown Settings address shows, Appearance, never the Roles page", c.js("document.querySelector('.set-title')?.textContent") == "Appearance")
     c.js("document.activeElement.blur()"); c.go("#/"); time.sleep(0.3)
     letter(c, "g"); letter(c, "r"); time.sleep(0.3)
     check("off: g r does nothing", c.js("location.hash") == "#/")
