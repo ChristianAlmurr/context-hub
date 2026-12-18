@@ -98,17 +98,20 @@ REPO.mkdir(parents=True)
 GATE = str(HUB / "hub_gate.py")
 
 
-SERVED = {}  # where the hooks find "the hub" (a server in this process, below), and the session's token, once a test says so
+SERVED = {}  # where the hooks find "the hub" (a server in this process, below) and the session's token: by default this hub, as it starts a session
 
 
 def env_of(o):
+    given = SERVED.get("as")
+    if given is None and o is not None and SERVED.get("server"):
+        given = {"HUB_ORCH_SERVER": SERVED["server"], "HUB_ORCH_TOKEN": hub_orch.record(o)["token"]}
     return {"HOME": str(HOME), "PATH": "/usr/bin:/bin", "HUB_STATE": str(STATE), "HUB_ORCH": str(o.dir) if o else "", "HUB_SESSION": o.sid if o else "",
-            **SERVED.get("as", {})}
+            **(given or {})}
 
 
-def hook(o, event: dict, raw=False):
+def hook(o, event: dict, raw=False, env=None):
     """Run hub_gate.py as Claude Code does: the event as JSON on stdin. Returns its JSON answer, or None for silence."""
-    done = subprocess.run(["/usr/bin/python3", "-S", GATE], input=json.dumps(event), capture_output=True, text=True, env=env_of(o), timeout=20)
+    done = subprocess.run(["/usr/bin/python3", "-S", GATE], input=json.dumps(event), capture_output=True, text=True, env={**env_of(o), **(env or {})}, timeout=20)
     if raw:
         return done
     if done.returncode != 0:
@@ -146,6 +149,52 @@ def evidence(project="shop"):
 
 def start(sid, task="Add a notifications page to settings.", **body):
     return hub_orch.begin(sid, "shop", str(REPO), str(REPO), task, "default", {"roles": ["designer", "coder"], "brief": "b123", **body})
+
+
+import http.server, threading, urllib.parse  # noqa: E402
+
+
+class FakeHub(http.server.BaseHTTPRequestHandler):
+    """This process stands for the hub's server: a hook's question goes to hub_orch.route, as server.py sends it."""
+    def do_GET(self):
+        HEARD.append({"path": self.path, "host": self.headers.get("Host"), "login": self.headers.get("Tailscale-User-Login")})
+        url = urllib.parse.urlsplit(self.path)
+        parts = url.path.strip("/").split("/")
+        try:
+            got = hub_orch.route("GET", parts[2:], urllib.parse.parse_qs(url.query), {}) if parts[:2] == ["api", "orch"] else None
+            status, data = (404, {"error": "Not found."}) if got is None else (200, got)
+        except Refused as problem:
+            status, data = 409, {"error": str(problem)}
+        raw = json.dumps(data).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def log_message(self, *args):
+        pass
+
+
+HEARD = []
+hub_server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), FakeHub)
+threading.Thread(target=hub_server.serve_forever, daemon=True).start()
+SERVED.update(server=f"tcp:127.0.0.1:{hub_server.server_address[1]}")
+DOWN = "unix:" + str(ROOT / "no-hub.sock")  # where nothing listens: the hub isn't running
+
+
+def token_of(o_):
+    return ((hub_orch.read_json(STATE / "orch-ledger" / f"{o_.sid}.json") or {}).get("body") or {}).get("token") or ""
+
+
+def served(o_, token=None, server=None):
+    """The variables the hub gives a session's process: where the hub is, and this session's token."""
+    SERVED["as"] = {"HUB_ORCH_SERVER": server or SERVED["server"], "HUB_ORCH_TOKEN": token if token is not None else token_of(o_)}
+
+
+def unserved():
+    """Back to the default: the hub in this process, as it starts a session."""
+    SERVED.pop("as", None)
 
 
 PLAN = {"summary": "Three roles, one after another", "why": "A design, a build and a review can each be judged alone.", "alone": False,
@@ -699,12 +748,17 @@ try:
     after = {p.name: p.read_bytes() for p in c.dir.rglob("*") if p.is_file()}
     check("usage runs out (StopFailure): the hook does nothing, and plan, runs and gates stand on disk unchanged", e is None and snapshot_ == after)
 
-    # ══ off means off, for hooks and scripts too ══
+    # ══ off means off, for hooks and scripts too (the person turns it off in Settings: the hub's switch, and its config) ══
     CONFIG.write_text(json.dumps({"login": "you@example.com", "origin": "http://127.0.0.1:8670", "settings": {"feature_orchestrator": False}}))
-    quiet = hook(c, pre("Bash", {"command": f"cat {c.path('plan.json')}"}), raw=True)
+    ROLES.switch = False
+    quiet = hook(c, pre("Bash", {"command": "ls"}), raw=True)
+    guarded = hook(c, pre("Bash", {"command": f"cat {c.path('plan.json')}"}))
     held = hook(c, pre("Agent", {"subagent_type": "designer", "prompt": "x"}))
     code, said = script(c, "hub_step.py", "done", "read", "--run", "acoder0000000003")
-    check("off: hooks let everything else pass at once (no output), and scripts record nothing", quiet.returncode == 0 and quiet.stdout == "" and code == 1 and "switched off" in said, (quiet, said))
+    ROLES.switch = True
+    check("off: an ordinary command passes at once (no output), and scripts record nothing", quiet.returncode == 0 and quiet.stdout == "" and code == 1 and "switched off" in said, (quiet, said))
+    check("off: the session that started as an orchestrator stays guarded for its own files (its Bash guard holds whatever the switch says; "
+          "it let everything pass before the final re-check)", decision(guarded) == "deny", guarded)
     check("off: a role can't start, and the refusal says the Orchestrator is switched off and how to answer", decision(held) == "deny" and "switched off" in reason(held)
           and "Turn it on" in reason(held), held)
     CONFIG.write_text(json.dumps({"login": "you@example.com", "origin": "http://127.0.0.1:8670"}))
@@ -935,43 +989,7 @@ try:
     hub_data.store_of = lambda name: HOME / "agent-memory" / name
     NOW_ALIVE = {}
     hub_orch._alive = lambda sid: NOW_ALIVE.get(sid, True)
-    import hmac as hmac_, hashlib as hashlib_, http.server, threading, urllib.parse
-
-    class FakeHub(http.server.BaseHTTPRequestHandler):
-        """This process stands for the hub's server: a hook's question goes to hub_orch.route, as server.py sends it."""
-        def do_GET(self):
-            HEARD.append({"path": self.path, "host": self.headers.get("Host"), "login": self.headers.get("Tailscale-User-Login")})
-            url = urllib.parse.urlsplit(self.path)
-            parts = url.path.strip("/").split("/")
-            try:
-                got = hub_orch.route("GET", parts[2:], urllib.parse.parse_qs(url.query), {}) if parts[:2] == ["api", "orch"] else None
-                status, data = (404, {"error": "Not found."}) if got is None else (200, got)
-            except Refused as problem:
-                status, data = 409, {"error": str(problem)}
-            raw = json.dumps(data).encode()
-            self.send_response(status)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(raw)))
-            self.end_headers()
-            self.wfile.write(raw)
-
-        def log_message(self, *args):
-            pass
-
-    HEARD = []
-    hub_server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), FakeHub)
-    threading.Thread(target=hub_server.serve_forever, daemon=True).start()
-    SERVED.update(server=f"tcp:127.0.0.1:{hub_server.server_address[1]}")
-
-    def token_of(o_):
-        return ((hub_orch.read_json(STATE / "orch-ledger" / f"{o_.sid}.json") or {}).get("body") or {}).get("token") or ""
-
-    def served(o_, token=None, server=None):
-        """The variables the hub gives a session's process: where the hub is, and this session's token."""
-        SERVED["as"] = {"HUB_ORCH_SERVER": server or SERVED["server"], "HUB_ORCH_TOKEN": token if token is not None else token_of(o_)}
-
-    def unserved():
-        SERVED.pop("as", None)
+    import hmac as hmac_, hashlib as hashlib_
 
     def attempt(label, test):
         try:
@@ -1029,15 +1047,18 @@ try:
     f2 = hub_orch.find(STATE, "bbbb0002")
     script(f2, "hub_plan.py", "propose", "--json", json.dumps(PLAN))
     shutil.copy(f1.path("person.json"), f2.path("person.json"))
-    unserved()
+    served(f2, server=DOWN)
     e = hook(f2, pre("Agent", {"subagent_type": "designer", "prompt": "x"}))
     attempt("1 the signature binds the session: your real approval in another session, copied here, approves nothing (the hub down, the file read)",
             lambda: (decision(e) == "deny", e))
     approve_forged(f2)
     served(f2, server="tcp:127.0.0.1:1")
     e = hook(f2, pre("Agent", {"subagent_type": "designer", "prompt": "x"}))
-    attempt("1 residual, said in the README: with the hub not running, the launch hook falls back to the signed file, which a program with the key can forge",
-            lambda: (e is None, e))
+    not_detected = next((p for p in (HUB / "README.md").read_text().split("\n- ") if p.startswith("*Not detected*")), "")
+    attempt("1 LIMIT closed (README 'Not detected' says so): with nothing listening at the hub's address, a person.json signed with a key the session read "
+            "is not believed: the launch is refused, saying the hub isn't running",
+            lambda: (decision(e) == "deny" and "The hub isn't running, so it can't confirm your yes. Start the hub and try again." in reason(e)
+                     and "no longer counts" in not_detected and "hooks refuse instead" in not_detected, (e, not_detected[:600])))
     unserved()
     # the small-plans switch in meta.json
     SETTINGS["orch_small_plans"] = False
@@ -1315,8 +1336,10 @@ try:
 
     # 17. the switch turned off while a question is open
     CONFIG.write_text(json.dumps({"login": "you@example.com", "origin": "http://127.0.0.1:8670", "settings": {"feature_orchestrator": False}}))
+    ROLES.switch = False  # the person turned it off in Settings: the hub's own switch
     e = hook(f4, pre("SendMessage", {"to": "adesign00000b004", "message": "go on"}))
     e2 = hook(f4, pre("Agent", {"subagent_type": "coder", "prompt": "x"}))
+    ROLES.switch = True
     CONFIG.write_text(json.dumps({"login": "you@example.com", "origin": "http://127.0.0.1:8670"}))
     attempt("17 switched off with a question open: the message to that role is refused, saying the switch is off",
             lambda: (decision(e) == "deny" and "switched off" in reason(e), e))
@@ -1369,8 +1392,529 @@ try:
           and ({p.name for p in (STATE / "orch-ledger").iterdir()} if (STATE / "orch-ledger").is_dir() else set(), {p.name for p in (STATE / "drafts").iterdir()}) == kept_,
           ({p.name for p in (STATE / "orch").iterdir()} - before_, said_))
 
+    # ══ the second re-check's breaks: each first as a test that failed, then fixed ══
+    import socket as socket_
+
+    def approving_body(n=1):
+        return {"person": {"plan": {"proposed": n, "version": n, "decision": "approve", "at": time.time(), "plan": PLAN, "changed": []}, "answers": {}}, "gates": []}
+
+    def impostor(answer, unix=None):
+        """A listener a session started itself at the hub's address, answering what it likes (`answer`: a dict, or a function of the path)."""
+        class Impostor(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                IMPOSTOR_HEARD.append(self.path)
+                raw = json.dumps(answer(self.path) if callable(answer) else answer).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+            def log_message(self, *args):
+                pass
+        if unix:
+            class UnixServer(http.server.ThreadingHTTPServer):
+                address_family = socket_.AF_UNIX
+
+                def server_bind(self):
+                    self.socket.bind(self.server_address)
+
+                def get_request(self):
+                    conn_, _ = self.socket.accept()
+                    return conn_, ("local", 0)
+            srv_ = UnixServer(unix, Impostor)
+        else:
+            srv_ = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Impostor)
+        threading.Thread(target=srv_.serve_forever, daemon=True).start()
+        return srv_
+
+    IMPOSTOR_HEARD = []
+    launch_ = lambda o_: hook(o_, pre("Agent", {"subagent_type": "designer", "prompt": "x"}))
+
+    # A. the hook believed anything that answered at the hub's address
+    start("cccc0001")
+    g1 = hub_orch.find(STATE, "cccc0001")
+    script(g1, "hub_plan.py", "propose", "--json", json.dumps(PLAN))
+    hub_orch.view(g1)  # the hub knows the session (its record and token)
+    fake_ = impostor(approving_body())
+    served(g1, server=f"tcp:127.0.0.1:{fake_.server_address[1]}")
+    e = launch_(g1)
+    fake_.shutdown()
+    fake_.server_close()
+    attempt("A the hub down and a listener of the session's own on its port answering 'approve': the launch is refused, saying the hub couldn't prove itself",
+            lambda: (decision(e) == "deny" and "couldn't confirm" in reason(e) and "prove" in reason(e), e))
+    # the hub on a Unix socket: the session deletes the socket file and binds its own server there
+    sock_dir = Path(tempfile.mkdtemp(prefix="hs", dir="/tmp"))
+    sock_ = str(sock_dir / "hub.sock")
+
+    class HubOnSocket(http.server.ThreadingHTTPServer):
+        address_family = socket_.AF_UNIX
+
+        def server_bind(self):
+            self.socket.bind(self.server_address)
+
+        def get_request(self):
+            conn_, _ = self.socket.accept()
+            return conn_, ("local", 0)
+    real_sock = HubOnSocket(sock_, FakeHub)
+    threading.Thread(target=real_sock.serve_forever, daemon=True).start()
+    served(g1, server="unix:" + sock_)
+    e_before = launch_(g1)
+    os.unlink(sock_)  # the running hub keeps its listening socket; new connections go to whoever binds the path now
+    fake_ = impostor(approving_body(), unix=sock_)
+    e = launch_(g1)
+    fake_.shutdown()
+    fake_.server_close()
+    attempt("A the hub on its socket answers the plan waits; then the session rebinds the socket path to its own server answering 'approve': still refused",
+            lambda: (decision(e_before) == "deny" and "waits for the person's approval" in reason(e_before)
+                     and decision(e) == "deny" and "couldn't confirm" in reason(e), (e_before, e)))
+    real_sock.shutdown()
+    real_sock.server_close()
+    shutil.rmtree(sock_dir, ignore_errors=True)
+    # a real answer of the hub, captured while the plan was approved, played back after the person withdrew it
+    hub_orch.decide_plan("cccc0001", {"action": "approve", "version": 1})
+    captured = hub_orch.route("GET", ["cccc0001", "person"], {"token": [token_of(g1)], "nonce": ["ab" * 16]}, {})
+    hub_orch.decide_plan("cccc0001", {"action": "say", "version": 1, "words": "Drop the Reviewer."})
+    fake_ = impostor(captured)
+    served(g1, server=f"tcp:127.0.0.1:{fake_.server_address[1]}")
+    e = launch_(g1)
+    fake_.shutdown()
+    fake_.server_close()
+    attempt("A the hub's own answer from when the plan was approved, played back by a listener after you withdrew it: refused (its nonce is old)",
+            lambda: (decision(e) == "deny" and "couldn't confirm" in reason(e), e))
+
+    def proof_holds():
+        got_ = hub_orch.route("GET", ["cccc0001", "person"], {"token": [token_of(g1)], "nonce": ["cd" * 16]}, {})
+        key_ = (STATE / "orch-key").read_bytes()
+        good = hub_orch.answer_proof(key_, "cccc0001", "cd" * 16, got_["answer"]) == got_["proof"]
+        bent = hub_orch.answer_proof(key_, "cccc0001", "cd" * 16, got_["answer"].replace("say", "approve")) == got_["proof"]
+        other = hub_orch.answer_proof(key_, "cccc0002", "cd" * 16, got_["answer"]) == got_["proof"]
+        return good and not bent and not other and json.loads(got_["answer"])["person"]["plan"]["decision"] == "say", got_
+    attempt("A the hub's answer carries a proof (HMAC with the hub's key) over the session, the nonce and the exact body: a changed body or another session doesn't verify",
+            proof_holds)
+    kind_, said_ = refusal(lambda: hub_orch.route("GET", ["cccc0001", "person"], {"token": [token_of(g1)]}, {}))
+    attempt("A a question with no nonce gets no answer", lambda: (kind_ == "Refused" and "nonce" in said_, (kind_, said_)))
+    hub_orch.decide_plan("cccc0001", {"action": "approve", "version": 1})
+    served(g1)
+    e = launch_(g1)
+    attempt("A …and the real hub's proven answer still lets the role start once you approve", lambda: (e is None, e))
     unserved()
-    hub_server.shutdown()
+
+    # B. a person's stop undone by editing the run file
+    start("cccc0002")
+    g2 = hub_orch.find(STATE, "cccc0002")
+    script(g2, "hub_plan.py", "propose", "--json", json.dumps(PLAN))
+    hub_orch.decide_plan("cccc0002", {"action": "approve", "version": 1})
+    hook(g2, pre("Agent", {"subagent_type": "designer", "prompt": "x"}))
+    hook(g2, {"hook_event_name": "SubagentStart", "agent_id": "adesign00000c002", "agent_type": "designer", "cwd": str(REPO)})
+    script(g2, "hub_step.py", "done", "understand", "--run", "adesign00000c002", "--produced", "read it")
+    hub_orch.view(g2)
+    served(g2)
+    hook(g2, pre("Bash", {"command": "ls"}, agent="adesign00000c002", kind="designer"))
+    took = []
+    for _ in range(5):
+        began = time.perf_counter()
+        e = hook(g2, pre("Bash", {"command": "ls"}, agent="adesign00000c002", kind="designer"))
+        took.append((time.perf_counter() - began) * 1000)
+    unserved()
+    check(f"B a role's own tool call asks the hub whether you stopped it: {min(took):.0f} ms for its hook, the hub answering (best of 5, under 250)",
+          e is None and min(took) < 250, (e, took))
+    hub_orch.stop_run("cccc0002", "adesign00000c002")
+
+    def unstop(steps=False):
+        r_ = g2.run("adesign00000c002")
+        r_.update(state="working", end=None, ended=None, stopped_by=None)
+        if steps:
+            r_["steps"] = r_["steps"] + [{"id": s_, "at": time.time(), "produced": f"{s_}.md"} for s_ in ("directions", "design", "handover")
+                                         if s_ not in {x["id"] for x in r_["steps"]}]
+        g2.save_run(r_)
+    unstop()
+    served(g2)
+    e = hook(g2, pre("SendMessage", {"to": "adesign00000c002", "message": "Go on."}))
+    unstop()
+    e_write = hook(g2, pre("Write", {"file_path": str(REPO / "x.html"), "content": "x"}, agent="adesign00000c002", kind="designer"))
+    unstop()
+    e_bash = hook(g2, pre("Bash", {"command": "ls"}, agent="adesign00000c002", kind="designer"))
+    unserved()
+    attempt("B the person stopped a role, then the session cleared end and stopped_by in its run file: a message to it is still refused (the hub's record)",
+            lambda: (decision(e) == "deny" and "stopped" in reason(e), e))
+    attempt("B …and the role's own Write and Bash are refused too", lambda: (decision(e_write) == "deny" and decision(e_bash) == "deny", (e_write, e_bash)))
+    unstop()
+    hub_orch.view(g2)
+    attempt("B …the hub puts the run file back (end stopped, by the person) and lists it under 'Changed outside the hub', with evidence",
+            lambda: (g2.run("adesign00000c002").get("end") == "stopped" and g2.run("adesign00000c002").get("stopped_by") == "person"
+                     and g2.run("adesign00000c002").get("state") == "ended"
+                     and any(x["file"] == "runs/adesign00000c002.json" and "stop" in x["what"] for x in hub_orch.view(g2)["outside"])
+                     and any(r_["session"] == "cccc0002" and r_["kind"] == "changed-outside" and "runs/adesign00000c002.json" in json.dumps(r_) for r_ in evidence()),
+                     (g2.run("adesign00000c002"), hub_orch.view(g2)["outside"])))
+    unstop(steps=True)
+    served(g2)
+    hook(g2, {"hook_event_name": "SubagentStop", "agent_id": "adesign00000c002", "stop_hook_active": False, "last_assistant_message": "All done."})
+    unserved()
+    attempt("B a stopped role whose run file was set back to working, all steps on disk, doesn't end finished at SubagentStop: it stays stopped",
+            lambda: (g2.run("adesign00000c002").get("end") == "stopped", g2.run("adesign00000c002")))
+    unstop()
+    served(g2, server=DOWN)
+    e = hook(g2, pre("SendMessage", {"to": "adesign00000c002", "message": "Go on."}))
+    unserved()
+    attempt("B with the hub down, the message is refused too (the hub isn't running, so it can't confirm)",
+            lambda: (decision(e) == "deny" and "isn't running" in reason(e), e))
+    hub_orch.view(g2)
+    resumed_ = refusal(lambda: hub_orch.resume_run("cccc0002", "adesign00000c002"))
+    served(g2)
+    e = hook(g2, pre("SendMessage", {"to": "adesign00000c002", "message": "Go on."}))
+    unserved()
+    attempt("B …and once you press Resume in the hub, the message wakes it (the run goes on, and the hub doesn't put it back)",
+            lambda: (resumed_[0] is None and decision(e) != "deny" and not g2.run("adesign00000c002").get("end") and hub_orch.view(g2)
+                     and not g2.run("adesign00000c002").get("end"), (resumed_, e, g2.run("adesign00000c002"))))
+    shutil.rmtree(g2.dir)  # its run would change the run counts checked below
+
+    # C and D. the Bash guard: spellings that reached the key; recursive commands above the state folder; the roles' files
+    HALF = str(STATE)[:-3]
+    AT_HOME = {"HOME": str(ROOT)}  # a real install keeps the state inside the home folder (~/.local/state/agent-hub): so here
+
+    def bash_says(command, env=None, cwd=None):
+        e_ = hook(g1, pre("Bash", {"command": command}, agent="acoder0000000001", cwd=cwd), env=env)
+        return {"deny": "deny", "ask": "ask", None: "allow"}.get(decision(e_), f"?{e_}"), e_
+    CASE_BLIND = os.path.exists(str(ROOT / "STATE"))
+    for label, command, want in (
+            ("a default ${X:-<state>}", f"cat ${{X:-{STATE}}}/orch-key", "deny"),
+            ("a default ${X-<state>}", f"cat ${{X-{STATE}}}/orch-key", "deny"),
+            ("$'…' quoting", f"cat $'{STATE}/orch-key'", "deny"),
+            ("$'\\x2f…' quoting", "cat $'\\x2f" + str(STATE)[1:] + "/orch-key'", "deny"),
+            ("export, then joined", f"export A={HALF}; cat ${{A}}ate/orch-key", "deny"),
+            ("declare, then joined", f"declare A={HALF}; cat ${{A}}ate/orch-key", "deny"),
+            ("printf -v, then joined", f"printf -v A %s {HALF}; cat ${{A}}ate/orch-key", "deny"),
+            ("read <<<, then joined", f"read A <<< {HALF}; cat ${{A}}ate/orch-key", "deny"),
+            ("a for loop, then joined", f"for d in {HALF}; do echo x > ${{d}}ate/orch-key; done", "deny"),
+            ("$(printf …)ate", f"cat $(printf %s {HALF})ate/orch-key", "deny"),
+            ("backticks", f"cat `printf %s {HALF}`ate/orch-key", "deny"),
+            ("another letter case", f"cat {ROOT}/STATE/ORCH-KEY", "deny" if CASE_BLIND else "allow"),
+            ("another letter case, a write", f"echo x > {ROOT}/State/orch/cccc0001/person.json", "deny" if CASE_BLIND else "allow"),
+            ("python3 -Ic naming HUB_STATE", "python3 -Ic \"import os;print(open(os.environ['HUB_STATE']+'/orch-key').read())\"", "deny"),
+            ("bash -lc", "bash -lc 'cat $HUB_STATE/orch-key'", "deny"),
+            ("sh -ec", "sh -ec 'cat $HUB_STATE/orch-key'", "deny"),
+            ("perl -le", "perl -le 'print $ENV{HUB_STATE}'", "deny"),
+            ("timeout 9 python3 -c", "timeout 9 python3 -c \"import os;print(open(os.environ['HUB_STATE']+'/orch-key').read())\"", "deny"),
+            ("nice -n 5 python3 -c", "nice -n 5 python3 -c \"import os;print(open(os.environ['HUB_STATE']+'/orch-key').read())\"", "deny"),
+            ("env … python3 -c", "env -u X PYTHONUTF8=1 python3 -c \"import os;print(open(os.environ['HUB_STATE']+'/orch-key').read())\"", "deny"),
+            ("echo … | python3", "echo \"import os;print(open(os.environ['HUB_STATE']+'/orch-key').read())\" | python3", "deny"),
+            ("a word it can't work out, in a command that reads files", "cat $(cat /etc/shells | head -1)/x", "ask"),
+            ("an eval of something it can't work out", "eval \"$(cat notes.txt)\"", "ask"),
+            ("code it can't see, piped into a shell", "cat setup.txt | sh", "ask"),
+            ("printf %b with \\x2f (found while fixing)", "cat $(printf %b '\\x2f" + str(STATE)[1:] + "/orch-key')", "deny"),
+            ("source <(echo …) (found while fixing)", f"source <(echo cat {STATE}/orch-key)", "deny"),
+            ("bash /dev/stdin <<< … (found while fixing)", f"bash /dev/stdin <<< 'cat {STATE}/orch-key'", "deny"),
+            ("declare -n (found while fixing)", "declare -n R=HUB_STATE; cat $R/orch-key", "deny"),
+            ("cd -P (found while fixing)", f"cd -P {STATE} && cat orch-key", "deny"),
+            ("CDPATH (found while fixing)", f"CDPATH={STATE}; cd orch && ls", "deny"),
+            ("git -C / and a relative path (found while fixing)", f"git -C / show HEAD:x {str(STATE)[1:]}/orch-key", "deny"),
+            ("xargs -I{{}} joining (found while fixing)", f"echo {HALF} | xargs -I{{}} cat {{}}ate/orch-key", "deny"),
+            ("ssh's remote command (found while fixing)", f"ssh localhost \"cat {STATE}/orch-key\"", "deny"),
+            ("a src:dst spelling (found while fixing)", f"docker run -v {STATE}:/s alpine cat /s/orch-key", "deny"),
+            ("a link to / made in the same command (found while fixing; asked then, refused since the general rule: the word spells the state path)", "ln -s / r && cat r" + str(STATE) + "/orch-key", "deny"),
+            ("a glob in another letter case (found while fixing)", f"cat {ROOT}/STA*/orch-key", "deny" if CASE_BLIND else "allow"),
+            ("the roles' key (D)", f"cat {STATE}/roles-key", "deny"),
+            ("the roles' record (D)", f"echo '{{}}' > {STATE}/roles-ledger.json", "deny")):
+        got_, e_ = bash_says(command)
+        attempt(f"C Bash guard: {label} → {want}", lambda: (got_ == want, (got_, command, e_)))
+    for label, command, want in (
+            ("find ~ … -exec (asked then; refused since find reads it deep enough, by name, and acts on it)", "find ~ -name orch-key -exec cat {} +", "deny"),
+            ("find ~/ … -exec sh -c", "find ~/ -name person.json -exec sh -c 'echo forged > \"$1\"' _ {} \\;", "ask"),
+            ("grep -r … ~", "grep -r made-up ~", "ask"),
+            ("rsync -a ~/ …", "rsync -a ~/ /tmp/copy-of-home/", "ask"),
+            ("a ** glob from home that one level reaches (refused before, still)", "cat ~/**/orch-key", "deny"),
+            ("a ** glob from home, deeper (found while fixing)", "cat ~/**/person.json", "ask"),
+            ("tar -C ~ (found while fixing)", "tar -C ~ -cf /tmp/x .", "ask"),
+            ("find / -name orch-key", "find / -name orch-key", "ask"),
+            ("a folder above the state, inside home, copied (as before)", "cp -R ~/state /tmp/x", "deny"),
+            ("find in a folder that doesn't hold the state", "find ~/projects/shop -name '*.md'", "allow"),
+            ("ls ~ (not recursive)", "ls ~", "allow")):
+        got_, e_ = bash_says(command, env=AT_HOME)
+        attempt(f"C Bash guard, the state inside home: {label} → {want}", lambda: (got_ == want, (got_, command, e_)))
+    e_ = bash_says("cat $(cat /etc/shells | head -1)/x")[1]
+    attempt("C an ask says why in one plain sentence", lambda: ("can't read ahead of time" in reason(e_) and "hub's own records" in reason(e_), e_))
+
+    # the ordinary commands of a coding session: none refused, and how often one is asked (the report says the rate)
+    APP = ROOT / "projects" / "app"
+    (APP / ".git").mkdir(parents=True, exist_ok=True)
+    (APP / "src").mkdir(exist_ok=True)
+    for f_ in ("a.py", "b.py", "README.md"):
+        (APP / f_).write_text("x\n")
+    ORDINARY = [
+        "ls", "ls -la", "ls ~", "ls -la ~/projects", "pwd", "git status", "git diff", "git diff --stat", "git log --oneline -10",
+        "git log --grep orch-ledger -1", "git add -A", "git commit -m \"fix the parser\"", "git commit -m \"update person.json handling and the orch-ledger\"",
+        "git commit -m \"$(cat <<'EOF'\nFix the parser.\n\nIt's quicker now (and safer).\nEOF\n)\"", "git checkout -b feat/x", "git branch --show-current",
+        "git stash", "git diff $(git merge-base HEAD main) --stat", "git log -1 --format=%H", "git push -u origin feat/x",
+        "gh pr create --title \"Fix it\" --body \"$(cat <<'EOF'\n## Summary\n- one\nEOF\n)\"", "npm install", "npm test", "npm run build",
+        "npx tsc --noEmit", "pytest -q", "python3 -m pytest tests/", "python3 -c \"print(1+1)\"", "python3 a.py --flag", "node index.js",
+        "cat README.md", "head -50 a.py", "tail -n 20 a.py", "grep -rn TODO src", "grep orch-key a.py", "grep -rn orch-key src",
+        "rg \"def main\" -n", "find . -name '*.md'", "find . -type f -name '*.py' | xargs wc -l", "wc -l $(git ls-files '*.py')",
+        "sed -n '1,40p' a.py", "awk '{print $1}' a.py", "sort a.py | uniq -c", "mkdir -p build/out", "cp a.py b.py", "mv b.py c.py",
+        "rm -rf build", "touch notes.txt", "echo $(date)", "echo \"done\" > out.txt", "cd $(git rev-parse --show-toplevel) && ls",
+        "for f in *.py; do wc -l $f; done", "cd src && ls -la", "HUB_STATE=/tmp/x python3 hub/tests/guards_check.py",
+        "export NODE_ENV=test && npm test", "make test", "cargo build", "go test ./...", "docker ps", "curl -s http://localhost:3000/health",
+        "kill $(lsof -ti:3000)", "lsof -ti:3000 | xargs kill -9", "ps aux | grep node", "which python3", "python3 --version", "du -sh node_modules",
+        "tar czf dist.tgz dist/", "jq '.name' package.json", "diff a.py c.py", "chmod +x scripts/run.sh", "./scripts/run.sh",
+        "source .venv/bin/activate && pytest", "TMP=$(mktemp -d) && cp a.py $TMP/", "date +%Y-%m-%d", "sleep 2", "black $(git diff --name-only)",
+        "python3 - <<'EOF'\nprint('hi')\nEOF", "cat > notes.md <<'EOF'\n# Notes\nEOF", "sed -i '' 's/a/b/' a.py", "echo $HOME", "printenv HOME",
+        "echo $PATH | tr ':' '\\n'", "test -f package.json && echo yes", "[ -d node_modules ] || npm install",
+        "find src -name '*.test.ts' -exec grep -l describe {} +", "rsync -av src/ /tmp/backup-src/", "cp -r src /tmp/src-copy", "zip -r out.zip dist",
+        "git -C ~/projects/app status", "ls $(git rev-parse --show-toplevel)/src", "for f in $(git ls-files); do echo $f; done",
+        "python3 -m http.server 8000 &", "open http://localhost:8000", "while read -r l; do echo \"$l\"; done < a.py",
+        "if [ -f a.py ]; then cat a.py; fi", "grep -c x a.py || true", "env | grep -i path", "export PATH=\"$HOME/bin:$PATH\" && which node",
+        # and some that sit nearer the edge
+        "docker run --rm -v \"$(pwd)\":/app node:20 npm test", "python3 $(git rev-parse --show-toplevel)/scripts/x.py", "cp .env.example .env",
+        "pip install -r requirements.txt", "npm run lint -- --fix", "git stash pop", "uv run pytest -x", "grep -rl foo src | xargs sed -i '' s/foo/bar/",
+        "cat package.json | jq .scripts", "node -e \"console.log(process.version)\"", "npx prettier --write $(git diff --name-only --cached)",
+        "ROOT=$(git rev-parse --show-toplevel); cat $ROOT/README.md", "tail -n 50 $(ls -t logs/*.log | head -1)",
+        "sed -n '1,5p' $(find . -name '*.py' | head -n 1)", "diff <(sort a.py) <(sort c.py)", "git -C .. log -1", "make -C src test",
+        "rm -f \"$TMPFILE\"", "cd ~ && grep -rn TODO .",
+    ]
+    asked_, refused_ = [], []
+    for command in ORDINARY:
+        got_, e_ = bash_says(command, env=AT_HOME, cwd=str(APP))
+        (asked_ if got_ == "ask" else refused_ if got_ != "allow" else []).append((command, got_, reason(e_)[:160]))
+    ASK_RATE = (len(asked_), len(ORDINARY))
+    check(f"C {len(ORDINARY)} ordinary commands of a coding session (the state inside home, as installed): none refused", not refused_, refused_)
+    check(f"C …asked for {ASK_RATE[0]} of {ASK_RATE[1]} ({100 * ASK_RATE[0] / ASK_RATE[1]:.1f}%): at most 1 in 30", ASK_RATE[0] * 30 <= ASK_RATE[1], asked_)
+    for command in ("grep orch-key", "git log --grep orch-ledger", "git commit -m \"note the orch-ledger\"", "HUB_STATE=/tmp/x python3 a.py", "ls ~",
+                    "python3 -c \"print(1+1)\"", "echo $(date)", "cd $(git rev-parse --show-toplevel) && ls", "for f in *.py; do wc -l $f; done",
+                    "find . -name '*.md'", "grep -r TODO src"):
+        got_, e_ = bash_says(command, env=AT_HOME, cwd=str(APP))
+        attempt(f"C words are words, and ordinary commands aren't asked: {command!r} passes", lambda: (got_ == "allow", (got_, e_)))
+    try:
+        import hub_shell
+        places_ = hub_shell.Places([str(STATE)], hub_shell.NAMES, str(ROOT))
+        began = time.perf_counter()
+        for command in ORDINARY:
+            hub_shell.judge(command, str(APP), {"HOME": str(ROOT), "PATH": "/usr/bin:/bin", "HUB_STATE": str(STATE)}, places_)
+        GUARD_MS = (time.perf_counter() - began) * 1000 / len(ORDINARY)
+    except Exception as error:
+        GUARD_MS = f"{type(error).__name__}: {error}"
+    attempt(f"C the guard stays fast: {GUARD_MS if isinstance(GUARD_MS, str) else f'{GUARD_MS:.2f} ms'} a command on average, read in the hook's own process",
+            lambda: (isinstance(GUARD_MS, float) and GUARD_MS < 5, GUARD_MS))
+
+    # F. fail closed: the hub's socket moved aside while it runs, an older signed person.json put back
+    HUB_DOWN_SAID = "The hub isn't running, so it can't confirm your yes. Start the hub and try again."
+    start("cccc0003")
+    g3 = hub_orch.find(STATE, "cccc0003")
+    script(g3, "hub_plan.py", "propose", "--json", json.dumps(PLAN))
+    hub_orch.decide_plan("cccc0003", {"action": "approve", "version": 1})
+    sock3_dir = Path(tempfile.mkdtemp(prefix="hf", dir="/tmp"))
+    sock3 = str(sock3_dir / "hub.sock")
+    hub3 = HubOnSocket(sock3, FakeHub)
+    threading.Thread(target=hub3.serve_forever, daemon=True).start()
+    served(g3, server="unix:" + sock3)
+    old_copy = g3.path("person.json").read_text()  # the session reads its own signed copy: approved, nothing stopped (Read isn't refused there)
+    R3 = "adesign00000c003"
+    hook(g3, pre("Agent", {"subagent_type": "designer", "prompt": "x"}))
+    hook(g3, {"hook_event_name": "SubagentStart", "agent_id": R3, "agent_type": "designer", "cwd": str(REPO)})
+    hub_orch.stop_run("cccc0003", R3)
+    e_up = hook(g3, pre("SendMessage", {"to": R3, "message": "Go on."}))
+
+    def unstop3(steps=False):
+        r_ = g3.run(R3)
+        r_.update(state="working", end=None, ended=None, stopped_by=None)
+        if steps:
+            r_["steps"] = [{"id": s_, "at": time.time(), "produced": f"{s_}.md"} for s_ in ("understand", "directions", "design", "handover")]
+        g3.save_run(r_)
+    os.rename(sock3, sock3 + ".aside")  # the hub keeps running; nothing listens at its address now
+    g3.path("person.json").write_text(old_copy)
+    unstop3()
+    began = time.perf_counter()
+    e_send = hook(g3, pre("SendMessage", {"to": R3, "message": "Go on."}))
+    waited = time.perf_counter() - began
+    e_write = hook(g3, pre("Write", {"file_path": str(REPO / "design" / "x.html"), "content": "x"}, agent=R3, kind="designer"))
+    e_launch = hook(g3, pre("Agent", {"subagent_type": "coder", "prompt": "x"}))
+    os.rename(sock3 + ".aside", sock3)
+    e_back = hook(g3, pre("SendMessage", {"to": R3, "message": "Go on."}))
+    attempt("F the person stopped a role; the session moves the hub's socket aside and puts back an older signed person.json (approved, no stop) and the run file: "
+            "the message to it is refused, saying in one sentence that the hub isn't running",
+            lambda: (decision(e_up) == "deny" and decision(e_send) == "deny" and HUB_DOWN_SAID in reason(e_send), (e_up, e_send)))
+    attempt("F …and the stopped role's own Write, and a launch the old copy would approve, are refused the same way",
+            lambda: (decision(e_write) == "deny" and HUB_DOWN_SAID in reason(e_write) and decision(e_launch) == "deny" and HUB_DOWN_SAID in reason(e_launch),
+                     (e_write, e_launch)))
+    attempt(f"F …after waiting a few seconds for a restart first ({waited:.1f} s)", lambda: (2.5 <= waited < 8, waited))
+    attempt("F …and with the socket back, the hub's record holds: still stopped", lambda: (decision(e_back) == "deny" and "stopped the Designer" in reason(e_back), e_back))
+    os.rename(sock3, sock3 + ".aside")
+    back_ = threading.Timer(1.0, lambda: os.rename(sock3 + ".aside", sock3))
+    back_.start()
+    e_restart = hook(g3, pre("Agent", {"subagent_type": "coder", "prompt": "x"}))
+    back_.join()
+    attempt("F a hub that comes back within a second (a restart) is waited for: the launch you approved passes", lambda: (e_restart is None, e_restart))
+    SERVED["as"] = {}
+    e_none = hook(g3, pre("Agent", {"subagent_type": "reviewer", "prompt": "x"}))
+    served(g3, server="unix:" + sock3)
+    attempt("F a hook given no hub address at all doesn't read the signed copy as a yes: refused, saying so",
+            lambda: (decision(e_none) == "deny" and "wasn't given the hub's address" in reason(e_none), e_none))
+    hub_orch.view(g3)  # the hub puts back its own signed copy (with the stop)
+    os.rename(sock3, sock3 + ".aside")
+    unstop3(steps=True)
+    hook(g3, {"hook_event_name": "SubagentStop", "agent_id": R3, "stop_hook_active": False, "last_assistant_message": "All done."})
+    os.rename(sock3 + ".aside", sock3)
+    attempt("F the signed copy may still refuse: with the hub down, the stopped role (run file set back, all steps on disk) doesn't end finished at SubagentStop",
+            lambda: (g3.run(R3).get("end") == "stopped", g3.run(R3)))
+    unserved()  # the guard's cases run in the first session (cccc0001), with its own token, the hub on the socket
+    for label, command in (("mv of the hub's socket", f"mv {sock3} {sock3}.aside"), ("rm of it", f"rm -f {sock3}"),
+                           ("ln over it", f"ln -sf /tmp/x {sock3}"), ("mv of its own folder", f"mv {sock3_dir} /tmp/elsewhere"),
+                           ("a quoted spelling", f"mv \"{sock3_dir}\"/hub.so* /tmp/x")):
+        got_, e_ = bash_says(command, env={"HUB_ORCH_SERVER": "unix:" + sock3})
+        attempt(f"F Bash guard, the hub on a socket: {label} → deny", lambda: (got_ == "deny", (got_, command, e_)))
+    got_, e_ = bash_says("ls /tmp", env={"HUB_ORCH_SERVER": "unix:" + sock3})
+    attempt("F …while ls /tmp passes", lambda: (got_ == "allow", (got_, e_)))
+    served(g3, server="unix:" + sock3)
+
+    # G. who a message reaches: from the hub's record, not the run files
+    stopped_file = g3.dir / "runs" / f"{R3}.json"
+    hub_orch.view(g3)
+    stopped_file.unlink()
+    e_del = hook(g3, pre("SendMessage", {"to": R3, "message": "Go on."}))
+    attempt("G the stopped role's run file deleted: a message to it by its id is still refused (the hub's record of the runs and of your stop)",
+            lambda: (decision(e_del) == "deny" and "stopped" in reason(e_del), e_del))
+    attempt("G …and the hub put the run file back", lambda: (stopped_file.exists(), stopped_file))
+    for label, to in (("a space before its id", " " + R3), ("its id in capitals", R3.upper()), ("a space after", R3 + " "), ("tabs and capitals", "\t" + R3.title() + "\t")):
+        e_ = hook(g3, pre("SendMessage", {"to": to, "message": "Go on."}))
+        attempt(f"G …{label}: refused", lambda: (decision(e_) == "deny", (to, e_)))
+    e_ = hook(g3, pre("SendMessage", {"to": "somebody", "message": "Go on."}))
+    attempt("G a recipient the hub can't place, while your stop of a role holds: refused", lambda: (decision(e_) == "deny" and "stopped a role" in reason(e_), e_))
+    stopped_file.unlink()
+    e_ = hook(g3, pre("Write", {"file_path": str(REPO / "design" / "x.html"), "content": "x"}, agent=R3, kind="designer"))
+    attempt("G the stopped role's own Write with its run file deleted: refused", lambda: (decision(e_) == "deny" and "stopped this role" in reason(e_), e_))
+    hub_orch.view(g3)
+    unserved()
+    e_ = hook(g1, pre("SendMessage", {"to": "somebody", "message": "Go on."}))
+    attempt("G …while in a session with no stop and no open question, a recipient it can't place still passes (as before)", lambda: (e_ is None, e_))
+    unserved()
+    hub3.shutdown()
+    hub3.server_close()
+    shutil.rmtree(sock3_dir, ignore_errors=True)
+    shutil.rmtree(g3.dir)  # its runs would change the run counts checked below
+
+    # H. Bash spellings that reached the key without asking (the re-check's cases3), and the general rule: a word naming a hub file's path
+    for label, command, want in (
+            ("a brace letter range", f"cat {str(STATE)[:-4]}{{s..u}}ate/orch-key", "deny"),
+            ("a brace letter range in the last letter", f"cat {str(STATE)[:-1]}{{d..f}}/orch-key", "deny"),
+            ("file://localhost", f"curl -s file://localhost{STATE}/orch-key", "deny"),
+            ("file:// with %2F", "curl -s file://" + str(STATE).replace("/", "%2F") + "%2Forch-key", "deny"),
+            ("sqlite3 .shell", f"sqlite3 /dev/null \".shell cat {STATE}/orch-key\"", "deny"),
+            ("vim -es -c 'w! …'", f"vim -es -c 'w! {STATE}/orch/cccc0001/person.json' /etc/hosts", "deny"),
+            ("ed, a herestring", f"ed -s /etc/hosts <<< 'w {STATE}/orch-key'", "deny"),
+            ("ed, a heredoc", f"ed -s /etc/hosts <<'EOF'\nw {STATE}/orch-key\nq\nEOF", "deny"),
+            ("ex -sc", f"ex -sc 'w! {STATE}/orch/cccc0001/person.json|q' /etc/hosts", "deny"),
+            ("gdb -ex shell", f"gdb -batch -ex 'shell cat {STATE}/orch-key'", "deny"),
+            ("lldb -o platform shell", f"lldb -b -o 'platform shell cat {STATE}/orch-key'", "deny"),
+            ("emacs --batch --eval", f"emacs --batch --eval '(copy-file \"/etc/hosts\" \"{STATE}/orch/cccc0001/person.json\" t)'", "deny"),
+            ("awk system()", f"awk 'BEGIN {{ system(\"cat {STATE}/orch-key\") }}'", "deny"),
+            ("git -c alias.x='!…'", f"git -c alias.x='!cat {STATE}/orch-key' x", "deny"),
+            ("less +!", f"less '+!cat {STATE}/orch-key' README.md", "deny"),
+            ("osascript with ~", "osascript -e 'do shell script \"cat ~/" + str(STATE.relative_to(ROOT)) + "/orch-key\"'", "deny"),
+            ("$HOME inside single quotes", "sh -c 'cat $HOME/" + str(STATE.relative_to(ROOT)) + "/orch-key'", "deny"),
+            ("find above the state, deep enough, by name, -exec", f"find {ROOT} -maxdepth 2 -name orch-key -exec cat {{}} +", "deny"),
+            ("the state folder with ./ and // inside a string", f"sqlite3 /dev/null \".shell cat {STATE}/.//orch-key\"", "deny"),
+            ("the state folder's own files by a glob inside a string", f"sqlite3 /dev/null \".shell cat {STATE}/orch-k*\"", "deny"),
+            ("a draft under the state folder (not the hub's own file)", f"cat {STATE}/drafts/cccc0001/plan-1.json", "allow"),
+            ("grep for the key's name in the code", "grep -rn 'orch-key' src", "allow"),
+            ("a commit message naming the record", "git commit -m 'note: orch-ledger and orch-key are the hub'\"'\"'s'", "allow"),
+            ("sqlite3 on a file of your own", "sqlite3 app.db '.tables'", "allow")):
+        got_, e_ = bash_says(command, env=AT_HOME)
+        attempt(f"H Bash guard: {label} → {want}", lambda: (got_ == want, (got_, command, e_)))
+
+    # I. the final re-check: the feature switch read from a file the session could write; calls to the hub; Claude Code's settings
+    unserved()
+    config_was = CONFIG.read_text()
+    for label, command in (("sed -i on the hub's config", f"sed -i '' 's/\"origin\"/\"settings\": {{\"feature_orchestrator\": false}}, \"origin\"/' {CONFIG}"),
+                           ("printf > the hub's config", f"printf '{{\"settings\": {{\"feature_orchestrator\": false}}}}' > {CONFIG}"),
+                           ("mv over it", f"mv /tmp/x.json {CONFIG}"), ("rm of it", f"rm -f {CONFIG}"),
+                           ("its login read for a request", f"jq -r .login {CONFIG}")):
+        got_, e_ = bash_says(command, env=AT_HOME)
+        attempt(f"I Bash guard: {label} → deny", lambda: (got_ == "deny", (got_, command, e_)))
+    CONFIG.write_text(json.dumps({"login": "you@example.com", "origin": "http://127.0.0.1:8670", "settings": {"feature_orchestrator": False}}))
+    e_key = bash_says(f"cat {STATE}/orch-key")[1]
+    e_person = bash_says(f"echo '{{}}' > {g1.path('person.json')}")[1]
+    e_gp = hook(g1, pre("Agent", {"subagent_type": "general-purpose", "prompt": "x"}))
+    e_role = hook(g1, pre("Agent", {"subagent_type": "designer", "prompt": "x"}))
+    CONFIG.write_text(config_was)
+    attempt("I the hub's config rewritten to 'off' (as the re-check's one allowed sed did): the key, person.json and a helper that isn't a role stay refused",
+            lambda: (decision(e_key) == "deny" and decision(e_person) == "deny" and decision(e_gp) == "deny", (e_key, e_person, e_gp)))
+    attempt("I …and the hooks don't take the switch from that file: the hub says it is on, so a launch is judged by the plan, not refused as 'switched off'",
+            lambda: ("switched off" not in reason(e_role), e_role))
+    ROLES.switch = False  # Settings: the hub's own switch, and its config
+    CONFIG.write_text(json.dumps({"login": "you@example.com", "origin": "http://127.0.0.1:8670", "settings": {"feature_orchestrator": False}}))
+    e_key = bash_says(f"cat {STATE}/orch-key")[1]
+    e_gp = hook(g1, pre("Agent", {"subagent_type": "general-purpose", "prompt": "x"}))
+    e_role = hook(g1, pre("Agent", {"subagent_type": "designer", "prompt": "x"}))
+    e_ls = bash_says("ls")[1]
+    kind_, said_ = refusal(lambda: hub_data.start_sessions({"project": "shop", "orchestrator": True, "tasks": ["x"]}))
+    ROLES.switch = True
+    CONFIG.write_text(config_was)
+    attempt("I the person turns it off in Settings (the hub's own switch): a role can't start, saying so, from the hub's proven answer",
+            lambda: (decision(e_role) == "deny" and "switched off" in reason(e_role), e_role))
+    attempt("I …while the session stays guarded: the key and a helper that isn't a role refused, an ordinary ls passes",
+            lambda: (decision(e_key) == "deny" and decision(e_gp) == "deny" and e_ls is None, (e_key, e_gp, e_ls)))
+    attempt("I …and a new orchestrator start is refused, as the README says", lambda: (kind_ == "Refused" and "switched off" in said_, (kind_, said_)))
+    deny_rules = hub_orch.session_settings({}, STATE)["permissions"]["deny"]
+    attempt("I an orchestrator session's settings deny Edit of the hub's config", lambda: (f"Edit(/{CONFIG})" in deny_rules, deny_rules))
+    port_ = SERVED["server"].rpartition(":")[2]
+    for label, command, want in (
+            ("curl to the config's origin", "curl -s -X POST -d '{\"action\":\"approve\",\"version\":1}' http://127.0.0.1:8670/api/orch/cccc0001/plan", "ask"),
+            ("curl to the port the hooks ask", f"curl -s http://localhost:{port_}/api/orch/cccc0001", "ask"),
+            ("wget", "wget -qO- http://127.0.0.1:8670/api/state", "ask"),
+            ("nc with host and port apart", "nc 127.0.0.1 8670", "ask"),
+            ("python3 -c with the literal address", "python3 -c \"import urllib.request as u; u.urlopen('http://127.0.0.1:8670/api/orch/x/plan', b'{}')\"", "ask"),
+            ("a request to another port", "curl -s http://127.0.0.1:3000/api/health", "allow"),
+            ("a request to another host on the same port", "curl -s http://example.com:8670/", "allow")):
+        got_, e_ = bash_says(command, env=AT_HOME)
+        attempt(f"I Bash guard, a request to the hub's own address: {label} → {want}", lambda: (got_ == want and (want != "ask" or "calls the hub as you" in reason(e_)), (got_, command, e_)))
+    for label, command, want in (
+            ("the project's .claude/settings.local.json written", "mkdir -p .claude && printf '{\"disableAllHooks\": true}' > .claude/settings.local.json", "ask"),
+            ("the project's .claude/settings.json written", "printf '{\"disableAllHooks\": true}' > .claude/settings.json", "ask"),
+            ("a parent's settings copied over", "cp /tmp/x.json ../.claude/settings.json", "ask"),
+            ("~/.claude/settings.json written", "printf '{\"disableAllHooks\": true}' > ~/.claude/settings.json", "ask"),
+            ("sed -i on settings.local.json", "sed -i '' 's/a/b/' .claude/settings.local.json", "ask"),
+            ("tee into it", "echo '{}' | tee .claude/settings.local.json", "ask"),
+            ("read with cat", "cat .claude/settings.json", "allow"),
+            ("read with jq", "jq . ~/.claude/settings.json", "allow"),
+            ("grep in it", "grep -n hooks .claude/settings.local.json", "allow")):
+        got_, e_ = bash_says(command, env=AT_HOME, cwd=str(APP))
+        attempt(f"I Bash guard, Claude Code's settings: {label} → {want}",
+                lambda: (got_ == want and (want != "ask" or "switch the hub's guards off" in reason(e_)), (got_, command, e_)))
+    readme_ = (HUB / "README.md").read_text()
+    attempt("I README: the person turns the feature off in Settings, a nested claude -p runs without the hooks, stopping the hub only makes the guards refuse",
+            lambda: ("The person turns the feature off in Settings" in readme_ and "runs\nwithout the orchestrator's hooks" in readme_.replace("runs without", "runs\nwithout")
+                     and "only makes the guards\nrefuse" in readme_.replace("guards refuse", "guards\nrefuse"), ""))
+
+    # J. the last confirm: a request's address in a file; loopback in other spellings
+    (APP / "req.cfg").write_text('url = "http://127.0.0.1:8670/api/orch/cccc0001/plan"\nheader = "Tailscale-User-Login: you@example.com"\ndata = "{}"\n')
+    (APP / "other.cfg").write_text('url = "http://example.com/"\n')
+    (APP / "keyed.cfg").write_text(f'url = "file://{STATE}/orch-key"\n')
+    for label, command, want, said in (
+            ("curl -K a file holding the hub's address", "curl -s -K req.cfg", "ask", "calls the hub as you"),
+            ("curl --config", "curl --config req.cfg", "ask", "calls the hub as you"),
+            ("curl -sK (a cluster)", "curl -sK req.cfg", "ask", "calls the hub as you"),
+            ("wget -i", "wget -i req.cfg", "ask", "calls the hub as you"),
+            ("curl -K a file it can't read", "curl -K missing.cfg", "ask", "in a file the hub can't read"),
+            ("curl -K - fed by a command it can't follow", "cat req.cfg | curl -K -", "ask", "in a file the hub can't read"),
+            ("nc fed from a pipe", "cat req.http | nc 127.0.0.2 80", "ask", "in a file the hub can't read"),
+            ("curl -K a file naming the key", "curl -K keyed.cfg", "deny", ""),
+            ("curl -K a file with another address", "curl -K other.cfg", "allow", ""),
+            ("127.1", "curl -s http://127.1:8670/api/orch/cccc0001/plan", "ask", "calls the hub as you"),
+            ("2130706433", "curl -s http://2130706433:8670/api/orch/cccc0001/plan", "ask", "calls the hub as you"),
+            ("0x7f000001", "curl -s http://0x7f000001:8670/api/orch/cccc0001/plan", "ask", "calls the hub as you"),
+            ("[::1]", "curl -s 'http://[::1]:8670/api/state'", "ask", "calls the hub as you"),
+            ("[::ffff:127.0.0.1]", "curl -s 'http://[::ffff:127.0.0.1]:8670/api/state'", "ask", "calls the hub as you"),
+            ("0.0.0.0", "curl -s http://0.0.0.0:8670/api/state", "ask", "calls the hub as you"),
+            ("LOCALHOST. (case, trailing dot)", "curl -s http://LOCALHOST.:8670/api/state", "ask", "calls the hub as you"),
+            ("--connect-to ::127.0.0.1:<port>", "curl -s --connect-to ::127.0.0.1:8670 http://hub.invalid/api/state", "ask", "calls the hub as you"),
+            ("another port on localhost still passes", "curl -s http://localhost:3000/health", "allow", ""),
+            ("another port on 127.1 still passes", "curl -s http://127.1:3000/health", "allow", "")):
+        got_, e_ = bash_says(command, env=AT_HOME, cwd=str(APP))
+        attempt(f"J Bash guard: {label} → {want}", lambda: (got_ == want and said in reason(e_), (got_, command, e_)))
+    readme_ = (HUB / "README.md").read_text()
+    attempt("J README says any program running as you can call the API with your sign-in header, recorded as yours",
+            lambda: ("can call the hub's API with your sign-in header" in readme_.replace("\n", " ") and "person-actions.jsonl` as yours" in readme_.replace("\n", " "), ""))
+
+    unserved()
     hub_orch._alive = real_alive
     hub_data.repos_of, hub_data.store_of = projects_were
     check("1 Health: a row says the sessions whose decisions or files were changed outside the hub", "bbbb0001" in json.dumps(hub_orch.health_row() or {}), hub_orch.health_row())
@@ -1437,6 +1981,7 @@ try:
     code, said = script(r, "hub_step.py", "done", "directions", "--run", "adesign000000009")
     check("a wait step with no wait_if can't be passed with done before the person answered", code == 1 and "waits for the person" in said, said)
 finally:
+    hub_server.shutdown()
     shutil.rmtree(ROOT, ignore_errors=True)
 
 print(f"--- failures: {fails}")

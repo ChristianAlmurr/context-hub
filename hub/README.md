@@ -696,6 +696,102 @@ technique without a command can't be counted, so the page doesn't guess.
 
 `tests/brief_check.py` covers all of it with a stand-in `claude`, so it costs nothing.
 
+## Templates
+
+A template is a request you make often, kept with blanks for what changes: "Add a {name} page to settings. It lets a
+person {what it sets}." It lives in Brief, as its third tab (**Templates**, `g t`). Picking one opens Brief with the
+request filled in and each blank a field inside the sentence; nothing starts by itself, and what starts is Brief's own
+Start. `hub_templates.py`; the pages are `ui/templates.js` and `ui/templates.css`, with one-line hooks in `ui/brief.js`
+(the third tab, a picked template, the quiet line) and `ui/app.js` (the route, Home's row, Go to, New session's "From
+a template", `g t`). Switched by Settings › Features › **Templates** (on), with **Look for patterns every week** (off)
+under it. Off: every `/api/templates` route answers 404, no thread runs, Brief has two tabs, nothing is read, and your
+templates stay on disk. Design and contract: `docs/design/orchestrator-prs-templates.md`, "Phase 4".
+
+**Stored.** A template is `<config dir>/templates/<id>.json`, beside `config.json` like the roles (your settings for
+the whole hub): `{id, name, use_when, request, blanks: [{name, hint}], starts, roles, done, project (null: every
+project), home, seen?, quotes?, key?, used, last_used, from: proposal | brief | you, kept_at, edited, versions}`. It saves as
+you type, sending only the fields you changed (two open tabs never wipe each other's other fields), and a poll never
+writes over a field you changed or are in; a pause of ten minutes or more starts a new version, and the one before is kept in `versions` (the last 30),
+each of which **Bring it back** restores. Delete moves the file to `templates/removed/`, so Undo brings it back whole.
+The finder's own files are in `<state>/templates/`: `allowed.json` (the projects it may read: none until you tick
+one), `proposals/<id>.json` (answered ones move to `proposals/answered/`), `noes.json`, `cursor.json`, `notes.json`
+(the last run's patterns that aren't a repeated job), `pending.json` (the checked lines of patterns seen too few times
+yet, kept 120 days) and `runs.jsonl` (one row per run: `{at, by, projects, sessions,
+lines, earlier, found, kept_out, why, cost, seconds, said, failed?}`).
+
+**The finder** runs when you press **Find patterns**, or once a week while that switch is on (a light timer thread in
+the server, there only while the switch is on; it runs when the last run is a week old). It reads only what you typed,
+in the projects you ticked, new since the last run:
+
+- the kit archive's `**user**:` and `**user answer**:` entries (`~/.local/state/agent-memory/sessions/<store>/<session>.md`),
+  and the saved briefs' `task`. A session with no `**user**:` entry gives nothing: its `title:` is never read, because
+  the kit falls back to an agent's or a script's prompt for it;
+- a brief and the session started from it (by the brief's link, or a first message holding the brief's task within two
+  days) are one session, and that first message, which Brief wrote and the kit labels `**user**:` like anything typed
+  into Claude Code, is replaced by the brief's task;
+- never a tool's output, an agent's words, a compaction summary, the hub's own prompts, a subagent's file
+  (`<parent>--<stem>.md`), a symlink in the archive folder, what an orchestrator wrote to a role, or anything of a
+  project you didn't tick.
+
+Every line goes through the kit's redaction, then is cut to 1,500 characters (so a key across the cut never goes out in part), (`agent-memory-kit/scripts/redact.py`, under each store's own
+`reject.txt`; in a child process, because a store's rule gets a time limit that needs a main thread). A failure there
+stops the run before anything is sent. Then one `claude -p` with no tools, no MCP servers, no hooks, no slash commands
+and no saved session, in an empty folder, with the hub's own system prompt (`templates.md`), a JSON schema and a cap of
+$2.00 (`--max-budget-usd`), as Brief's writer runs; the model is Brief's (Settings › New sessions › Model that writes
+a brief). The lines are fenced as data under a boundary drawn for each run (drawn again if a line holds it), one row
+each with its line breaks shown as ⏎, grouped by project and session (an id and a day). It is told what you refused
+twice, and, inside each project's own block only, what that project's dreams record as refused twice
+(`dreams/proposals.json`), so it doesn't propose them again. With nothing new to read it doesn't run Claude at all and
+says so. The lines of a pattern seen too few times are given again in later runs, marked as seen earlier, so a job you
+ask for once a week is found by weekly runs.
+
+**Code decides, not the model.** A pattern is kept only when every quote it gives is found word for word in the lines
+given for the session it names (12 characters at least), and its sessions are three or more on two or more days.
+A pattern is offered in every project only when two or more ticked projects each have two or more of its sessions;
+otherwise it belongs to the project with the most, only that project's quotes count and are shown, and no field that
+is kept or shown (name, when, request, blanks and their hints, done lines, roles, notes) may hold a word that only
+another ticked project's lines or any dream ledger has, nor another project's name. Its key is made by the hub from
+its name; roles that aren't the hub's are dropped. A pattern refused twice, under its key or its name's words, stays
+away, and so does one that is already a template or waiting. A run proposes at most five, those seen in the most
+sessions. Anything dropped is counted in the run's `kept_out`, by
+reason. With none kept the run says it hasn't seen enough ("Two requests looked alike. A pattern needs three sessions on
+two different days."). A pattern that isn't a repeated job (how a kind of work is done, a fact about one project,
+something you always want) becomes one plain line on the page saying where it belongs (a role, project memory,
+`ORG.md` or Steering) and changes nothing.
+
+**Proposals.** Each is a sheet at the top of the Templates page and one row on Home that opens it: your own words from
+three sessions with their dates, then the request with its blanks. **Yes, keep it** (`y`), **Edit first**, **No**
+(`n`). Yes says "Kept as …" with Open it and Undo (the template is moved aside and the proposal waits again). Two noes
+to the same pattern and it stays away.
+
+| Method | Path | Body | Answer |
+|---|---|---|---|
+| GET | `/api/templates[?project=]` | | `{templates, proposals, notes, allowed, projects, last, weekly, job?}`; with `project`, its own and every project's |
+| POST | `/api/templates/allowed` | `{projects}` | `{allowed}`; only projects that exist |
+| POST | `/api/templates/find` | | `{job}`; refused "None is ticked. …" (`reason: none-ticked`) or "It is already looking." |
+| GET | `/api/templates/job/<id>` | | `{id, state: finding \| done \| failed, said, found?}` |
+| POST | `/api/templates/proposals/<id>/yes` | `{edits?}` | the template |
+| POST | `/api/templates/proposals/<id>/no`, `…/undo` | | refused, counted; undo a Yes |
+| POST | `/api/templates` | `{from_brief}` or `{name, request, use_when?, done?, starts?, roles?, project?}` | the template |
+| GET, PUT, DELETE | `/api/templates/<id>` | PUT: the fields that changed | the template; DELETE moves it aside |
+| POST | `/api/templates/<id>/restore`, `…/share`, `…/used` | share: `{every: bool, project?}` | the template |
+| GET | `/api/templates/match?project=&q=` | | `{id, name}` or `{}`: the template whose name and "use it when" share two words or more, and a third of theirs, with what is typed; in code, no model |
+
+**Cost.** Each run is one request on your Claude plan: a few cents for a few hundred lines with Sonnet, more with Opus,
+never more than $2.00. The page shows what each run read and found; `runs.jsonl` has its cost.
+
+**Limits.** A later run reads only what is new, except the checked lines of patterns seen too few times yet, which
+are given again for 120 days (at most 40 patterns): a pattern whose first sighting was never quoted by the model isn't
+carried over. At most 120,000 characters are given per run, newest sessions first; the rest
+waits for the next run. The archive is the kit's: a project whose store doesn't archive sessions gives only its briefs.
+A quote is found by its exact words (case and spacing aside), so a pattern the model paraphrased is dropped, not
+fixed. Not built yet (decision 12): answering a proposal in place on Home, the matching line outside Brief, proposing
+an update to a template you keep changing the same way, and links from a quote to its session.
+
+`tests/templates_check.py` checks the backend offline with a stand-in `claude` that records what it was given;
+`tests/templates_browser_check.py` checks the pages on a lab (`--seed [--state found|empty|finding|enough|failed|many]`
+leaves a gallery, `--shots` takes every state at five widths in both themes).
+
 ## The Dream Catcher
 
 **Dream Catcher**, pinned under Home in the sidebar with its own mark, is a Claude session on call that works through
@@ -1705,21 +1801,62 @@ what you decided (approvals, answers, stops, resumes): it keeps its own record, 
 `<state>/orch-ledger/<sid>.json` (signed with the key in `<state>/orch-key`, bound to the session), and writes a signed
 copy, `person.json`, into the session's folder; the copy's signed body names the session (`sid`), and holds the plan
 version and each gate's id, so a copy moved to another session or another gate counts for nothing. The page, the state
-row and evidence come from the server's record. The hooks ask the running hub (`GET /api/orch/<sid>/person?token=`,
-over loopback or its socket, with the owner's login or key from the config as any request needs, the session's id and
-its token); they read `person.json` only when nothing listens at the hub's address (it isn't running), and when the hub
-is there but can't confirm (a wrong token, an error, more than 4 seconds) the launch or the resume is refused, never let
-through. The token is in the session's own environment, so the session can read and replay it: it gets that session's
-decisions, nothing else, and changes nothing.
+row and evidence come from the server's record. The hooks ask the running hub (`GET /api/orch/<sid>/person?token=&nonce=`,
+over loopback or its socket, with the owner's login or key from the config as any request needs, the session's id, its
+token and a fresh random nonce). The hub proves its answer: it sends the answer as text with an HMAC (the same key)
+over the session id, that nonce and the exact text, and the hook checks it before believing a word. So a listener the
+session started at the hub's address (its socket file deleted and bound again, or its port while the hub is down)
+can't stand in for the hub, and an answer of the hub's played back later carries an old nonce: both count as "the hub
+can't confirm". Nothing but the hub's proven answer opens anything: when something answers but can't confirm (a wrong
+token, no proof or a wrong one, an error, more than 4 seconds) the launch, the resume or a role's own tool call
+(whether you stopped it is asked too) is refused, saying why, never let through. When nothing listens at the hub's
+address, the hook first waits up to 3 seconds (a hub restarting comes back within that), then refuses the same things,
+in one sentence: "The hub isn't running, so it can't confirm your yes. Start the hub and try again." `person.json` is
+never read as a yes: a session that read the key can sign one, and an older one put back carries an older yes. It is
+read only to refuse: with the hub down, a role your copy says you stopped doesn't end finished, and a question with no
+answer in it stays shut (a role can't record past it). Who a message reaches is decided from the hub's record of the
+runs, not the run files: a message to a role you stopped is refused when its run file was deleted or rewritten, when
+its id is spelled with spaces around it or in other letters' case, and a recipient the hub can't place is refused while
+any of your stops holds or a question is open. The token is in the session's own environment, so the session can read
+and replay it: it gets that session's decisions, nothing else, and changes nothing.
+
+**With the hub down while an orchestrator session works**, the orchestrator itself goes on (it reads, writes and runs
+commands as before), but nothing that needs your yes happens: a role it launches, a message that would wake one and every
+tool call of a role at work are refused with that sentence, a few seconds after the call (the hook's wait for a
+restart). A role at work is refused its next tool call and each one after until the hub is back; nothing it did is
+lost. Once the hub
+runs again, the next try passes as your decisions say, with nothing to do in the session. A session the hub started
+before this version has no hub address in its environment: it is refused the same way, saying "start the session again
+from the hub".
 
 - *Prevented*, for a session whose tools are asked about or refused: settings deny Edit (which covers Write; Claude Code
   ignores `Write(path)` rules) on `<state>/orch/**`, `<state>/orch-ledger/**`, `<state>/evidence/**` and the key, and
-  Read of the key and the record. The Bash hook refuses a command that reaches those files, judged by what the shell
-  would reach: `~` and variables expanded, a `cd` followed, braces and globs resolved against the disk, a
-  `--flag=value`'s value, links followed; a folder above the state folder inside your home counts too. Code run inline
-  (`python3 -c`, `bash -c`, `eval`, a heredoc into an interpreter) is refused when it names the state folder,
-  `HUB_STATE`, `HUB_ORCH`, `HUB_ROLES_FILE`, the key or the record. Words are words: `grep -rn HUB_STATE hub/*.py`,
-  `HUB_STATE=/tmp/x python3 …` and `git commit -m "document the orch-key file"` pass.
+  Read of the key and the record. The Bash hook (`hub_shell.py`) refuses a command that reaches those files or the
+  roles' key and record (`roles-key`, `roles-ledger.json`), read as the shell reads it: quoting (`$'…'` too), `~`,
+  variables (`${X:-…}` and the like; set by an assignment, `export`, `declare`, `printf -v`, `read <<<` or a `for`
+  loop), a substitution whose output it can work out (`printf`, `echo`, `pwd`, a heredoc through `cat`, `git rev-parse
+  --show-toplevel`, …), a `cd` (`CDPATH`, `git -C`, `tar -C`), braces and globs against the disk, a `--flag=value`'s or
+  a `src:dst`'s parts, links, and letter case where the file system ignores it (APFS); a folder above the state folder
+  inside your home counts too. Code run inline or piped into an interpreter (`python3 -Ic`, `bash -lc`, `perl -le`,
+  `timeout 9 python3 -c`, `env … python3 -c`, `echo … | python3`, `source <(…)`, `ssh host "…"`, `find -exec`) is read:
+  shell code as commands, other code refused when it names the state folder, `HUB_STATE`, `HUB_ORCH`,
+  `HUB_ROLES_FILE`, a key or a record. It *asks you* (one sentence saying why) when it can't read a command ahead of
+  time inside one that reads or writes files: a word built at run time it can't work out, `eval` of one, code piped in
+  from a command it can't follow; and for a recursive read or write rooted at a folder that holds the state folder,
+  your home and `/` included (`find ~ …`, `grep -r … ~`, `rsync -a ~/ …`, `cat ~/**/…`, `ln -s / …`), unless `find
+  -maxdepth` keeps it shallower; a `find` that goes deep enough, looks for one of the hub's files by name and acts on it
+  is refused). And one general rule: any word of a command, quoted or not, at any depth, a heredoc included, that spells
+  the path of one of those files or of the state folder itself is refused, whatever program reads it (`sqlite3
+  ".shell …"`, `vim -c`, `ed`, `ex`, `gdb -ex`, `lldb -o`, `emacs --batch --eval`, `awk`'s `system()`, a `git -c
+  alias`, `less +!`, `osascript`, `curl file://…`), with `file://`, `file://localhost`, `%2F`, `~`, `$HOME` and
+  `$HUB_STATE` worked out inside it, `.` and `..` too, and letter case folded where the file system ignores it. When the
+  hub listens on a Unix socket, its socket and the socket's own folder count as the hub's files too (`mv`, `rm`, `ln`
+  of them are refused; a folder further up is asked about), and so does the hub's config file (its feature switches
+  and the owner's login or key). Words are words: `grep -rn HUB_STATE hub/*.py`,
+  `HUB_STATE=/tmp/x python3 …`, `git commit -m "document the orch-key file"`, `echo $(date)` and `cd $(git rev-parse
+  --show-toplevel) && ls` pass (a file's bare name, without the state folder's path, is a word); over 117 ordinary
+  commands of a coding session (`orch_check.py`) it asks for 2. The Bash guard is a second line, not the wall: the wall
+  is the hub's own record and its proof.
 - *Detected while the hub runs*, not prevented: a program running as you can write any file of yours, and a session
   allowed to run commands without asking (Skip permissions, or a command you allow) is such a program; inline code can
   build a path from pieces no hook sees, and a script file it wrote isn't read at all. So it can read the key and write
@@ -1727,18 +1864,27 @@ decisions, nothing else, and changes nothing.
   questions (`runs/`, `gates/`, which its scripts write). The hub keeps its record in memory from its start, notes each
   question and run the first time it sees them (each look: the state loop, a page, a hook's question; and `hub_step.py
   wait` tells the running hub the moment it opens a question), compares the files with it each time it looks, and puts
-  back its own: an open question deleted or rewritten, a run deleted, a step taken back, an unanswered wait cleared. The
+  back its own: an open question deleted or rewritten, a run deleted, a step taken back, an unanswered wait cleared, a
+  role you stopped set going again in its run file (its `end`, `stopped_by` or `state`: your stop is decided from the
+  hub's record, `stopped`, asked of the hub as every decision is, so the role's messages and its own tools stay
+  refused, and it never ends finished while your stop holds). The hub's socket moved aside or deleted while it runs,
+  with an older signed `person.json` put back, opens nothing either: the hooks find nothing proven at the hub's address
+  and refuse (above), and once the socket is back the hub puts back its own copy. The
   session's page shows each change as "Changed outside the hub: not your approval" (`outside` in `GET
   /api/orch/<sid>`), evidence gets a `changed-outside` row by `outside`, and Settings › Health a line
   (`hub_orch.health_row()`). Such an approval or answer never shows as yours and, as far as the hooks are concerned,
   starts or wakes nothing: they ask the hub, which answers from its own record, questions included.
-- *Not detected*: anything written while the hub isn't running. The hub believes its signed record when it starts, and
-  the hooks fall back to `person.json` and the session's files while no hub listens, so a program with the key can forge
-  an approval or an answer then, and it counts (`orch_check.py` shows it, labelled residual). Nor a question the hub
-  never saw: one opened while the hub wasn't running or didn't answer `hub_step.py wait` within 2 seconds, and deleted
-  (or its run's wait cleared) before the hub's next look. The same program can also call the hub's own API as
-  you while it runs (see Access): that is recorded in `person-actions.jsonl` as done in your name, and the hub can't
-  tell it from you.
+- *Not detected*: what a program does once it has read the key. Reading it takes commands that run without asking
+  (Skip permissions, a command you allow), an "ask" you said yes to, or code that builds the path from pieces nothing
+  reads ahead of time (a script file it wrote, inline code that computes the name). With the key it can answer in the
+  hub's place with a proof of its own making, at the hub's address: on a Unix socket, by moving the socket aside and
+  binding its path while the hub runs (a script file or computed code does it unseen; the Bash guard refuses the plain
+  `mv`, `rm` and `ln` of it), or on a TCP port while the hub is down. It can also rewrite the hub's signed record while
+  the hub is down, and the hub believes its signed record when it starts. A forged or older `person.json` alone, with
+  the hub down, no longer counts: the hooks refuse instead (`orch_check.py` checks it, labelled LIMIT). Nor a question the hub never
+  saw: one opened while the hub wasn't running or didn't answer `hub_step.py wait` within 2 seconds, and deleted (or its
+  run's wait cleared) before the hub's next look. The same program can also call the hub's own API as you while it runs
+  (see Access): that is recorded in `person-actions.jsonl` as done in your name, and the hub can't tell it from you.
 
 Every session the hub starts is denied Edit on the roles folder beside the config and on `<state>/orch/**`, Read and
 Edit of the roles' and the orchestrator's keys (`roles-key`, `orch-key`), and Edit of their records (`roles-ledger.json`,
@@ -1754,7 +1900,7 @@ hub restarts: everything is in files. A compaction or a resume: `SessionStart` h
 open gates. A role's worktree is removed while it waits: the resumed role and the orchestrator are told, with the
 branch. Two rows that may run at once touch the same files: marked on the plan, and an Edit/Write note tells a role
 when another running role changed that file. Usage runs out: nothing is lost; the plan, runs and gates stay on disk.
-You stop one role or everything: the runs end "stopped", a stopped role's writes and its resume are refused, an open
+You stop one role or everything: the runs end "stopped", a stopped role's tools and its resume are refused, an open
 question stays open, and nothing is deleted. **Resume one role** that ended not finished or stopped: the orchestrator is
 told (now, or at its next hook if busy) to SendMessage that agent id, with why it stopped; a role you stopped may be
 woken from then on (in the hub's record). Refused while its question is open ("Answer its question first": your answer
@@ -1784,9 +1930,13 @@ folder, `runs/` or `gates/`, the files it keeps an eye on, or the small-plans se
 cost about 40 ms the first time the hub sees them (each file it watches is compared with its record, and each run and
 question noted in it) and about 1.5 ms after (`orch_check.py` prints it). An orchestrator that ended its turn, or
 closed, without a plan reads "No plan yet"; "Planning" while it works. Your action log (`person-actions.jsonl`) gets a
-press once it did something, never a refused one. Off, `/api/orch` answers 404, an orchestrator start is refused, a
-resume is a plain one, and the scripts record nothing; the hooks let everything pass except starting or waking a role,
-which they refuse with "the Orchestrator is switched off … Turn it on in Settings › Features to answer", and the
+press once it did something, never a refused one. The person turns the feature off in Settings › Features (the
+hub's config, which no orchestrator session may write: an Edit deny rule and the Bash guard refuse it, and the hooks
+never read the switch from it). Off, `/api/orch` answers 404 (but the hooks' question, answered with its proof and
+"off"), an orchestrator start is refused, a resume is a plain one, and the scripts record nothing; the hooks refuse
+starting or waking a role with "the Orchestrator is switched off … Turn it on in Settings › Features to answer", while
+a session that started as an orchestrator stays guarded as before: its Bash guard and the refusal of helpers that
+aren't roles hold whatever the switch says; and the
 session's row says "Orchestrator is switched off: turn it on to answer" while a role's question is open or its plan
 waits for approval (not once the person said what to change: that waits for the orchestrator).
 
@@ -1809,8 +1959,22 @@ registered with `onFailure: "block"` (Claude Code 2.1.351 honours it, tested). T
 model can still ignore text, and a step recorded is the role's word that it did it (the proof it names is checked for,
 not judged). A program running as you can write these files or read the key, as it can any file of yours, and that
 includes the session's own Bash when it may run commands without asking (Skip permissions): it can forge a decision
-(detected and put back while the hub runs, not while it doesn't: see above), call the hub's API as you, edit its own
-settings file to drop the hooks, or do the work itself without any role. A role with Bash, the read-only Reviewer
+(detected and put back while the hub runs; while it doesn't, nothing opens: see above), call the hub's API as you, edit
+its own settings file to drop the hooks, or do the work itself without any role. The Bash guard asks you before a
+command that calls the hub's own address (its port on loopback, its socket, the config's origin: "this calls the hub
+as you; an approval sent this way would count as yours"; whether a request only reads can't be told ahead of time, so
+every one is asked) and before a write to Claude Code's settings (`.claude/settings.json` or `settings.local.json` in
+any folder, `~/.claude/settings.json`: "this could switch the hub's guards off for this session"; reading them passes),
+but a script file or computed code does either unseen. A request whose address is in a file (`curl -K`, `wget -i` or
+`--config`, `nc` fed from a file or a pipe) is read at hook time: the hub's address in it is asked about, one that
+can't be read is asked about too ("this request's address is in a file the hub can't read ahead of time"). The hub's
+port on any loopback spelling counts (`127.1`, `2130706433`, `0x7f000001`, `[::1]`, `[::ffff:127.0.0.1]`, `0.0.0.0`,
+`localhost.`, any case). Any program on this Mac running as you can call the hub's API with your sign-in header, so
+the Bash guard can only ask about the spellings it can see; a decision made that way is recorded in
+`person-actions.jsonl` as yours and shown on the page as yours. Closing this needs the hub to tell a press in your
+browser from a local program's request, which this build does not do. A `claude -p` or another agent's CLI started from Bash runs
+without the orchestrator's hooks. Stopping the hub (or its launchd job, or killing its process) only makes the guards
+refuse. A role with Bash, the read-only Reviewer
 included, can change files with a command. Claude Code deletes transcripts after `cleanupPeriodDays` (30 by default): a
 role older than that can't be woken. In auto mode a call the hook changed may still be refused by the classifier. A
 plain session has the deny rules above (the roles folder, `<state>/orch/**`, the keys and the records) but none of the

@@ -1112,7 +1112,10 @@ it may read"): one 36 px `label` per project with a checkbox and the mark, **non
 | Not enough seen | "**It hasn't seen enough yet.** Two requests looked alike. A pattern needs three sessions on two different days." |
 | Found | "Last looked 17 Dec: 41 requests read, 1 pattern found." and the proposal in the main column |
 | Failed | `.fail-line`: "It stopped before it finished: Claude couldn't be started. Nothing was changed." + Try again |
-| Very many | "Yours" sorted by last use; a filter field appears above the list from 12 |
+| Very many | "Yours" sorted by last use; a filter field appears above the list from 12 ("Filter by name"; nothing fits: "None has those words in its name."). Esc in it empties the filter and shows every row again; focus stays in the field [143] |
+
+After **Try again** focus is on Find patterns. On a phone Brief's tabs scroll sideways with the current tab kept in
+view, and under 360 px the first tab reads "Write" [144].
 
 ### 4.2 A template proposal
 
@@ -1130,6 +1133,9 @@ On Home (kind "Template proposal") and on the Templates page (`.rv-sheet.lp-shee
 
 Yes: "Kept as 'New settings page'. Open it · Undo". No: "Not kept. After two noes to the same pattern it stays away."
 
+**Edit first** opens Name, When to use it and The request in the sheet, with **Keep it** · Cancel. Esc is Cancel, and
+focus returns to Edit first [143]. `y` and `n` do nothing while the edit is open.
+
 ### 4.3 A template's page (`#/brief/templates/<id>`)
 
 `.rv-line` the name and `.br-lead` when to use it, both edited in place. `.rv-two`. Main: `.rv-sheet.br-sheet` with
@@ -1144,10 +1150,20 @@ earlier versions"). Unlike a role, a template saves as you type: nothing runs by
 ### 4.4 Picked into Brief (`#/brief?t=<id>`)
 
 Above the sheet, `.tp-from` (padding 8 12, `--accent-wash`, a 2 px `--accent-ink` left edge, 13 px): "From the
-template **New settings page**. Fill the blanks, or write over it." · "Open the template" · "Clear". In the sheet the
-request is text with each blank an `input.tp-blank` inside the sentence (26 px high, 14ch wide, 36 px and 16 px text
-on a phone; its label is the blank's name; Tab goes blank to blank). Under it: "…This template starts with an
-orchestrator and 3 roles; you see the plan first." Improve it works as for any brief.
+template **New settings page**. Fill the blanks, or edit it as text." · "Open the template" · "Edit as text" [141]
+(the sentence becomes Brief's plain field with what was filled in; the band goes). The band has 12 px above it. In
+the sheet the request is text with each blank an `input.tp-blank` inside the sentence (26 px high, 36 px and 16 px
+text on a phone; its label is the blank's name; Tab goes blank to blank). A blank is 14ch wide when empty and grows
+with what is typed, up to the width of the sentence [142]. Under it: "…This template starts with an orchestrator and
+3 roles; you see the plan first." Improve it works as for any brief.
+
+**An empty blank is never sent** [140]. Write my brief (the button and `⌘↵`) with a blank left empty sends nothing:
+focus goes to the first empty blank (`aria-invalid`, a `--trouble` edge) and one `.or-note` with `role="alert"` under
+the sentence says "Fill “tone” first, or press Edit as text to take it out." (two or more: "2 blanks are empty: tone,
+name. Fill them first, or press Edit as text.").
+
+**New session's link** [145]: "From a template" is the third quiet link in the row under the box, after "Add one in
+another project", in that row's style; it opens `#/brief/templates`.
 
 ### 4.5 The quiet offer on Home
 

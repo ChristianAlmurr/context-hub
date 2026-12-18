@@ -18,7 +18,7 @@ Updated at the end of each phase. A fresh session reads this section first.
 | 1 | Orchestrator, roles, Settings › Roles, Brief, evidence | `feat/orch-1-roles` | built, pull request open (on phase 0's branch) |
 | 2 | Pull request tracker | `feat/orch-2-prs` | built, pull request open (on phase 1's branch) |
 | 3 | Learning: evidence → proposals → did it help | `feat/orch-3-learning` | built, pull request open (on phase 2's branch) |
-| 4 | Templates | `feat/orch-4-templates` | designed below |
+| 4 | Templates | `feat/orch-4-templates` | built, pull request open (on phase 3's branch) |
 | 5 | Roles as full sessions; a role's view of memory | not in this build | see "Phase 5" |
 
 **How the build is run.** The base is `origin/main` at `221dc71`. Work happens in a git worktree of its own
@@ -86,6 +86,40 @@ merged to `main` by an agent.
   yes, since evidence rows carry only the role's overall version.
 - Not proven: a real dream on the real model writing a `## Roles` section (it costs; the dream's side is tested through
   its files and checks); a running session keeping its role version across a yes on the real model.
+
+**After phase 4** (details in `hub/README.md`, "Templates", and "Interfaces of phase 4" below).
+- The finder gives the model only what the person typed, and code, not the model, decides what is kept: each quote
+  found word for word in the session it names, three sessions on two days, no word in a one-project template that
+  only another project has. The kit archive's `title:` is not always the person's words (it can be an agent's or a
+  headless prompt), so it is never read; archive files are opened with `newline=""` so a tool's output with a CRLF
+  blank line can't open a fake typed entry.
+- A page that keeps an editable copy reads the current state inside the closure it hands to `hubKit.redrawIfChanged`;
+  a held redraw otherwise paints what was true when it was held, over the typing.
+- Blanks are named by data: `{constructor}` and `{__proto__}` are names like any (`own()`), and `{ }` is no blank.
+- Not done, by decision 12 or left for the polish pull request: the matching line outside Brief, proposing an update to
+  a kept template that is edited every time, answering a proposal from Home, the designer's notes (decisions 140–145
+  and its report). A pattern is carried across runs only for lines the model quoted the first time.
+- Not proven: Find patterns on the real model (one request, capped at $2.00; the stand-in answers in tests); the
+  weekly run beyond its offline check.
+- Whether phase 5 is needed is for the owner after using this: nothing in phases 1 to 4 needed a role to be a full
+  session, and no role needed its own view of memory.
+
+**The guard re-check of phase 1, done after phase 4** (commits `85c64c0`, `ec73380`, `77cbee5`, `64cf606` on this branch;
+details in `hub/README.md`, "Orchestrator": what the guards prevent, detect and don't).
+- The independent re-attack of phase 1's three guard fixes was stopped twice on Fable 5.2 by a model safety check and
+  ran on Opus 5.5 with the owner's yes. Two of the three fixes did not hold; two fix rounds followed, the second not
+  re-attacked by the reviewer (two rounds at most, by the owner's word).
+- A hook believes the hub only with a proof (an HMAC over the session, a fresh nonce and the exact answer). Without a
+  proven answer it refuses, after about three seconds' wait for a restart: the signed copy on disk may refuse, never
+  allow. So with the hub down, an orchestrator's roles can't launch, wake or use tools until it is back (decision by
+  the lead; the owner was told and may reverse it).
+- A person's stop and a message's recipient are decided from the hub's record, never from a run file.
+- The Bash guard (`hub/hub_shell.py`) reads a command as the shell does, refuses any word that spells a protected
+  path whatever program it is given to, and answers "ask" for a path it can't work out or a recursive command rooted
+  at home or `/` (2 of 117 ordinary commands ask). It is a second line: a script file or code that computes a path is
+  not read ahead of time, and a session that has read the key can answer in the hub's place.
+- Not checked: whether a session can switch its own hooks off through `.claude/settings.local.json` under Skip
+  permissions; what real Claude Code does with "ask" for a helper.
 
 ## What Claude Code already does, and what the hub adds
 
@@ -293,9 +327,10 @@ header for a helper's run names its role and version. Without the variable, ever
 
 **As built** (`hub/README.md`, "Orchestrator", has the tables of routes and hooks). The run id is the agent id. **The person's
 decisions** are the hub server's own record (in memory and `<state>/orch-ledger/<sid>.json`, signed with
-`<state>/orch-key`); `person.json` is a signed copy bound to the session, which the hooks read only while no hub is
-running, and otherwise they ask the running hub (`GET /api/orch/<sid>/person?token=`, with `HUB_ORCH_SERVER` and
-`HUB_ORCH_TOKEN` from the session's environment; any failure but "nothing listens" refuses the launch or the wake). A
+`<state>/orch-key`); `person.json` is a signed copy bound to the session, which may only refuse (a stop it
+holds counts) and never allows: since the guard re-check the hooks ask the running hub (`GET /api/orch/<sid>/person?token=`,
+with `HUB_ORCH_SERVER` and `HUB_ORCH_TOKEN` from the session's environment) and believe only an answer that carries the
+hub's proof; with no hub, or any failure, the launch or the wake is refused. A
 session whose tools are asked about can't write either file; one that may run commands without asking can, as any
 program running as the person can: while the hub runs that is detected, put back, shown as "Changed outside the hub:
 not your approval", written to evidence as `changed-outside`, in Health, and starts nothing; while the hub isn't
@@ -790,6 +825,56 @@ Templates page and one row on Home that opens it.
 
 **Not in this phase** (decision 12): the matching line outside Brief, proposing an update to a template the person
 keeps changing, answering a proposal on Home, a motion moment.
+
+**What the build added where the contract was silent** (the simplest thing, 18 Dec 2026):
+- Ids are ten hex characters the hub makes; anything else in an address is a 404, never a path. A template that isn't
+  there is a 404 ("That template isn't here."), as is an unknown run.
+- A template also holds `home` (the project it came from, for "Only in …" after sharing), `kept_at`, `edited` and
+  `proposal` (the proposal it came from). `versions` is a list inside the file: before a change, the template as it
+  was is kept there when the last change is ten minutes old or more (typing is one version), the last 30.
+- Delete moves the file to `<config>/templates/removed/<id>.json`; `restore` moves it back.
+- An answered proposal moves to `proposals/answered/<id>.json` with `answered: yes|no`. `POST
+  /api/templates/proposals/<id>/undo` undoes a Yes: its template is moved aside and the proposal waits again.
+- `noes.json` counts a refusal under the pattern's key and under `name:<its name's words, sorted>`, so a renamed key
+  with the same words is still kept away.
+- `notes.json`: the last run's patterns that aren't a repeated job, `{key, name, kind: role|memory|org, project, line}`.
+- A run row also has `by` (you or weekly), `why` (`{reason: count}` of what was kept out), `notes`, `since` and
+  `failed`. A run with nothing new runs no Claude and says "Nothing new to read since the last look." A failed run
+  writes only its row: no proposal, no note, no cursor.
+- `GET /api/templates` also answers `weekly`. `find` is refused with `reason: "none-ticked"`. `share` takes `{every:
+  false, project}` to name another project. `match` answers `{}` when none fits.
+- The cursor is per project: `{files: {<session file>: person lines read}, briefs: <newest brief time read>}`; what a
+  run left out for room stays unread.
+- In the pages, `#/brief/templates[/<id>]` is Brief's route with `tab: "templates"` (so the nav marks Brief), drawn by
+  `ui/templates.js`; `#/brief?t=<id>` is Brief's own page with the template. `window.hubTemplates = {routeOf, page,
+  tabFor, inBrief, needRows, needs, palette, keyGroup, chord, on, newSessionLink}`.
+
+**What the review round changed** (18 Dec 2026, review 4 and the designer's pass):
+- The finder never reads a session's `title:`; a session with no `**user**:` entry gives nothing. Archive files are
+  read without newline translation, and a symlink is skipped.
+- A saved brief and the session started from it are one session: by `link.session` (the hub session's
+  `claude_session`), or a first typed message holding the brief's task within two days. That message is replaced by
+  the brief's task. (The kit labels a Brief-started session's first message `**user**:`: slim.py `voice()` makes a
+  message with origin kind "human", or with no origin and no system or sdk `promptSource`, the person's.)
+- A pattern's `key` is the hub's, from its name (`key_of`); a kept template stores it, and a pattern whose key or name
+  words are a template's or a waiting proposal's is kept out ("already kept or waiting"). Roles must be ids of the
+  hub's roles. At most `PROPOSALS_MOST` = 5 proposals a run; the rest counted as "more than five in one run".
+- Ownership: every project (`project: null`) only when two or more ticked projects each have two or more of its
+  sessions; otherwise the project with the most, counting and showing only its quotes. The foreign-word check covers
+  every kept or shown field and notes; dream-ledger words count as foreign for every project. `page(project)` filters
+  notes by project.
+- `ask_text`: a boundary `lines-<8 hex>` drawn per run (again while the text holds it); `<b-project name>` blocks
+  holding `<b-session id day>` blocks and, last in each project's block, its dreams' refusals; one row per line, line
+  breaks as ⏎. Redaction comes before the 1,500-character cut.
+- `<state>/templates/pending.json`: `{name signature: {name, at, lines: [{project, session, day, at, words}]}}`, the
+  checked lines of patterns dropped only for too few sessions or days, given again (marked "seen earlier") for 120 days,
+  at most 40 patterns; a run row counts them in `earlier`. Written only by a run that succeeds.
+- A run catches every exception and ends as failed in words; a job still "finding" past PATIENCE + 300 s is failed. A
+  run that ends while Templates is off writes nothing but its row ("Templates was switched off while it looked.
+  Nothing was kept.").
+- `POST …/used` goes through `the_person`. A PUT sends only the fields the person changed.
+- Pages: `inBrief(...).stops()` is asked by Brief before it sends; with an empty blank nothing is posted. The band's
+  link is "Edit as text". New session's link sits in its quiet row (`.more-agents`).
 
 ## Phase 5. Only if the earlier phases show a need
 

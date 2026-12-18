@@ -1304,8 +1304,15 @@ Nothing to compare.
     # Its mode and model are changed between turns: the hub refuses while Claude is working, and the reply above may still be ending.
     idle = next((True for _ in range(240) if (session(sid) or {}).get("state") == "finished" and "esc to interrupt" not in tmux_screen(sid).lower() or time.sleep(0.5)), False)
     check("the session is idle before its mode and model are changed", idle, tmux_screen(sid)[-300:])
+    was = (session(sid) or {}).get("mode")
+    status, result = post(f"/api/sessions/{sid}/mode", {"mode": "acceptEdits"})
+    check("the mode changes in a running session", status == 200 and wait(sid, lambda x: x["mode"] == "acceptEdits", 8)["mode"] == "acceptEdits", f"{result} {socket_trouble()} | the screen's last lines: {tmux_screen(sid)[-300:]!r}")
+    # Plan: Claude Code up to 2.1.351 had it in the Shift+Tab round; 2.1.352 keeps it out unless the session started in it.
     status, result = post(f"/api/sessions/{sid}/mode", {"mode": "plan"})
-    check("the mode changes in a running session", status == 200 and wait(sid, lambda x: x["mode"] == "plan", 8)["mode"] == "plan", f"{result} {socket_trouble()}")
+    time.sleep(1)
+    foot = tmux_screen(sid)[-300:]
+    check("Plan is set in a running session, or refused with what to do and the mode left as it was",
+          (status == 200 and "plan mode on" in foot) or (status == 409 and "/plan" in result.get("error", "") and "accept edits on" in foot and (session(sid) or {}).get("mode") == "acceptEdits"), f"{status} {result} was {was} | {foot!r}")
     post(f"/api/sessions/{sid}/mode", {"mode": "auto"})
     check("a bad model is refused on a running session", post(f"/api/sessions/{sid}/model", {"model": "gpt"})[0] == 409)
     # A session that has gone by now (its Claude ended) fails here with what it showed, rather than stopping the run.

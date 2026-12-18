@@ -28,13 +28,20 @@ approves the plan as proposed and answers a waiting role with one fixed sentence
 what the hub would have told it. No hook is changed. Each such answer is counted and listed in the report: every one is
 a place where the person would have been asked.
 
+The hooks believe only a hub that proves its answer (hub_orch.ask_hub, answer_proof), so each session has a hub of its
+own (Hub): a process with the hub's code for that session's instance, which holds the person's decisions as the running
+hub does, makes the eval's answers above, and answers the hooks' one question (GET /api/orch/<sid>/person, through
+hub_orch.route) on a loopback port of its own, for its own session only. hub_orch.begin hands the session that address
+and its token, as it does in a hub session. It stops with the session, and the dry run's hook checks, --rehearse and
+--run all go through it.
+
 What is compared, per task and arm, is only what can be counted: whether `check` passed, wall time, turns, tokens and
 cost as Claude Code's own `--output-format json` result says them (`num_turns`, `usage`, `total_cost_usd`, summed over a
 session's rounds), and for the orchestrator the helpers it launched, steps sent back, runs that ended "not finished",
 the Reviewer's findings and the eval's answers for the person. The result itself, and what the person would have had
 to correct, is theirs to judge: each arm's diff and final report are in the output folder, beside a verdicts.md to fill.
 """
-import argparse, json, os, re, secrets, shlex, shutil, signal, subprocess, sys, tempfile, time, uuid
+import argparse, contextlib, json, os, re, secrets, shlex, shutil, signal, subprocess, sys, tempfile, time, uuid
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -161,41 +168,124 @@ def trust(home: Path, repo: Path):
     path.write_text(json.dumps(data, indent=2))
 
 
-def free_port() -> int:
-    """A loopback port nothing listens on now: the hooks' questions to the hub (HUB_ORCH_SERVER) then find no hub, and
-    they fall back to the person's signed decisions, as they do whenever the hub isn't running."""
-    import socket
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        return probe.getsockname()[1]
-
-
 def instance(space: Path, home: Path) -> dict:
-    """A throwaway second instance of the hub for one session: its six HUB_* variables, and its home."""
+    """A throwaway second instance of the hub for one session: its HUB_* variables, and its home. Not its port: the
+    instance's process (Hub) takes that from the listener it opens."""
     hub = space / "hub"
     for folder in ("state", "jobs"):
         (hub / folder).mkdir(parents=True, exist_ok=True)
     (hub / "config.json").write_text("{}\n")
-    return {**home_env(home), "HUB_PORT": str(free_port()), "HUB_STATE": str(hub / "state"), "HUB_TMUX": f"orch-proof-{secrets.token_hex(3)}",
+    return {**home_env(home), "HUB_STATE": str(hub / "state"), "HUB_TMUX": f"orch-proof-{secrets.token_hex(3)}",
             "HUB_CONFIG": str(hub / "config.json"), "HUB_KIT": str(KIT), "HUB_JOBS": str(hub / "jobs")}
 
 
-def hub_call(inst: dict, action: str, **given) -> dict:
-    """Run one of the hub's own functions in that instance (a process of its own: the hub reads its instance at import)."""
-    done = subprocess.run(["/usr/bin/python3", str(Path(__file__).resolve()), "--hub-call", action, json.dumps(given)], env=inst,
-                          capture_output=True, text=True, timeout=300)
-    try:
-        return json.loads(done.stdout.strip().splitlines()[-1])
-    except (ValueError, IndexError):
-        raise SystemExit(f"The hub's {action} failed: {(done.stderr or done.stdout).strip()[-800:]}")
+class Hub:
+    """That instance of the hub, for as long as one session runs: a process of its own (the hub reads its instance at
+    import, and keeps the person's decisions in memory, as the running hub does), which runs the hub's own functions
+    when the eval asks (call) and answers the hooks' question on loopback (serve_hooks). Stopped with the session."""
+
+    def __init__(self, inst: dict):
+        self.log = Path(inst["HUB_STATE"]).parent / "hub.log"
+        with open(self.log, "w") as log:
+            self.process = subprocess.Popen(["/usr/bin/python3", str(Path(__file__).resolve()), "--hub-serve"], env=inst, stdin=subprocess.PIPE,
+                                            stdout=subprocess.PIPE, stderr=log, text=True)
+        self.address = self.reply("start")["listening"]
+
+    def reply(self, action: str) -> dict:
+        import select
+        ready = select.select([self.process.stdout], [], [], 300)[0]
+        line = self.process.stdout.readline() if ready else ""
+        try:
+            got = json.loads(line)
+        except ValueError:
+            got = {"failed": (self.log.read_text() if self.log.is_file() else "").strip()[-800:] or ("no answer in 300 seconds" if not ready else "it stopped")}
+        if "failed" in got:
+            raise SystemExit(f"The hub's {action} failed: {got['failed']}")
+        return got
+
+    def call(self, action: str, **given) -> dict:
+        self.process.stdin.write(json.dumps([action, given]) + "\n")
+        self.process.stdin.flush()
+        return self.reply(action)
+
+    def close(self):
+        if self.process.poll() is None:
+            with contextlib.suppress(OSError):
+                self.process.stdin.close()  # its end of the line: it stops listening and ends
+            try:
+                self.process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+                self.process.wait()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.close()
 
 
-def serve_hub(action: str, given: dict) -> dict:
-    """In a throwaway instance (hub_call): the hub's own code for a start, and for what only the person decides."""
+def serve_hooks():
+    """The instance's process (Hub). Its one listener, on a loopback port of its own, answers the hooks' question (GET
+    /api/orch/<sid>/person, hub_orch.route, with the hub's proof) for the sessions begun in this process and nothing
+    else; HUB_PORT is set to it before the hub is imported, so hub_orch.begin hands the session that address and its
+    token. The eval's requests come one JSON line at a time on stdin, and each answer is one line on stdout; when stdin
+    closes, the listener stops and so does the process."""
+    import http.server, threading, traceback, urllib.parse
+    control, replies = os.fdopen(os.dup(0), "r"), os.fdopen(os.dup(1), "w", buffering=1)
+    os.dup2(os.open(os.devnull, os.O_RDONLY), 0)  # what the hub runs reads nothing of the eval's requests
+    os.dup2(2, 1)  # and what it prints goes to the log, never among the answers
+    ours, told = set(), []
+
+    class Hooks(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            url = urllib.parse.urlsplit(self.path)
+            parts = url.path.strip("/").split("/")
+            try:
+                got = None
+                if len(parts) == 4 and parts[:2] == ["api", "orch"] and parts[2] in ours and parts[3] == "person":
+                    got = hub_orch.route("GET", parts[2:], urllib.parse.parse_qs(url.query), {})
+                status, data = (404, {"error": "Not found."}) if got is None else (200, got)
+            except hub_base.Refused as problem:
+                status, data = 409, {"error": str(problem)}
+            except Exception:
+                status, data = 500, {"error": "The eval's hub failed."}
+                traceback.print_exc()
+            raw = json.dumps(data).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def log_message(self, *args):
+            pass
+
+    listener = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Hooks)
+    os.environ["HUB_PORT"] = str(listener.server_address[1])
     sys.path.insert(0, str(HUB))
-    import hub_data, hub_orch
-    told = []
+    import hub_base, hub_data, hub_orch
     hub_orch.SEND = lambda sid, text: told.append(text) or True  # what the hub would have pasted into the session: the eval resumes with it
+    threading.Thread(target=listener.serve_forever, daemon=True).start()
+    print(json.dumps({"listening": hub_orch.server_address()}), file=replies)
+    try:
+        for line in control:
+            try:
+                action, given = json.loads(line)
+                told.clear()  # what the hub tells the session in answer to this request, and only that
+                out = serve_hub(hub_data, hub_orch, action, given, ours, told)
+            except BaseException as problem:  # the eval is told, and the hub goes on for its next request
+                if isinstance(problem, KeyboardInterrupt):
+                    raise
+                out = {"failed": traceback.format_exc()[-800:]}
+            print(json.dumps(out), file=replies)
+    finally:
+        listener.shutdown()
+        listener.server_close()
+
+
+def serve_hub(hub_data, hub_orch, action: str, given: dict, ours: set, told: list) -> dict:
+    """In the throwaway instance's process (Hub): the hub's own code for a start, and for what only the person decides."""
     state = Path(os.environ["HUB_STATE"])
     if action == "prepare":
         hub_data.prepare()
@@ -204,6 +294,7 @@ def serve_hub(action: str, given: dict) -> dict:
         hub_data.prepare()
         if not hub_orch.available():
             return {"error": "The hub's orchestrator is switched off in this instance."}
+        ours.add(given["sid"])
         got = hub_orch.begin(given["sid"], given["project"], given["repo"], given["repo"], given["task"], given["mode"], {})
         o = hub_orch.find(state, given["sid"])
         pairs = dict(item.split("=", 1) for item in got["env"][1::2])
@@ -214,6 +305,7 @@ def serve_hub(action: str, given: dict) -> dict:
     if action == "counts":
         return counts(hub_orch, state, given["sid"])
     if action == "prove":
+        ours.add(given["sid"])
         return prove_eval_mode(hub_data, hub_orch, state, given, told)
     raise SystemExit(f"no such hub call: {action}")
 
@@ -322,6 +414,14 @@ def prove_eval_mode(hub_data, hub_orch, state: Path, given: dict, told: list) ->
     sent = hook(pre("SendMessage", {"to": "aproof0000000001", "summary": "go on", "message": "Carry on.", "content": "Carry on.", "type": "message"}))
     out["send"] = [said(sent, "permissionDecision"), (said(sent, "updatedInput") or {}).get("message", "") if isinstance(said(sent, "updatedInput"), dict) else ""]
     out["evidence"] = [row.get("kind") + ":" + row.get("by") for row in hub_orch.lines_of(state / "evidence" / f"{given['project']}.jsonl")]
+    # Asked as a hook asks, from a process of the session's own: whether the answers above came from this hub, proven.
+    done = subprocess.run(["/usr/bin/python3", "-c", "import json, sys; sys.path.insert(0, sys.argv[1]); import hub_orch; "
+                           "source, _, why = hub_orch.ask_hub(hub_orch.find(hub_orch.Path(sys.argv[2]), sys.argv[3])); print(json.dumps([source, why]))",
+                           str(HUB), str(state), sid], capture_output=True, text=True, env=env, timeout=30)
+    try:
+        out["source"], out["why"] = json.loads(done.stdout.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        out["source"], out["why"] = None, (done.stderr or done.stdout).strip()[-300:]
     return out
 
 
@@ -362,18 +462,22 @@ def session(task: dict, arm: str, args, launch, out: Path) -> dict:
     """One task in one arm, start to end: the copy, the hub's files, claude and its resumes, the check, the diff."""
     space = Path(os.path.realpath(tempfile.mkdtemp(prefix=f"orch-proof-{task['id']}-{arm}.")))
     row = {"task": task["id"], "arm": arm, "rounds": [], "asked": []}
+    hub = None
     try:
         repo, env, base = prepare(space, task)
         inst = instance(space, Path(env["HOME"]))
+        hub = Hub(inst)
         sid, claude_id = secrets.token_hex(4), str(uuid.uuid4())
         if arm == "orchestrator":
-            parts = hub_call(inst, "begin", sid=sid, project=repo.name, repo=str(repo), task=asked(task), mode=args.mode)
+            parts = hub.call("begin", sid=sid, project=repo.name, repo=str(repo), task=asked(task), mode=args.mode)
             if parts.get("error"):
                 raise SystemExit(parts["error"])
+            if parts["env"].get("HUB_ORCH_SERVER") != hub.address or not parts["env"].get("HUB_ORCH_TOKEN"):
+                raise SystemExit(f"hub_orch.begin didn't hand the session the eval's hub ({hub.address}): {parts['env']}")
             settings = parts["settings"]
             run_env = {**env, "HUB_SESSION": sid, "HUB_STATE": inst["HUB_STATE"], "HUB_WORKTREE_BASE": "head", **parts["env"]}
         else:
-            parts, settings = None, hub_call(inst, "prepare")["plain"]
+            parts, settings = None, hub.call("prepare")["plain"]
             run_env = {**env, "HUB_SESSION": sid, "HUB_STATE": inst["HUB_STATE"], "HUB_WORKTREE_BASE": "head"}
         text, spent = asked(task), 0.0
         while True:
@@ -395,12 +499,12 @@ def session(task: dict, arm: str, args, launch, out: Path) -> dict:
             spent = cost if cost is not None and cost >= spent else spent + left  # a cost Claude Code didn't say counts as all it could have been
             if arm == "plain" or len(row["rounds"]) > ROUNDS or args.each - spent < 0.05 or code != 0:
                 break
-            decided = hub_call(inst, "decide", sid=sid)
+            decided = hub.call("decide", sid=sid)
             if not decided.get("answered"):
                 break
             row["asked"] += decided["answered"]
             text = "\n\n".join(decided.get("tell") or []) or "Context Hub: the person answered. Carry on."
-        row["counts"] = hub_call(inst, "counts", sid=sid) if arm == "orchestrator" else {}
+        row["counts"] = hub.call("counts", sid=sid) if arm == "orchestrator" else {}
         row["passed"] = passes(task, repo)[0] if task.get("check") else None
         ran(["git", "add", "-A"], env, repo)
         diff = ran(["git", "diff", "--cached", base, "--", ".", ":!.claude/worktrees"], env, repo)
@@ -409,6 +513,8 @@ def session(task: dict, arm: str, args, launch, out: Path) -> dict:
         (side / "diff.patch").write_text(diff)
         (side / "report.md").write_text(final_report(task, arm, row))
     finally:
+        if hub is not None:
+            hub.close()  # its listener stops with the session
         subprocess.run(["chflags", "-R", "nouchg", str(space)], capture_output=True)  # the store's ORG.md is locked, even here
         if not args.keep:
             shutil.rmtree(space, ignore_errors=True)
@@ -509,22 +615,28 @@ def dry(tasks: list, source: Path, args) -> int:
                     print(f"note  {task['id']}: no solution given, so nothing shows the check can pass: you vouch for it")
             task = tasks[0]
             repo, env, _ = prepare(space / "hub-files", task)
-            inst = instance(space / "hub-files", Path(env["HOME"]))
             sid = secrets.token_hex(4)
-            parts = hub_call(inst, "begin", sid=sid, project=repo.name, repo=str(repo), task=asked(task), mode=args.mode)
+            with Hub(instance(space / "hub-files", Path(env["HOME"]))) as hub:
+                parts = hub.call("begin", sid=sid, project=repo.name, repo=str(repo), task=asked(task), mode=args.mode)
+                plain_settings = hub.call("prepare")["plain"]
+            said(parts["env"].get("HUB_ORCH_SERVER") == hub.address and hub.address.startswith("tcp:127.0.0.1:") and bool(parts["env"].get("HUB_ORCH_TOKEN")),
+                 f"the session is handed the eval's own hub, on loopback, and its token (HUB_ORCH_SERVER, HUB_ORCH_TOKEN), as hub_orch.begin hands the hub's")
             roles = json.loads(Path(parts["roles"]).read_text()) if parts.get("roles") else {}
             agents = json.loads(Path(parts["agents"]).read_text()) if parts.get("agents") else {}
             said(bool(roles) and set(roles) == set(agents) and all(isinstance(r.get("version"), int) and r.get("steps") for r in roles.values()),
                  f"the orchestrator's roles and agents are the hub's own (hub_roles.snapshot): " + ", ".join(f"{k}@{v.get('version')}" for k, v in roles.items()))
             text = Path(parts["text"]).read_text() if parts.get("text") else ""
             said("hub_plan.py" in text and parts["dir"] in text, "its text is the hub's (hub_orch.compose), naming the session's brief and the plan command")
-            plain = command("claude", asked(task), "<session id>", hub_call(inst, "prepare")["plain"], None, args, args.each, False)
+            plain = command("claude", asked(task), "<session id>", plain_settings, None, args, args.each, False)
             orch = command("claude", asked(task), "<session id>", parts["settings"], parts, args, args.each, False)
-            proof = hub_call(instance(space / "hub-files", Path(env["HOME"])), "prove", sid=secrets.token_hex(4), project=repo.name, repo=str(repo), task=asked(task), mode=args.mode)
+            with Hub(instance(space / "hub-files", Path(env["HOME"]))) as hub:
+                proof = hub.call("prove", sid=secrets.token_hex(4), project=repo.name, repo=str(repo), task=asked(task), mode=args.mode)
+            said(proof["source"] == "hub", "the hooks' question goes to the eval's hub, which answers with the hub's own proof (hub_orch.answer_proof): "
+                 f"hub_orch.ask_hub says {proof['source']!r}{'' if proof['source'] == 'hub' else ' (' + str(proof['why'])[:160] + ')'}")
             said(proof["files"] and proof["proposed"][0] == 0 and proof["before"][0] == "deny" and "approval" in proof["before"][1],
                  "with the environment and the hooks hub_orch.begin gives the session, run as Claude Code runs them: a role launched before the person approves is refused")
             said([a["kind"] for a in proof["plan_answer"]] == ["plan"] and proof["after"] != "deny",
-                 "the eval's approval (hub_orch.decide_plan), with no hub listening, is a decision those hooks accept: the same launch is allowed")
+                 "the eval's approval (hub_orch.decide_plan), held by the eval's hub as the running hub holds the person's, is a decision those hooks accept: the same launch is allowed")
             said(proof["run"] and proof["gate_opened"][0] == 0 and [a["kind"] for a in proof["gate_answer"]] == ["gate"] and proof["gate_answer"][0]["answer"] == FIXED,
                  "a role that waits gets the eval's fixed answer (hub_orch.answer_gate)")
             said(proof["send"][0] == "allow" and FIXED in proof["send"][1], "and the hook hands that answer to the role when the orchestrator resumes it")
@@ -723,8 +835,8 @@ def rehearse(tasks: list, args) -> int:
 
 
 def main() -> int:
-    if len(sys.argv) > 2 and sys.argv[1] == "--hub-call":
-        print(json.dumps(serve_hub(sys.argv[2], json.loads(sys.argv[3]))))
+    if sys.argv[1:] == ["--hub-serve"]:
+        serve_hooks()
         return 0
     ask = argparse.ArgumentParser(description="A plain session against an orchestrator, on the person's own tasks. A dry run unless --run is given.")
     ask.add_argument("--run", action="store_true", help="start Claude and spend money (needs --budget)")

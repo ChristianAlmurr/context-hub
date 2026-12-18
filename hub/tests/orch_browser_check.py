@@ -532,7 +532,7 @@ document.addEventListener('animationend', (e) => { if (inTeam(e)) { _mt.ends++; 
     const has = !!team.closest('.m-team');
     if (_mt.firstHas === null) { _mt.firstHas = has; _mt.t0 = performance.now(); }
     _mt.frames++;
-    if (has !== _mt.was) { _mt.flips++; if (!has) _mt.offAt = Math.round(performance.now() - _mt.t0); }
+    if (has !== _mt.was) { _mt.flips++; if (!has) { _mt.offAt = Math.round(performance.now() - _mt.t0); _mt.offFrames = _mt.frames; } }
     _mt.was = has;
   }
   requestAnimationFrame(frame);
@@ -542,7 +542,14 @@ document.addEventListener('animationend', (e) => { if (inTeam(e)) { _mt.ends++; 
 def team_played(page):
     """The sampler's verdict: (it played as it should, what it saw)."""
     m = page.wait("_mt.firstHas !== null && !_mt.was && _mt.ends > 0 && _mt.ends === _mt.starts ? _mt : null", 4) or page.js("_mt")
-    return bool(m) and m["firstHas"] is True and m["flips"] == 2 and m["starts"] > 0 and m["ends"] == m["starts"] and m["played"] <= 500 and m["lastEnd"] <= 600, m
+    if not m:
+        return False, m
+    # The rule is the page's own timeline (played <= 500, decision 114). The wall clock is a second look and allows 600;
+    # when this Chrome drew the moment at under 40 frames a second (a busy Mac), an end event is late by whole frames
+    # without anything being longer, so two of its frames are added, to 900 at most.
+    fps = m.get("offFrames", 0) * 1000 / m["offAt"] if m.get("offAt") else 60
+    m["fps"], m["allowed"] = round(fps), 600 if fps >= 40 else min(900, round(600 + 2 * 1000 / max(fps, 1)))
+    return m["firstHas"] is True and m["flips"] == 2 and m["starts"] > 0 and m["ends"] == m["starts"] and m["played"] <= 500 and m["lastEnd"] <= m["allowed"], m
 
 
 NO_FILES = """const realFetch2 = window.fetch; window.fetch = async (u, o) => { const r = await realFetch2(u, o); if (/\\/api\\/p\\/[^/]+\\/(home|agents)$/.test(String(u))) { const d = await r.clone().json().catch(() => null); if (d) return new Response(JSON.stringify(Array.isArray(d) ? [] : { ...d, agents: [] }), { status: r.status, headers: { 'Content-Type': 'application/json' } }); } return r; };"""
@@ -1286,9 +1293,21 @@ try:
     # S7: the sheet's focus moves to Approve when its data comes late
     z = page_of(1440, 900, init="const _f = window.fetch; window.fetch = (u, o) => String(u).includes('/api/orch/') ? new Promise((ok) => setTimeout(() => ok(_f(u, o)), 1500)) : _f(u, o);")
     go(z, f"#/s/{S['late']}/plan", "document.querySelector('dialog.or-sheet[open]')")
+    z.wait("document.activeElement?.tagName === 'H2'", 1)  # the sheet takes the focus a moment after it opens; the plan comes 1.5 s later
     early = z.js("document.activeElement?.tagName")
     check("R3-S7 the sheet opens on its heading while the plan loads, then the focus moves to Approve when it comes", early == "H2" and z.wait("document.activeElement?.dataset.key === 'plan-approve'", 6), [early, z.js("document.activeElement?.outerHTML.slice(0, 100)")])
     close(z)
+    # The designer's final pass: the plan's address opens its sheet however late the hub says the session is an orchestrator's,
+    # and the sheet opens with its answer in view at a desk of any height.
+    late = page_of(1440, 900, init="const _f2 = window.fetch, _t0 = Date.now(); window.fetch = (u, o) => _f2(u, o).then(async (r) => { if (!String(u).includes('/api/state') || Date.now() - _t0 > 2500) return r; const d = await r.clone().json(); for (const s of (d.sessions || [])) delete s.orch; return new Response(JSON.stringify(d), { status: r.status, headers: { 'Content-Type': 'application/json' } }); });")
+    check("the plan's address opens the sheet though the hub first answered without the session's plan", go(late, f"#/s/{S['plan']}/plan", "document.querySelector('dialog.or-sheet[open] .or-rows')"), late.js("location.hash"))
+    close(late)
+    for height in (900, 420):  # 420: lower than this plan is tall, so the row must stick to stay in view
+        d = page_of(1440, height)
+        go(d, f"#/s/{S['late']}/plan", "document.querySelector('dialog.or-sheet[open] [data-key=plan-approve]')")
+        seen = d.js("(() => { const s = document.querySelector('dialog.or-sheet').getBoundingClientRect(), b = document.querySelector('dialog.or-sheet [data-key=plan-approve]')?.getBoundingClientRect(); if (!b) return null; return [Math.round(b.top), Math.round(b.bottom), Math.round(s.top), Math.round(s.bottom), innerHeight]; })()")
+        check(f"at 1440 by {height} the sheet opens with Approve in view, inside the sheet", bool(seen) and seen[0] >= seen[2] and seen[1] <= min(seen[3], seen[4]), seen)
+        close(d)
 
     # "Answer its question first": a role stopped with its question open
     q = page_of(1440, 900)

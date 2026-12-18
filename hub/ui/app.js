@@ -480,7 +480,7 @@ const bind = (hints, actions = {}) => { pageHints = hints; pageKeys = actions; d
 const inTerminal = () => !!(document.activeElement && document.activeElement.closest && document.activeElement.closest(".xterm"));
 function drawStatus() {
   const { needs, working } = attentionCounts();  // the sessions' own numbers, the same as the browser tab's and Sessions'
-  const hints = chording() ? [["g", "then"], ["h", "home"], ["d", "dreams"], ["m", "memory"], ["n", "new session"], ["a", "all sessions"], ["s", "sidebar"], ...(feature("orchestrator") ? [["r", "roles"]] : []), ...(window.hubPrs && hubPrs.on() ? [["p", "pull requests"]] : []), [",", "settings"]] : prefix.armed ? prefixHints() : typeof pageHints === "function" ? pageHints() : pageHints;
+  const hints = chording() ? [["g", "then"], ["h", "home"], ["d", "dreams"], ["m", "memory"], ["n", "new session"], ["a", "all sessions"], ["s", "sidebar"], ...(feature("orchestrator") ? [["r", "roles"]] : []), ...(window.hubPrs && hubPrs.on() ? [["p", "pull requests"]] : []), ...(window.hubTemplates && hubTemplates.on() ? [["t", "templates"]] : []), [",", "settings"]] : prefix.armed ? prefixHints() : typeof pageHints === "function" ? pageHints() : pageHints;
   fill(status_, hints.map(([keys, word]) => h("span", {}, h("kbd", { textContent: keys }), word)), inTerminal() || prefix.armed ? null : [hints.some(([keys]) => keys === "/") ? null : h("span", {}, h("kbd", { textContent: "/" }), "go to"), h("span", {}, h("kbd", { textContent: "?" }), "keys")],
     h("span", { class: "tally" }, working ? h("button", { type: "button", class: "work", "data-key": "tally-work", title: "Show what is working", textContent: `${working} working`, onclick: () => homeTab("working") }) : null,
       needs ? h("button", { type: "button", class: "need", "data-key": "tally-need", title: "Next session that needs you", textContent: `${countOf(needs, "session")} ${needs === 1 ? "needs" : "need"} you`, onclick: () => nextForYou() }) : null));
@@ -640,6 +640,7 @@ const route = () => {
   if (parts[0] === "p" && parts[1]) return { name: "project", project: parts[1], tab: parts[2] || "home", rest: parts.slice(3).join("/") };
   if (parts[0] === "new") return { name: "new" };
   if (parts[0] === "sessions") return { name: "sessions" };
+  const tplRoute = window.hubTemplates && window.hubTemplates.routeOf(parts); if (tplRoute) return tplRoute;  // #/brief/templates[/<id>], #/brief?t=<id> (ui/templates.js)
   if (parts[0] === "brief") return { name: "brief", tab: parts[1] || "" };
   if (parts[0] === "catcher") return { name: "catcher" };
   if (parts[0] === "settings") return { name: "settings", tab: parts[1] || "" };
@@ -987,7 +988,7 @@ const drawSide = () => {
 // Everything that needs you, everywhere or in one project, as one number: each session that asks or stopped, each dream
 // proposal, each dream question and each approved change only you can apply. Home's line, its row and the Overview say it.
 const dreamsNeed = (p) => (openReview(p) ? 1 : 0) + (p.needs || 0) + ((p.waits && p.waits.you) || 0);
-const needsCount = (name) => attentionCounts(name ? sessionsOf(name) : S.sessions).needs + (window.hubOrch ? window.hubOrch.moreNeeds(name ? sessionsOf(name) : S.sessions) : 0) + S.projects.filter((p) => !name || p.name === name).reduce((n, p) => n + dreamsNeed(p), 0) + (window.hubPrs ? window.hubPrs.needs(name) : 0) + (window.hubLearn ? window.hubLearn.needs(name) : 0);  // a pull request that waits for you (ui/prs.js); a dream's proposal to change a role (ui/learn.js)
+const needsCount = (name) => attentionCounts(name ? sessionsOf(name) : S.sessions).needs + (window.hubOrch ? window.hubOrch.moreNeeds(name ? sessionsOf(name) : S.sessions) : 0) + S.projects.filter((p) => !name || p.name === name).reduce((n, p) => n + dreamsNeed(p), 0) + (window.hubPrs ? window.hubPrs.needs(name) : 0) + (window.hubLearn ? window.hubLearn.needs(name) : 0) + (window.hubTemplates && !name ? window.hubTemplates.needs() : 0);  // a pull request that waits for you (ui/prs.js); a dream's proposal to change a role (ui/learn.js); a template proposal (ui/templates.js)
 const homeNeeds = () => needsCount();
 const goToRow = () => h("button", { type: "button", class: "nav side-go", "data-key": "goto", onclick: () => { closeSide(); openPalette(); } },
   slot(uiIcon("find")), h("span", { class: "label", textContent: "Go to" }), h("kbd", { class: "side-kbd", "aria-hidden": "true", textContent: "⌘K" }));
@@ -1761,7 +1762,7 @@ const titleNow = () => {
   const r = route(), p = r.project && project(r.project);
   const name = r.name === "session" ? (r.ids.length > 1 ? "Split" : nameOf(r.ids[0], "Not found"))
     : r.name === "sessions" ? "Sessions" : r.name === "new" ? "New project"
-    : r.name === "brief" ? (r.tab === "playbook" ? "Playbook" : "Brief") : r.name === "catcher" ? "Dream Catcher"
+    : r.name === "brief" ? (r.tab === "playbook" ? "Playbook" : r.tab === "templates" ? "Templates" : "Brief") : r.name === "catcher" ? "Dream Catcher"
     : r.name === "settings" ? "Settings"
     : r.name === "artifacts" ? `Artifacts · ${nameOf(r.sid)}`
     : r.name === "browser" ? "Browser" : r.name === "preview" ? "Device preview"
@@ -1824,6 +1825,7 @@ const render = () => {
   queueTour();
   const r = route();
   if (r.name === "new") return show("new", pageNew);
+  if (r.name === "brief" && r.tab === "templates" && window.hubTemplates && hubKit.featureOn("templates") !== false) return show(`templates:${r.id}:${window.hubTemplates.on()}`, () => window.hubTemplates.page(r));  // ui/templates.js
   if (r.name === "brief") return show("brief", window.hubBrief.page);
   if (r.name === "prs" || r.name === "pr") return show(`${r.name}:${r.rest.join("/")}:${window.hubPrs.on()}`, () => window.hubPrs.page(r));  // ui/prs.js
   if (r.name === "catcher") return show("catcher", pageCatcher);
@@ -3186,7 +3188,7 @@ function pageNow() {
   ["focusin", "focusout"].forEach((name) => root.addEventListener(name, () => setTimeout(drawStatus)));
 
   const gather = () => {
-    rows.needs = [...needRowsOf(S.sessions), ...S.projects.flatMap((p) => dreamRows(p, false)).map((row) => ({ ...row, state: "needs" })), ...(window.hubPrs ? hubPrs.needRows() : []), ...(window.hubLearn ? hubLearn.needRows() : [])];
+    rows.needs = [...needRowsOf(S.sessions), ...S.projects.flatMap((p) => dreamRows(p, false)).map((row) => ({ ...row, state: "needs" })), ...(window.hubPrs ? hubPrs.needRows() : []), ...(window.hubLearn ? hubLearn.needRows() : []), ...(window.hubTemplates ? hubTemplates.needRows() : [])];
     rows.working = [...S.sessions.filter((s) => s.state === "working" || s.state === "closing").sort((a, b) => b.created - a.created).map((s) => ({ ...rowOf(s), p: ownerOf(s) })),
       ...S.projects.filter((p) => p.dreaming).map((p) => ({ nav: `d:${p.name}`, href: `#/p/${P(p.name)}/dreams`, state: "dreaming", title: "Dreaming", line: p.batch ? `Reading ${countOf(p.batch, "session")}` : "Reading the latest sessions", p }))];
     rows.done = S.sessions.filter((s) => isDone(s) && attentionKind(s) !== "needs").map((s) => { const row = { ...rowOf(s), p: ownerOf(s), read: isRead(s) }; row.onRead = () => toggleRead(row); return row; }).sort((a, b) => (b.at || 0) - (a.at || 0));
@@ -3637,7 +3639,8 @@ function composer({ name, full, splitWith, pick, unpicked = false }) {
         // More agents belong with the tasks, right under them
         p.hub || boxes.length >= 8 ? null : h("div", { class: "more-agents" },
           boxes.length < 8 ? h("button", { type: "button", class: "quiet", "data-key": "add-agent", onclick: () => addAgent() }, uiIcon("plus"), "Add another agent") : null,
-          boxes.length < 8 && S.projects.length > 1 ? h("button", { type: "button", class: "quiet", "aria-haspopup": "menu", "data-key": "add-elsewhere", onclick: (e) => projectsMenu(e.currentTarget, "", (to) => addAgent(to)) }, uiIcon("folderPlus"), "Add one in another project") : null),
+          boxes.length < 8 && S.projects.length > 1 ? h("button", { type: "button", class: "quiet", "aria-haspopup": "menu", "data-key": "add-elsewhere", onclick: (e) => projectsMenu(e.currentTarget, "", (to) => addAgent(to)) }, uiIcon("folderPlus"), "Add one in another project") : null,
+          window.hubTemplates ? window.hubTemplates.newSessionLink() : null),  // "From a template" (ui/templates.js)
         p.hub ? null : h("div", { class: "choice" }, h("h2", { textContent: "Mode" }), h("div", { class: "tiles modes", role: "radiogroup", "aria-label": "Mode" }, MODES.map((m) => tile(m, prefs.mode === m.id, () => { prefs.mode = m.id; keep(); paint(); })))),
         orchPick ? orchPick.el({ tasks: boxes.length, agent: prefs.agent, mode: prefs.mode }) : null,
         runAs ? runAs.row(prefs.agent, agents) : null,
@@ -10357,6 +10360,7 @@ function openPalette() {
     ...settingsPalette(),
     ...(window.hubBrowser ? window.hubBrowser.palette(held) : []),
     ...(window.hubPrs ? window.hubPrs.palette() : []),
+    ...(window.hubTemplates ? window.hubTemplates.palette() : []),  // ui/templates.js
   ];
   const label = held ? `Act on ${bareTitle(held)}, or go anywhere` : "Go to a session or project";
   const dialog = h("dialog", { class: "palette", "aria-label": label });
@@ -10570,7 +10574,7 @@ const keyGroups = () => {
   const p = prefixSpec().label, n = `1–${MAX_PANES}`;
   const after = [`After ${p}`, [[p, "Leave the terminal; the next key acts"], ["n", "Next session that needs you, then what finished"], ["j k", "Next or previous session"], ["l", "The last session you were in"],
     [n, "A pane by number"], ["← → ↑ ↓", "The pane that way"], ["⇧ ←", "Swap with the pane that way, or ⇧H J K L"], ["z", "Zoom the pane, or restore"], ["s", "Split"], ...termAfterRows(), ["/", "Go to"], ["⇧1–9", "Open a board"], ["↵", "Back to the terminal"], ["esc", "Stay out of the terminal"]]];
-  return [...KEYS, ...tabsKeyGroups(), ...(feature("orchestrator") && window.hubRoles ? [hubRoles.keyGroup()] : []), ...(window.hubPrs && hubPrs.on() ? [hubPrs.keyGroup()] : [])].flatMap((group) => group[0] === "Session" ? [[group[0], group[1].map(([keys, what]) => [keys.replace("1–4", n), what])], after] : [group]);
+  return [...KEYS, ...tabsKeyGroups(), ...(feature("orchestrator") && window.hubRoles ? [hubRoles.keyGroup()] : []), ...(window.hubPrs && hubPrs.on() ? [hubPrs.keyGroup()] : []), ...(window.hubTemplates && hubTemplates.on() ? [hubTemplates.keyGroup()] : [])].flatMap((group) => group[0] === "Session" ? [[group[0], group[1].map(([keys, what]) => [keys.replace("1–4", n), what])], after] : [group]);
 };
 function openKeys() {
   const open = document.querySelector("dialog.keys-help");
@@ -11168,7 +11172,7 @@ const projectHere = () => {
   return key && key.startsWith("p:") ? key.slice(2) : null;
 };
 const inProject = (tab) => () => { const name = projectHere(); if (name) go(`#/p/${P(name)}/${tab}`); else toast(`Choose a project first, then g ${tab[0]}`); };
-const CHORDS = { ",": () => go("#/settings"), h: () => go("#/"), a: () => go("#/sessions"), d: inProject("dreams"), m: inProject("memory"), n: () => newSession(projectHere() || undefined), s: () => { side.contains(document.activeElement) || moveSide(0); }, r: () => { if (feature("orchestrator")) go("#/settings/roles"); }, p: () => { if (window.hubPrs) hubPrs.chord(); } };
+const CHORDS = { ",": () => go("#/settings"), h: () => go("#/"), a: () => go("#/sessions"), d: inProject("dreams"), m: inProject("memory"), n: () => newSession(projectHere() || undefined), s: () => { side.contains(document.activeElement) || moveSide(0); }, r: () => { if (feature("orchestrator")) go("#/settings/roles"); }, p: () => { if (window.hubPrs) hubPrs.chord(); }, t: () => { if (window.hubTemplates) hubTemplates.chord(); } };
 let chordTimer = null;
 const chording = () => chordTimer !== null;
 const endChord = () => { clearTimeout(chordTimer); chordTimer = null; drawStatus(); };

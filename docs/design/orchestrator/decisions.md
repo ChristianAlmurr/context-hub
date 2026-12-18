@@ -381,6 +381,9 @@ Each of these was wrong in a PNG and is fixed in the mock-up and the spec.
      timings stay (they add to 460). Why: on a loaded machine headless Chrome draws 7 to 16 frames a second and a
      wall clock overshoots by a frame or two without anything being longer; timed by the designer on the three
      paths of "the team appears": 378, 415 and 390 ms, first start to last end.
+     The wall-clock look allows two more frames, to 900 ms at most, when Chrome drew the moment at under 40
+     frames a second (added by the lead on 18 Dec after it failed about one run in three on a busy Mac; the
+     timeline rule of 500 is unchanged).
 
 ### After the final confirm pass of phase 1, 18 Dec
 
@@ -466,6 +469,30 @@ Numbered from 150: 126 to 128 are on the phase 2 branch and 140 to 145 on the ph
 155. **The default Yes is this project; "Everywhere" is the quiet third**, also when the dream saw it in two
      projects (the lead's decision 12 with the owner). The spec's "Seen twice, in two projects" wording waits for
      the phase that lets a lesson go everywhere by itself. The line reads "Seen in 2 of 3 sessions".
+
+### After the one pass on phase 4 (templates), 18 Dec
+
+Numbered from 140: 126 to 128 were written on the phase 2 branch after this one was cut, and the gap keeps the
+numbers apart when the branches meet.
+
+140. **A picked template is not sent with an empty blank.** Write my brief (and ⌘↵) with a blank left empty sends
+     nothing: focus goes to the first empty blank and one line says which. Why: seen on the running page, the
+     request went to Claude as "Keep the {tone} of the other pages." A raw placeholder in the person's own request
+     is a mistake nobody chose. To leave a blank out on purpose there is "Edit as text".
+141. **The band's second action is "Edit as text", not "Clear".** It turns the sentence into Brief's plain field
+     with what was filled in kept; that is what "write over it" promised, and "Clear" reads as throwing it away.
+142. **A blank's field grows with what is typed**, from 14ch to the width of the sentence. Why: "what it sets" is a
+     phrase by nature, and at a fixed 120 px most of it was hidden in the request the person is asked to read
+     before starting.
+143. **Esc in a field of these pages does what the field's Cancel does, and focus stays put.** In the filter it
+     empties the filter and shows every row again (focus stays in the field); in "Edit first" it cancels the edit
+     (focus back on Edit first). Seen: Esc emptied the filter's field and left one row showing; Esc left the
+     proposal's form open with focus on `body`.
+144. **Brief's tabs keep the current one in view, and the first reads "Write" under 360 px.** Seen at 320: on the
+     Templates page its own tab was cut to "Tem".
+145. **New session's "From a template" sits with the other quiet links under the box** ("Add another agent · Add
+     one in another project · From a template"), not under the Start bar. Why: it is a way to fill the box, and
+     under the primary button it read as a stray footer link.
 
 ### Open, with the default taken
 
