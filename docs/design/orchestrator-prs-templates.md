@@ -463,6 +463,24 @@ Changed after the review of phase 2 (the routes keep their paths; these shapes a
   is set aside at GitHub's first answer: `stopped`, `not_yours: <author>`, event kind `not-yours`. `pr-opened` evidence
   is written at that first answer, for the person's own only.
 
+Changed after the second review (pages and fixes):
+- **What is sent is what was shown.** `POST …/message` also answers `stamp`: one opaque string over the head commit,
+  the attached text, the ticked ids and who it reaches (`to.how`, `to.session`). `POST …/send` must carry it; when the
+  record no longer gives the same stamp (the head moved, a comment was edited or resolved, the session went away, it
+  was merged) the send is refused with 409 `{error, changed: true}` and nothing is recorded. The page then asks
+  `…/message` again, keeps the words the person typed, and says what changed. A tick changed under an open message
+  asks `…/message` again too.
+- **A queued request always ends.** `requests[].state: "queued"` becomes `"sent"` when the hub sees the session take
+  the words (a plain working session: its next turn; an orchestrator: the tell is handed over), and `"failed"` with
+  `why` when it can't be known any more (the hub restarted during the wait, the session closed first). Two sends in
+  flight for one pull request: the second waits for the first and gets its answer when the words are the same.
+- **Evidence and the action log** say the request's final state, never "sent" for one that failed.
+- **A failed check's log** is asked for again on later passes until it is there (three tries), every new failure gets
+  one, and `…/message` never says a log is attached when none is.
+- **Asks** in a session a request starts or resumes are held by a `PreToolUse` hook on Bash as well as by the rules:
+  it reads the command as words and asks for any `gh` call outside a short list that only reads, and for any
+  `git push` that is not a plain push of the current branch. What it still can't see is in `hub/README.md`.
+
 `/api/state`: a session's row carries `prs: [row]` when it has any, and the state carries `prs: {waiting, open}`. Both
 come from memory; a page's poll never starts `gh`.
 
