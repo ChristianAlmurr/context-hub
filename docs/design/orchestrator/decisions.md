@@ -427,6 +427,31 @@ Each of these was wrong in a PNG and is fixed in the mock-up and the spec.
      half the screen's height. Why: the promise is "you read the message before it goes"; at 390 the sixth line
      was cut in half, and typing landed in front of the first word.
 
+### After the one pass on phase 3 (learning), 18 Dec
+
+Numbered from 150: 126 to 128 are on the phase 2 branch and 140 to 145 on the phase 4 branch.
+
+150. **Undo right after a Yes puts everything back as it was before the press.** The proposal waits again (the
+     role's page, Home, the counts, the Dreams card), and nothing is listed under "What it learned". Why: seen on
+     the running page, after Yes and Undo the proposal was gone for good though nobody had decided it, the Dreams
+     card still said "You said yes in the hub.", and the lesson read "Too early to say" above "You took it back".
+     An undo that leaves three untrue lines is not an undo. A template's Undo already works this way.
+     "Go back to version n", pressed later on a lesson, is a different act: the lesson stays, with "You took it
+     back on 18 Dec." and what was counted until then.
+151. **A run's row is named by its session's title; "A run" is the fallback when the hub no longer has the
+     session, and is not a fault.** Checked by feeding titles to the running page: the rows read as the spec's.
+     The lab's seed should hold titles, so the check sees the real row.
+152. **After "Go back to version n" focus is on the lesson's "You took it back" line; a switch keeps focus when
+     pressed.** Seen: both dropped focus to the top of the page. Same rule as decision 127.
+153. **The count beside Home includes role proposals from the first draw, on every page.** Seen: opened on a
+     Settings page the sidebar said 3 for about ten seconds, then 7.
+154. **A Yes for one project says so without a version number**: "In tidepool the Designer has the change now. New
+     sessions there use it; running ones keep theirs." Why: "(its own version 1)" sat under a head that says
+     "Version 1" and reads as if nothing changed; the band under the head already shows what differs in tidepool.
+155. **The default Yes is this project; "Everywhere" is the quiet third**, also when the dream saw it in two
+     projects (the lead's decision 12 with the owner). The spec's "Seen twice, in two projects" wording waits for
+     the phase that lets a lesson go everywhere by itself. The line reads "Seen in 2 of 3 sessions".
+
 ### Open, with the default taken
 
 - Does the merge (moment 4) read at 460 ms? Three beats, timed but never watched at speed; if not, drop a beat or allow it 600 ms. Default: 460 ms.
