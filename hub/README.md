@@ -1851,7 +1851,8 @@ from the hub".
   alias`, `less +!`, `osascript`, `curl file://…`), with `file://`, `file://localhost`, `%2F`, `~`, `$HOME` and
   `$HUB_STATE` worked out inside it, `.` and `..` too, and letter case folded where the file system ignores it. When the
   hub listens on a Unix socket, its socket and the socket's own folder count as the hub's files too (`mv`, `rm`, `ln`
-  of them are refused; a folder further up is asked about). Words are words: `grep -rn HUB_STATE hub/*.py`,
+  of them are refused; a folder further up is asked about), and so does the hub's config file (its feature switches
+  and the owner's login or key). Words are words: `grep -rn HUB_STATE hub/*.py`,
   `HUB_STATE=/tmp/x python3 …`, `git commit -m "document the orch-key file"`, `echo $(date)` and `cd $(git rev-parse
   --show-toplevel) && ls` pass (a file's bare name, without the state folder's path, is a word); over 117 ordinary
   commands of a coding session (`orch_check.py`) it asks for 2. The Bash guard is a second line, not the wall: the wall
@@ -1929,9 +1930,13 @@ folder, `runs/` or `gates/`, the files it keeps an eye on, or the small-plans se
 cost about 40 ms the first time the hub sees them (each file it watches is compared with its record, and each run and
 question noted in it) and about 1.5 ms after (`orch_check.py` prints it). An orchestrator that ended its turn, or
 closed, without a plan reads "No plan yet"; "Planning" while it works. Your action log (`person-actions.jsonl`) gets a
-press once it did something, never a refused one. Off, `/api/orch` answers 404, an orchestrator start is refused, a
-resume is a plain one, and the scripts record nothing; the hooks let everything pass except starting or waking a role,
-which they refuse with "the Orchestrator is switched off … Turn it on in Settings › Features to answer", and the
+press once it did something, never a refused one. The person turns the feature off in Settings › Features (the
+hub's config, which no orchestrator session may write: an Edit deny rule and the Bash guard refuse it, and the hooks
+never read the switch from it). Off, `/api/orch` answers 404 (but the hooks' question, answered with its proof and
+"off"), an orchestrator start is refused, a resume is a plain one, and the scripts record nothing; the hooks refuse
+starting or waking a role with "the Orchestrator is switched off … Turn it on in Settings › Features to answer", while
+a session that started as an orchestrator stays guarded as before: its Bash guard and the refusal of helpers that
+aren't roles hold whatever the switch says; and the
 session's row says "Orchestrator is switched off: turn it on to answer" while a role's question is open or its plan
 waits for approval (not once the person said what to change: that waits for the orchestrator).
 
@@ -1954,8 +1959,15 @@ registered with `onFailure: "block"` (Claude Code 2.1.351 honours it, tested). T
 model can still ignore text, and a step recorded is the role's word that it did it (the proof it names is checked for,
 not judged). A program running as you can write these files or read the key, as it can any file of yours, and that
 includes the session's own Bash when it may run commands without asking (Skip permissions): it can forge a decision
-(detected and put back while the hub runs, not while it doesn't: see above), call the hub's API as you, edit its own
-settings file to drop the hooks, or do the work itself without any role. A role with Bash, the read-only Reviewer
+(detected and put back while the hub runs; while it doesn't, nothing opens: see above), call the hub's API as you, edit
+its own settings file to drop the hooks, or do the work itself without any role. The Bash guard asks you before a
+command that calls the hub's own address (its port on loopback, its socket, the config's origin: "this calls the hub
+as you; an approval sent this way would count as yours"; whether a request only reads can't be told ahead of time, so
+every one is asked) and before a write to Claude Code's settings (`.claude/settings.json` or `settings.local.json` in
+any folder, `~/.claude/settings.json`: "this could switch the hub's guards off for this session"; reading them passes),
+but a script file or computed code does either unseen. A `claude -p` or another agent's CLI started from Bash runs
+without the orchestrator's hooks. Stopping the hub (or its launchd job, or killing its process) only makes the guards
+refuse. A role with Bash, the read-only Reviewer
 included, can change files with a command. Claude Code deletes transcripts after `cleanupPeriodDays` (30 by default): a
 role older than that can't be woken. In auto mode a call the hook changed may still be refused by the classifier. A
 plain session has the deny rules above (the roles folder, `<state>/orch/**`, the keys and the records) but none of the

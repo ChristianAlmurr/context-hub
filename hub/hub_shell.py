@@ -29,6 +29,18 @@ NAME_MARKERS = ("orch-key", "orch-ledger", "roles-key", "roles-ledger", "claude-
 _ENV_SPELLED = re.compile(r"\$\{?(HOME|HUB_STATE|HUB_ORCH|HUB_ROLES_FILE)\}?(?![A-Za-z0-9_])")
 _PATHLIKE = re.compile(r"/[^\s'\"`;|&()<>,=:\\]*")  # a path inside a word: from a slash to what ends a path in code or a command
 _PATHEND = re.compile(r"[\s'\"`;|&()<>,=:\\]")
+_LOOPBACK = re.compile(r"127(?:\.\d{1,3}){3}|localhost|::1|0\.0\.0\.0|0")
+_LOOPBACK_IN = re.compile(r"127(?:\.\d{1,3}){3}|localhost|::1|0\.0\.0\.0|\[::\]")
+_SETTINGS = (".claude/settings.json", ".claude/settings.local.json")  # Claude Code's own settings: hooks can be switched off there
+ASK_HUB = "Context Hub: this calls the hub as you; an approval sent this way would count as yours, so the person is asked."
+ASK_SETTINGS = "Context Hub: this writes Claude Code's settings, which could switch the hub's guards off for this session; the person is asked."
+# what reads a file and writes none (a settings file named to one of them is only read)
+READERS = {"cat", "less", "more", "head", "tail", "grep", "egrep", "fgrep", "rg", "ag", "jq", "yq", "wc", "diff", "cmp", "file", "stat", "ls",
+           "bat", "view", "md5", "md5sum", "shasum", "sha1sum", "sha256sum", "od", "xxd", "hexdump", "strings", "test", "[", "[[", "echo",
+           "printf", "realpath", "dirname", "basename", "readlink", "du", "nl", "column", "sort", "uniq", "python3 -m json.tool", "plutil -p",
+           "open", "code"}
+GIT_WRITES = {"checkout", "restore", "apply", "am", "mv", "rm", "stash", "reset", "switch", "merge", "rebase", "cherry-pick", "revert", "pull",
+              "clone", "worktree", "read-tree", "update-index", "config"}
 
 ASK_BUILT = ("Context Hub: this command builds a path the hub can't read ahead of time ({}); it could reach the hub's own records, "
              "so the person is asked.")
@@ -76,7 +88,7 @@ def _case_blind(path: str) -> bool:
 class Places:
     """The hub's own files and folders under each spelling of the state folder, and the home folder."""
 
-    def __init__(self, states, names=NAMES, home="", sockets=()):
+    def __init__(self, states, names=NAMES, home="", sockets=(), files=()):
         real = []
         for s in states:
             for x in (os.path.normpath(s), os.path.realpath(s)):
@@ -104,7 +116,41 @@ class Places:
         self.relative = [s[len(h) + 1:] for s in real for h in homes if s.startswith(h + "/")]
         self.home_plain = os.path.normpath(home) if home else ""
         self.env_values = {"HOME": self.home_plain, **({"HUB_STATE": real[0], "HUB_ORCH": real[0] + "/orch/", "HUB_ROLES_FILE": real[0] + "/orch/"} if real else {})}
-        self.anchors = list(dict.fromkeys(self.states + [self.key(x) for x in sockets] + [self.key(os.path.realpath(x)) for x in sockets]))
+        # single files of the hub's outside the state folder: its config (the feature switches, the owner's login or key)
+        for f in files:
+            for x in dict.fromkeys((os.path.normpath(f), os.path.realpath(f))):
+                self.roots.append(self.key(x))
+        extra = list(sockets) + list(files)
+        self.anchors = list(dict.fromkeys(self.states + [self.key(x) for x in extra] + [self.key(os.path.realpath(x)) for x in extra]))
+        self.hub_ports, self.hub_hosts = [], []
+
+    def address(self, server: str = "", origin: str = ""):
+        """Where the hub answers, for calls_hub: its port on loopback (from where the hooks ask it, and the config's
+        origin) and the origin's own host when that isn't loopback (a tailnet name)."""
+        if server.startswith("tcp:"):
+            port = server.rpartition(":")[2]
+            if port.isdigit():
+                self.hub_ports.append(port)
+        if origin:
+            netloc = origin.split("://", 1)[-1].split("/", 1)[0].lower()
+            host, _, port = netloc.rpartition(":") if netloc.count(":") == 1 or netloc.startswith("[") and "]:" in netloc else (netloc, "", "")
+            host = host or netloc
+            if _LOOPBACK.fullmatch(host.strip("[]")) and port.isdigit():
+                self.hub_ports.append(port)
+            elif not _LOOPBACK.fullmatch(host.strip("[]")) and host:
+                self.hub_hosts.append(host)
+        self.hub_ports = list(dict.fromkeys(self.hub_ports))
+        self.hub_hosts = list(dict.fromkeys(self.hub_hosts))
+
+    def calls_hub(self, text: str) -> bool:
+        """Whether the words of one command name the hub's own address: its host name, or a loopback host with its port."""
+        if not text or not (self.hub_ports or self.hub_hosts):
+            return False
+        low = text.lower()
+        if any(h in low for h in self.hub_hosts):
+            return True
+        return bool(self.hub_ports) and bool(_LOOPBACK_IN.search(low)) and any(
+            re.search(r"(?<![0-9])" + p + r"(?![0-9])", low) for p in self.hub_ports)
 
     def key(self, path: str) -> str:
         if not getattr(self, "blind", False):
@@ -967,7 +1013,10 @@ def command(cmd: Cmd, sh: Shell, feed):
             stdin = [(c[0] + ("\n",)) for c in got]
         elif r.target is not None:
             for c in sh.expand(r.target):
-                _path(sh, value_of(c), c[1], pure=False, what="redirect")
+                v = value_of(c)
+                _path(sh, v, c[1], pure=False, what="redirect")
+                if r.op not in ("<", "<&") and isinstance(v, str) and _settings_named(v):
+                    sh.found("ask", ASK_SETTINGS)
     # keywords, loops
     while words and words[0].plain() in KEYWORDS:
         words.pop(0)
@@ -1180,9 +1229,17 @@ def _mentioned(sh: Shell, args: list, stdin) -> bool:
     return False
 
 
+def _settings_named(text: str) -> bool:
+    low = text.casefold()
+    return any(x in low for x in _SETTINGS)
+
+
 def _run_args(sh: Shell, args: list, stdin, words):
     if _mentioned(sh, args, stdin):
         return None
+    joined = " ".join(p for pieces in [pieces for cands in args for pieces, _ in cands] + list(stdin or []) for p in pieces if isinstance(p, str))
+    if sh.places.calls_hub(joined):
+        sh.found("ask", ASK_HUB)  # a request to the hub's own address: read-only or not can't be told ahead of time
     texts = _texts(args)
     args, texts, xargs, wcwd = _strip_wrappers(sh, args, texts)
     if not args:
@@ -1213,6 +1270,8 @@ def _dispatch(sh: Shell, args: list, texts: list, stdin, words, xargs):
             return None
         prog = v if isinstance(v, str) else ""
     name = os.path.basename(prog)
+    if _writes_settings(name, args, texts):
+        sh.found("ask", ASK_SETTINGS)
     if isinstance(xargs, str) and xargs:
         # xargs -I{}: each line read goes where {} is
         extra = stdin if stdin is not None else [(Unknown("what xargs reads"),)]
@@ -1416,6 +1475,24 @@ def _dispatch(sh: Shell, args: list, texts: list, stdin, words, xargs):
     sh.cwd = was
     _recursive(sh, name, args, texts)
     return _output(sh, name, args, texts, stdin)
+
+
+def _writes_settings(name: str, args: list, texts: list) -> bool:
+    """A command that names one of Claude Code's settings files (.claude/settings.json, .claude/settings.local.json) and
+    isn't one that only reads it: a write could switch the hub's hooks off for the session."""
+    words = [p for cands in args[1:] for pieces, _ in cands for p in pieces if isinstance(p, str)]
+    if not any(_settings_named(w) for w in words):
+        return False
+    edits_in_place = any(t and (t == "-i" or t.startswith("-i") and name in ("sed", "gsed") or t.startswith("--in-place")) for t in texts[1:])
+    if name in ("sed", "gsed") and not edits_in_place:
+        return False
+    if name in ("awk", "gawk", "mawk", "nawk"):
+        program = next((t for t in texts[1:] if t is not None and not t.startswith("-")), None)
+        return program is None or _settings_named(program) or edits_in_place
+    if name == "git":
+        sub = next((t for t in texts[1:] if t and not t.startswith("-")), "")
+        return sub in GIT_WRITES
+    return name not in READERS
 
 
 def feed_known(stdin) -> bool:

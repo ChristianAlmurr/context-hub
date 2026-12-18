@@ -7,9 +7,10 @@
                           or that the person stopped; once the person answered, adds their own words to the message
                           (updatedInput). Says when a role's worktree is gone. While a question is open or a stop holds,
                           refuses a recipient it can't place
-  PreToolUse Bash         refuses commands that reach the orchestrator's or the roles' files (read as the shell would:
-                          hub_shell.py), a plan proposed by a role, and a --run that isn't the caller's own; asks about
-                          a command it can't read ahead of time or one that reads a whole tree above the state folder
+  PreToolUse Bash         refuses commands that reach the orchestrator's or the roles' files or the hub's config (read
+                          as the shell would: hub_shell.py), a plan proposed by a role, and a --run that isn't the
+                          caller's own; asks about a command it can't read ahead of time, one that reads a whole tree
+                          above the state folder, a request to the hub's own address, a write to Claude Code's settings
   PostToolUse SendMessage marks the person's answer handed over, once the message went
   PreToolUse Edit/Write   tells a role (context, never a block) when another running role in the same checkout changed
                           the file, or when it is outside what the plan lets it touch; refuses all writes of a stopped role
@@ -23,8 +24,9 @@ The person's decisions come from the running hub (hub_orch.ask_hub: loopback or 
 token, its answer proven with the key). When no proven answer can be had (the hub down after a few seconds' wait for a
 restart, or there but unable to confirm), whatever needs the person's yes is refused: a launch, a wake, a role's own
 tool call; the signed copy in the session's folder is never read as a yes. Who a message reaches is decided from the
-hub's record of the runs. It exits at once outside an orchestrator session. While the feature is off
-it refuses to start or wake a role, and says why; everything else passes. The Agent and SendMessage hooks are
+hub's record of the runs. It exits at once outside an orchestrator session. While the feature is off (as the hub
+says, never as its config file says) it refuses to start or wake a role, and says why; the guards on the session's own
+files and on helpers that aren't roles hold all the same. The Agent and SendMessage hooks are
 registered with onFailure "block": if this script crashes there, the launch or the resume is refused, not let through.
 """
 import os, re, sys
@@ -74,6 +76,8 @@ def gate_agent(o, e):
     person, why = decisions(o)
     if why:
         return deny(why)
+    if person.get("_on") is False:
+        return deny(hub_orch.SWITCHED_OFF)
     plan = hub_orch.plan_state(o, person)
     propose = f"/usr/bin/python3 {shlex.quote(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'hub_plan.py'))} propose"
     reason = {
@@ -149,6 +153,8 @@ def gate_send(o, e):
     known = [disk.get(r["id"]) or r for r in person.get("_runs") or []] if isinstance(person.get("_runs"), list) else list(disk.values())
     known += [r for rid, r in disk.items() if rid not in {k["id"] for k in known}]
     found = runs_for(o, to, known)
+    if found and person.get("_on") is False:
+        return deny(hub_orch.SWITCHED_OFF)
     if not found:
         asking = hub_orch.open_gates(o, person)
         stopped = [r for r in known if hub_orch.stop_holds(person, r["id"])]
@@ -250,9 +256,14 @@ def handed(o, e):
 def judge_bash(o, command: str, cwd: str):
     """("deny", ""), ("ask", why) or (None, "") for a Bash command in this orchestrator session."""
     import hub_shell
+    import hub_orch
     server = os.environ.get("HUB_ORCH_SERVER", "")
     sockets = [server[5:]] if server.startswith("unix:") and server[5:] else []  # moved aside or deleted, the hub can't be asked
-    places = hub_shell.Places([str(o.state)], hub_shell.NAMES, os.path.expanduser("~"), sockets)
+    config = str(o.meta.get("config") or "")
+    places = hub_shell.Places([str(o.state)], hub_shell.NAMES, os.path.expanduser("~"), sockets, [config] if config else [])
+    # the hub's own address (its port from where the hooks ask it, and the config's origin): a request to it is asked about
+    origin = str((hub_orch.read_json(config, {}) or {}).get("origin") or "") if config else ""
+    places.address(server, origin)
     return hub_shell.judge(command, cwd, dict(os.environ), places)
 
 
@@ -556,14 +567,9 @@ def main():
         return
     name = e.get("hook_event_name")
     agent = e.get("agent_id")
-    if not hub_orch.switched_on(o):
-        # Off: nothing can answer a question or approve a plan, so no role starts or is woken; everything else passes.
-        given = e.get("tool_input") or {}
-        tool = e.get("tool_name")
-        if name == "PreToolUse" and ((tool in ("Agent", "Task") and str(given.get("subagent_type") or "") in o.roles())
-                                     or (tool == "SendMessage" and runs_for(o, str(given.get("to") or given.get("recipient") or "")))):
-            deny(hub_orch.SWITCHED_OFF)
-        return
+    # The feature switch is the hub's (Settings), taken from its proven answer where a role would start or wake
+    # (gate_agent, gate_send), never from the config file, which a session could write. A session that started as an
+    # orchestrator stays guarded whatever the switch says: its Bash guard, the refusal of helpers that aren't roles.
     if name == "PreToolUse":
         pre(o, e)
     elif name == "SubagentStart":

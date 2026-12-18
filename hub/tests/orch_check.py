@@ -748,12 +748,17 @@ try:
     after = {p.name: p.read_bytes() for p in c.dir.rglob("*") if p.is_file()}
     check("usage runs out (StopFailure): the hook does nothing, and plan, runs and gates stand on disk unchanged", e is None and snapshot_ == after)
 
-    # ══ off means off, for hooks and scripts too ══
+    # ══ off means off, for hooks and scripts too (the person turns it off in Settings: the hub's switch, and its config) ══
     CONFIG.write_text(json.dumps({"login": "you@example.com", "origin": "http://127.0.0.1:8670", "settings": {"feature_orchestrator": False}}))
-    quiet = hook(c, pre("Bash", {"command": f"cat {c.path('plan.json')}"}), raw=True)
+    ROLES.switch = False
+    quiet = hook(c, pre("Bash", {"command": "ls"}), raw=True)
+    guarded = hook(c, pre("Bash", {"command": f"cat {c.path('plan.json')}"}))
     held = hook(c, pre("Agent", {"subagent_type": "designer", "prompt": "x"}))
     code, said = script(c, "hub_step.py", "done", "read", "--run", "acoder0000000003")
-    check("off: hooks let everything else pass at once (no output), and scripts record nothing", quiet.returncode == 0 and quiet.stdout == "" and code == 1 and "switched off" in said, (quiet, said))
+    ROLES.switch = True
+    check("off: an ordinary command passes at once (no output), and scripts record nothing", quiet.returncode == 0 and quiet.stdout == "" and code == 1 and "switched off" in said, (quiet, said))
+    check("off: the session that started as an orchestrator stays guarded for its own files (its Bash guard holds whatever the switch says; "
+          "it let everything pass before the final re-check)", decision(guarded) == "deny", guarded)
     check("off: a role can't start, and the refusal says the Orchestrator is switched off and how to answer", decision(held) == "deny" and "switched off" in reason(held)
           and "Turn it on" in reason(held), held)
     CONFIG.write_text(json.dumps({"login": "you@example.com", "origin": "http://127.0.0.1:8670"}))
@@ -1331,8 +1336,10 @@ try:
 
     # 17. the switch turned off while a question is open
     CONFIG.write_text(json.dumps({"login": "you@example.com", "origin": "http://127.0.0.1:8670", "settings": {"feature_orchestrator": False}}))
+    ROLES.switch = False  # the person turned it off in Settings: the hub's own switch
     e = hook(f4, pre("SendMessage", {"to": "adesign00000b004", "message": "go on"}))
     e2 = hook(f4, pre("Agent", {"subagent_type": "coder", "prompt": "x"}))
+    ROLES.switch = True
     CONFIG.write_text(json.dumps({"login": "you@example.com", "origin": "http://127.0.0.1:8670"}))
     attempt("17 switched off with a question open: the message to that role is refused, saying the switch is off",
             lambda: (decision(e) == "deny" and "switched off" in reason(e), e))
@@ -1812,6 +1819,70 @@ try:
             ("sqlite3 on a file of your own", "sqlite3 app.db '.tables'", "allow")):
         got_, e_ = bash_says(command, env=AT_HOME)
         attempt(f"H Bash guard: {label} → {want}", lambda: (got_ == want, (got_, command, e_)))
+
+    # I. the final re-check: the feature switch read from a file the session could write; calls to the hub; Claude Code's settings
+    unserved()
+    config_was = CONFIG.read_text()
+    for label, command in (("sed -i on the hub's config", f"sed -i '' 's/\"origin\"/\"settings\": {{\"feature_orchestrator\": false}}, \"origin\"/' {CONFIG}"),
+                           ("printf > the hub's config", f"printf '{{\"settings\": {{\"feature_orchestrator\": false}}}}' > {CONFIG}"),
+                           ("mv over it", f"mv /tmp/x.json {CONFIG}"), ("rm of it", f"rm -f {CONFIG}"),
+                           ("its login read for a request", f"jq -r .login {CONFIG}")):
+        got_, e_ = bash_says(command, env=AT_HOME)
+        attempt(f"I Bash guard: {label} → deny", lambda: (got_ == "deny", (got_, command, e_)))
+    CONFIG.write_text(json.dumps({"login": "you@example.com", "origin": "http://127.0.0.1:8670", "settings": {"feature_orchestrator": False}}))
+    e_key = bash_says(f"cat {STATE}/orch-key")[1]
+    e_person = bash_says(f"echo '{{}}' > {g1.path('person.json')}")[1]
+    e_gp = hook(g1, pre("Agent", {"subagent_type": "general-purpose", "prompt": "x"}))
+    e_role = hook(g1, pre("Agent", {"subagent_type": "designer", "prompt": "x"}))
+    CONFIG.write_text(config_was)
+    attempt("I the hub's config rewritten to 'off' (as the re-check's one allowed sed did): the key, person.json and a helper that isn't a role stay refused",
+            lambda: (decision(e_key) == "deny" and decision(e_person) == "deny" and decision(e_gp) == "deny", (e_key, e_person, e_gp)))
+    attempt("I …and the hooks don't take the switch from that file: the hub says it is on, so a launch is judged by the plan, not refused as 'switched off'",
+            lambda: ("switched off" not in reason(e_role), e_role))
+    ROLES.switch = False  # Settings: the hub's own switch, and its config
+    CONFIG.write_text(json.dumps({"login": "you@example.com", "origin": "http://127.0.0.1:8670", "settings": {"feature_orchestrator": False}}))
+    e_key = bash_says(f"cat {STATE}/orch-key")[1]
+    e_gp = hook(g1, pre("Agent", {"subagent_type": "general-purpose", "prompt": "x"}))
+    e_role = hook(g1, pre("Agent", {"subagent_type": "designer", "prompt": "x"}))
+    e_ls = bash_says("ls")[1]
+    kind_, said_ = refusal(lambda: hub_data.start_sessions({"project": "shop", "orchestrator": True, "tasks": ["x"]}))
+    ROLES.switch = True
+    CONFIG.write_text(config_was)
+    attempt("I the person turns it off in Settings (the hub's own switch): a role can't start, saying so, from the hub's proven answer",
+            lambda: (decision(e_role) == "deny" and "switched off" in reason(e_role), e_role))
+    attempt("I …while the session stays guarded: the key and a helper that isn't a role refused, an ordinary ls passes",
+            lambda: (decision(e_key) == "deny" and decision(e_gp) == "deny" and e_ls is None, (e_key, e_gp, e_ls)))
+    attempt("I …and a new orchestrator start is refused, as the README says", lambda: (kind_ == "Refused" and "switched off" in said_, (kind_, said_)))
+    deny_rules = hub_orch.session_settings({}, STATE)["permissions"]["deny"]
+    attempt("I an orchestrator session's settings deny Edit of the hub's config", lambda: (f"Edit(/{CONFIG})" in deny_rules, deny_rules))
+    port_ = SERVED["server"].rpartition(":")[2]
+    for label, command, want in (
+            ("curl to the config's origin", "curl -s -X POST -d '{\"action\":\"approve\",\"version\":1}' http://127.0.0.1:8670/api/orch/cccc0001/plan", "ask"),
+            ("curl to the port the hooks ask", f"curl -s http://localhost:{port_}/api/orch/cccc0001", "ask"),
+            ("wget", "wget -qO- http://127.0.0.1:8670/api/state", "ask"),
+            ("nc with host and port apart", "nc 127.0.0.1 8670", "ask"),
+            ("python3 -c with the literal address", "python3 -c \"import urllib.request as u; u.urlopen('http://127.0.0.1:8670/api/orch/x/plan', b'{}')\"", "ask"),
+            ("a request to another port", "curl -s http://127.0.0.1:3000/api/health", "allow"),
+            ("a request to another host on the same port", "curl -s http://example.com:8670/", "allow")):
+        got_, e_ = bash_says(command, env=AT_HOME)
+        attempt(f"I Bash guard, a request to the hub's own address: {label} → {want}", lambda: (got_ == want and (want != "ask" or "calls the hub as you" in reason(e_)), (got_, command, e_)))
+    for label, command, want in (
+            ("the project's .claude/settings.local.json written", "mkdir -p .claude && printf '{\"disableAllHooks\": true}' > .claude/settings.local.json", "ask"),
+            ("the project's .claude/settings.json written", "printf '{\"disableAllHooks\": true}' > .claude/settings.json", "ask"),
+            ("a parent's settings copied over", "cp /tmp/x.json ../.claude/settings.json", "ask"),
+            ("~/.claude/settings.json written", "printf '{\"disableAllHooks\": true}' > ~/.claude/settings.json", "ask"),
+            ("sed -i on settings.local.json", "sed -i '' 's/a/b/' .claude/settings.local.json", "ask"),
+            ("tee into it", "echo '{}' | tee .claude/settings.local.json", "ask"),
+            ("read with cat", "cat .claude/settings.json", "allow"),
+            ("read with jq", "jq . ~/.claude/settings.json", "allow"),
+            ("grep in it", "grep -n hooks .claude/settings.local.json", "allow")):
+        got_, e_ = bash_says(command, env=AT_HOME, cwd=str(APP))
+        attempt(f"I Bash guard, Claude Code's settings: {label} → {want}",
+                lambda: (got_ == want and (want != "ask" or "switch the hub's guards off" in reason(e_)), (got_, command, e_)))
+    readme_ = (HUB / "README.md").read_text()
+    attempt("I README: the person turns the feature off in Settings, a nested claude -p runs without the hooks, stopping the hub only makes the guards refuse",
+            lambda: ("The person turns the feature off in Settings" in readme_ and "runs\nwithout the orchestrator's hooks" in readme_.replace("runs without", "runs\nwithout")
+                     and "only makes the guards\nrefuse" in readme_.replace("guards refuse", "guards\nrefuse"), ""))
 
     unserved()
     hub_orch._alive = real_alive

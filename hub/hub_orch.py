@@ -231,8 +231,9 @@ def own_file(o: Orch, path: str) -> str:
 
 
 def switched_on(o: Orch) -> bool:
-    """For hooks and scripts: the feature switch as the hub's config says now (feature_orchestrator, on by default).
-    They can't ask the hub, so they read the config the hub named at the start."""
+    """For the scripts (hub_plan.py, hub_step.py): the feature switch as the hub's config says now (feature_orchestrator,
+    on by default), read from the config the hub named at the start. It can only make them record less. The hooks never
+    read it: a session could write that file; they take the switch from the hub's proven answer (ask_hub, "on")."""
     config = o.meta.get("config")
     if not config:
         return True
@@ -420,6 +421,7 @@ def ask_hub(o: Orch, timeout: float = 4.0, patience: float = None):
     if isinstance(data.get("gates"), list):
         person["_gates"] = [g for g in data["gates"] if isinstance(g, dict) and g.get("id")]  # the open questions as the hub holds them
     person["_runs"] = [r for r in data.get("runs") or [] if isinstance(r, dict) and isinstance(r.get("id"), str)]  # the runs the hub knows
+    person["_on"] = data.get("on") is not False  # the feature switch, as the hub holds it (Settings), never as a file says
     return "hub", person, ""
 
 
@@ -1103,6 +1105,11 @@ def session_settings(base: dict, state: Path, app: Path = HERE, sid: str = None)
         # Nothing there is trusted: the scripts check what they read, as they would an argument.
         if sid:
             allow.append(f"Edit({folder}/drafts/{sid}/**)")
+    # The hub's config: its feature switches (the Orchestrator's among them) and the owner's login or key. The person
+    # changes it in Settings; an orchestrator session never writes it, by any tool (its Bash: hub_gate's guard).
+    config = getattr(sys.modules.get("hub_base"), "CONFIG", None)
+    for rule in _rule_paths(Path(config)) if config else []:
+        deny.append(f"Edit({rule})")
     return {**base, "permissions": {**perms, "allow": list(dict.fromkeys(allow)), "deny": list(dict.fromkeys(deny))}, "hooks": hooks}
 
 
@@ -1757,8 +1764,10 @@ def resume_run(sid: str, rid: str) -> dict:
 
 
 def route(method, parts, query, body):
-    """Everything under /api/orch. `parts` is the path after it. Nothing answers while the feature is off (a 404)."""
-    if not available():
+    """Everything under /api/orch. `parts` is the path after it. Nothing answers while the feature is off (a 404), but the
+    hooks' question: they are told, with the proof, that it is off (and refuse to start or wake a role)."""
+    hooks_ask = method == "GET" and len(parts) == 2 and parts[1] == "person"
+    if not available() and not hooks_ask:
         return None
     one = lambda key: (query.get(key) or [""])[0]
     if method == "GET" and parts == ["check"]:
@@ -1783,10 +1792,10 @@ def route(method, parts, query, body):
         nonce = one("nonce")
         if not NONCE.match(nonce):
             raise _base().Refused("Ask with a fresh nonce: the hub proves its answer with it.")
-        person = server_person(o)
+        person = server_person(o) if available() else (audit(o), record(o)["person"])[1]  # off: no plan approved by the hub
         rec = record(o)
         runs = [{k: r.get(k) for k in ("id", "role", "called", "state", "end", "stopped_by")} for r in (rec.get("runs") or {}).values()]
-        answer = json.dumps({"person": person, "gates": list((rec.get("gates") or {}).values()), "runs": runs}, sort_keys=True)
+        answer = json.dumps({"person": person, "gates": list((rec.get("gates") or {}).values()), "runs": runs, "on": available()}, sort_keys=True)
         return {"answer": answer, "nonce": nonce, "proof": answer_proof(_key(o.state, make=True), sid, nonce, answer)}
     if method != "POST":
         return None
