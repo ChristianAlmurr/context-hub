@@ -509,6 +509,97 @@ it is checked whether the mistake stopped.
   be kept out completely.
 - **Better, not bigger.** A full role's proposal must also say what to merge or remove.
 
+### Interfaces between the parts (phase 3)
+
+Two parts are built side by side: the learning itself (the kit's dream files, `hub/hub_learn.py`, every `.py`, the
+READMEs) and its pages (`hub/ui/learn.js`, `learn.css`, the hooks in `roles.js` and Home, the browser suite). The spine
+only (decision 12): one evidence file for the dream, one new section in a proposal, the person's yes in the hub, one
+counter. No new pattern finder, no new store, no signed record.
+
+**Switch:** `feature_learning`, "Learning", on. Off: the dream is given no evidence file and proposes no role change,
+every `/api/learn` route answers 404, no page asks, and a role's page shows no proposal and no "How it is doing".
+Evidence itself is phase 1's and is still written while the orchestrator is on. `learning_skip` (a list of project
+names, set per project on its Dreams page) keeps a project out completely: no evidence of it reaches a dream and
+nothing from it is counted on a role's page.
+
+**To the dream.** `collect_transcripts.py` writes one more batch file, `_roles.md`, through `scripts/role_evidence.py`
+(new, in `kit-files.txt`). It reads, read-only, the hub's `<state>/evidence/<project>.jsonl` for this store's project
+(found as the kit already finds the hub's config for `no_vcs`), only while the hub's `feature_learning` is on and the
+project is not in `learning_skip`; without a hub, or off, no file is written and the dream is as today. Every text
+goes through `redact.scrubber`. The file holds, per role: its id, version, size and limit, its steps (id, name, gate)
+as they are now (`<config>/roles/<id>/role.json`, and the project's own version where there is one), then the evidence
+rows since the last dream, oldest first, one per line: `<date> <kind> role@version step=<id> run=<8> pr=<n> by=<who>:
+<text>`. Rows `by=outside` are fenced as text from outside. Then "What worked": runs that finished with nothing sent
+back and no finding, and pull requests merged with no request sent. Then the lessons being watched (below), with
+their counts, so a dream can propose to make one stronger or take it out.
+
+**In the proposal** a new section, `## Roles (how a role works; your yes is given in the hub)`, after "Proposed
+changes". An item:
+
+```
+- [ ] N. role:<id> — change — "<what would change, as an action>"
+      why: <two sentences> · seen: <k>/<N> sessions · evidence: <session ids or evidence dates>
+      row: <which row of the table: skipped | unskilled | never | unclear>
+      change: <one JSON object, below>
+      watch: <one JSON object: {"kinds": [...], "step": "<id>"?, "words": [...]?}>
+```
+
+`change` is one of `{"op":"gate","step":id,"gate":"check","list":[…]}` · `{"op":"gate","step":id,"gate":"wait"}` ·
+`{"op":"step-add","after":id,"step":{id,name,do,produces,gate}}` · `{"op":"step-edit","step":id,"field":"do"|"produces","to":"…"}`
+· `{"op":"done-add","text":"…"}` · `{"op":"instructions","old":"…","new":"…"}` (`old` empty adds a line) ·
+`{"op":"skill","skill":"<name>","how":"may"|"always"|"step","step":id?}`, and may carry `"also":[change, …]` for what
+is merged or removed when the role is full. A rule that must never be broken (a test or a hook) and an unclear request
+(a template, a question for Brief) are written as "Needs you" lines, as today: text can't apply them.
+`proposal_check.py` refuses a role item whose `change` doesn't parse, names no known role or step, repeats a declined
+one, has fewer than two sightings unless its `why` names the person's correction or says "severe", or would take the
+role past its limit without an `also`. `dream_apply.py` never applies one: its result is `yours`, "decided in the hub".
+`dream.md` gains one step: read `_roles.md` if it is there, and for each trouble pick the weakest row that fits; when
+memory already held the lesson, one row stronger.
+
+**The person's yes** (`hub/hub_learn.py`; writes are the person's):
+
+```
+GET  /api/learn                         {proposals: [p], waiting}
+GET  /api/learn/role/<id>               {proposals: [p], doing: {runs, cases[], words}, lessons: [l]}
+POST /api/learn/<project>/<item>/yes    {scope: "project"|"everywhere"} -> {role, version, lesson}
+POST /api/learn/<project>/<item>/no     -> counted as the dream's no (two noes: not proposed again)
+POST /api/learn/lessons/<lesson>/undo   goes back to the version before (hub_roles.back), lesson marked undone
+p = {id, project, proposal, role, name, title, why, seen, row, old, new, also[], evidence[], size: {used, limit, after},
+     scope_default, stale, can: {project, everywhere}, said?}
+l = {id, role, version, before, scope, project?, what, from: {project, proposal, at}, watch,
+     since: {runs, came_back, cases[]}, words, undone?}
+```
+
+`old` and `new` are words the hub makes from the role as it is now and the change applied to it, never the dream's
+own "old" text; `stale` when the change no longer fits (the step is gone), and then Yes is refused with a sentence.
+A yes applies `change` to the role through `hub_roles.save` (everywhere) or `hub_roles.set_project` (this project),
+with the source "dream" and the proposal's name as the why, so it is a version like any other, goes back with one
+press, and running sessions keep theirs. `scope_default` is `"project"`; "everywhere" is the person's press (decision
+12), refused when the new words hold a project's name. The item is ticked and closed in the dream's own ledger
+(`dream/done`), so Apply leaves it alone. Proposals are read from the open proposal of each project's store with
+`hub_data.read_dream` (section kind `roles`); nothing is copied.
+
+**Did it help.** A yes writes `<state>/learning/lessons/<id>.json` (the `l` above, with `watch` from the item).
+Counted when asked, from evidence, never stored: the next ten runs of that role at that version or later (in that
+project only for a project's version) are `since.runs`; one "came back" when a run has an evidence row of a watched
+kind (`review-finding`, `step-sent-back`, `run-not-finished`, `gate-answered` with a change, `pr-check-failed`,
+`pr-review`), at the watched step if one is named, holding one of the watched words if any are. `words` is the
+sentence: "Too early to say", "It hasn't come back in 8 runs", "It came back twice in 8 runs". After ten runs with a
+return, `_roles.md` hands the lesson back to the next dream. This counts what the hub saw; it can't know that a
+mistake nobody caught was made.
+
+**How it is doing** (`doing`): each run of the role from evidence, newest first: accepted the first time (finished,
+nothing sent back, no finding, no changed answer), sent back, changed by you, not finished. Under ten runs `words`
+says so and gives no rate; no percentage at all in this phase.
+
+**The pages.** A proposal is a sheet at the top of the role's page and one row on Home that opens it; the roles
+list and the Settings nav carry a count; the Dreams page shows a role item as one card that links to the role's page.
+`#/settings/roles/<id>/doing` is the new part of a role's page: "How it is doing", then "What it learned" with "Did it
+help?" and "Go back to version n". Spec: `orchestrator/spec.md`, "Phase 3".
+
+**Not in this phase** (decision 12): answering on Home, a lesson changing a role everywhere by itself once seen in
+two projects, the lesson's motion moment, Home's "What happened" lines.
+
 ## Phase 4. Templates
 
 - **The finder** reads only what the person typed: the archive's `**user**:` and `**user answer**:` lines, saved
