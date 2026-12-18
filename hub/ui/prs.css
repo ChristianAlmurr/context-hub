@@ -1,0 +1,147 @@
+/* Pull requests (ui/prs.js): the row, the list page, a pull request's page and the session panel's tab. Lifted rule for
+   rule from docs/design/orchestrator/mockup/orch.css (the pr- rules); what roles.css already has (.tag, .fail-line,
+   .or-warn, .or-note, .skel, .ro-facts, .inp) and orch.css (.or-said) is used as it is. Tokens only, square corners,
+   spacing 4 8 12 16 24 32. No font: shorthand (it turns code ligatures back on): size, line height and family are set
+   one by one. */
+
+:where(.pr-list, .pr-page, .pr-panel) :where(p, h2, h3, dl, dd, pre, figure) { margin: 0; }
+
+/* ── A row ── */
+.pr-row { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto auto; column-gap: 12px; align-items: center; text-decoration: none; }
+.pr-row .q-t { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; white-space: normal; overflow: hidden; overflow-wrap: break-word; }
+.pr-row.past .q-t { color: var(--soft); font-weight: 400; }
+.pr-row .q-line { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.pr-row .q-line .mark { flex: none; }
+.pr-row .q-line .hm-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.pr-row > .row-orb, .pr-row > .pr-sq { justify-self: center; align-self: center; }
+.pr-sq { width: 8px; height: 8px; justify-self: center; box-shadow: inset 0 0 0 1px var(--mark); }
+.pr-sq.merged { background: var(--done); box-shadow: none; }
+.pr-sq.closed { background: var(--mark); box-shadow: none; }
+.pr-sq.draft { box-shadow: inset 0 0 0 1px var(--mark); opacity: .7; }
+.pr-n { font-family: var(--mono); font-size: calc(12 * var(--tp)); color: var(--faint); font-variant-numeric: tabular-nums; }
+.pr-waits { color: var(--soft); font-size: calc(13 * var(--tp)); line-height: calc(18 * var(--tp)); white-space: nowrap; }
+.pr-waits.you { color: var(--trouble); }
+.pr-waits.work { color: var(--go); }
+.pr-more { color: var(--soft); font-size: calc(13 * var(--tp)); gap: 8px; text-decoration: none; }
+.pr-more svg { width: 14px; height: 14px; }
+.pr-home .fail-line { margin-bottom: 8px; }
+
+/* ── #/prs ── */
+.pr-list .rv-two, .pr-page .rv-two { margin-top: 20px; }
+.pr-list .rv-sec:first-child, .pr-page .pr-main > .rv-sec:first-child, .pr-side > .rv-sec:first-child { margin-top: 0; }
+.pr-main > .fail-line { margin-bottom: 16px; }
+.pr-list .empty, .pr-page .empty { color: var(--soft); max-width: 56ch; padding: 8px 0; }
+.pr-list .empty b, .pr-page .empty b { display: block; color: var(--ink); font-weight: 500; margin-bottom: 2px; }
+.pr-page .empty .hm-acts { margin-top: 12px; }
+.pr-page .empty .or-warn { margin-top: 12px; }
+.pr-skels .skel:first-of-type { margin-top: 0; }
+.pr-add { display: flex; gap: 8px; margin-top: 8px; }
+.pr-add .inp { flex: 1; min-width: 0; font-family: var(--mono); font-size: calc(13 * var(--tp)); }
+.pr-add .inp[aria-invalid=true] { box-shadow: inset 0 0 0 1px var(--trouble); }
+.pr-add-err { margin-top: 6px; color: var(--trouble); font-size: calc(13 * var(--tp)); line-height: calc(18 * var(--tp)); }
+.pr-side .rv-sec + .rv-sec { margin-top: 24px; }
+.pr-side .or-note { max-width: 44ch; }
+
+/* ── A pull request's page ── */
+.pr-title { margin-top: 8px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; color: var(--soft); font-size: calc(15 * var(--tp)); line-height: calc(22 * var(--tp)); }
+.pr-title b { color: var(--ink); font-weight: 500; overflow-wrap: break-word; min-width: 0; max-width: 100%; }
+.pr-title .pr-proj { display: inline-flex; align-items: center; gap: 6px; }
+.pr-fail { margin-top: 16px; }
+.pr-fail[hidden] { display: none; }
+.pr-line-skel { margin: 0; }
+.pr-sheet { padding: 16px 20px 20px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.pr-sheet h2 { color: var(--ink); font-size: calc(20 * var(--tp)); line-height: calc(26 * var(--tp)); font-weight: 500; letter-spacing: -.005em; overflow-wrap: break-word; }
+.pr-sheet .k { color: var(--soft); font-size: calc(13 * var(--tp)); line-height: calc(18 * var(--tp)); display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.pr-sheet .k code { color: var(--ink); overflow-wrap: anywhere; }
+.pr-sheet .or-note code { overflow-wrap: anywhere; }
+.pr-sheet pre.txt, .pr-panel pre.txt { margin: 0; padding: 12px; background: var(--term); color: var(--soft); font-family: var(--mono); font-size: calc(12 * var(--tp)); line-height: calc(18 * var(--tp)); font-variant-ligatures: none; box-shadow: inset 0 0 0 1px var(--line); max-height: 260px; overflow-y: auto; }
+.pr-log { margin: 0; min-width: 0; }
+.pr-log pre.txt { white-space: pre; overflow-x: auto; overflow-wrap: normal; }
+.pr-log pre mark { background: var(--del-wash); color: var(--ink); }
+.pr-log figcaption { color: var(--faint); font-size: calc(12 * var(--tp)); line-height: calc(16 * var(--tp)); margin-top: 6px; }
+.pr-log figcaption code { color: var(--soft); }
+.pr-sheet .or-said { margin: 0; }
+.pr-sheet .or-said svg { margin-top: 0; }
+.pr-msg { display: flex; flex-direction: column; gap: 8px; padding-top: 12px; box-shadow: inset 0 1px 0 var(--line); animation: crew-in .16s var(--out); }
+.pr-msg .to { color: var(--soft); font-size: calc(13 * var(--tp)); line-height: calc(18 * var(--tp)); }
+.pr-msg .to b { color: var(--ink); font-weight: 500; }
+.pr-msg textarea { width: 100%; min-height: 96px; padding: 10px 12px; border: 0; background: var(--field); color: var(--ink); box-shadow: inset 0 0 0 1px var(--edge); outline: none; resize: vertical; font-family: inherit; font-size: calc(15 * var(--tp)); line-height: calc(22 * var(--tp)); }
+.pr-msg textarea:focus { box-shadow: inset 0 0 0 1px var(--accent-ink); }
+.pr-msg .btn kbd { font-size: calc(12 * var(--tp)); opacity: .8; }
+.pr-msg .skel { margin: 0; }
+.pr-att { display: flex; align-items: flex-start; gap: 8px; color: var(--soft); font-size: calc(13 * var(--tp)); line-height: calc(18 * var(--tp)); }
+.pr-att svg { width: 14px; height: 14px; flex: none; margin-top: 2px; color: var(--faint); }
+.pr-cms { display: flex; flex-direction: column; }
+.pr-cm { display: grid; grid-template-columns: 14px minmax(0, 1fr); column-gap: 12px; padding: 10px 8px; box-shadow: inset 0 1px 0 var(--line); align-items: start; cursor: pointer; }
+.pr-cm input { margin: 3px 0 0; accent-color: var(--accent); }
+.pr-cm-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.pr-cm .who, .pr-panel-cm .who { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; color: var(--soft); font-size: calc(13 * var(--tp)); line-height: calc(18 * var(--tp)); }
+.pr-cm .who b, .pr-panel-cm .who b { color: var(--ink); font-weight: 500; overflow-wrap: anywhere; }
+.pr-cm .who code, .pr-panel-cm .who code { overflow-wrap: anywhere; }
+.pr-cm .words { max-width: 68ch; overflow-wrap: break-word; }
+.pr-cm pre.txt { margin-top: 6px; padding: 6px 10px; white-space: pre; overflow-x: auto; }
+.pr-cm .or-note { margin-top: 2px; }
+@media (hover: hover) { .pr-cm:hover { background: color-mix(in srgb, var(--field) 60%, transparent); } }
+.pr-check { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; column-gap: 12px; align-items: center; min-height: 36px; padding: 6px 8px; box-shadow: inset 0 1px 0 var(--line); font-size: calc(13 * var(--tp)); line-height: calc(18 * var(--tp)); }
+.pr-check code { color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pr-check > svg { width: 14px; height: 14px; color: var(--done); justify-self: center; }
+.pr-check > .row-orb { width: 14px; height: 14px; justify-self: center; }
+.pr-check.bad > svg, .pr-check.bad span { color: var(--trouble); }
+.pr-check span { color: var(--soft); }
+.pr-tl { display: grid; grid-template-columns: 64px 8px minmax(0, 1fr); column-gap: 12px; align-items: baseline; padding: 6px 8px; font-size: calc(13 * var(--tp)); line-height: calc(18 * var(--tp)); color: var(--soft); }
+.pr-tl time { color: var(--faint); text-align: end; white-space: nowrap; }
+.pr-tl i { width: 6px; height: 6px; background: var(--mark); align-self: center; justify-self: center; }
+.pr-tl.bad i { background: var(--trouble); transform: rotate(45deg); }
+.pr-tl.ok i { background: var(--done); }
+.pr-tl.you i { background: var(--accent-ink); }
+.pr-tl span { min-width: 0; overflow-wrap: break-word; }
+.pr-tl.gap { color: var(--faint); }
+.pr-tl.gap i { background: none; box-shadow: inset 0 0 0 1px var(--mark); }
+.pr-why { display: flex; flex-wrap: wrap; gap: 8px; }
+.pr-why button { min-height: 32px; padding: 0 12px; box-shadow: inset 0 0 0 1px var(--line2); color: var(--ink); background: none; }
+.pr-why button[aria-pressed=true] { background: var(--accent-wash); box-shadow: inset 0 0 0 1px var(--accent-ink); color: var(--accent-ink); }
+@media (hover: hover) { .pr-why button:hover:not([aria-pressed=true]) { background: var(--field); } }
+.pr-dots { display: inline-flex; gap: 2px; vertical-align: middle; }
+.pr-dots i { width: 6px; height: 6px; background: var(--done); }
+.pr-dots i.bad { background: var(--trouble); }
+.pr-dots i.run { background: var(--go); }
+.pr-facts .pr-made { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.pr-facts .pr-made small { flex-basis: 100%; }
+.pr-facts code { overflow-wrap: anywhere; }
+.pr-facts button.rv-link { background: none; padding: 0; }
+
+/* ── The session panel's tab ── */
+.pr-panel { display: flex; flex-direction: column; gap: 4px; padding: 12px 16px 16px; min-width: 0; }
+.pr-panel-line { color: var(--ink); font-size: calc(15 * var(--tp)); line-height: calc(20 * var(--tp)); font-weight: 600; margin: 2px 0 4px; }
+.pr-panel .or-note { overflow-wrap: break-word; }
+.pr-panel-sec { margin-top: 16px; }
+.pr-panel-rows { margin-bottom: 12px; }
+.pr-panel-rows .pr-row { grid-template-columns: 16px minmax(0, 1fr) auto; row-gap: 2px; }
+.pr-panel-rows .pr-row .pr-waits { grid-column: 2; grid-row: 2; }
+.pr-panel-rows .pr-row .q-meta { grid-column: 3; grid-row: 1; }
+.pr-panel-cm { display: flex; flex-direction: column; gap: 2px; padding: 8px 0; box-shadow: inset 0 1px 0 var(--line); }
+.pr-panel-cm .words { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; overflow-wrap: break-word; font-size: calc(13 * var(--tp)); line-height: calc(18 * var(--tp)); }
+.pr-panel-acts { margin-top: 16px; }
+.pr-panel-acts + .or-note { margin-top: 8px; }
+
+@media (prefers-reduced-motion: reduce) { .pr-msg { animation: none; } }
+:root[data-motion-set=on] .pr-msg { animation: none; }
+
+/* ── Phone: one column, full-bleed sheet, buttons one per row, 44 px targets ── */
+@media (max-width: 760px), (pointer: coarse) and (max-height: 500px) {
+  .pr-row { grid-template-columns: 16px minmax(0, 1fr) auto; row-gap: 2px; }
+  .pr-row .pr-waits { grid-column: 2; grid-row: 2; white-space: normal; }
+  .pr-row .q-meta { grid-column: 3; grid-row: 1; }
+  .pr-sheet { margin-inline: -8px; padding: 16px; }
+  .pr-sheet .hm-acts .btn { flex: 1 1 100%; justify-content: center; min-height: 44px; }
+  .pr-sheet .hm-acts .btn kbd { display: none; }
+  .pr-tl { grid-template-columns: 52px 8px minmax(0, 1fr); column-gap: 8px; }
+  .pr-why button { min-height: 44px; flex: 1 1 40%; }
+  .pr-cm { grid-template-columns: 24px minmax(0, 1fr); min-height: 44px; }
+  .pr-cm input { width: 20px; height: 20px; margin-top: 0; }
+  .pr-msg textarea, .pr-add .inp, .pr-sheet .inp { font-size: 16px; min-height: 44px; }
+  .pr-add .btn, .pr-page .empty .btn, .pr-main > .fail-line .btn, .pr-fail .btn, .pr-panel-acts .btn { min-height: 44px; }
+  .pr-facts button.rv-link { min-height: 44px; min-width: 44px; padding-inline: 4px; }
+  .pr-home .hm-extra .rv-link { display: inline-flex; align-items: center; justify-content: flex-end; min-height: 44px; min-width: 44px; }
+  .pr-more { min-height: 44px; }
+}
