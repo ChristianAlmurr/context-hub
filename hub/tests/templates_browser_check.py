@@ -679,8 +679,13 @@ try:
     c = look("#/brief", "!!document.querySelector('#br-t-write')", 320, True)
     check("designer 4: Brief's own tab row reads Write too under 360 px", c.js("document.querySelector('#br-t-write').textContent") == "Write" and c.js("document.querySelector('#br-t-write').getAttribute('aria-label')") == "Write a brief")
     br.close(c)
+    put({"feature_advice": False})  # the full form's quiet row; with Suggested setup on, New session has its own (advise_browser_check.py)
     c = look("#/p/tidepool/new", "!!document.querySelector('.more-agents')")
     check("designer (room): New session's From a template sits in the quiet row after Add one in another project", c.js("(() => { const a = document.querySelector('.more-agents [data-key=tp-from-template]'); return !!a && a.previousElementSibling?.dataset.key === 'add-elsewhere'; })()"))
+    br.close(c)
+    put({"feature_advice": True})
+    c = look("#/p/tidepool/new", "!!document.querySelector('.ns-quiet')")
+    check("…and with Suggested setup on, From a template leads its quiet row, before Set it up myself", c.js("(() => { const a = document.querySelector('.ns-quiet [data-key=tp-from-template]'); return !!a && a.nextElementSibling?.dataset.key === 'ns-myself'; })()"))
     br.close(c)
 
     # settings late: never Brief's write page under the Templates address

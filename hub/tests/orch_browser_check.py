@@ -617,6 +617,10 @@ try:
     status, settings = api("GET", "/api/settings")
     if settings.get("values", {}).get("feature_orchestrator") is False:
         api("PUT", "/api/settings", {"feature_orchestrator": True})
+    # New session's full form (How it starts, Run as) is what this suite checks: with Settings › Features › Suggested
+    # setup on, New session is the suggested setup instead (tests/advise_browser_check.py), so it is off here.
+    advice_was = settings.get("values", {}).get("feature_advice")
+    api("PUT", "/api/settings", {"feature_advice": False})
     orch(SIDS["closed"])  # read once, so its roles are swept as the hub does when it sees it closed
 
     profile = tempfile.mkdtemp(prefix="orch-chrome.")
@@ -1687,7 +1691,7 @@ finally:
         chrome.terminate()
     if profile:
         shutil.rmtree(profile, ignore_errors=True)
-    api("PUT", "/api/settings", {"feature_orchestrator": True})
+    api("PUT", "/api/settings", {"feature_orchestrator": True, "feature_advice": True if advice_was is None else advice_was})
     for sid in SIDS.values():
         subprocess.run(TMUX + ["kill-session", "-t", f"hub-{sid}"], capture_output=True)
         shutil.rmtree(base.STATE / "orch" / sid, ignore_errors=True)
