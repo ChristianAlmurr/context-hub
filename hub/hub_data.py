@@ -2761,13 +2761,26 @@ def set_mode(sid: str, body: dict):
     wanted = body.get("mode")
     if wanted not in MODES:
         raise Refused("That isn't a mode.")
-    for _ in range(6):  # Shift+Tab steps through the modes; the footer says where it landed
-        if mode_in(pane_of(target)) == wanted:
-            meta["mode"] = wanted
-            (META / f"{sid}.json").write_text(json.dumps(meta))
-            return {"mode": wanted}
+    def landed():
+        meta["mode"] = wanted
+        (META / f"{sid}.json").write_text(json.dumps(meta))
+        return {"mode": wanted}
+
+    # Shift+Tab steps through the modes and the footer says where it landed. The steps stop when the round is back where
+    # it began, so a mode this session doesn't offer leaves it in the mode it had (six blind steps left it in another).
+    began = mode_in(pane_of(target))
+    if not began:
+        raise refused_in(target, "The session isn't showing its mode right now. Try again when it's idle.")
+    for step in range(8):
+        now = mode_in(pane_of(target))
+        if now == wanted:
+            return landed()
+        if step and now == began:
+            break
         tmux("send-keys", "-t", target, "BTab")
         time.sleep(0.45)
+    if wanted == "plan":  # Claude Code 2.1.352 keeps Plan out of the round unless the session started in it
+        raise Refused("This session can't switch to Plan. Type /plan and what to plan, or start a new session in Plan.")
     raise refused_in(target, "That mode isn't available in this session.")
 
 
