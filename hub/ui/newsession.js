@@ -213,10 +213,10 @@
       if (job.state === "done" && job.advice && !job.advice.question) { setupFrom(job.advice, null); loadEst(); drawStage(); say("The setup is ready"); afterReady(); }
       else { drawStage(); if (job.state === "failed") requestAnimationFrame(() => { const b = fail.querySelector("[data-key=ns-retry]"); if (b) b.focus(); }); }
     };
-    const afterReady = () => requestAnimationFrame(() => {
+    const afterReady = () => setTimeout(() => {
       const head = setupBox.querySelector("#ns-setup-h"); if (head) head.focus({ preventScroll: true });
       if (!wide) setupBox.scrollIntoView({ block: "start", behavior: wantsMotion() ? "smooth" : "auto" });
-    });
+    }, 0);
 
     // ── the working setup ──
     const suggestedAsk = (a) => { const other = (a.techniques || []).find((t) => t.kind === "start" && t.on && !own(ASK, t.id)); return other ? other.id : a.ask || "one"; };
@@ -278,13 +278,13 @@
         out.push({ id: "plan", kind: "Orchestrator", title: "It reads the code and plans", line: "Which roles, in which order", mark: ["orchestrator"], part: "start", say: "the orchestrator reads the code and plans" });
         out.push({ id: "gate", kind: "You", you: true, title: "You approve the plan", line: "Nothing changes until you say yes", draw: "gate", part: "start", say: "you approve the plan" });
         const names = roleIds.map(roleName), title = !names.length ? "The orchestrator alone" : names.length <= 2 ? names.join(", ") : `${names.slice(0, 2).join(", ")} and ${names.length - 2} more`;
-        out.push({ id: "team", kind: "The team", title, line: "As the plan says. It may stop for you", line3: until || every, mark: roleIds.length ? roleIds.slice(0, 4) : ["orchestrator"], part: until || every ? "ask" : "roles", say: until ? `the team works ${lower(until)}` : "the team works as the plan says" });
+        out.push({ id: "team", kind: "The team", title, line: "As the plan says. It may stop for you", line3: until || every, mark: roleIds.length ? roleIds.slice(0, 4) : ["orchestrator"], part: until || every ? "ask" : "roles", say: until ? `the team works until ${firstOf(w.done) || "it is done"}` : "the team works as the plan says" });
       } else {
         if (w.mode === "plan") out.push({ id: "gate", kind: "You", you: true, title: "You approve the plan", line: "Nothing changes until you say yes", draw: "gate", part: "mode", say: "you approve a plan" });
         const a = own(ASK, ask), other = !a ? askTech(ask) || otherStarter() : null;
         const line = ask === "goal" ? until : ask === "loop" ? every : a ? a.line : firstOf((other || {}).what);
         out.push({ id: "work", kind: "Claude", title: a ? a.title : (other || {}).name || "Claude does it", line, line3: w.mode !== "plan" ? own(MODE_STEP, w.mode) || "" : "", draw: a ? a.draw : (other || {}).draw || "once", part: "ask",
-          say: ask === "goal" ? `Claude works ${lower(until)}` : ask === "loop" ? `Claude repeats it every ${intervalWords((askTech("loop") || {}).text)}` : ask === "workflow" ? "Claude splits it up" : a ? "Claude does it" : `Claude uses ${(other || {}).name || "it"}` });
+          say: ask === "goal" ? `Claude works until ${firstOf(w.done) || "it is done"}` : ask === "loop" ? `Claude repeats it every ${intervalWords((askTech("loop") || {}).text)}` : ask === "workflow" ? "Claude splits it up" : a ? "Claude does it" : `Claude uses ${(other || {}).name || "it"}` });
       }
       out.push({ id: "report", kind: "Claude", title: "Claude reports", line: firstOf(w.report) || "What it did, and what it couldn’t check", draw: "line", part: "request", say: "Claude reports" });
       const next = later();
@@ -307,7 +307,7 @@
         const sig = JSON.stringify([x.kind, x.title, x.line, x.line3, x.draw, x.mark]);
         if (li.sig === sig) return;
         li.sig = sig;
-        const pic = x.mark ? h("span", { class: "ns-marks", "aria-hidden": "true" }, x.mark.map((id) => hb().roleMark(id, x.mark.length > 1 ? 20 : 32))) : x.draw ? hb().drawing(x.draw) : h("span", { class: "ns-nodraw" });
+        const pic = x.mark ? h("span", { class: "ns-marks", "aria-hidden": "true" }, x.mark.map((id) => hb().roleMark(id, x.mark.length === 1 ? 32 : x.mark.length === 2 ? 20 : 14))) : x.draw ? hb().drawing(x.draw) : h("span", { class: "ns-nodraw" });
         fill(btn, h("span", { class: "ns-kind", textContent: x.kind }), pic, h("b", { dir: "auto", title: x.title, textContent: x.title }), h("span", { class: "ns-line", dir: "auto", textContent: x.line || "" }), x.line3 ? h("span", { class: "ns-line3", dir: "auto", textContent: x.line3 }) : null);
       };
       return li;

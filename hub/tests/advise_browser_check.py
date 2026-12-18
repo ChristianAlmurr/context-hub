@@ -73,7 +73,7 @@ path = Path({str(SCENARIO)!r})
 sc = json.loads(path.read_text()) if path.exists() else {{"mode": "ok", "answer": {{}}}}
 answered = "<your_question_and_my_answer>" in said
 with open({str(CALLS)!r}, "a") as f:
-    f.write(json.dumps({{"at": time.time(), "answered": answered, "mode": sc.get("mode"), "length": len(said), "digest": said.count("<project_digest>"), "tools": args[args.index("--tools") + 1] if "--tools" in args else None}}) + "\\n")
+    f.write(json.dumps({{"at": time.time(), "answered": answered, "mode": sc.get("mode"), "length": len(said), "digest": said.count("<project_digest>\\n"), "tools": args[args.index("--tools") + 1] if "--tools" in args else None}}) + "\\n")
 while Path({str(HOLD)!r}).exists():
     time.sleep(0.05)
 time.sleep(sc.get("delay", 0))
@@ -84,7 +84,7 @@ if mode == "fail":
 if mode == "budget":
     print(json.dumps({{"type": "result", "subtype": "error_max_budget_usd", "is_error": True, "result": "", "total_cost_usd": 1.0}}))
     sys.exit(1)
-out = sc["question"] if mode == "question" and not answered else sc["answer"]
+out = {{"question": sc["question"]}} if mode == "question" and not answered else sc["answer"]
 print(json.dumps({{"type": "result", "is_error": False, "result": "", "total_cost_usd": sc.get("cost", 0.031), "structured_output": out}}))
 """
 
@@ -186,6 +186,9 @@ def projects():
     dock = add_project("empty-dock", empty=True)
     for f in list(dock.iterdir()):  # what git and the kit left there: to the hub the folder is empty, and not a repository
         f.unlink() if f.is_symlink() or f.is_file() else shutil.rmtree(f, ignore_errors=True)
+    roots = LAB.home / "agent-memory" / "empty-dock" / "roots.txt"
+    if not roots.exists():
+        roots.write_text(f"{dock}\n")
     skills = LAB.home / ".claude" / "skills"
     for name, what in (("tide-check", "Checks a tide table against the harbour's own."), ("release-notes", "Writes release notes from the commits."),
                        ("harbour-master-of-ceremonies-and-every-berth-in-between", "A skill with a very long made-up name.")):
@@ -257,7 +260,7 @@ def seed_all(variant=""):
     feed(jid, fail="time", error="Claude took longer than 3 minutes, so the hub stopped it.")
     suggest("gull-notes", TASK, "budget")
     suggest("lantern-app", TASK, answer=setup(worktree=False, worktree_why="Nothing else is uncommitted here.", worktree_source="git", took=[{"source": "git", "line": "On main, nothing uncommitted."}]))
-    (LAB.home / "projects" / "lantern-app" / "half-done.txt").write_text("a change made after the setup was read\n")
+    (LAB.home / "projects" / "lantern-app" / f"half-done-{int(time.time())}.txt").write_text("a change made after the setup was read\n")
     jid = suggest("quay-tools", TASK)
     feed(jid, at=time.time() - 42 * 60)
     suggest("mooring-desk-and-its-very-long-names", LONG_WORDS, answer=setup(start="orchestrator", roles=["designer", "coder", "reviewer", "researcher"],
@@ -371,7 +374,7 @@ def type_in(c, sel, words):
 
 
 def wait_setup(c, seconds=20):
-    return c.wait(SETUP_READY, seconds)
+    return c.wait(f"!!({SETUP_READY})", seconds)
 
 
 try:
@@ -415,7 +418,7 @@ try:
     check("the run: worktree · you approve · Claude works until · reports · /code-review afterwards", steps(c) == ["tree", "gate", "work", "report", "after:code-review"], steps(c))
     check("…the goal's step says its finish line", "Until: `npm run test:settings` passes" in text(c, "[data-step=work]"), text(c, "[data-step=work]"))
     check("…Afterwards is dashed, You is rose", c.js("document.querySelector('[data-step^=\"after:\"]').classList.contains('after') && document.querySelector('[data-step=gate]').classList.contains('you')"))
-    check("…the sentence under the picture says the steps", text(c, ".ns-runsay").startswith("Four steps: the hub makes a copy of the project, you approve a plan, Claude works until"), text(c, ".ns-runsay"))
+    check("…the sentence under the picture says the steps", text(c, ".ns-runsay").startswith("Five steps: the hub makes a copy of the project, you approve a plan, Claude works until `npm run test:settings` passes"), text(c, ".ns-runsay"))
     check("…the list is named The run, 5 steps", c.js("document.querySelector('.ns-run').getAttribute('aria-label')") == "The run, 5 steps")
     parts = c.js("[...document.querySelectorAll('.ns-part')].map(p => p.dataset.part)") or []
     check("the parts: how it starts, how to ask, skills, where, model, effort, mode", parts == ["start", "ask", "skills", "where", "model", "effort", "mode"], parts)
@@ -469,9 +472,9 @@ try:
     got = kit.press_survives(c, "[data-key=ns-start]", "window.dispatchEvent(new Event('focus'))", "location.hash.startsWith('#/s/') || location.hash.includes('/~')", wait=0.6)
     check("a poll while Start is held: the press still starts the session", got is None, got)
     time.sleep(1)
-    sess = api("GET", "/api/sessions")[1]
-    newest = sorted(sess if isinstance(sess, list) else sess.get("sessions", []), key=lambda s: s.get("created") or 0)[-1:] if sess else []
-    check("Start: one session, the request as the brief makes it (/goal …), Plan, its own worktree", newest and newest[0].get("mode") == "plan", newest[:1])
+    newest = sorted([x for x in api("GET", "/api/state")[1].get("sessions", []) if x.get("project") == "tidepool"], key=lambda x: x.get("created") or 0)[-1:]
+    check("Start: one session, the request as the brief makes it (/goal …), Plan, its own worktree", newest and newest[0].get("mode") == "plan" and newest[0].get("isolate") is True
+          and (newest[0].get("task") or "").startswith("/goal A page in Settings"), newest[:1])
     br.close(c)
     c = look("#/p/tidepool/new")
     check("after Start the page opens on an empty box (the setup isn't brought back)", c.js("document.querySelector('#ns-task').value") == "" and not c.js("!!document.querySelector('.ns-run')"))
@@ -501,7 +504,7 @@ try:
     check("Stop: the box is back with the words and the focus, nothing started", c.wait("document.activeElement?.id === 'ns-task' && document.querySelector('#ns-task').value.startsWith('Add a notifications')", 4)
           and not c.js("!!document.querySelector('.ns-wait')"), text(c, ".ns-main")[:200])
     check("…the hub has nothing running", kit.waited(lambda: not api("GET", "/api/advise?project=kelp-api")[1].get("running"), 5))
-    for mode, words, name in (("fail", "Claude didn't answer: Claude isn't signed in on this Mac.", "failed"), ("budget", "It would have cost more than $1.00, so the hub stopped it.", "cap")):
+    for mode, words, name in (("fail", "Claude didn’t answer: Claude isn't signed in on this Mac.", "failed"), ("budget", "It would have cost more than $1.00, so the hub stopped it.", "cap")):
         scenario(mode)
         c.click("[data-key=ns-suggest]")
         check(f"{name}: the fail line says so, with Try again, Start without it and Set it up myself; the box keeps the words", c.wait(f"(document.querySelector('.ns-fail')?.innerText || '').includes({json.dumps(words)})", 10)
@@ -533,11 +536,10 @@ try:
     shot(c, "stale-words-1440")
     c.click("[data-key=ns-keep]")
     check("…Keep it: the line goes, the setup is usable", c.wait("!document.querySelector('.ns-stale') && !document.querySelector('.ns-setup.ns-dim')", 3))
-    (LAB.home / "projects" / "lantern-app" / "half-done.txt").write_text("a change made after the setup was read\n")
-    c.js("window.dispatchEvent(new Event('focus'))")
-    check("stale project: the git row says Now: …, and a line names the part it leans on", c.wait("(document.querySelector('[data-src=git] .ns-fact')?.innerText || '').startsWith('Now:') && (document.querySelector('.ns-stale')?.innerText || '').includes('Where')", 30),
+    (LAB.home / "projects" / "lantern-app" / f"half-done-{int(time.time())}.txt").write_text("a change made after the setup was read\n")
+    check("stale project: the git row says Now: …, and a line names the part it leans on", kit.waited(lambda: c.js("window.dispatchEvent(new Event('focus')); (document.querySelector('[data-src=git] .ns-fact')?.innerText || '').startsWith('Now:') && (document.querySelector('.ns-stale')?.innerText || '').includes('Where')"), 40, 2),
           [text(c, "[data-src=git]"), text(c, ".ns-stalebox")])
-    check("…nothing in the setup changed by itself", c.js("document.querySelector('[data-key=ns-where-true]').getAttribute('aria-pressed')") == "false")
+    check("…nothing in the setup changed by itself", c.js("document.querySelector('[data-key=ns-where-true]').getAttribute('aria-pressed')") == "true")
     shot(c, "stale-project-1440")
     br.close(c)
     c = look("#/p/lantern-app/new", SETUP_READY)
@@ -554,7 +556,7 @@ try:
     c.click("[data-key=ns-suggest]")
     wait_setup(c)
     check("long words: You wrote is two lines, with Show all", c.js("(() => { const p = document.querySelector('.ns-said'); return p.getBoundingClientRect().height <= parseFloat(getComputedStyle(p).lineHeight) * 2 + 2; })()") and c.js("!!document.querySelector('[data-key=ns-showall]')"))
-    check("long names: a chip is at most 22ch, the whole name in its title", c.js("[...document.querySelectorAll('.ns-chip')].every(b => b.title && b.getBoundingClientRect().width <= parseFloat(getComputedStyle(b).fontSize) * 22 + 2)"))
+    check("long names: a chip is at most 22ch, the whole name in its title", c.js("[...document.querySelectorAll('.ns-chip:not(.ns-add)')].every(b => b.title && b.getBoundingClientRect().width <= parseFloat(getComputedStyle(b).fontSize) * 22 + 2)"))
     check("…the team step names two roles, then and 2 more", "and 2 more" in text(c, "[data-step=team] b"), text(c, "[data-step=team]"))
     shot(c, "long-1440")
     for width, mobile in ((390, True), (320, True)):
@@ -564,7 +566,8 @@ try:
         br.close(c2)
     br.close(c)
     c = look("#/p/atlas-notes/new")
-    check("unreadable: README and package.json couldn't be read, each with the warning mark", c.js("[...document.querySelectorAll('.ns-src li.unreadable')].map(li => li.dataset.src).sort().join()") in ("notes,tests", "folders,notes,tests", "notes,tests,git", "git,notes,tests") and c.js("!!document.querySelector('.ns-src li.unreadable .ns-fact svg')"), text(c, ".ns-read"))
+    check("unreadable: package.json isn't text, with the warning mark; README.md leads out of the project, so it wasn't read", c.js("document.querySelector('[data-src=tests]').classList.contains('unreadable') && !!document.querySelector('[data-src=tests] .ns-fact svg')")
+          and "README.md points outside the project" in text(c, "[data-src=notes]"), text(c, ".ns-read"))
     check("…the made-up key behind the link is never shown", "not a key" not in text(c, ".ns-read"))
     shot(c, "unreadable-1440")
     br.close(c)
@@ -616,7 +619,8 @@ try:
 
     # ── keyboard, ⌘↵, reduced motion ──
     c = look("#/p/tidepool/new", SETUP_READY)
-    got = kit.keyboard_reach(c, ".ns-main", most=160)
+    c.js("document.querySelector('.ns-req').open = true")
+    got = kit.keyboard_reach(c, ".ns-main", most=200)
     check("every control on the setup is reached by Tab, focus shows", not got["missed"] and not got["unseen"], got)
     br.close(c)
     c = tab(reduce=True)
