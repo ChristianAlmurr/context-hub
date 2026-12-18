@@ -16,7 +16,7 @@ Updated at the end of each phase. A fresh session reads this section first.
 |---|---|---|---|
 | 0 | Helpers in worktrees reach memory and start from the orchestrator's commit | `feat/orch-0-worktrees` | built, pull request open |
 | 1 | Orchestrator, roles, Settings › Roles, Brief, evidence | `feat/orch-1-roles` | built, pull request open (on phase 0's branch) |
-| 2 | Pull request tracker | `feat/orch-2-prs` | designed below |
+| 2 | Pull request tracker | `feat/orch-2-prs` | built, pull request open (on phase 1's branch) |
 | 3 | Learning: evidence → proposals → did it help | `feat/orch-3-learning` | designed below |
 | 4 | Templates | `feat/orch-4-templates` | designed below |
 | 5 | Roles as full sessions; a role's view of memory | not in this build | see "Phase 5" |
@@ -41,6 +41,31 @@ merged to `main` by an agent.
   model safety check). Unexplained: in a test, one tab reloaded twelve times never got `/api/settings` on its tenth load.
 - `orch_browser_check.py`'s wall-clock bound on the "team appears" moment (600 ms) failed once in three runs on a busy
   Mac (630 ms; 460 ms on the page's own timeline).
+
+**What phase 3 must know** (from phase 2; details in `hub/README.md`, "Pull requests").
+- Evidence now also holds `pr-opened`, `pr-check-failed`, `pr-check-passed`, `pr-comment`, `pr-review`, `pr-conflict`,
+  `pr-request` (with its final state), `pr-merged`, `pr-closed`, `pr-closed-why`, each with `pr`. Nothing reads
+  evidence yet outside tests: phase 3 writes the first reader. No words from outside are copied into it.
+- A new page uses `hub/ui/kit.js` (`hubKit.featureOn` reads off when the settings answer lacks the switch; text only;
+  `own()` for keys from data; a redraw waits while a field has focus, so blur before painting an error) and passes
+  `hub/tests/browser_kit.py`. A button that is rebuilt between press and release loses a real click: keep the element
+  and change its label.
+- What the person reads before a press must be what the press does: phase 2 does it with a `stamp` (see its contract).
+  A proposal's Yes in phase 3 needs the same: the hub makes the old and new words itself and refuses a stale one.
+- Labs: a second instance runs only the `gh` that `HUB_GH` names; a lab where sessions run needs a throwaway `HOME`
+  with the stand-in `claude` (which must keep `~/.claude/sessions/<pid>.json`) and a made-up git identity.
+  `tests/browser_kit.py lab <folder> setup|start|stop|clear`; other ports with `--port` and `--cdp`.
+- `hub/tests/test_hub.py` and `worktrees_check.py` (both older) start real Claude sessions with the person's sign-in:
+  not offline, not run in this build without a yes. `test_hub.py` once failed "the mode changes in a running
+  session" on this branch (534 pass, 1 fail); `set_mode` is not changed by this build and it was not rerun.
+- Not done, by decision 12 or left for the polish pull request: the designer's notes after its two passes
+  (`orchestrator/decisions.md`), a `#/s/<id>/pr` address, removing a merged pull request's checkout from its page,
+  a check-all route, `why` and `not_yours` on list rows (the page reads each closed record), web push.
+- Not proven: the ask hook and rules in auto mode (its classifier is a model); a request to a live orchestrator on
+  the real model; a ping reaching a phone (the store's `notify.sh` shows a macOS notification unless changed).
+- An older weakness left as it is, for the owner to decide: `hub_data.live_claude` checks only that the tmux session
+  exists, so "send review comments to a session" (`hub_diff.review`) can paste into a shell. The tracker's own sends
+  check that Claude runs and is ready.
 
 ## What Claude Code already does, and what the hub adds
 
@@ -670,3 +695,6 @@ Each with its reason. Added to as the build goes.
 | 12 | Phases 2 to 4 ship their spine first; a named list is deferred to one polish pull request after the whole story passes (owner said yes, 18 Dec 2026) | Phase 1 was built in about an hour and fixed for six: the time went to many surfaces per need and to rework. Deferred: answering a pull request, a role proposal or a template proposal in place on Home (each is a row that opens its one page); the "nothing moved for a week" note; a lesson changing a role everywhere by itself once seen in two projects (the person's "Everywhere" press does it); the "this matches a template" line outside Brief; proposing an update to a template the person keeps changing; the pull-request-merge and lesson motion moments; letter keys on the pull request page |
 | 13 | How phases 2 to 4 are run: the independent review reads the backend before the pages are approved; the designer judges a complete build over one seeded gallery, twice; every new page passes one shared browser helper (`hub/tests/browser_kit.py`) before the designer sees it, and uses one shared UI helper (`hub/ui/kit.js`); two builders a phase; no new signed record (a tracker, evidence and a template authorise nothing: the person's press does) | The same three classes of bug were fixed once per file in phase 1: a redraw eating typed text or a press, names like `constructor` reaching Object.prototype, requests made while the feature is off |
 | 14 | Pings with the hub's page closed: a loop in the server plus the store's `notify.sh` (owner said yes to the recommendation, 18 Dec 2026). Web push is not built | Web push needs signing and encryption the Python 3.9 standard library lacks, so it would mean a dependency; Remote Control notifies only for a running session |
+| 15 | A session a pull request's button starts or resumes asks before `gh` calls that change anything and before any push that is not a plain push of its branch, by ask rules and a `PreToolUse` hook that reads the command as words | The owner's rule: the agent may push to that branch; it may not merge, force-push or reply unless asked. Patterns alone missed plain spellings (`git push -fu`, `gh pr -R a/b merge`). A script, an alias or a name built at run time still gets past: said in the README |
+| 16 | What is sent is what was shown: a message carries a stamp of the head, the attached text, the ticks and who it reaches, and a send whose stamp no longer fits is refused | The independent review sent an unticked comment and another check's log by changing the record under an open message |
+| 17 | A pull request is followed only from Claude Code's own `pr-link` line or a role's own `gh pr create` result for the folder's repository; one whose author isn't the signed-in login is set aside | Text that merely names `gh pr create` put a stranger's pull request under a session |
