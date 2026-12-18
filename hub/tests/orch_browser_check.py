@@ -1286,6 +1286,7 @@ try:
     # S7: the sheet's focus moves to Approve when its data comes late
     z = page_of(1440, 900, init="const _f = window.fetch; window.fetch = (u, o) => String(u).includes('/api/orch/') ? new Promise((ok) => setTimeout(() => ok(_f(u, o)), 1500)) : _f(u, o);")
     go(z, f"#/s/{S['late']}/plan", "document.querySelector('dialog.or-sheet[open]')")
+    z.wait("document.activeElement?.tagName === 'H2'", 1)  # the sheet takes the focus a moment after it opens; the plan comes 1.5 s later
     early = z.js("document.activeElement?.tagName")
     check("R3-S7 the sheet opens on its heading while the plan loads, then the focus moves to Approve when it comes", early == "H2" and z.wait("document.activeElement?.dataset.key === 'plan-approve'", 6), [early, z.js("document.activeElement?.outerHTML.slice(0, 100)")])
     close(z)
