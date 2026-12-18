@@ -327,9 +327,10 @@ header for a helper's run names its role and version. Without the variable, ever
 
 **As built** (`hub/README.md`, "Orchestrator", has the tables of routes and hooks). The run id is the agent id. **The person's
 decisions** are the hub server's own record (in memory and `<state>/orch-ledger/<sid>.json`, signed with
-`<state>/orch-key`); `person.json` is a signed copy bound to the session, which the hooks read only while no hub is
-running, and otherwise they ask the running hub (`GET /api/orch/<sid>/person?token=`, with `HUB_ORCH_SERVER` and
-`HUB_ORCH_TOKEN` from the session's environment; any failure but "nothing listens" refuses the launch or the wake). A
+`<state>/orch-key`); `person.json` is a signed copy bound to the session, which may only refuse (a stop it
+holds counts) and never allows: since the guard re-check the hooks ask the running hub (`GET /api/orch/<sid>/person?token=`,
+with `HUB_ORCH_SERVER` and `HUB_ORCH_TOKEN` from the session's environment) and believe only an answer that carries the
+hub's proof; with no hub, or any failure, the launch or the wake is refused. A
 session whose tools are asked about can't write either file; one that may run commands without asking can, as any
 program running as the person can: while the hub runs that is detected, put back, shown as "Changed outside the hub:
 not your approval", written to evidence as `changed-outside`, in Health, and starts nothing; while the hub isn't
