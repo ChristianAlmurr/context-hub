@@ -336,6 +336,9 @@ r = A.job("0123456789ab")
 check("a job the hub was running when it stopped reads as cancelled by the restart", r["state"] == "cancelled" and r["why"] == "restart" and "restarted" in r["error"], r)
 check("…and says so on disk too", json.loads((A.JOBS / "0123456789ab.json").read_text())["state"] == "cancelled")
 check("the page finds this project's newest setup", A.page("tidepool")["last"]["project"] == "tidepool")
+A.close({"id": "0123456789ab"})
+check("closed (Start, or Start over): the page no longer brings it back", A.page("tidepool")["last"] is None and json.loads((A.JOBS / "0123456789ab.json").read_text()).get("closed") is True)
+check("…closing something that isn't a setup is refused", bool(refused(A.close, {"id": "../x"})))
 
 # The cost line
 for n, cost in enumerate((0.02, 0.04, 0.03)):

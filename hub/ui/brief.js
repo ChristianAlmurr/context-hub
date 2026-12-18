@@ -140,6 +140,7 @@
       empty: full(8, 14, 34, 36) + go_(48, 32, 18) + `<rect class="d" x="76" y="14" width="34" height="36"/>`,
       line: page(8, 8, 36, 48) + go_(50, 32, 14) + full(72, 28, 40, 8),
       quick: line("M6 20h62") + to(70, 20) + box(84, 12, 28, 16) + line("M30 46h40M44 54h22M10 46h10") + to(72, 46) + full(84, 38, 28, 16),
+      once: box(6, 22, 30, 20) + go_(40, 32, 36) + full(82, 22, 30, 20),  // one request: New session's "How to ask" (ui/newsession.js)
     };
   })();
   const drawing = (id) => { const s = document.createElement("span"); s.innerHTML = ownOf(DRAW, id) ? `<svg class="br-draw" aria-hidden="true" viewBox="0 0 120 64">${DRAW[id]}</svg>` : ""; return s.firstChild; };
@@ -675,5 +676,7 @@
     handed = { project: to, task: task === undefined ? undefined : String(task).slice(0, 6000), write: !!write };
     if (route().name === "brief" && !route().tab) render(); else go("#/brief");
   };
-  window.hubBrief = { page: page_, promptOf, carry };
+  // - drawing(id), roleMark(id, px), BEGIN, usedIn(brief, away), COMPETES and STOP are the Brief's own drawings, role
+  //   marks, starting rows and rules, for New session's suggested setup (ui/newsession.js): one table, never a copy.
+  window.hubBrief = { page: page_, promptOf, carry, drawing, roleMark, BEGIN, usedIn, COMPETES, STOP };
 })();

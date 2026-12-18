@@ -342,7 +342,7 @@ def _team(ctx):
     ctx["roles"] = roles
     if not roles and not skills:
         return None
-    s = _plural(len(skills), "skill")
+    s = _plural(len(skills), "skill") if skills else "no skills of your own"
     fact = (f"{_plural(len(roles), 'role')} · {s}" if roles else f"No roles yet · {s}") if orch else s
     parts = []
     if roles:
@@ -458,7 +458,7 @@ ADVICE_SAID = (
 def _technique(t: dict, text: str, why: str, on: bool) -> dict:
     """A playbook technique as hub_brief.shape gives one to the page."""
     return {"id": t["id"], "name": t["name"], "use": t.get("use", ""), "command": t.get("command", ""), "kind": t["kind"], "text": text, "why": why, "on": on,
-            "what": t.get("what", ""), "never": t.get("never", ""), "doc": t.get("doc", ""), "new": bool(t.get("new")), "used": t.get("used")}
+            "what": t.get("what", ""), "never": t.get("never", ""), "doc": t.get("doc", ""), "new": bool(t.get("new")), "used": t.get("used"), "draw": t.get("draw", "")}
 
 
 def _skill_id(value, known: dict):
@@ -479,7 +479,7 @@ def shape(raw: dict, book: dict, roles, found: list, can_tree: bool) -> dict:
     ask = raw.get("ask") if raw.get("ask") in ASKS else "one"
     by_id = {t["id"]: t for t in book["techniques"]}
     skills_known = {s["id"]: s for s in book["skills"]}
-    kept = [t for t in made["techniques"] if t["id"] not in ASK_TECHNIQUE.values() and not t["id"].startswith("skill:")]
+    kept = [{**t, "draw": by_id.get(t["id"], {}).get("draw", "")} for t in made["techniques"] if t["id"] not in ASK_TECHNIQUE.values() and not t["id"].startswith("skill:")]
     ask_text, ask_why = _short(raw.get("ask_text"), 300), _short(raw.get("ask_why"), 300)
     options = {}
     for way, tid in ASK_TECHNIQUE.items():
@@ -519,7 +519,10 @@ def shape(raw: dict, book: dict, roles, found: list, can_tree: bool) -> dict:
            "skills": [c["id"] for c in chosen], "skills_why": _short(raw.get("skills_why"), 300), "skills_source": source("skills_source"),
            "skills_all": [{"id": s["id"], "name": s["name"], "what": _short(s.get("what"), 200), "used": s.get("used") or 0} for s in book["skills"][:60]],
            "worktree": tree, "can_tree": can_tree, "worktree_why": _short(raw.get("worktree_why"), 300) if can_tree else "", "worktree_source": source("worktree_source") if can_tree else "",
-           "took": took, **{f"{k}_source": source(f"{k}_source") for k in ("model", "effort", "mode")}}
+           "took": took, **{f"{k}_source": source(f"{k}_source") for k in ("model", "effort", "mode")},
+           # The Playbook's own words and drawing for the choices the page explains (spec 5.4)
+           "lines": {tid: {"name": by_id[tid]["name"], "what": by_id[tid].get("what", ""), "never": by_id[tid].get("never", ""), "draw": by_id[tid].get("draw", "")}
+                     for tid in ("goal", "loop", "workflow", "worktree", "plan", "effort", "model", "skill") if tid in by_id}}
     if roles is not None:
         out.update(start_source=source("start_source"), roles_why=_short(raw.get("roles_why"), 300), roles_source=source("roles_source"))
     return out
@@ -676,6 +679,26 @@ def cancel(body: dict) -> dict:
     return {"ok": True}
 
 
+def close(body: dict) -> dict:
+    """POST /api/advise/close {id}: the person started a session from this setup, or pressed Start over, so the page no
+    longer brings it back (it stays in Brief's list)."""
+    jid = str(body.get("id") or "")
+    if not ID.match(jid):
+        raise Refused("That isn't a setup.")
+    with _lock:
+        found = _jobs.get(jid)
+        if found:
+            if found["state"] not in RUNNING:
+                found["closed"] = True
+                _save(found)
+        else:
+            kept = _read(JOBS / f"{jid}.json", {})
+            if kept and kept.get("state") not in RUNNING:
+                kept["closed"] = True
+                _write(JOBS / f"{jid}.json", kept)
+    return {"ok": True}
+
+
 def estimate() -> dict:
     """What a press usually costs: the last five briefs on this hub with a cost (a setup is one), at API prices, and
     the most one can cost. `n` is how many earlier briefs there are with a cost."""
@@ -695,6 +718,8 @@ def page(project: str = "") -> dict:
         mine = sorted((_read(p, {}) for p in JOBS.glob("*.json")), key=lambda j: j.get("at") or 0, reverse=True)
         top = next((j for j in mine if j.get("project") == project), None)
         last = job(top["id"]) if top else None
+        if last and last.get("closed"):  # started from, or Start over: the page opens on an empty box
+            last = None
     return {"cost": estimate(), "last": last, "running": running["id"] if running else None, "orchestrator": brief.orchestrator_on(), "prs": prs_on()}
 
 
@@ -715,6 +740,8 @@ def route(method, parts, query, body):
         return start(body or {})
     if parts == ["cancel"] and method == "POST":
         return cancel(body or {})
+    if parts == ["close"] and method == "POST":
+        return close(body or {})
     if len(parts) == 2 and parts[0] == "job" and method == "GET":
         return job(parts[1])
     return None
