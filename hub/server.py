@@ -13,6 +13,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 import hub_access
 import hub_artifacts as artifacts
 import hub_base as base
+import hub_advise
 import hub_brief
 import hub_browser as browser
 import hub_catcher as catcher
@@ -204,6 +205,8 @@ def route(method, parts, query, body):
         return hub_prs.route(method, parts[2:], query, body)
     if parts[:2] == ["api", "learn"]:  # role proposals from dreams, and whether a change helped (hub_learn.py); a 404 while the feature is off
         return hub_learn.route(method, parts[2:], query, body)
+    if parts[:2] == ["api", "advise"]:  # setup advice on New session: read the project, then ask Claude once (hub_advise.py); a 404 while the feature is off
+        return hub_advise.route(method, parts[2:], query, body)
     if parts[:2] == ["api", "templates"]:  # templates and the pattern finder (hub_templates.py); a 404 while the feature is off
         return hub_templates.route(method, parts[2:], query, body)
     if parts[:2] == ["api", "browser"]:  # the built-in browser and device preview (hub_browser.py); a 404 while both are off

@@ -132,6 +132,9 @@ SCHEMA = [
        help="Keep a request you make often, with blanks for what changes, and find the ones you repeat when you press Find patterns. Off: Brief has two tabs, nothing is read, and your templates are kept."),
     _s("templates_weekly", "features", "Look for patterns every week", "switch", False, group="team", parent="feature_templates",
        help="Once a week the hub runs Find patterns by itself, on the projects you ticked. Each run is one request on your Claude plan."),
+    # ── a suggested setup on New session (hub_advise.py): the hub reads the project, and Claude suggests how to run it ──
+    _s("feature_advice", "features", "Suggested setup", "switch", True,
+       help="New session shows what the hub can read about the project and lets Claude suggest how to run what you ask. One call on your Claude plan, only when you press."),
     # ── tabs ──
     _s("feature_tabs", "features", "Session tabs", "switch", True, help="Open sessions as tabs along the top, like a browser."),
     _s("tabs_hide_single", "features", "Hide the tab bar with one tab", "switch", True, help="It comes back when you open a second session."),
