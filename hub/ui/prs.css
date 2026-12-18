@@ -144,4 +144,6 @@
   .pr-facts button.rv-link { min-height: 44px; min-width: 44px; padding-inline: 4px; }
   .pr-home .hm-extra .rv-link { display: inline-flex; align-items: center; justify-content: flex-end; min-height: 44px; min-width: 44px; }
   .pr-more { min-height: 44px; }
+  .pr-top-gh { min-width: 44px; min-height: 44px; justify-content: center; }
+  .pr-top-gh .pr-gh-t { display: none; }
 }

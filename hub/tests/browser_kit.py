@@ -323,7 +323,7 @@ def poll_keeps(c, field, poll, text="typed by the test", polls=3):
     Returns None when the words and the focus stayed, else what was found."""
     if not c.click(field):
         return f"no field at {field}"
-    c.js(f"(() => {{ const f = document.querySelector({json.dumps(field)}); f.focus(); }})()")
+    c.js(f"(() => {{ const f = document.querySelector({json.dumps(field)}); f.focus(); if (f.setSelectionRange) f.setSelectionRange(f.value.length, f.value.length); }})()")
     c.type(text)
     for _ in range(polls):
         c.js(poll)
@@ -553,7 +553,8 @@ class Lab:
         path = f"{self.home}/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
         return {"HOME": str(self.home), "PATH": path, "HUB_PORT": str(self.port), "HUB_PREVIEW_PORT": str(self.port + 1), "HUB_STATE": str(self.state),
                 "HUB_TMUX": self.socket, "HUB_CONFIG": str(self.config), "HUB_KIT": str(KIT), "HUB_JOBS": str(self.jobs), "HUB_CDP_PORT": str(self.cdp),
-                "AGENT_KIT_NO_SCHEDULE": "1", "AGENT_MEMORY_LAUNCHCTL": "none", "LANG": "en_US.UTF-8", "TMPDIR": os.environ.get("TMPDIR", "/tmp")}
+                "AGENT_KIT_NO_SCHEDULE": "1", "AGENT_MEMORY_LAUNCHCTL": "none", "LANG": "en_US.UTF-8", "TMPDIR": os.environ.get("TMPDIR", "/tmp"),
+                "HUB_GH": str(self.home / ".local" / "bin" / "gh")}  # a second instance runs only the gh HUB_GH names (hub_prs.gh_bin): the stand-in
 
     def setup(self):
         self.dir.mkdir(parents=True, exist_ok=True)
@@ -566,9 +567,7 @@ class Lab:
         bin_.mkdir(parents=True)
         (bin_ / "claude").write_text("#!/bin/sh\n# Stand-in for claude in the lab: never a real session. Prints its arguments and waits.\necho \"stand-in claude: $*\"\necho \"> \"\nexec sleep 3600\n")
         (bin_ / "claude").chmod(0o755)
-        standin = HERE / "standin_gh.py"
-        (bin_ / "gh").write_text(f"#!/bin/sh\n# The stand-in GitHub command line (tests/standin_gh.py): never the real gh, never the network.\nexec /usr/bin/python3 \"{standin}\" \"$@\"\n")
-        (bin_ / "gh").chmod(0o755)
+        self.gh()
         for key, value in (("user.name", "lab"), ("user.email", "lab@example.com"), ("init.defaultBranch", "main")):
             subprocess.run(["git", "config", "--global", key, value], env=env, check=True)
         for name in PROJECTS:
@@ -588,6 +587,16 @@ class Lab:
         self.jobs.mkdir(exist_ok=True)
         (self.dir / "env.sh").write_text("export " + " ".join(f"{k}={v}" for k, v in env.items() if k not in ("PATH", "LANG", "TMPDIR")) + "\n")
         return "set up"
+
+    # The stand-in GitHub command line (tests/standin_gh.py, the backend's): never the real gh, never the network. It answers
+    # from <folder>/gh-scenario.json (rewrite it between two passes) and writes each call to <folder>/gh-calls.log.
+    def gh(self, scenario=None):
+        sys.path.insert(0, str(HERE))
+        import standin_gh
+        standin_gh.install(self.home / ".local" / "bin", self.dir / "gh-scenario.json", self.dir / "gh-calls.log")
+        if scenario is not None or not (self.dir / "gh-scenario.json").exists():
+            standin_gh.write(self.dir / "gh-scenario.json", scenario if scenario is not None else standin_gh.scenario())
+        return standin_gh
 
     def pid(self):
         out = subprocess.run(["lsof", "-ti", f"tcp:{self.port}", "-sTCP:LISTEN"], capture_output=True, text=True).stdout.split()
@@ -625,6 +634,9 @@ class Lab:
             raise SystemExit("The lab hub is running: stop it first.")
         shutil.rmtree(self.state, ignore_errors=True)
         (self.dir / "pings.log").unlink(missing_ok=True)
+        (self.dir / "gh-calls.log").unlink(missing_ok=True)
+        if (self.home / ".local" / "bin").is_dir():
+            self.gh(scenario={"mode": "ok", "login": "mira", "delay": 0, "prs": {}, "logs": {}})
         cfg = json.loads(self.config.read_text())
         cfg["settings"] = {}
         self.config.write_text(json.dumps(cfg))

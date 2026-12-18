@@ -377,7 +377,7 @@
     const repaint = () => { ["head", "sheet", "checks", "tl", "facts"].forEach((k) => K.forget(`pr:${k}`)); paint(); };
     const top = (r) => {
       if (!differs(top_, "pr", id, r ? r.url : "")) return;
-      const link = r ? githubLink(r, { class: "btn", "data-key": "github" }, "Open on GitHub", icon("external")) : null;
+      const link = r ? githubLink(r, { class: "btn pr-top-gh", "data-key": "github", "aria-label": "Open on GitHub" }, hk("span", { class: "pr-gh-t" }, "Open on GitHub"), icon("external")) : null;
       setTop([hk("a", { class: "crumb", href: "#/prs", "data-key": "crumb-prs" }, hk("span", { class: "t" }, "Pull requests")), tail(`#${n}`)], link ? [link] : []);
     };
 
