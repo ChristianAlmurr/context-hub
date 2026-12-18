@@ -20,8 +20,8 @@ HUB = HERE.parent
 def seed(state: Path) -> list:
     """About 14 records in <state>/prs/, made-up data only (projects tidepool, atlas-notes, harbor-api; owner saltmarsh;
     people mira, tomas, drive-by-dev): every `waits`, every `said`, long titles, many, history, stopped, closed with and
-    without why. The person's login is mira. Stop the lab hub first or restart it after: a running hub reads records again
-    when they change, but its loop may ask the lab's gh about them (none of these exist on GitHub: they read not-found)."""
+    without why. The person's login is mira. Start the lab hub with HUB_GH set to what seed_github() returns, so its loop
+    asks a stand-in that answers as these records say, never GitHub."""
     now = time.time()
     folder = Path(state) / "prs"
     folder.mkdir(parents=True, exist_ok=True)
@@ -88,6 +88,45 @@ def seed(state: Path) -> list:
     return made
 
 
+def seed_github(state: Path) -> Path:
+    """A stand-in gh for the seeded lab, answering for each seeded pull request what its record says (the not-found one
+    is left out, so it reads not-found). Returns the gh to start the lab hub with: HUB_GH=<it>. Its scenario.json is
+    tests/standin_gh.py's format: set "mode" to "signed-out", "offline", "timeout" or "garbage" to see the hub say so."""
+    sys.path.insert(0, str(HERE))
+    import standin_gh
+    folder = Path(state) / "prs-standin"
+    folder.mkdir(parents=True, exist_ok=True)
+    prs, logs = {}, {}
+    status = {"passed": ("COMPLETED", "SUCCESS"), "failed": ("COMPLETED", "FAILURE"), "running": ("IN_PROGRESS", ""), "skipped": ("COMPLETED", "SKIPPED")}
+    for path in sorted(p for p in (Path(state) / "prs").glob("*.json") if not p.name.startswith(".")):
+        r = json.loads(path.read_text())
+        if r.get("said") == "not-found":
+            continue
+        checks = []
+        for n, c in enumerate(r.get("checks") or []):
+            job = 70000 + r["number"] * 10 + n
+            checks.append({"name": c["name"], "status": status.get(c["state"], ("COMPLETED", "SUCCESS"))[0], "conclusion": status.get(c["state"], ("", ""))[1],
+                           "id": job, "url": c.get("link") or "", "at": c.get("at") or "2026-12-18T09:00:00Z"})
+            if c.get("log"):
+                logs[str(job)] = "".join(f"{c['name']}\tRun\t2026-12-18T09:00:00.0000000Z {line}\n" for line in c["log"].splitlines())
+        association = lambda can: "MEMBER" if can else "NONE"
+        threads = [{"resolved": not c.get("open", True), "comments": [{"id": 500 + i, "by": c["by"], "association": association(c.get("can_write")), "body": c["words"],
+                                                                         "path": c["file"], "line": c.get("line"), "hunk": c.get("code") or "", "at": c["at"]}]}
+                   for i, c in enumerate(r.get("comments") or []) if c.get("file")]
+        talk = [{"id": 600 + i, "by": c["by"], "association": association(c.get("can_write")), "body": c["words"], "at": c["at"]}
+                for i, c in enumerate(r.get("comments") or []) if not c.get("file")]
+        reviews = [{"id": 700 + i, "by": v["by"], "association": association(v.get("can_write", True)), "at": v["at"],
+                    "state": {"approved": "APPROVED", "changes": "CHANGES_REQUESTED"}.get(v.get("state"), "COMMENTED")} for i, v in enumerate(r.get("reviews") or [])]
+        ended = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(r.get("ended_at") or time.time()))
+        prs[r["id"]] = standin_gh.pr(number=r["number"], title=r["title"], state={"open": "OPEN", "merged": "MERGED", "closed": "CLOSED"}[r["state"]], draft=r.get("draft", False),
+                                     branch=r["branch"], base=r["base"], author=r["author"], mergeable="CONFLICTING" if r.get("conflict") else "MERGEABLE",
+                                     head=r.get("head") or "0000", pushed=r.get("pushed") or "2026-12-18T09:00:00Z", checks=checks, reviews=reviews, threads=threads, comments=talk,
+                                     merged_by="mira" if r["state"] == "merged" else "", closed_by="mira" if r["state"] == "closed" else "",
+                                     closed_at=ended if r["state"] != "open" else "")
+    standin_gh.write(folder / "scenario.json", standin_gh.scenario(prs, login="mira", logs=logs))
+    return standin_gh.install(folder, folder / "scenario.json", folder / "calls.jsonl")
+
+
 if __name__ == "__main__" and sys.argv[1:2] == ["--seed"]:
     target = Path(sys.argv[2]) if len(sys.argv) > 2 else None
     if not target or not target.is_dir():
@@ -96,6 +135,9 @@ if __name__ == "__main__" and sys.argv[1:2] == ["--seed"]:
         raise SystemExit("That is the installed hub's own state folder. Seed only a second instance's.")
     for rid in seed(target):
         print(f"seeded {rid}  →  #/pr/{rid.split('/', 1)[1]}")
+    gh = seed_github(target)
+    print(f"\nStart (or restart) the lab hub with HUB_GH={gh} added to its six HUB_* variables: its loop then asks this stand-in,")
+    print("never the real gh or GitHub. Without it, a lab whose HOME is yours would ask GitHub with your sign-in about these made-up repositories.")
     sys.exit(0)
 
 
@@ -818,6 +860,9 @@ lab.mkdir()
 made = seed(lab)
 waits = {json.loads((lab / "prs" / f"{rid.replace('/', '__')}.json").read_text())["waits"]["for"] for rid in made}
 said = {json.loads((lab / "prs" / f"{rid.replace('/', '__')}.json").read_text())["said"] for rid in made}
+gh = seed_github(lab)
+check("--seed also writes a stand-in gh for the lab, answering for each seeded open one (the not-found one left out)",
+      gh.is_file() and len(json.loads((lab / "prs-standin" / "scenario.json").read_text())["prs"]) == len(made) - 1)
 check("--seed: about 14 made-up records, every waits and every said", len(made) >= 14 and waits >= {"you", "reviewer", "checks", "agent", "draft", "merged", "closed"}
       and said >= set(hub_prs.SAID), (len(made), waits, said))
 

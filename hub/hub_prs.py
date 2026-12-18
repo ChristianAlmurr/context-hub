@@ -22,6 +22,7 @@ a fenced file (attach/), never in the message.
 import contextlib, json, os, re, secrets, shlex, shutil, subprocess, threading, time
 from pathlib import Path
 
+import hub_base
 import hub_data as hub
 from hub_base import ENV, HUB_PROJECT, STATE, STORES, Malformed, Refused, off_limits
 
@@ -393,6 +394,11 @@ def query_for(recs: list) -> tuple:
 
 
 def gh_bin():
+    """gh on the hub's search path. A second instance may name another in HUB_GH (a lab's stand-in: tests/prs_check.py
+    --seed); the installed hub never reads it."""
+    named = os.environ.get("HUB_GH") if hub_base.SECOND else None
+    if named:
+        return named if os.access(named, os.X_OK) else None
     return shutil.which("gh", path=ENV.get("PATH"))
 
 

@@ -2005,7 +2005,9 @@ both from memory: a page's poll never starts `gh`.
 
 `tests/prs_check.py` checks all of it offline against `tests/standin_gh.py`, a stand-in `gh` that answers from a
 scenario file and writes down every call (its `SCENARIOS` hold every state above); its last part runs a real server
-on port 8710. `python3 tests/prs_check.py --seed <state>` writes about 14 made-up records into a lab's state folder.
+on port 8710. `python3 tests/prs_check.py --seed <state>` writes about 14 made-up records into a lab's state folder,
+and a stand-in `gh` that answers as they say; start the lab hub with `HUB_GH=<state>/prs-standin/gh` (read by a second
+instance only) so it never asks GitHub.
 `tests/prs_claude_check.py` is the ask-rule table above. `tests/orch_story_check.py` follows one pull request from the
 Coder's `gh pr create` to its merge.
 
