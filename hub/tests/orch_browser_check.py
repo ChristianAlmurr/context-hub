@@ -1358,7 +1358,7 @@ try:
     check("R4-M1 a poll never draws the question again: the focused option is the same element and is never focused again (nothing to re-announce)", q4.js("_fin") == 0 and q4.js("document.activeElement?.dataset.key || ''").endswith(":1"), [q4.js("_fin"), q4.js("document.activeElement?.dataset.key")])
     q4.js("window._clicks = 0; document.addEventListener('click', (e) => { if (e.target.closest && e.target.closest('.chat-log [data-key^=\"gate-opt:\"]')) { _clicks++; e.stopPropagation(); e.preventDefault(); } }, true)")
     opt = q4.at(".chat-log .or-ask[data-need=gate] .qa-opt[role=radio]")
-    for _ in range(8):
+    for _ in range(8 if opt else 0):  # no question drawn: the check below fails, and the run goes on
         q4.call("Input.dispatchMouseEvent", type="mousePressed", x=opt["x"], y=opt["y"], button="left", buttons=1, clickCount=1)
         q4.js(f"tick(); hubOrch.feed('{S['two']}').load()")
         time.sleep(0.7)
