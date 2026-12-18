@@ -293,7 +293,8 @@ The five examples are made up and work on the eval's `shop/`, each a different s
 
 **The two arms:**
 - **plain:** `claude -p` with the hub's settings (`hub_data.prepare`).
-- **orchestrator:** the same, plus what `hub_orch.begin` writes with the hub's roles (`hub_roles.snapshot`): the gate hooks, the orchestrator's text (`--append-system-prompt-file`), its roles (`--agents`), and `HUB_ORCH`, `HUB_ROLES_FILE` and `HUB_ISOLATED_AGENTS`.
+- **orchestrator:** the same, plus what `hub_orch.begin` writes with the hub's roles (`hub_roles.snapshot`): the session's own settings with the gate hooks, the orchestrator's text (`--append-system-prompt-file`), its roles (`--agents`), and every variable `hub_orch.launch` gives. The eval passes on whatever the hub returns and copies none of it.
+- **No hub server runs during the eval.** The hooks find no hub on a free port and fall back to the person's signed decisions, which the eval writes through the hub's own functions. The dry run checks behaviour, not shapes: it runs the session's own hooks, with its own environment, as Claude Code runs them. A launch before approval must be refused, and the same launch after the eval's approval must be allowed.
 
 The eval runs the hub's own code, in a throwaway instance for each session. None of it is re-implemented.
 

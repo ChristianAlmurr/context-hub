@@ -161,13 +161,22 @@ def trust(home: Path, repo: Path):
     path.write_text(json.dumps(data, indent=2))
 
 
+def free_port() -> int:
+    """A loopback port nothing listens on now: the hooks' questions to the hub (HUB_ORCH_SERVER) then find no hub, and
+    they fall back to the person's signed decisions, as they do whenever the hub isn't running."""
+    import socket
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
 def instance(space: Path, home: Path) -> dict:
     """A throwaway second instance of the hub for one session: its six HUB_* variables, and its home."""
     hub = space / "hub"
     for folder in ("state", "jobs"):
         (hub / folder).mkdir(parents=True, exist_ok=True)
     (hub / "config.json").write_text("{}\n")
-    return {**home_env(home), "HUB_PORT": "8697", "HUB_STATE": str(hub / "state"), "HUB_TMUX": f"orch-proof-{secrets.token_hex(3)}",
+    return {**home_env(home), "HUB_PORT": str(free_port()), "HUB_STATE": str(hub / "state"), "HUB_TMUX": f"orch-proof-{secrets.token_hex(3)}",
             "HUB_CONFIG": str(hub / "config.json"), "HUB_KIT": str(KIT), "HUB_JOBS": str(hub / "jobs")}
 
 
@@ -247,13 +256,33 @@ def prove_eval_mode(hub_data, hub_orch, state: Path, given: dict, told: list) ->
     """Offline, as hub/tests/orch_check.py does: the eval's answers are decisions the hub's own hooks accept."""
     hub_data.prepare()
     sid = given["sid"]
-    hub_orch.begin(sid, given["project"], given["repo"], given["repo"], given["task"], given["mode"], {})
+    got = hub_orch.begin(sid, given["project"], given["repo"], given["repo"], given["task"], given["mode"], {})
     o = hub_orch.find(state, sid)
-    env = {"HOME": os.environ["HOME"], "PATH": "/usr/bin:/bin", "HUB_STATE": str(state), "HUB_ORCH": str(o.dir), "HUB_SESSION": sid}
+    # The session's own environment and hooks, exactly as hub_orch.begin hands them to claude: nothing here is built by hand,
+    # so a change in the hub's start shows up as behaviour (a launch refused or allowed), not as a shape to keep in step.
+    env = {"HOME": os.environ["HOME"], "PATH": "/usr/bin:/bin", "HUB_STATE": str(state), "HUB_SESSION": sid,
+           **dict(item.split("=", 1) for item in got["env"][1::2])}
+    settings = json.loads(Path(got["settings"]).read_text())
 
     def hook(event):
-        done = subprocess.run(["/usr/bin/python3", "-S", str(HUB / "hub_gate.py")], input=json.dumps(event), capture_output=True, text=True, env=env, timeout=30)
-        return json.loads(done.stdout) if done.returncode == 0 and done.stdout.strip() else ({"failed": done.returncode} if done.returncode else None)
+        """Every hook the session's settings give for this event (and tool), run as Claude Code runs them; the first answer."""
+        name, tool = event["hook_event_name"], event.get("tool_name", "")
+        answer = None
+        for entry in (settings.get("hooks") or {}).get(name) or []:
+            matcher = entry.get("matcher") or ""
+            if matcher and not re.fullmatch(matcher, tool):
+                continue
+            for h in entry.get("hooks") or []:
+                done = subprocess.run(["/bin/sh", "-c", h["command"]], input=json.dumps(event), capture_output=True, text=True, env=env, timeout=60,
+                                      cwd=given["repo"])
+                if done.returncode == 2:
+                    return {"hookSpecificOutput": {"permissionDecision": "deny", "permissionDecisionReason": done.stderr}}
+                if done.stdout.strip() and answer is None:
+                    try:
+                        answer = json.loads(done.stdout)
+                    except ValueError:
+                        pass
+        return answer
 
     def said(answer, key):
         return ((answer or {}).get("hookSpecificOutput") or {}).get(key) or ""
@@ -279,7 +308,7 @@ def prove_eval_mode(hub_data, hub_orch, state: Path, given: dict, told: list) ->
     out["before"] = [said(early, "permissionDecision"), said(early, "permissionDecisionReason")[:160]]
     out["plan_answer"] = eval_decide(hub_orch, state, sid, told)["answered"]
     late = hook(pre("Agent", {"subagent_type": "designer", "prompt": "design", "description": "d"}))
-    out["after"] = late
+    out["after"] = said(late, "permissionDecision") or "none"
     started = hook({"hook_event_name": "SubagentStart", "agent_id": "aproof0000000001", "agent_type": "designer", "cwd": given["repo"]})
     out["run"] = bool(o.run("aproof0000000001")) and "aproof0000000001" in said(started, "additionalContext")
     proposal = Path(given["repo"]) / "directions.md"
@@ -489,15 +518,13 @@ def dry(tasks: list, source: Path, args) -> int:
                  f"the orchestrator's roles and agents are the hub's own (hub_roles.snapshot): " + ", ".join(f"{k}@{v.get('version')}" for k, v in roles.items()))
             text = Path(parts["text"]).read_text() if parts.get("text") else ""
             said("hub_plan.py" in text and parts["dir"] in text, "its text is the hub's (hub_orch.compose), naming the session's brief and the plan command")
-            said(set(parts.get("env", {})) == {"HUB_ORCH", "HUB_ROLES_FILE", "HUB_ISOLATED_AGENTS"} and "hub_gate.py" in Path(parts["settings"]).read_text(),
-                 "its variables are the three the hub gives (hub_orch.launch), and its settings carry the gate hooks")
             plain = command("claude", asked(task), "<session id>", hub_call(inst, "prepare")["plain"], None, args, args.each, False)
             orch = command("claude", asked(task), "<session id>", parts["settings"], parts, args, args.each, False)
             proof = hub_call(instance(space / "hub-files", Path(env["HOME"])), "prove", sid=secrets.token_hex(4), project=repo.name, repo=str(repo), task=asked(task), mode=args.mode)
             said(proof["files"] and proof["proposed"][0] == 0 and proof["before"][0] == "deny" and "approval" in proof["before"][1],
-                 "a plan the orchestrator proposes waits: the hook denies a role until the person approves")
-            said([a["kind"] for a in proof["plan_answer"]] == ["plan"] and proof["after"] is None,
-                 "the eval's approval (hub_orch.decide_plan) is a decision the hook accepts: the role starts")
+                 "with the environment and the hooks hub_orch.begin gives the session, run as Claude Code runs them: a role launched before the person approves is refused")
+            said([a["kind"] for a in proof["plan_answer"]] == ["plan"] and proof["after"] != "deny",
+                 "the eval's approval (hub_orch.decide_plan), with no hub listening, is a decision those hooks accept: the same launch is allowed")
             said(proof["run"] and proof["gate_opened"][0] == 0 and [a["kind"] for a in proof["gate_answer"]] == ["gate"] and proof["gate_answer"][0]["answer"] == FIXED,
                  "a role that waits gets the eval's fixed answer (hub_orch.answer_gate)")
             said(proof["send"][0] == "allow" and FIXED in proof["send"][1], "and the hook hands that answer to the role when the orchestrator resumes it")
