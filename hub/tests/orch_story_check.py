@@ -26,6 +26,9 @@ The story (phases 2-4 extend it: the PR, Fix checks, the lesson, the template):
   7  stop one role, then everything, over HTTP on the live session
   8  the evidence, in order; nothing of the person's could be written by the session
   9  (in the middle, after the gate opened) the hub restarts: everything is still there
+  PR (phase 2, threaded through 5-7) the Coder's gh pr create starts a tracker tied to its run; the session closes; a
+     check fails; the ping comes with no page open; Fix checks resumes the session and wakes the same Coder through the
+     orchestrator (that is step 6's resume); it is merged; the tracker closes. gh is tests/standin_gh.py.
 """
 import hashlib, http.client, json, os, re, shutil, signal, subprocess, sys, tempfile, time
 from pathlib import Path
@@ -45,6 +48,8 @@ VERSION = subprocess.run([CLAUDE, "--version"], capture_output=True, text=True, 
 for name in ("HUB_PORT", "HUB_STATE", "HUB_TMUX", "HUB_CONFIG", "HUB_KIT", "HUB_JOBS", "HUB_ORCH"):
     os.environ.pop(name, None)  # this process is no hub: it only reads the instance's files (hub_orch's top needs none)
 import hub_orch  # noqa: E402
+sys.path.insert(0, str(HUB / "tests"))
+import standin_gh  # noqa: E402
 
 PORT = int(os.environ.get("ORCH_STORY_PORT") or 8670)
 SOCKET = os.environ.get("ORCH_STORY_SOCKET") or "agent-hub-orch-b2"
@@ -158,7 +163,7 @@ CODER = [
     ("read", {"turn": 1}, bash(STEP + " done read --run {RUN} --produced 'C-READ the mock-up and the memory'")),
     ("plan", {"turn": 2}, bash(STEP + " done plan --run {RUN} --produced 'small: no need to wait'")),
     ("build", {"turn": 3}, bash("mkdir -p src/settings && printf 'export const page = 1;' > src/settings/notifications.js && git add -A && "
-                                "git commit -qm 'Notifications page' && " + STEP + " done build --run {RUN} --produced 'C-BUILD a commit'")),
+                                "git commit -qm 'Notifications page' && gh pr create --fill && " + STEP + " done build --run {RUN} --produced 'C-BUILD a commit'")),
     ("test", {"turn": 4}, bash(STEP + " done test --run {RUN} --produced 'C-TEST all pass'")),
     ("diff", {"turn": 5}, bash(STEP + " done diff --run {RUN} --produced 'C-DIFF read'")),
     ("report", {"turn": 6}, say("CODER-DONE: src/settings/notifications.js, committed.")),
@@ -332,6 +337,21 @@ def used(rule_name):
 
 
 RECORD = str(BOX / "standin.jsonl")
+PR_KEY = "github.com/saltmarsh/tidepool/7"
+PR_PATH = "/api/prs/" + PR_KEY
+GH_SCENARIO, GH_CALLS, PINGS = T / "gh-scenario.json", T / "gh-calls.jsonl", T / "pings.jsonl"
+
+
+def github(**pr):
+    """What the stand-in gh answers for the Coder's pull request #7 from now on."""
+    standin_gh.write(GH_SCENARIO, {**standin_gh.scenario({PR_KEY: standin_gh.pr(number=7, **pr)}, logs={"9007": standin_gh.LOG}), "created": "https://" + PR_KEY.replace("/7", "/pull/7")})
+
+
+def tracker():
+    status, rec = call("GET", PR_PATH)
+    return rec if status == 200 else None
+
+
 tmux_started = False
 try:
     if not (free(PORT) and free(PORT + 1)):
@@ -350,6 +370,8 @@ try:
     sh("git", "init", "-q", cwd=REPO)
     sh("git", "add", "-A", cwd=REPO)
     sh("git", "commit", "-qm", "base", cwd=REPO)
+    # where gh pr create opens it (never fetched or pushed here): the tracker takes a role's gitOperation only for this
+    sh("git", "remote", "add", "origin", "https://github.com/saltmarsh/tidepool.git", cwd=REPO)
     installed = sh("sh", KIT / "install-store.sh", "tidepool", REPO)
     sh("git", "add", "-A", cwd=REPO)
     sh("git", "commit", "-qm", "kit", cwd=REPO)
@@ -366,6 +388,12 @@ try:
     else:
         wrapper.write_text(f'#!/bin/sh\nexec "{CLAUDE}" "$@"\n')
     wrapper.chmod(0o755)
+    # gh: the stand-in, where the hub and its sessions look first (~/.local/bin). The store's notify.sh writes each ping down.
+    standin_gh.install(HOME / ".local" / "bin", GH_SCENARIO, GH_CALLS)
+    github(checks=[{"name": "test (macos, py3.9)", "status": "IN_PROGRESS", "conclusion": "", "id": 9007, "url": "", "at": "2026-12-18T09:04:00Z"}])
+    notify = HOME / "agent-memory" / "tidepool" / "notify.sh"
+    notify.write_text(f"#!/bin/sh\n/usr/bin/python3 -c 'import json,sys; open(\"{PINGS}\",\"a\").write(json.dumps(sys.argv[1:])+\"\\n\")' \"$1\" \"$2\"\n")
+    notify.chmod(0o755)
     check("a throwaway home with the project tidepool, the kit installed and committed",
           installed.returncode == 0 and (HOME / "agent-memory" / "tidepool" / "ORG.md").exists() and not sh("git", "status", "--porcelain", cwd=REPO).stdout.strip(),
           installed.stdout[-300:] + installed.stderr[-300:])
@@ -376,7 +404,7 @@ try:
         model.paths = {"SIGNALS": str(SIGNALS), "REPO": str(REPO), "STEP": str(HUB / "hub_step.py"), "PLAN": str(HUB / "hub_plan.py"), "ROLES": str(BOX / "roles")}
         env = {**standin.claude_env(model.url, str(HOME), path=f"{Path(CLAUDE).parent}:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"),
                "HUB_PORT": str(PORT), "HUB_PREVIEW_PORT": str(PORT + 1), "HUB_STATE": str(STATE), "HUB_TMUX": SOCKET, "HUB_CONFIG": str(CONFIG),
-               "HUB_KIT": str(KIT), "HUB_JOBS": str(JOBS), "AGENT_KIT_NO_SCHEDULE": "1", "AGENT_MEMORY_LAUNCHCTL": "none", "LANG": "en_US.UTF-8"}
+               "HUB_KIT": str(KIT), "HUB_JOBS": str(JOBS), "HUB_GH": str(HOME / ".local" / "bin" / "gh"), "AGENT_KIT_NO_SCHEDULE": "1", "AGENT_MEMORY_LAUNCHCTL": "none", "LANG": "en_US.UTF-8"}
         env.pop("TERM", None)  # the hub gives its sessions a real terminal's
         check("the story's hub starts: server.py on its own port, state, socket and config, its sessions pointed at the stand-in",
               bool(start_server(env)), (BOX / "server.log").read_text()[-600:] if (BOX / "server.log").exists() else "")
@@ -492,6 +520,14 @@ try:
         resumed = wait(lambda: [r for r in requests_of(standin.load(RECORD), "HELPER-CODER:") if "Fix the finding" in standin.last_user(r)], 45)
         check("5 the orchestrator resumed THE SAME Coder with the finding: its conversation goes on", bool(resumed) and resumed[0]["turn"] > 6
               and o.run(coder["id"])["state"] == "working", ([r["turn"] for r in resumed or []], o.run(coder["id"])))
+        opened = wait(lambda: (lambda r: r if r and r.get("said") == "ok" and r.get("run") else None)(tracker()), 60)
+        check("PR the Coder's gh pr create started a tracker: found in its own transcript, tied to its run, role and version, the session, the brief; asked once",
+              bool(opened) and opened["run"] == coder["id"] and opened["role"] == "coder" and opened.get("role_version") == coder.get("version")
+              and opened["sessions"][:1] == [sid] and opened["project"] == "tidepool" and opened["state"] == "open" and opened.get("brief") == "tidepool-brief-1",
+              opened and {k: opened.get(k) for k in ("run", "role", "role_version", "sessions", "project", "state", "found", "brief")})
+        check("PR …its first answer is the baseline: checks running, no ping", bool(opened) and opened["waits"]["for"] == "checks" and not PINGS.exists(), opened and opened["waits"])
+        carried = wait(lambda: [p["number"] for p in (row(sid) or {}).get("prs") or []] == [7], 20)
+        check("PR …and the session's row in /api/state carries it", bool(carried), (row(sid) or {}).get("prs"))
 
         # ══ 6. closed while the Coder works; resumed through the hub ══
         check("6 the Coder's slow command runs (its hooks passed) when the close comes", bool(wait(lambda: (SIGNALS / "coder-fixing").exists(), 30)))
@@ -502,12 +538,25 @@ try:
         closed = next((r for r in page.get("runs") or [] if r["id"] == coder["id"]), {})
         check("6 the next read: the Coder's run is 'stopped when the session closed', nothing deleted",
               closed.get("end") == "stopped when the session closed" and o.path("brief.md").is_file() and len(o.runs()) == 3, closed)
-        status, done = call("POST", f"/api/sessions/{sid}/resume", {})
-        check("6 resumed through the hub", status == 200, (status, done))
+        # PR: a check fails while the session is closed; the loop asks GitHub by itself, with no page open, and pings.
+        github(checks=[{"name": "test (macos, py3.9)", "status": "COMPLETED", "conclusion": "FAILURE", "id": 9007, "url": "", "at": "2026-12-18T09:06:00Z"}])
+        pinged = wait(lambda: [json.loads(x) for x in PINGS.read_text().splitlines()] if PINGS.exists() else None, 100, 1)
+        check("PR a check failed while the session was closed: one ping through the store's notify.sh, with no page open, in the hub's words",
+              pinged == [["Pull request · tidepool", "#7: a check failed"]], pinged)
+        failed = tracker() or {}
+        check("PR …the tracker waits for you, the check's log kept", failed.get("waits", {}).get("why") == "a check failed"
+              and "AssertionError" in ((failed.get("checks") or [{}])[0].get("log") or ""), failed.get("waits"))
+        status, offer = call("POST", PR_PATH + "/message", {"kind": "fix"})
+        check("PR Fix checks offers the message in the hub's words, to the Coder that built this through its orchestrator, which will be resumed",
+              status == 200 and offer["to"]["how"] == "orchestrator" and offer["to"]["text"].endswith("The session is closed; it will be resumed.")
+              and "test (macos, py3.9)" in offer["text"] and "AssertionError" not in offer["text"], (status, offer))
+        status, done = call("POST", PR_PATH + "/send", {"kind": "fix", "text": "PERSON-CARRY-ON: " + (offer or {}).get("text", ""), "stamp": (offer or {}).get("stamp")})
+        check("6 resumed through the hub: the person's Fix checks resumes the session (queued until Claude is ready in it)", status == 200 and done.get("state") == "queued", (status, done))
         ready = wait(lambda: "❯" in subprocess.run(TMUX + ["capture-pane", "-p", "-t", f"hub-{sid}"], capture_output=True, text=True).stdout, 40)
-        time.sleep(1)
-        status, done = call("POST", f"/api/sessions/{sid}/answer", {"text": "PERSON-CARRY-ON: carry on with the Coder's fix."})
-        check("6 the person writes to the resumed session through the hub", bool(ready) and status == 200, (status, done))
+        check("6 the person writes to the resumed session through the hub (the request, once its input is ready)", bool(ready))
+        command = subprocess.run(["ps", "-axo", "command"], capture_output=True, text=True).stdout
+        check("PR the resumed session runs with the tracker's settings (the ask rules)", str(STATE / "prs" / "settings" / f"{sid}.json") in command
+              and "Bash(gh pr merge *)" in (STATE / "prs" / "settings" / f"{sid}.json").read_text())
         handed = wait(lambda: [r for r in requests_of(standin.load(RECORD), system=ORCH_TEXT) if "PERSON-CARRY-ON" in standin.last_user(r)], 40)
         text = json.dumps(handed[0]["messages"], ensure_ascii=False) if handed else ""
         check("6 the resumed orchestrator is handed the list: the state on disk, each agent id, and that the session closed while the Coder worked",
@@ -516,6 +565,14 @@ try:
         check("6 the orchestrator woke THE SAME Coder by its id: its conversation goes on, the run works again",
               bool(woke) and woke[0]["turn"] > resumed[0]["turn"] and o.run(coder["id"])["state"] == "working" and o.run(coder["id"]).get("resumed", 0) >= 2,
               ([r["turn"] for r in woke or []], o.run(coder["id"])))
+        told = [r for r in requests_of(standin.load(RECORD), system=ORCH_TEXT) if "PERSON-CARRY-ON" in standin.last_user(r)]
+        check("PR …the orchestrator was asked to SendMessage that same agent id, with the person's message and where the log is (the log itself not in it)",
+              bool(told) and f"SendMessage to {coder['id']}" in standin.last_user(told[0]) and "/prs/attach/" in standin.last_user(told[0])
+              and "AssertionError" not in standin.last_user(told[0]), told and standin.last_user(told[0])[-600:])
+        # sent once the hub sees the words in the orchestrator's transcript: Claude Code writes it a moment after the model got them
+        wait(lambda: [x for x in (tracker() or {}).get("requests") or [] if x.get("state") != "queued"], 30)
+        sent = (tracker() or {}).get("requests") or []
+        check("PR …and the request is recorded: kind fix, through the orchestrator, sent", [(x["kind"], x.get("how"), x["state"]) for x in sent] == [("fix", "orchestrator", "sent")], sent)
 
         # ══ 7. stop one role, stop everything ══
         check("7 the Coder's held command runs (its hooks passed) when the stop comes", bool(wait(lambda: (SIGNALS / "coder-working").exists(), 30)))
@@ -533,8 +590,26 @@ try:
         denied = wait(lambda: [t for r in requests_of(standin.load(RECORD), system=ORCH_TEXT) for t in standin.tool_results(r, "Agent") if "stopped everything" in t], 40)
         check("7 the hub told the session; a launch after it was refused, and never ran", bool(denied) and not requests_of(standin.load(RECORD), "HELPER-REVIEWER-AGAIN"), denied)
 
+        # ══ PR: merged, and the tracker closes ══
+        github(state="MERGED", merged_by="tomas", closed_at="2026-12-18T10:00:00Z")
+        call("POST", PR_PATH + "/check", {})
+        merged = wait(lambda: (lambda r: r if r and r["state"] == "merged" else None)(tracker()), 40)
+        check("PR merged: the tracker closes (waits merged), in History; one more ping", bool(merged) and merged["waits"]["for"] == "merged"
+              and PR_KEY in [x["id"] for x in call("GET", "/api/prs")[1].get("history", [])]
+              and [json.loads(x)[1] for x in PINGS.read_text().splitlines()][-1] == "#7: a check passed after failing, merged", (merged or {}).get("waits"))
+        asked = len(standin_gh.graphql_calls(GH_CALLS))
+        time.sleep(12)
+        check("PR …and it has left the loop: GitHub isn't asked about it again", len(standin_gh.graphql_calls(GH_CALLS)) == asked)
+        check("PR the stand-in gh never saw a merge, a comment or a review from anyone", not [c for c in standin_gh.calls(GH_CALLS) if c["argv"][:2] in (["pr", "merge"], ["pr", "comment"], ["pr", "review"])])
+        pr_kinds = [(e["kind"], e["by"], e.get("role")) for e in hub_orch.lines_of(STATE / "evidence" / "tidepool.jsonl") if e["kind"].startswith("pr-")]
+        # pr-opened names the role when the role's own line was there at the look; Claude Code writes the pr-link into the main
+        # transcript a moment before, so a look between the two leaves it without (the record gets the run at the next look).
+        check("PR evidence: opened (by the hub), the failed check, the person's request, the check passed, merged (outside), each the Coder's from the failure on",
+              [k[:2] for k in pr_kinds] == [("pr-opened", "hub"), ("pr-check-failed", "hub"), ("pr-request", "person"), ("pr-check-passed", "hub"), ("pr-merged", "outside")]
+              and pr_kinds[0][2] in ("coder", None) and all(k[2] == "coder" for k in pr_kinds[1:]), pr_kinds)
+
         # ══ 8. evidence, and what the session couldn't write ══
-        kinds = [(e["kind"], e["by"], e.get("role")) for e in hub_orch.lines_of(STATE / "evidence" / "tidepool.jsonl")]
+        kinds = [(e["kind"], e["by"], e.get("role")) for e in hub_orch.lines_of(STATE / "evidence" / "tidepool.jsonl") if not e["kind"].startswith("pr-")]
         expected = [("plan-changed", "person", None), ("plan-approved", "person", None), ("gate-answered", "person", "designer"),
                     ("run-finished", "hub", "designer"), ("run-finished", "hub", "coder"), ("run-finished", "hub", "reviewer"),
                     ("review-finding", "reviewer", "reviewer"), ("run-stopped", "hub", "coder"), ("run-stopped", "person", "coder")]

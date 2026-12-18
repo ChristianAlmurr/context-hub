@@ -480,7 +480,7 @@ const bind = (hints, actions = {}) => { pageHints = hints; pageKeys = actions; d
 const inTerminal = () => !!(document.activeElement && document.activeElement.closest && document.activeElement.closest(".xterm"));
 function drawStatus() {
   const { needs, working } = attentionCounts();  // the sessions' own numbers, the same as the browser tab's and Sessions'
-  const hints = chording() ? [["g", "then"], ["h", "home"], ["d", "dreams"], ["m", "memory"], ["n", "new session"], ["a", "all sessions"], ["s", "sidebar"], ...(feature("orchestrator") ? [["r", "roles"]] : []), [",", "settings"]] : prefix.armed ? prefixHints() : typeof pageHints === "function" ? pageHints() : pageHints;
+  const hints = chording() ? [["g", "then"], ["h", "home"], ["d", "dreams"], ["m", "memory"], ["n", "new session"], ["a", "all sessions"], ["s", "sidebar"], ...(feature("orchestrator") ? [["r", "roles"]] : []), ...(window.hubPrs && hubPrs.on() ? [["p", "pull requests"]] : []), [",", "settings"]] : prefix.armed ? prefixHints() : typeof pageHints === "function" ? pageHints() : pageHints;
   fill(status_, hints.map(([keys, word]) => h("span", {}, h("kbd", { textContent: keys }), word)), inTerminal() || prefix.armed ? null : [hints.some(([keys]) => keys === "/") ? null : h("span", {}, h("kbd", { textContent: "/" }), "go to"), h("span", {}, h("kbd", { textContent: "?" }), "keys")],
     h("span", { class: "tally" }, working ? h("button", { type: "button", class: "work", "data-key": "tally-work", title: "Show what is working", textContent: `${working} working`, onclick: () => homeTab("working") }) : null,
       needs ? h("button", { type: "button", class: "need", "data-key": "tally-need", title: "Next session that needs you", textContent: `${countOf(needs, "session")} ${needs === 1 ? "needs" : "need"} you`, onclick: () => nextForYou() }) : null));
@@ -643,6 +643,7 @@ const route = () => {
   if (parts[0] === "brief") return { name: "brief", tab: parts[1] || "" };
   if (parts[0] === "catcher") return { name: "catcher" };
   if (parts[0] === "settings") return { name: "settings", tab: parts[1] || "" };
+  const prsRoute = window.hubPrs && window.hubPrs.routeOf(parts); if (prsRoute) return prsRoute;  // #/prs, #/pr/… while Pull requests is on or not yet known (ui/prs.js)
   // The built-in browser and the device preview (ui/browser.js), while their switches are on: #/browser[/<sid>[/<address>]].
   if ((parts[0] === "browser" || parts[0] === "preview") && window.hubBrowser && feature(parts[0])) {
     const sid = /^[a-f0-9]{8}$/.test(parts[1] || "") ? parts[1] : "";  // #/browser/<address> works too, with no session
@@ -837,7 +838,7 @@ const rowLine = (s) => {
   if (state === "needs") return oneLine(s.asking) || "Needs your input";
   if (state === "error") return oneLine(s.error) || "Stopped with an error";
   if (state === "finished" && s.asks) return oneLine(s.asking) || "Asks you";
-  if (state === "finished") return oneLine(s.said) || "Done";
+  if (state === "finished") return (window.hubPrs && hubPrs.line(s)) || oneLine(s.said) || "Done";  // "Done · PR #128 open" (ui/prs.js)
   if (state === "closing") return "Writing a handoff";
   if (state === "no-claude") return "Claude isn't running";
   return "";
@@ -986,7 +987,7 @@ const drawSide = () => {
 // Everything that needs you, everywhere or in one project, as one number: each session that asks or stopped, each dream
 // proposal, each dream question and each approved change only you can apply. Home's line, its row and the Overview say it.
 const dreamsNeed = (p) => (openReview(p) ? 1 : 0) + (p.needs || 0) + ((p.waits && p.waits.you) || 0);
-const needsCount = (name) => attentionCounts(name ? sessionsOf(name) : S.sessions).needs + (window.hubOrch ? window.hubOrch.moreNeeds(name ? sessionsOf(name) : S.sessions) : 0) + S.projects.filter((p) => !name || p.name === name).reduce((n, p) => n + dreamsNeed(p), 0);
+const needsCount = (name) => attentionCounts(name ? sessionsOf(name) : S.sessions).needs + (window.hubOrch ? window.hubOrch.moreNeeds(name ? sessionsOf(name) : S.sessions) : 0) + S.projects.filter((p) => !name || p.name === name).reduce((n, p) => n + dreamsNeed(p), 0) + (window.hubPrs ? window.hubPrs.needs(name) : 0);  // a pull request that waits for you (ui/prs.js)
 const homeNeeds = () => needsCount();
 const goToRow = () => h("button", { type: "button", class: "nav side-go", "data-key": "goto", onclick: () => { closeSide(); openPalette(); } },
   slot(uiIcon("find")), h("span", { class: "label", textContent: "Go to" }), h("kbd", { class: "side-kbd", "aria-hidden": "true", textContent: "⌘K" }));
@@ -1824,6 +1825,7 @@ const render = () => {
   const r = route();
   if (r.name === "new") return show("new", pageNew);
   if (r.name === "brief") return show("brief", window.hubBrief.page);
+  if (r.name === "prs" || r.name === "pr") return show(`${r.name}:${r.rest.join("/")}:${window.hubPrs.on()}`, () => window.hubPrs.page(r));  // ui/prs.js
   if (r.name === "catcher") return show("catcher", pageCatcher);
   if (r.name === "sessions") return show("sessions", pageSessions);
   if (r.name === "settings") return show("settings", pageSettings);
@@ -3022,6 +3024,7 @@ function needsList({ inProject = false, redraw }) {
   const openAt = (nav, focus, auto = false) => {
     const row = rows.find((r) => r.nav === nav);
     if (!row) return;
+    if (row.go) { if (!auto) go(row.href); return; }  // a row that opens its page (a pull request, ui/prs.js), never a sheet here
     if (!open || open.nav !== nav) {
       if (open) open.leave();
       open = (window.hubOrch && window.hubOrch.sheet(row, { inProject, changed: redraw, auto })) || askSheet(row, { inProject, changed: redraw, auto });
@@ -3065,7 +3068,7 @@ function needsList({ inProject = false, redraw }) {
         was.leave(); open = null;
         follow = rows[place] || rows[0] || null;
       }
-      const start = follow || (!open && rows[0]);
+      const start = (follow && !follow.go ? follow : null) || (!open && rows.find((r) => !r.go));
       if (start) {
         openAt(start.nav, false, true);
         if (had) { navKey = start.nav; open.el.focus({ preventScroll: true }); open.el.scrollIntoView({ block: "nearest" }); }  // its choices wait for a key of their own
@@ -3141,9 +3144,10 @@ function pageNow() {
   let rows = { needs: [], working: [], done: [] };
   const draw = calmly(() => drawNow());
   const needs = needsList({ redraw: (now) => draw(now) });
+  const prsPart = window.hubPrs ? hubPrs.homePart() : null;  // "Pull requests", after Finished (ui/prs.js)
   // Each list on its own: a session that goes from Working to Needs you fades in there, it doesn't fly across the page.
   const motions = [queueMotion(() => needs.el, { ...QUEUE_ROWS, rows: "[data-nav]" }), queueMotion(() => work.body), queueMotion(() => done.body)];
-  main.append(needs.el, lostBox, work.el, done.el, told.el);
+  main.append(needs.el, lostBox, work.el, done.el, prsPart && prsPart.el, told.el);
   aside.append(startBox, offers, boardBox, places.el, foot);
   root.append(line, firstRun, h("div", { class: "rv-two" }, main, aside));
   view.append(root);
@@ -3173,8 +3177,8 @@ function pageNow() {
   const byKey = (key) => () => { if (!needs.inside()) jump(key); };  // in the sheet a number is a choice, and the sheet takes it
   const toggleRead = (row) => { if (!row || !row.onRead) return; kept.add(row.sid); setRead([row.sid], !row.read); toast(row.read ? "Marked unread" : "Marked read"); draw(true); };
   page.ownSpace = true;
-  bind(() => needs.inside() ? askHints(needs) : [["1 2 3", "needs you, working, finished"], ["j k", "move"], ["↵", "open"], ["space", "answer or peek"], ["e", "read"], ["i", "prompt"], ["n", "new session"]], {
-    n: () => newSession(), N: () => go("#/new"), i: () => compose && compose.focus(), tab: jump, 1: byKey("needs"), 2: byKey("working"), 3: byKey("done"),
+  bind(() => needs.inside() ? askHints(needs) : [typeof hubPrs !== "undefined" && hubPrs.homeShown() ? ["1 2 3 4", "needs you, working, finished, pull requests"] : ["1 2 3", "needs you, working, finished"], ["j k", "move"], ["↵", "open"], ["space", "answer or peek"], ["e", "read"], ["i", "prompt"], ["n", "new session"]], {
+    n: () => newSession(), N: () => go("#/new"), i: () => compose && compose.focus(), tab: jump, 1: byKey("needs"), 2: byKey("working"), 3: byKey("done"), 4: () => { if (prsPart && !needs.inside()) prsPart.jump(); },
     e: () => toggleRead(rows.done.find((r) => r.nav === navKey)),
     " ": () => { if (!needs.space() && session(navKey)) peekSession(navKey); },
     Escape: () => needs.inside() ? needs.out() : goUp(),
@@ -3182,7 +3186,7 @@ function pageNow() {
   ["focusin", "focusout"].forEach((name) => root.addEventListener(name, () => setTimeout(drawStatus)));
 
   const gather = () => {
-    rows.needs = [...needRowsOf(S.sessions), ...S.projects.flatMap((p) => dreamRows(p, false)).map((row) => ({ ...row, state: "needs" }))];
+    rows.needs = [...needRowsOf(S.sessions), ...S.projects.flatMap((p) => dreamRows(p, false)).map((row) => ({ ...row, state: "needs" })), ...(window.hubPrs ? hubPrs.needRows() : [])];
     rows.working = [...S.sessions.filter((s) => s.state === "working" || s.state === "closing").sort((a, b) => b.created - a.created).map((s) => ({ ...rowOf(s), p: ownerOf(s) })),
       ...S.projects.filter((p) => p.dreaming).map((p) => ({ nav: `d:${p.name}`, href: `#/p/${P(p.name)}/dreams`, state: "dreaming", title: "Dreaming", line: p.batch ? `Reading ${countOf(p.batch, "session")}` : "Reading the latest sessions", p }))];
     rows.done = S.sessions.filter((s) => isDone(s) && attentionKind(s) !== "needs").map((s) => { const row = { ...rowOf(s), p: ownerOf(s), read: isRead(s) }; row.onRead = () => toggleRead(row); return row; }).sort((a, b) => (b.at || 0) - (a.at || 0));
@@ -3278,6 +3282,7 @@ function pageNow() {
     const unread = rows.done.filter((r) => !r.read || kept.has(r.sid)), read = rows.done.filter((r) => r.read && !kept.has(r.sid));
     done.set([...capped(unread, allDone, phone.matches ? 5 : 8, "done-more", () => { allDone = true; draw(true); }),
       read.length ? row_("read", [read.length, readOpen], () => foldButton("done-read", `${read.length} you have read`, readOpen, () => { readOpen = !readOpen; draw(true); })) : null, ...(readOpen ? read.map(keepRow) : [])], { n: rows.done.filter((r) => !r.read).length });
+    if (prsPart) prsPart.draw();
     const acts = data ? [...data.activity, ...closedStory(S.sessions.filter((s) => !isDone(s)))].sort((a, b) => b.at - a.at) : [];
     if (oneDay && !project(oneDay.name)) oneDay = null;
     if (oneDay) { if (differs(told.body, oneDay, data && data.projects[oneDay.name], dayWord(Date.now() / 1000), iconStamp)) told.set(dayStory()); }
@@ -3320,7 +3325,8 @@ function pageHome(name) {
   let trees = null, treeSig = "", data = null, endedOpen = false, hubEndedOpen = false, failed = false, storyMost = 12, agentsOpen = false, left = false, doneRows = [];
   const draw = calmly(() => drawNow());
   const needs = needsList({ inProject: true, redraw: (now) => draw(now) });
-  main.append(needsPart.el, h("div", { class: "board-box" }, work.el, done.el, idle.el, quiet), hubBox, told.el);
+  const prsPart = window.hubPrs ? hubPrs.homePart(name) : null;  // this project's pull requests (ui/prs.js)
+  main.append(needsPart.el, h("div", { class: "board-box" }, work.el, done.el, idle.el, quiet), prsPart && prsPart.el, hubBox, told.el);
   aside.append(setupBox, codeBox, memoryBox, dreamBox, agentBox, treesBox, mapBox, toolBox);
   const two = h("div", { class: "rv-two" }, main, aside);
   root.append(composeBox, two);
@@ -3396,7 +3402,7 @@ function pageHome(name) {
     const hubwide = isHubHome(p) ? S.sessions.filter((s) => s.project === HUB) : [], sessions = S.sessions.filter((s) => s.project === name);
     if (differs(top_, "project", tabsKey(p))) projectTop(p, "home", []);
     const asking = (s) => attentionKind(s) === "needs", live = sessions.filter((s) => !gone(s) && !asking(s));
-    const needRows = [...needRowsOf([...sessions, ...hubwide].filter(asking)), ...dreamRows(p, true).map((row) => ({ ...row, state: "needs" }))];
+    const needRows = [...needRowsOf([...sessions, ...hubwide].filter(asking)), ...dreamRows(p, true).map((row) => ({ ...row, state: "needs" })), ...(window.hubPrs ? hubPrs.needRows(name) : [])];
     needs.draw(needRows);
     needsPart.set(needs.el.childElementCount ? [needs.el] : [], { n: needsCount(name) });
     placeNeeds();
@@ -3407,6 +3413,7 @@ function pageHome(name) {
     doneRows = over.map((s) => { const row = { ...projectRow_(s), read: isRead(s) }; row.onRead = () => toggleRead(row); return row; });
     work.set(busy.map(projectRow_).map(keepRow), { n: busy.length });
     done.set(doneRows.map(keepRow), { n: doneRows.filter((r) => !r.read).length });
+    if (prsPart) prsPart.draw();
     idle.set(rest.map(projectRow_).map(keepRow), { n: rest.length });
     const running = busy.length + over.length + rest.length;
     arrange(quiet, running ? null : row_("quiet", [needRows.some((r) => r.sid), ended.length > 0], () => h("span", { class: "empty-line", textContent: needRows.some((r) => r.sid) ? "Nothing else is running." : ended.length ? "Nothing is running." : "Nothing has run here yet." })),
@@ -10345,6 +10352,7 @@ function openPalette() {
     ...(feature("notice_tools") ? [{ text: "Recent notices", icon: "history", run: openNoticeLog }] : []),
     ...settingsPalette(),
     ...(window.hubBrowser ? window.hubBrowser.palette(held) : []),
+    ...(window.hubPrs ? window.hubPrs.palette() : []),
   ];
   const label = held ? `Act on ${bareTitle(held)}, or go anywhere` : "Go to a session or project";
   const dialog = h("dialog", { class: "palette", "aria-label": label });
@@ -10558,7 +10566,7 @@ const keyGroups = () => {
   const p = prefixSpec().label, n = `1–${MAX_PANES}`;
   const after = [`After ${p}`, [[p, "Leave the terminal; the next key acts"], ["n", "Next session that needs you, then what finished"], ["j k", "Next or previous session"], ["l", "The last session you were in"],
     [n, "A pane by number"], ["← → ↑ ↓", "The pane that way"], ["⇧ ←", "Swap with the pane that way, or ⇧H J K L"], ["z", "Zoom the pane, or restore"], ["s", "Split"], ...termAfterRows(), ["/", "Go to"], ["⇧1–9", "Open a board"], ["↵", "Back to the terminal"], ["esc", "Stay out of the terminal"]]];
-  return [...KEYS, ...tabsKeyGroups(), ...(feature("orchestrator") && window.hubRoles ? [hubRoles.keyGroup()] : [])].flatMap((group) => group[0] === "Session" ? [[group[0], group[1].map(([keys, what]) => [keys.replace("1–4", n), what])], after] : [group]);
+  return [...KEYS, ...tabsKeyGroups(), ...(feature("orchestrator") && window.hubRoles ? [hubRoles.keyGroup()] : []), ...(window.hubPrs && hubPrs.on() ? [hubPrs.keyGroup()] : [])].flatMap((group) => group[0] === "Session" ? [[group[0], group[1].map(([keys, what]) => [keys.replace("1–4", n), what])], after] : [group]);
 };
 function openKeys() {
   const open = document.querySelector("dialog.keys-help");
@@ -11156,7 +11164,7 @@ const projectHere = () => {
   return key && key.startsWith("p:") ? key.slice(2) : null;
 };
 const inProject = (tab) => () => { const name = projectHere(); if (name) go(`#/p/${P(name)}/${tab}`); else toast(`Choose a project first, then g ${tab[0]}`); };
-const CHORDS = { ",": () => go("#/settings"), h: () => go("#/"), a: () => go("#/sessions"), d: inProject("dreams"), m: inProject("memory"), n: () => newSession(projectHere() || undefined), s: () => { side.contains(document.activeElement) || moveSide(0); }, r: () => { if (feature("orchestrator")) go("#/settings/roles"); } };
+const CHORDS = { ",": () => go("#/settings"), h: () => go("#/"), a: () => go("#/sessions"), d: inProject("dreams"), m: inProject("memory"), n: () => newSession(projectHere() || undefined), s: () => { side.contains(document.activeElement) || moveSide(0); }, r: () => { if (feature("orchestrator")) go("#/settings/roles"); }, p: () => { if (window.hubPrs) hubPrs.chord(); } };
 let chordTimer = null;
 const chording = () => chordTimer !== null;
 const endChord = () => { clearTimeout(chordTimer); chordTimer = null; drawStatus(); };
@@ -11184,7 +11192,7 @@ window.addEventListener("keydown", (e) => {
     return;
   }
   // This listener runs first (capture). Esc inside something that closes itself on Esc is that thing's, not "go up a page".
-  if (key === "Escape" && e.target.closest && e.target.closest(".review, .peek-pop, .line-note-edit, .side-panel, .ro-line, .or-row.lift, .or-edit, .or-confirm, .or-sheet")) return;
+  if (key === "Escape" && e.target.closest && e.target.closest(".review, .peek-pop, .line-note-edit, .side-panel, .ro-line, .or-row.lift, .or-edit, .or-confirm, .or-sheet, .pr-msg")) return;
   const crewDetail = key === "Escape" && !isTyping(e.target) && !document.querySelector(".crew-sheet") && document.querySelector(".crew-layer.with-detail:not([hidden])");
   if (crewDetail && crewDetail.crewClose) { e.preventDefault(); crewDetail.crewClose(); return; }  // a helper's detail closes before the page goes up
   const crewIn = key === "Escape" && !isTyping(e.target) && !document.querySelector(".crew-sheet") && e.target.closest && e.target.closest(".crew-layer:not([hidden])");

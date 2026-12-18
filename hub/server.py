@@ -6,7 +6,7 @@ Binds to loopback. Two ways in, chosen by the config:
 - "key" (no "login"): this Mac only; the browser opens /?key=<key> once and from then on carries it in a cookie.
 Every request must carry the app's Host; writes and terminals must also carry the app's Origin.
 """
-import asyncio, base64, errno, fcntl, gzip, hashlib, hmac, json, mimetypes, os, re, resource, signal, stat, struct, subprocess, sys, termios, time
+import asyncio, atexit, base64, errno, fcntl, gzip, hashlib, hmac, json, mimetypes, os, re, resource, signal, stat, struct, subprocess, sys, termios, time
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
@@ -20,6 +20,7 @@ import hub_data as hub
 import hub_diff
 import hub_orch
 import hub_overview
+import hub_prs
 import hub_preview as preview
 import hub_roles
 import hub_settings
@@ -195,6 +196,8 @@ def route(method, parts, query, body):
         return hub_roles.route(method, parts[2:], query, body)
     if parts[:2] == ["api", "orch"]:  # an orchestrator's plan, runs and gates (hub_orch.py); a 404 while the feature is off
         return hub_orch.route(method, parts[2:], query, body)
+    if parts[:2] == ["api", "prs"]:  # the pull requests followed (hub_prs.py); a 404 while the feature is off
+        return hub_prs.route(method, parts[2:], query, body)
     if parts[:2] == ["api", "browser"]:  # the built-in browser and device preview (hub_browser.py); a 404 while both are off
         return browser.route(method, parts[2:], query)
     if method == "GET":
@@ -634,6 +637,7 @@ async def handle(reader, writer):
                 hub_push.kick(write=True)  # and so must the open pages, now
             if method == "PUT" and parts == ["api", "settings"]:
                 await browser.sync()  # the preview listener follows its switches at once
+                hub_prs.start()  # the pull request loop runs only while its switch is on: started, or told to end
         except hub.Refused as refused:
             return await respond(writer, refused.status, {"error": str(refused), **refused.more})
         if result is None:
@@ -700,6 +704,8 @@ async def main():
     hub_push.start()  # keeps the state fresh while a page watches, and pushes its changes
     browser.start()  # the preview listener, while the browser or the device preview is on
     SYNC.start()  # syncs memory stores in the background while sync is on
+    hub_prs.start()  # follows pull requests with a loop of its own, with no page open, while its switch is on
+    atexit.register(hub_prs.stop)  # and ends it between passes when the server stops
     where = unix_listen(CONFIG.get("listen"))
     if where is None:
         server = await asyncio.start_server(handle, HOST, PORT, limit=65536)

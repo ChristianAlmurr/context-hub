@@ -16,7 +16,7 @@ Updated at the end of each phase. A fresh session reads this section first.
 |---|---|---|---|
 | 0 | Helpers in worktrees reach memory and start from the orchestrator's commit | `feat/orch-0-worktrees` | built, pull request open |
 | 1 | Orchestrator, roles, Settings › Roles, Brief, evidence | `feat/orch-1-roles` | built, pull request open (on phase 0's branch) |
-| 2 | Pull request tracker | `feat/orch-2-prs` | designed below |
+| 2 | Pull request tracker | `feat/orch-2-prs` | built, pull request open (on phase 1's branch) |
 | 3 | Learning: evidence → proposals → did it help | `feat/orch-3-learning` | designed below |
 | 4 | Templates | `feat/orch-4-templates` | designed below |
 | 5 | Roles as full sessions; a role's view of memory | not in this build | see "Phase 5" |
@@ -41,6 +41,31 @@ merged to `main` by an agent.
   model safety check). Unexplained: in a test, one tab reloaded twelve times never got `/api/settings` on its tenth load.
 - `orch_browser_check.py`'s wall-clock bound on the "team appears" moment (600 ms) failed once in three runs on a busy
   Mac (630 ms; 460 ms on the page's own timeline).
+
+**What phase 3 must know** (from phase 2; details in `hub/README.md`, "Pull requests").
+- Evidence now also holds `pr-opened`, `pr-check-failed`, `pr-check-passed`, `pr-comment`, `pr-review`, `pr-conflict`,
+  `pr-request` (with its final state), `pr-merged`, `pr-closed`, `pr-closed-why`, each with `pr`. Nothing reads
+  evidence yet outside tests: phase 3 writes the first reader. No words from outside are copied into it.
+- A new page uses `hub/ui/kit.js` (`hubKit.featureOn` reads off when the settings answer lacks the switch; text only;
+  `own()` for keys from data; a redraw waits while a field has focus, so blur before painting an error) and passes
+  `hub/tests/browser_kit.py`. A button that is rebuilt between press and release loses a real click: keep the element
+  and change its label.
+- What the person reads before a press must be what the press does: phase 2 does it with a `stamp` (see its contract).
+  A proposal's Yes in phase 3 needs the same: the hub makes the old and new words itself and refuses a stale one.
+- Labs: a second instance runs only the `gh` that `HUB_GH` names; a lab where sessions run needs a throwaway `HOME`
+  with the stand-in `claude` (which must keep `~/.claude/sessions/<pid>.json`) and a made-up git identity.
+  `tests/browser_kit.py lab <folder> setup|start|stop|clear`; other ports with `--port` and `--cdp`.
+- `hub/tests/test_hub.py` and `worktrees_check.py` (both older) start real Claude sessions with the person's sign-in:
+  not offline, not run in this build without a yes. `test_hub.py` once failed "the mode changes in a running
+  session" on this branch (534 pass, 1 fail); `set_mode` is not changed by this build and it was not rerun.
+- Not done, by decision 12 or left for the polish pull request: the designer's notes after its two passes
+  (`orchestrator/decisions.md`), a `#/s/<id>/pr` address, removing a merged pull request's checkout from its page,
+  a check-all route, `why` and `not_yours` on list rows (the page reads each closed record), web push.
+- Not proven: the ask hook and rules in auto mode (its classifier is a model); a request to a live orchestrator on
+  the real model; a ping reaching a phone (the store's `notify.sh` shows a macOS notification unless changed).
+- An older weakness left as it is, for the owner to decide: `hub_data.live_claude` checks only that the tmux session
+  exists, so "send review comments to a session" (`hub_diff.review`) can paste into a shell. The tracker's own sends
+  check that Claude runs and is ready.
 
 ## What Claude Code already does, and what the hub adds
 
@@ -360,6 +385,164 @@ is first seen and stays open until the pull request is merged or closed, whateve
 - **The end.** Merged: the tracker closes and the checkout is offered for removal. Closed without merging: one tap for
   why, with room for the person's words, or skip. Both are evidence for phase 3.
 
+### Interfaces between the parts (phase 2)
+
+Two parts are built side by side: the tracker (`hub/hub_prs.py`, every `.py`, `hub/README.md`) and its pages
+(`hub/ui/prs.js`, `prs.css`, the hooks in other `hub/ui` files, the browser suite). What they share is fixed here.
+
+**Switch:** `feature_prs`, "Pull requests", on. Off: every `/api/prs` route answers 404, the loop doesn't run, `gh` is
+never started, `/api/state` carries no `prs`, and no page asks.
+
+**The record,** `<state>/prs/<host>__<owner>__<repo>__<number>.json`, written only by the hub's server:
+
+```
+id            "<host>/<owner>/<repo>/<number>"; the page's address is #/pr/<owner>/<repo>/<number> for github.com
+url, title, branch, base, author, draft
+state         "open" | "merged" | "closed"          only ever from an answer of GitHub's
+project, sessions[], run?, role?, role_version?, brief?     where it came from; a run only when the transcript says so
+found         "transcript" | "command" (a role's gitOperation result) | "link"
+first_seen, asked_at, answered_at, said   "ok" | "offline" | "no-gh" | "signed-out" | "not-found" | "not-checked"
+checks[]      {name, state: "passed"|"failed"|"running", at, link, log?}     log: the useful lines, when failed
+comments[]    {id, by, can_write, file?, line?, words, code?, at, open}
+reviews[]     {by, can_write, state: "approved"|"changes"|"commented", at}
+conflict      bool
+waits         {for: "you"|"reviewer"|"checks"|"agent"|"draft"|"merged"|"closed", why, since}
+events[]      {id, at, kind, text, by: "you"|"hub"|"outside", told?}       newest last; the id makes a ping once
+requests[]    {at, kind: "fix"|"comments"|"conflicts"|"review", to, state: "sent"|"queued"|"started-new", session}
+stopped       when the person stopped tracking (undone by clearing it)
+why?          {reason, words, at} for one closed without merging
+```
+
+A record authorises nothing, so it is not signed (decision 13). Everything in it that GitHub or a transcript supplied
+is text from outside: the pages set it as text, and an agent only ever gets it fenced.
+
+**Found by,** in this order, and never by a branch name: a `pr-link` line in a hub session's transcript
+(`{type: "pr-link", sessionId, prNumber, prUrl, prRepository}`, checked on this Mac with Claude Code 2.1.351); a
+role's `gitOperation` result (`pr.action: "created"`) whose repository is the one its folder's git remote names; a
+link the person pasted. A pull request under one session never shows under another. (Changed after review: the
+`gh pr create` text source is gone, see the list below.)
+
+**The loop** is a thread in the server. It runs only while the switch is on and a tracker is open and not stopped; it
+asks about open ones only, all in one `gh api graphql` request, every minute while something moved lately and less
+often when quiet, and backs off on errors. `gh` missing, signed out or offline changes `said` and nothing else.
+
+**Routes** (`hub_prs.route(method, parts, query, body)`; writes are the person's):
+
+```
+GET  /api/prs[?project=]              {open: [row], history: [row], waiting, gh: {said, at, fix}}
+GET  /api/prs/<host>/<owner>/<repo>/<n>   the record, plus to: who a request would reach and how
+POST /api/prs {url}                   follow one by its link
+POST …/check                          ask GitHub now
+POST …/stop   …/follow                stop tracking, and its undo
+POST …/message {kind, comments[]}     -> {to, text, attached}: the message as it would go. Sends nothing
+POST …/send {kind, text, comments[]}  sends it; -> {state, session}
+POST …/why {reason, words}            one closed without merging; also "skip"
+row = {id, number, title, project, role?, state, draft, waits, said, answered_at, sessions[], stopped, host, owner, repo}
+```
+
+Added while building (additive; nothing above changed meaning):
+- A row also carries `stopped` (a stopped one is in `history`), and `host`, `owner`, `repo` to build the page's address.
+  `history` holds merged, closed, stopped and not-found ones, newest first; `open` the rest, waiting for you first, then
+  oldest. `gh` also has `text` (gh's own words, for a tooltip) and `following` (how many are open).
+- `GET` of one record also has `to_review` (who Review reaches), `made_by` `{session, title, orchestrator, alive,
+  closed, folder, worktree}` (or `{session, gone: true}`), and `gh` `{said, at, fix}`. `to` is
+  `{how: "orchestrator"|"session"|"new-role"|"new-session"|"reviewer", session, role?, name?, open, busy, text}`: `text`
+  is the sentence the page shows. `POST …/message` answers `{to, text, attached, comments, rules}`: `comments` are the
+  ids ticked by default (open ones from people who can write). An address that matches no record answers 404 with
+  "That pull request isn't followed here."
+- A record also keeps `head`, `pushed` (the last commit and its date), `ended_at` once merged or closed, and
+  `requests[]` rows also hold `how`, `head`, the ticked `comments` and the attached `file`. `events[].told`: `true` once
+  pinged, `false` for what never pings (yours, the hub's own, quiet kinds). A garbage answer from GitHub reads as
+  `said: "offline"` (with gh's words in `gh.text`).
+- Event kinds: `seen`, `check-failed`, `check-passed`, `comment`, `review`, `approved`, `changes`, `conflict`,
+  `conflict-gone`, `merged`, `closed`, `reopened`, `draft`, `request`, `stopped`, `follow`.
+- `POST …/check` answers at once `{ok, asking: true}`; the loop asks within a second and the record changes.
+- `POST …/send` refuses with a sentence when something is typed in the target session (nothing can queue behind it);
+  while it works, the message goes into Claude Code's own queue (`state: "queued"`).
+
+Changed after the review of phase 2 (the routes keep their paths; these shapes are new or changed):
+- **One id per pull request:** `id` and the record's file name use the host, owner and repository in lower case
+  (`owner`, `repo` keep GitHub's spelling for display). A link or an address in other letter case is the same record.
+  File names escape `_` as `%5F` (and `%` as `%25`) in each part, so `a_`/`_b` and `a`/`__b` are two files; records
+  written before are read and renamed once. `POST /api/prs {url}` never writes over a record that is there.
+- **Hosts:** github.com, plus the hosts gh is signed in to (gh's `hosts.yml`) and those the config's `github_hosts`
+  lists. A link on another host is refused with a sentence. `gh` in `GET /api/prs` is the worst host's
+  `{said, at, fix, text, following}` plus `hosts: {<host>: {said, at, fix, text, failures}}`; each host has its own
+  backoff. `GET` of one record has `gh` for its own host.
+- **`said`** may also be `"no-access"`: GitHub answered null with an error other than NOT_FOUND (no access, single
+  sign-on, a partial answer). The record stays open; only `"not-found"` moves one to history.
+- **`to`** also carries `can_send` (false: the page says `text` and offers no send; `…/send` refuses with the same
+  sentence) and `claude` (Claude Code runs in that session's window). `how` may be `"none"`: a pull request of no hub
+  project, where nothing can be sent. A session whose window shows a shell gets `can_send: false`.
+- **`requests[].state`** may also be `"failed"`, with `why`: a session resumed for a request where Claude was not ready
+  within 90 seconds. A resumed one says `"queued"` until the words reached Claude, then `"sent"`. `…/send` pressed
+  twice with the same words within 5 seconds answers the first result and sends once. A stopped tracker refuses a send.
+- **`waits.for: "agent"`** only while the session a request went to is working (the hub's own reading of it), the
+  head unchanged; otherwise what GitHub says. The record's stored `waits` is GitHub's; `view` and rows give the live one.
+- **`checks[]`** also carry `key` (`<app>:<workflow>:<name>`, numbered when two are alike; events and logs follow the
+  key, the page shows `name`), `workflow`, and `failed_since` while a check that failed has not passed again.
+- **Pings** go from events not yet told (so a stop of the hub between saving and pinging loses none; events older than
+  a day are marked told without one) through the project store's `notify.sh`, else the hub's home store. `GET` of one
+  record has `pings: {to, why}`: `to` the store's name or null, and `why` when null.
+- **A pull request someone else opened** (a pr-link or a role's result for one whose GitHub author isn't the gh login)
+  is set aside at GitHub's first answer: `stopped`, `not_yours: <author>`, event kind `not-yours`. `pr-opened` evidence
+  is written at that first answer, for the person's own only.
+
+Changed after the second review (pages and fixes):
+- **What is sent is what was shown.** `POST …/message` also answers `stamp`: one opaque string over the head commit,
+  the attached text, the ticked ids and who it reaches (`to.how`, `to.session`). `POST …/send` must carry it; when the
+  record no longer gives the same stamp (the head moved, a comment was edited or resolved, the session went away, it
+  was merged) the send is refused with 409 `{error, changed: true}` and nothing is recorded. The page then asks
+  `…/message` again, keeps the words the person typed, and says what changed. A tick changed under an open message
+  asks `…/message` again too.
+- **A queued request always ends.** `requests[].state: "queued"` becomes `"sent"` when the hub sees the session take
+  the words (a plain working session: its next turn; an orchestrator: the tell is handed over), and `"failed"` with
+  `why` when it can't be known any more (the hub restarted during the wait, the session closed first). Two sends in
+  flight for one pull request: the second waits for the first and gets its answer when the words are the same.
+- **Evidence and the action log** say the request's final state, never "sent" for one that failed.
+- **A failed check's log** is asked for again on later passes until it is there (three tries), every new failure gets
+  one, and `…/message` never says a log is attached when none is.
+- **Asks** in a session a request starts or resumes are held by a `PreToolUse` hook on Bash as well as by the rules:
+  it reads the command as words and asks for any `gh` call outside a short list that only reads, and for any
+  `git push` that is not a plain push of the current branch. What it still can't see is in `hub/README.md`.
+
+Shapes the tracker added while building the list above (additive):
+- `POST …/send` without a `stamp` answers 400 ("A send carries the stamp its message came with"); with one that no
+  longer matches, 409 `{error, changed: true}`, also when a ticked comment is no longer on it.
+- `requests[]` rows also keep `text` (the person's words, for evidence), `why` (with `failed`), and the hub's own
+  bookkeeping while queued (`give`, `given`, `snippet`, `from`, `logged`): the pages need only `state` and `why`.
+- `to.busy` may be `"asking"` (a question or permission prompt on its screen), with `can_send: false` and a `text`
+  that says so. A send to an open idle session with no prompt on its screen is refused with a sentence, nothing recorded.
+- `to` may be `{how: "session", session: <the follow-up session an earlier request started>}`, its `text` saying
+  "To the follow-up session an earlier request started", while that session is open or resumable.
+- `checks[]` may carry `log_tries` (fetches tried, three at most) and `cancelled: true` (a run cancelled; after a
+  failure it is not a new one). The record keeps `failing` `{key: since}`, so a check that failed and passes after a
+  pass with no checks still says it passed after failing.
+- A record file whose times aren't numbers is read as unreadable (left as it is, said once in the log).
+
+`/api/state`: a session's row carries `prs: [row]` when it has any, and the state carries `prs: {waiting, open}`. Both
+come from memory; a page's poll never starts `gh`.
+
+**A request** goes to the session that made the pull request. With an orchestrator and a known run, the orchestrator
+is asked to wake that same role (`hub_orch.tell` / `queue_tell`, `resume_run`), also after the session was closed
+(the hub resumes it). When the role's record is gone, or the session is, a new one starts on the branch with the
+brief, the diff and the tracker's history, and `to` says so before the person sends. **Review** starts a fresh
+Reviewer session (`POST /api/sessions {role}`), which reports to the person. What others wrote (a log, a comment) goes
+as a file the agent reads, fenced as data from outside; the message itself is the person's, shown and editable first.
+A comment from someone who can't write to the repository goes only when ticked. Sessions a request starts or resumes
+ask before `gh pr merge`, a forced push, and `gh pr comment` / `gh pr review`.
+
+**Pings:** one per pass for what arrived together, through the project store's `notify.sh` (as the Dream Catcher
+does), with the hub's own words only (project, number, what happened), never a comment's. None for the person's own
+actions (the `gh` login), for what was there when the pull request was first seen, or twice for one event.
+
+**Evidence** (new kinds, one writer as before): `pr-opened`, `pr-check-failed`, `pr-check-passed`, `pr-comment`,
+`pr-review`, `pr-conflict`, `pr-request`, `pr-merged`, `pr-closed`, `pr-closed-why`. Others' words are `by: "outside"`.
+
+**Not in this phase** (decision 12): answering in place on Home (a row opens the page), the "nothing moved for a
+week" note, the merge moment, letter keys on the page. Removing a merged pull request's checkout is offered only
+through a removal the hub already has; otherwise the page says where it is.
+
 ## Phase 3. Agents that get better
 
 The model doesn't change; what it is given does. Learning means the right change lands in the right place, and then
@@ -383,6 +566,97 @@ it is checked whether the mistake stopped.
   be kept out completely.
 - **Better, not bigger.** A full role's proposal must also say what to merge or remove.
 
+### Interfaces between the parts (phase 3)
+
+Two parts are built side by side: the learning itself (the kit's dream files, `hub/hub_learn.py`, every `.py`, the
+READMEs) and its pages (`hub/ui/learn.js`, `learn.css`, the hooks in `roles.js` and Home, the browser suite). The spine
+only (decision 12): one evidence file for the dream, one new section in a proposal, the person's yes in the hub, one
+counter. No new pattern finder, no new store, no signed record.
+
+**Switch:** `feature_learning`, "Learning", on. Off: the dream is given no evidence file and proposes no role change,
+every `/api/learn` route answers 404, no page asks, and a role's page shows no proposal and no "How it is doing".
+Evidence itself is phase 1's and is still written while the orchestrator is on. `learning_skip` (a list of project
+names, set per project on its Dreams page) keeps a project out completely: no evidence of it reaches a dream and
+nothing from it is counted on a role's page.
+
+**To the dream.** `collect_transcripts.py` writes one more batch file, `_roles.md`, through `scripts/role_evidence.py`
+(new, in `kit-files.txt`). It reads, read-only, the hub's `<state>/evidence/<project>.jsonl` for this store's project
+(found as the kit already finds the hub's config for `no_vcs`), only while the hub's `feature_learning` is on and the
+project is not in `learning_skip`; without a hub, or off, no file is written and the dream is as today. Every text
+goes through `redact.scrubber`. The file holds, per role: its id, version, size and limit, its steps (id, name, gate)
+as they are now (`<config>/roles/<id>/role.json`, and the project's own version where there is one), then the evidence
+rows since the last dream, oldest first, one per line: `<date> <kind> role@version step=<id> run=<8> pr=<n> by=<who>:
+<text>`. Rows `by=outside` are fenced as text from outside. Then "What worked": runs that finished with nothing sent
+back and no finding, and pull requests merged with no request sent. Then the lessons being watched (below), with
+their counts, so a dream can propose to make one stronger or take it out.
+
+**In the proposal** a new section, `## Roles (how a role works; your yes is given in the hub)`, after "Proposed
+changes". An item:
+
+```
+- [ ] N. role:<id> — change — "<what would change, as an action>"
+      why: <two sentences> · seen: <k>/<N> sessions · evidence: <session ids or evidence dates>
+      row: <which row of the table: skipped | unskilled | never | unclear>
+      change: <one JSON object, below>
+      watch: <one JSON object: {"kinds": [...], "step": "<id>"?, "words": [...]?}>
+```
+
+`change` is one of `{"op":"gate","step":id,"gate":"check","list":[…]}` · `{"op":"gate","step":id,"gate":"wait"}` ·
+`{"op":"step-add","after":id,"step":{id,name,do,produces,gate}}` · `{"op":"step-edit","step":id,"field":"do"|"produces","to":"…"}`
+· `{"op":"done-add","text":"…"}` · `{"op":"instructions","old":"…","new":"…"}` (`old` empty adds a line) ·
+`{"op":"skill","skill":"<name>","how":"may"|"always"|"step","step":id?}`, and may carry `"also":[change, …]` for what
+is merged or removed when the role is full. A rule that must never be broken (a test or a hook) and an unclear request
+(a template, a question for Brief) are written as "Needs you" lines, as today: text can't apply them.
+`proposal_check.py` refuses a role item whose `change` doesn't parse, names no known role or step, repeats a declined
+one, has fewer than two sightings unless its `why` names the person's correction or says "severe", or would take the
+role past its limit without an `also`. `dream_apply.py` never applies one: its result is `yours`, "decided in the hub".
+`dream.md` gains one step: read `_roles.md` if it is there, and for each trouble pick the weakest row that fits; when
+memory already held the lesson, one row stronger.
+
+**The person's yes** (`hub/hub_learn.py`; writes are the person's):
+
+```
+GET  /api/learn                         {proposals: [p], waiting}
+GET  /api/learn/role/<id>               {proposals: [p], doing: {runs, cases[], words}, lessons: [l]}
+POST /api/learn/<project>/<item>/yes    {scope: "project"|"everywhere"} -> {role, version, lesson}
+POST /api/learn/<project>/<item>/no     -> counted as the dream's no (two noes: not proposed again)
+POST /api/learn/lessons/<lesson>/undo   goes back to the version before (hub_roles.back), lesson marked undone
+p = {id, project, proposal, role, name, title, why, seen, row, old, new, also[], evidence[], size: {used, limit, after},
+     scope_default, stale, can: {project, everywhere}, said?}
+l = {id, role, version, before, scope, project?, what, from: {project, proposal, at}, watch,
+     since: {runs, came_back, cases[]}, words, undone?}
+```
+
+`old` and `new` are words the hub makes from the role as it is now and the change applied to it, never the dream's
+own "old" text; `stale` when the change no longer fits (the step is gone), and then Yes is refused with a sentence.
+A yes applies `change` to the role through `hub_roles.save` (everywhere) or `hub_roles.set_project` (this project),
+with the source "dream" and the proposal's name as the why, so it is a version like any other, goes back with one
+press, and running sessions keep theirs. `scope_default` is `"project"`; "everywhere" is the person's press (decision
+12), refused when the new words hold a project's name. The item is ticked and closed in the dream's own ledger
+(`dream/done`), so Apply leaves it alone. Proposals are read from the open proposal of each project's store with
+`hub_data.read_dream` (section kind `roles`); nothing is copied.
+
+**Did it help.** A yes writes `<state>/learning/lessons/<id>.json` (the `l` above, with `watch` from the item).
+Counted when asked, from evidence, never stored: the next ten runs of that role at that version or later (in that
+project only for a project's version) are `since.runs`; one "came back" when a run has an evidence row of a watched
+kind (`review-finding`, `step-sent-back`, `run-not-finished`, `gate-answered` with a change, `pr-check-failed`,
+`pr-review`), at the watched step if one is named, holding one of the watched words if any are. `words` is the
+sentence: "Too early to say", "It hasn't come back in 8 runs", "It came back twice in 8 runs". After ten runs with a
+return, `_roles.md` hands the lesson back to the next dream. This counts what the hub saw; it can't know that a
+mistake nobody caught was made.
+
+**How it is doing** (`doing`): each run of the role from evidence, newest first: accepted the first time (finished,
+nothing sent back, no finding, no changed answer), sent back, changed by you, not finished. Under ten runs `words`
+says so and gives no rate; no percentage at all in this phase.
+
+**The pages.** A proposal is a sheet at the top of the role's page and one row on Home that opens it; the roles
+list and the Settings nav carry a count; the Dreams page shows a role item as one card that links to the role's page.
+`#/settings/roles/<id>/doing` is the new part of a role's page: "How it is doing", then "What it learned" with "Did it
+help?" and "Go back to version n". Spec: `orchestrator/spec.md`, "Phase 3".
+
+**Not in this phase** (decision 12): answering on Home, a lesson changing a role everywhere by itself once seen in
+two projects, the lesson's motion moment, Home's "What happened" lines.
+
 ## Phase 4. Templates
 
 - **The finder** reads only what the person typed: the archive's `**user**:` and `**user answer**:` lines, saved
@@ -396,6 +670,57 @@ it is checked whether the mistake stopped.
 - **Privacy.** Before the first run the person ticks which projects it may read, none ticked. A template belongs to
   the project it came from unless the pattern appears in several allowed projects or the person says so.
 - **When.** On **Find patterns**. Weekly is a setting, off by default. Later runs read only what is new.
+
+### Interfaces of phase 4
+
+One builder builds both halves, so this is the list of what is stored and promised, not a split. The spine only
+(decision 12). Files: `hub/hub_templates.py`, `hub/ui/templates.js`, `templates.css`, hooks in `brief.js`, Home and the
+palette, `hub/tests/templates_check.py` and `templates_browser_check.py`.
+
+**Switches:** `feature_templates`, "Templates", on; `templates_weekly`, "Look for patterns every week", off, under it.
+Off: every `/api/templates` route answers 404, nothing runs, no page asks, Brief has two tabs as before.
+
+**Stored.** A template: `<config>/templates/<id>.json` (the person's settings, like roles; saved by the person's press
+or typing only): `{id, name, use_when, request, blanks: [{name, hint}], starts: "plain"|"orchestrator", roles: [],
+done: [], project: <name>|null (null: every project), seen?: {sessions, days, projects}, quotes?: [{project, session,
+date, words}], used, last_used, from: "proposal"|"brief"|"you", versions}`. Under `<state>/templates/`:
+`allowed.json` (the projects the finder may read; empty until the person ticks), `proposals/<id>.json`, `noes.json`
+(a pattern's key and how often it was refused: after two it is not proposed again), `cursor.json` (what was read, per
+project), `runs.jsonl` (`{at, projects, sessions, lines, found, kept_out, cost, seconds, said}`).
+
+**The finder** runs on the person's press (`POST /api/templates/find`), or weekly when that switch is on. It reads
+only what the person typed, in the allowed projects, new since the cursor: the kit archive's `**user**:` and `**user
+answer**:` entries, each session's first task, and the saved briefs' `task`. Never tool output, an agent's words, the
+hub's own prompts, or what an orchestrator wrote to a role. Everything goes through the kit's `redact`. One `claude
+-p` with no tools, no hooks, a system prompt file of the hub's, a JSON schema and a budget cap, as Brief's writer
+runs; the lines are fenced as data. It is also given, per project, what the dreams record as refused twice, so it
+doesn't propose the same again. **Code decides, not the model:** a pattern is kept only when each of its quotes is
+found word for word in the lines of the session it names, the sessions are three or more, on two or more days;
+otherwise it is dropped and counted in `kept_out`. With none kept, the run says it hasn't seen enough. A pattern
+whose sessions are all in one project belongs to that project, and holds no words of another's; one seen in two or
+more allowed projects is offered for every project. A pattern that is not a repeated job is shown as one plain line
+saying where it belongs (a role, project memory, `ORG.md` or Steering) and changes nothing.
+
+**Routes** (`hub_templates.route`; writes are the person's):
+
+```
+GET  /api/templates[?project=]        {templates, proposals, notes, allowed, projects, last, job?}
+POST /api/templates/allowed {projects}
+POST /api/templates/find              -> {job};  GET /api/templates/job/<id> -> {state, said, found?}
+POST /api/templates/proposals/<id>/yes {edits?} -> the template;  …/no
+POST /api/templates {from_brief: <id>} | {name, request, …}      keep a brief, or a new one, as a template
+GET | PUT | DELETE /api/templates/<id>;  POST …/<id>/restore;  POST …/<id>/share {every: bool};  POST …/<id>/used
+GET  /api/templates/match?project=&q=  -> {id, name}?     word overlap with name and use_when, in code; no model
+```
+
+**Using one.** Brief gets a third tab, `#/brief/templates` (`g t`), and a template's page `#/brief/templates/<id>`.
+**Use it** opens `#/brief?t=<id>`: Brief's own page with the request filled in and each blank a field; nothing starts
+by itself, and what starts is still Brief's Start. The palette (Go to) lists templates; New session links "From a
+template". In Brief, when what is typed matches one, a single quiet line offers it. A proposal is a sheet on the
+Templates page and one row on Home that opens it.
+
+**Not in this phase** (decision 12): the matching line outside Brief, proposing an update to a template the person
+keeps changing, answering a proposal on Home, a motion moment.
 
 ## Phase 5. Only if the earlier phases show a need
 
@@ -421,3 +746,6 @@ Each with its reason. Added to as the build goes.
 | 12 | Phases 2 to 4 ship their spine first; a named list is deferred to one polish pull request after the whole story passes (owner said yes, 18 Dec 2026) | Phase 1 was built in about an hour and fixed for six: the time went to many surfaces per need and to rework. Deferred: answering a pull request, a role proposal or a template proposal in place on Home (each is a row that opens its one page); the "nothing moved for a week" note; a lesson changing a role everywhere by itself once seen in two projects (the person's "Everywhere" press does it); the "this matches a template" line outside Brief; proposing an update to a template the person keeps changing; the pull-request-merge and lesson motion moments; letter keys on the pull request page |
 | 13 | How phases 2 to 4 are run: the independent review reads the backend before the pages are approved; the designer judges a complete build over one seeded gallery, twice; every new page passes one shared browser helper (`hub/tests/browser_kit.py`) before the designer sees it, and uses one shared UI helper (`hub/ui/kit.js`); two builders a phase; no new signed record (a tracker, evidence and a template authorise nothing: the person's press does) | The same three classes of bug were fixed once per file in phase 1: a redraw eating typed text or a press, names like `constructor` reaching Object.prototype, requests made while the feature is off |
 | 14 | Pings with the hub's page closed: a loop in the server plus the store's `notify.sh` (owner said yes to the recommendation, 18 Dec 2026). Web push is not built | Web push needs signing and encryption the Python 3.9 standard library lacks, so it would mean a dependency; Remote Control notifies only for a running session |
+| 15 | A session a pull request's button starts or resumes asks before `gh` calls that change anything and before any push that is not a plain push of its branch, by ask rules and a `PreToolUse` hook that reads the command as words | The owner's rule: the agent may push to that branch; it may not merge, force-push or reply unless asked. Patterns alone missed plain spellings (`git push -fu`, `gh pr -R a/b merge`). A script, an alias or a name built at run time still gets past: said in the README |
+| 16 | What is sent is what was shown: a message carries a stamp of the head, the attached text, the ticks and who it reaches, and a send whose stamp no longer fits is refused | The independent review sent an unticked comment and another check's log by changing the record under an open message |
+| 17 | A pull request is followed only from Claude Code's own `pr-link` line or a role's own `gh pr create` result for the folder's repository; one whose author isn't the signed-in login is set aside | Text that merely names `gh pr create` put a stranger's pull request under a session |

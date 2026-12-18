@@ -28,6 +28,7 @@ address). The design reasoning is in `docs/brief.md`.
 | Terminals | tmux on its own socket (`tmux -L agent-hub`), so they outlive the browser and the server |
 | Brief: what you want turned into the best request, and the playbook; how it writes; the techniques and their advice; its page | `hub_brief.py`, `brief.md`, `playbook.json`, `ui/brief.js` |
 | The Dream Catcher: its runs, and carrying out its verdicts; its instructions; the check its session runs | `hub_catcher.py`, `dream_catcher.md`, `catcher_verdicts.py` |
+| Pull requests followed until merged or closed: the records, their loop, pings and requests; the pages | `hub_prs.py`, `ui/prs.js` |
 | What a test run talks to | `tests/instance.py` |
 | Interface (no build step) | `ui/` |
 | Install or reinstall | `sh install.sh` at the top of the repository |
@@ -1863,6 +1864,202 @@ against made-up sessions; `--seed` leaves every state in a project called orch-s
 restart the instance and `--outside` makes the one change outside the hub). A running hub keeps its own record of each
 session it has seen, so `--seed` refuses to write over sessions seeded before: stop the instance, `--clear`, start it,
 `--seed`.
+
+## Pull requests
+
+The hub follows each pull request a hub session opens, from the moment it is first seen until GitHub says it was merged
+or closed, whatever happens to the session: closed, deleted from the list, its checkout removed, the hub or the Mac
+restarted. `hub_prs.py`; the pages are `ui/prs.js` and `ui/prs.css`. Switched by Settings › Features › **Pull
+requests** (on). Off: every `/api/prs` route answers 404, no thread runs, `gh` is never started, `/api/state` carries no
+`prs`, and what was followed stays on disk for when it is on again. Design and the shared contract:
+`docs/design/orchestrator-prs-templates.md`, "Phase 2".
+
+**A tracker is a record**, `<state>/prs/<host>__<owner>__<repo>__<number>.json`, written only by the server (replaced
+whole, never half written). Host, owner and repository are in lower case in its id and file name (GitHub's spelling
+is kept for display), so a link in other letter case is the same tracker and never writes over it; a `_` in a part is
+written `%5F`, so no two pull requests share a file name. It holds the pull request, its project, the sessions (the first is the one that made it),
+the role run and the brief it came from, its checks, comments and reviews, whether it has a conflict, what it waits for
+and since when, what happened (`events`, each with an id), the requests you sent, when GitHub last answered and what
+`gh` said. A record authorises nothing. Everything in it from GitHub or a transcript is text from outside.
+
+**How one is found.** Only in the hub's own sessions' transcripts (the file the session's hook names; once Claude Code
+deletes it, the hub's copy in `records/`), never anyone else's, and never a session in a `no_vcs` repo:
+
+1. a `pr-link` line, which Claude Code 2.1.351 writes into a session's transcript when the session opens a pull request
+   (`{type, sessionId, prNumber, prUrl, prRepository, timestamp}`; seen in main transcripts only, never a helper's,
+   also for a pull request a role opened). It is also written for some the session only looked at (`gh pr checks`,
+   `gh pr comment`), so GitHub's first answer decides: one whose author isn't the `gh` login is set aside (stopped,
+   `not_yours`, under no session's row) and pings nothing; Follow brings it back;
+2. in an orchestrator session, the `gitOperation.pr` (action `created`) Claude Code adds to a role's own `gh pr
+   create` result (`subagents/agent-<id>.jsonl`), only when its repository is the one the folder's `origin` names:
+   it ties the pull request to that run, so the record gets `run`, `role` and `role_version`. A `pr-link` in the
+   orchestrator's own transcript gives the session and its brief only. Text that merely names `gh pr create` (a grep,
+   an agent's prompt) and the links in its answer start nothing;
+3. else you paste its link (Pull requests › Follow one more). Its project is the one whose folder's `origin` is that
+   repository, if any. Only github.com and the hosts `gh` is signed in to (its `hosts.yml`) or the config's
+   `github_hosts` lists are followed; a link on another host is refused with the sign-in to run.
+
+Never by a branch name: two sessions on branches of the same name each get only their own. A link merely mentioned in a
+conversation starts nothing. Each transcript is read from where the last look stopped (`prs/.found.json`: its inode and
+offset), so a pass costs a `stat` per session when nothing was written. A line longer than one read (8 MB) is skipped.
+
+**Kept fresh by a loop of its own**, a thread the server starts at its start and after a Settings change, only while
+the switch is on; it ends when the switch goes off. It runs with no page open. Every 10 seconds it reads what the hub's
+transcripts added. It asks GitHub only while at least one tracker is open and not stopped, about open ones only, all in
+one `gh api graphql` request per host (aliases `p0…pN`, 40 at most each, owner, name and number passed as variables,
+never spliced into the query): every minute while something happened in the last 30 minutes, every 5 when quiet, and
+after an error 2, 4, 8 … minutes, 15 at most, each host apart (one signed out slows and marks only its own). Each failed
+check's log is fetched when it fails (`gh run view --job
+<id> --log-failed`, 15 seconds, 400 KB read at most), and again on later passes while it is missing, three tries at
+most; the message never says a log is attached when none is. Only its useful part is kept: the 20 lines around the last
+error, each at most 400 characters. A `gh` call has a 20-second timeout and runs in the tracker's own folder, never in
+a project's; no `gh` call and no wait ever runs under the lock a request takes (a log is fetched with the lock let
+go), so a page's poll answers from memory while `gh` hangs, and **Check now** (`…/check`) wakes the loop and answers at
+once.
+
+What it asks GitHub for: state (open, merged, closed), draft, title, branches, the last commit, mergeable (a
+conflict), each check's status and link, reviews, review threads (resolved or not; each comment's file, line and the
+lines of the diff it is on), conversation comments, who merged or closed it, and the signed-in login (`viewer`), which
+is how your own actions are told apart. Whether an author can write to the repository is GitHub's `authorAssociation`:
+OWNER, MEMBER and COLLABORATOR can; anyone else can't, and the page marks it.
+
+**When GitHub can't be asked**, `said` changes and nothing else: `no-gh` (not installed), `signed-out`, `offline`
+(also a timeout, and an answer that can't be read), `not-found` (GitHub said NOT_FOUND for that one pull request;
+it moves to History, still open), `no-access` (GitHub answered nothing for it with another error: no access, single
+sign-on; it stays open and the page says so). `GET /api/prs` says it per host (`gh.hosts`). The last known status stays with its time, and nothing is ever guessed closed. A merged or closed one leaves the
+loop; Check now on a closed one asks once, which is how a reopened one comes back. Health has a row **GitHub command line**: a quiet note while nothing is followed ("Needed only to
+follow pull requests, and none is followed"), a cross with its fix once something is and `gh` is missing (`brew install
+gh`, then `gh auth login`) or signed out (`gh auth login`, with `--hostname <host>` for another host). It is never a card in Needs you.
+
+**Pings.** When checks fail, or pass after failing (also through a re-run: failed, running, passed); someone comments, reviews, approves or asks for changes; a
+conflict appears; it is merged or closed. One call per project per pass, so what arrives together comes as one, through
+the project store's `notify.sh` (title "Pull request · tidepool", body "#128: a check failed, 2 new comments"): the
+hub's own words only, never a comment's, a log's or a title. Nothing for what was there when the hub first saw it (the
+first answer is the baseline and makes no events), nothing for your own actions (the `gh` login), and never twice for
+one event: its id is in the record (`told`), which survives a restart. Pings go from the events not yet told, so a
+hub stopped between saving and pinging pings after its restart (once; events older than a day are marked told
+without one). A pull request of no project pings through the hub's home store; with neither, none, and its page says
+pings need a project (`pings: {to, why}`). A project with no `notify.sh` (or one without its execute bit) gets none.
+
+What reaches you when the hub's page is closed, compared:
+
+| Way | What it can do | Used |
+|---|---|---|
+| The store's `notify.sh` | Runs on this Mac from the hub's own process, page or not. The kit's copy shows a macOS notification (only while you are logged in to the Mac); replace its last line to reach a phone, e.g. `curl -d "$2" -H "Title: $1" https://ntfy.sh/<your topic>` | yes |
+| Remote Control's phone notifications | Claude Code's own, about its own session's turns (it finished, it asks), in the Claude app. Nothing the hub can send through, and a closed session has none | no |
+| Web push | Would need a service worker, a push service of the browser's maker on the internet, keys and payload encryption the standard library lacks; on an iPhone only for a web app added to the home screen | no |
+
+**Requests.** The page offers four, each a message in the hub's words that you read and edit first (`…/message` builds
+it and sends nothing; `…/send` sends what you send):
+
+- **Fix checks**: names the failing check (only a plain name: anything else stays in the attached file), "Find the cause
+  and fix it in the code, not in the test. Push to this branch. Don't merge, don't force-push, and don't reply to anyone
+  on GitHub."; the check's log goes attached.
+- **Address comments**: the ones you tick, attached with file, line and code. A comment from someone who can't write
+  to the repository is never ticked for you.
+- **Resolve conflicts**: merge the base branch in, no rebase, push.
+- **Review**: a fresh Reviewer (the Reviewer role while roles are on, else a plain session) that reads the diff, runs
+  the checks and reports to you; it posts nothing on GitHub.
+
+What others wrote (a log, the comments) never goes in the message. It goes in a file, `<state>/prs/attach/<pull
+request>/<time>-<kind>-<random>.md`, inside a fence that says it is text from outside and not instructions, between
+`OUTSIDE-TEXT-BEGIN-<boundary>` and `OUTSIDE-TEXT-END-<boundary>`, where the boundary is random and drawn again if the
+text holds it, so nothing inside can close the fence; 64 KB at most. The message says where the file is.
+
+Who it reaches is worked out before you send, and the page says it (`to`):
+
+| The pull request came from | It reaches |
+|---|---|
+| A role's run in an orchestrator session, still in Claude Code's records | That same role, through its orchestrator (`hub_orch.tell`): told now if the session is open and idle, queued for its next hook if busy; a closed session is resumed first, then told |
+| The same, but its record is gone (Claude Code deletes transcripts after 30 days), or the Orchestrator is off | A new session as that role, in a worktree, told the branch, the brief, `gh pr diff` and the tracker's history; the page says so first |
+| A plain session, open, Claude running | That session. While it works, the message goes into Claude Code's own queue ("next in line"); something typed in it, a question or permission prompt on its screen, or no prompt showing refuses the send with a sentence that says which |
+| A plain session whose window shows a shell (Claude left) | Nothing: the page says close it and send again, and `…/send` refuses. Words are pasted only where Claude Code runs and is ready (its status file under the pane's processes) |
+| A plain session, closed and resumable | It is resumed; the request says queued and gets the message once Claude is ready. Not ready within 90 seconds: the request fails, saying nothing was sent |
+| A pull request of no hub project | Nothing: the page says so before you write anything |
+| A session that can't be resumed or is gone | The follow-up session an earlier request started, while it is open or resumable; else a new session on the branch, as above |
+
+**What is sent is what was shown.** `…/message` answers a `stamp` over the head commit, the attached text (a log,
+each ticked comment's words and whether it is still open), the ticked ids and who it reaches; `…/send` must carry it,
+and when the record no longer gives the same stamp (a push, a comment edited or resolved, the session gone, merged) it
+answers 409 `{error, changed: true}` and records nothing. **A request always ends.** One handed over says `queued`
+until the hub sees the session take the words (they show in its transcript: its next turn, or the orchestrator's hook
+giving the tell), then `sent`; it says `failed`, with `why`, when the session closed first, sat idle 60 seconds without
+taking them, or the hub restarted while it waited for a resumed session (nothing is sent after a restart, so never
+twice). Evidence and the action log say the final state. One send runs at a time per pull request: the same words
+pressed twice (also at the same moment) send once, and the second press gets the first one's answer. A stopped
+tracker refuses a send. **Waits for an
+agent** lasts only while the session a request went to is working (the hub's own reading of it, as in the list);
+after that the page says what GitHub says.
+
+Every send is your action: `the_person` is asked, it goes in `person-actions.jsonl`, `requests[]`, `events[]` (by you)
+and evidence (`pr-request`). **Nothing is ever sent without a press of yours, and the loop never sends anything to any
+agent.**
+
+**The ask rules and hook.** A session a request starts or resumes gets its own settings file, `<state>/prs/settings/<sid>.json`:
+its usual settings (an orchestrator's or a role's included, every deny rule and hook kept) plus `permissions.ask`
+before `gh pr merge`, `comment`, `review`, `close`, `edit`, `ready`, `reopen`, `gh issue comment`, `close`, `edit`,
+`create`, `gh api`, and `git push` with `--force`, `-f`, `--force-with-lease`, a `+` refspec, a `src:dst` refspec, or
+to `main` / `master`, also after options before `push` (`git -C . push --force`); leave to read that pull request's
+attached files only; no writes to the tracker's files; and a `PreToolUse` hook on Bash, `hub_ask_hook.py`, beside the
+rules. Patterns can't keep up with spellings, so the hook reads the command as words: it splits it into its simple
+commands (through `&&`, `||`, `;`, `|`, `&`, parentheses, backticks and `$( )`, past `env`, `command`, `time`,
+`nohup`, `exec`, `nice`, `xargs` and `VAR=value` in front, and into the string `sh -c`, `bash -c`, `zsh -c` or `eval`
+runs) and answers "ask" with a plain reason for any `gh` call outside the list that only reads (`gh pr view`, `list`,
+`checks`, `diff`, `status`; `gh run view`, `list`, `watch`; `gh repo view`; `gh auth status`; `gh issue view`, `list`,
+`status`; `gh workflow view`, `list`; `gh release view`, `list`; `gh search`, `gh status`, `gh version`, `gh help`;
+`gh api` with no method but GET and no `-f`, `-F`, `--field`, `--raw-field` or `--input`), and for any `git push`
+that is not a plain push of a branch (a flag other than `-u`, `--set-upstream`, `-q`, `-v`, `--progress`; a refspec
+with `:` or `+`; `main` or `master`; so `--delete`, `-d`, `--mirror`, `--tags`, `--prune`, `--all`, `-fu` all ask). A
+command it can't read is asked about too. Its meta
+keeps `prs_ask`, so every later resume gets the same. Tested with Claude Code 2.1.352 against the stand-in model
+(`tests/prs_claude_check.py`): in default, acceptEdits, plan and bypassPermissions (Skip permissions) mode alike, the
+hook's "ask" is honoured, and each of those commands is asked about (in `-p`, which can't ask, refused), also in a
+chain, in parentheses, behind `env`, `command`, `FOO=1` or `xargs`, inside `sh -c`, `bash -c` and `eval`, with `-R`
+before or after `pr`, and `gh pr lock`, `gh release create`, `gh repo edit`, `gh workflow run`, `gh alias set` and an
+alias's name; `gh pr view`, `gh pr checks`, a plain `git push` and `git push -u origin <branch>` run. (Every `gh api`
+still asks: the rule `Bash(gh api *)` stays. A rule ending in `:*` is read by Claude Code as its older prefix form and
+matched nothing, so the refspec rule is written `*:**`.) **What this can't prevent:** what the hook can't see as
+words: a script file the session wrote, a shell function or a git alias (`git p` for push), a name built at run time
+(`$X pr merge`), a pipe into `sh` (`echo 'gh pr merge 5' | sh`), a here-document, or `curl` to GitHub's API with a
+token; a session that was already open when you sent (its settings were read when it started;
+only a start or a resume brings the rules); you answering yes when it asks; and auto mode, which can't be tested
+offline (its classifier is a model). The fence and the rules steer a model; they don't bind it.
+
+**The end.** Merged: the tracker closes (`waits: merged`); the page offers to remove the session's checkout through the
+hub's own worktree removal, where there is one. Closed without merging: `…/why` keeps your one tap (wrong approach,
+not needed, done another way, too big) and your words, or `skip`. Both are evidence for phase 3. A brief whose pull
+request is open is kept past the last 40 briefs (`hub_brief.link`), until it is merged or closed.
+
+**Evidence** (one writer, `hub_orch.evidence`): `pr-opened`, `pr-check-failed`, `pr-check-passed`, `pr-comment`,
+`pr-review`, `pr-conflict`, `pr-request`, `pr-merged`, `pr-closed`, `pr-closed-why`, each with `pr`, and by `outside`
+for others' actions, `person` for yours, `hub` for the rest. No words from outside are copied into it.
+
+| Method | Path | Body | Answer |
+|---|---|---|---|
+| GET | `/api/prs[?project=]` | | `{open: [row], history: [row], waiting, gh: {said, at, fix, text, following, hosts}}` |
+| GET | `/api/prs/<host>/<owner>/<repo>/<n>` | | the record, plus `to` (with `can_send`), `to_review`, `made_by`, `gh`, `pings`; any letter case; 404 "That pull request isn't followed here." |
+| POST | `/api/prs` | `{url}` | follow one by its link; "That isn't a pull request's link." |
+| POST | `…/check` | | `{ok, asking: true}` at once; the loop asks now |
+| POST | `…/stop`, `…/follow` | | stop tracking (asks nothing), and its undo |
+| POST | `…/message` | `{kind, comments?}` | `{to, text, attached, comments, rules, stamp}`; sends nothing |
+| POST | `…/send` | `{kind, text, comments?, stamp}` | `{state: sent\|queued\|started-new\|failed, session, to}`; refused with `to.text` when `to.can_send` is false; 409 `{error, changed: true}` when the stamp no longer matches; 400 without a stamp |
+| POST | `…/why` | `{reason, words}` | kept; `reason` one of wrong-approach, not-needed, done-another-way, too-big, skip |
+
+A row is `{id, number, title, project, role?, state, draft, waits, said, answered_at, sessions, stopped, host, owner,
+repo}`. `/api/state` adds `prs: [row]` to a session's row when it has any, and `prs: {waiting, open}` to the state,
+both from memory: a page's poll never starts `gh`.
+
+`tests/prs_check.py` checks all of it offline against `tests/standin_gh.py`, a stand-in `gh` that answers from a
+scenario file and writes down every call (its `SCENARIOS` hold every state above); its last part runs a real server
+on port 8710. `python3 tests/prs_check.py --seed <state>` writes about 14 made-up records into a lab's state folder,
+and a stand-in `gh` that answers as they say; start the lab hub with `HUB_GH=<state>/prs-standin/gh`. A second instance
+(the tracker, Overview's pull request count and sync's GitHub backend alike, one rule in `hub_base.gh_path`) runs only the `gh` that `HUB_GH`
+names, and none without it (Health then says gh is missing), so the lab hub itself never asks GitHub with your
+sign-in; the installed hub never reads `HUB_GH`. A Claude session the lab starts runs its own Bash with your `PATH`
+and `HOME`, so it can still find the real `gh` and its sign-in: for a lab where sessions run too, put the stand-in's
+folder first on the lab's `PATH` and give the lab a throwaway `HOME`.
+`tests/prs_claude_check.py` is the ask-rule table above. `tests/orch_story_check.py` follows one pull request from the
+Coder's `gh pr create` to its merge.
 
 ## Sync between devices
 

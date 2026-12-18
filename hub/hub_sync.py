@@ -54,7 +54,7 @@ REVOKE = {"github": "Sign the removed device out of GitHub too: on it run gh aut
 
 
 def tool(name: str) -> str | None:
-    return shutil.which(name, path=ENV["PATH"])
+    return __import__("hub_base").gh_path() if name == "gh" else shutil.which(name, path=ENV["PATH"])  # gh: one rule (a second instance runs only HUB_GH's)
 
 
 class Rejected(Exception):

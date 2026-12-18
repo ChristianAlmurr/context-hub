@@ -66,7 +66,8 @@ def _git(folder: str, *args) -> str:
 
 
 def _gh_bin():
-    return shutil.which("gh", path=ENV.get("PATH"))
+    import hub_base
+    return hub_base.gh_path()  # a second instance runs only HUB_GH's gh
 
 
 def _ask_gh(key, folder: str, branch: str):

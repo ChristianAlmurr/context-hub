@@ -1378,7 +1378,8 @@ try:
     # ══ evidence: every kind, the contract's shape ══
     rows = evidence()
     kinds = {r["kind"] for r in rows}
-    check("evidence: every phase 1 kind was written", kinds == set(hub_orch.KINDS), sorted(set(hub_orch.KINDS) - kinds))
+    phase1 = {k for k in hub_orch.KINDS if not k.startswith("pr-")}  # the pr- kinds are the tracker's (prs_check.py writes them)
+    check("evidence: every phase 1 kind was written", kinds == phase1, sorted(phase1 - kinds))
     allowed = {"at", "kind", "project", "session", "brief", "role", "version", "step", "run", "pr", "by", "text", "more"}
     check("evidence: every line has the contract's keys only, at/kind/project/session/by always, by one of person/hub/reviewer/outside",
           all(set(r) <= allowed and {"at", "kind", "project", "session", "by"} <= set(r) and r["by"] in hub_orch.BY for r in rows), [r for r in rows if not set(r) <= allowed][:2])
