@@ -179,7 +179,9 @@ try:
     out = io.StringIO()
     with redirect_stdout(out):
         hub_settings.cli_check()
-    check("server.py --check prints the row", "✓ Helpers in worktrees: They reach memory and start from your commit. Proven with Claude Code 2.1.351." in out.getvalue(), out.getvalue())
+    # the row's second half depends on which Claude Code this Mac has today, so only the proven version is asked for
+    printed = [line for line in out.getvalue().splitlines() if line.strip().startswith("✓ Helpers in worktrees: ")]
+    check("server.py --check prints the row", len(printed) == 1 and "Proven with Claude Code 2.1.351" in printed[0], out.getvalue())
     # states only a person can put right: named, and no sync offered for them
     tree = projects / "notes" / ".claude" / "worktrees" / "agent-x"
     os.unlink(tree / "memory")
