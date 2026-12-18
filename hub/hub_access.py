@@ -20,9 +20,19 @@ Kept, in <state>/access/ (a protected place for orchestrator sessions, hub_shell
                   Mac, three wrong codes, too many, the hub restarted, or paired), with the browser's own short name;
                   and a line when the device list or the switch was changed outside the hub. Never a code.
 
+  devices.json.hub  the hub's own copy of devices.json, with a MAC made with hub_roles' key (<state>/roles-key, which
+                  sessions are denied). Written beside each of its own writes.
+
 The running hub's memory is the authority for the device list and the switch: the file is read once, at start, and a
-file changed outside the hub while it runs is put back at its next look, with a line in attempts.jsonl. Across a
-restart the file is believed (README, Access, says so).
+file changed outside the hub while it runs is put back at its next look, with a line in attempts.jsonl. At start the
+file is believed only if it is the copy the hub marked; one that isn't is put aside (devices.json.damaged-<time>) and
+the marked copy put back, with the same line. With no marked copy either (or a file that can't be read), the
+protection is off with no device paired, and Home and the section say so loudly until he pairs (_rec["damaged"]).
+A program running as him can read the key and mark a file of its own (README, Access, says so).
+
+Pairing again after codes that went nowhere waits: after three requests in a row that ended without a pairing, the
+next waits ten minutes, then twice as long each time, to a day at most, and a code takes one wrong try meanwhile. A
+pairing ends it. So a year of guessing alone stays under one chance in a thousand (tests/access_check.py works it out).
 
 Codes live in memory only: a pending pairing is gone when the hub restarts (and recorded as such). A code from the Mac
 is shown on the Mac's screen and nowhere else: /usr/bin/osascript, with the script on its standard input (never in
@@ -40,11 +50,13 @@ ATTEMPTS = DIR / "attempts.jsonl"
 COOKIE = "hub_device"
 COOKIE_AGE = 31536000            # a year, renewed on use at most daily
 RENEW_EVERY = 86400
-USED_EVERY = 600                 # how often a device's last use is written down
+USED_EVERY = 60                  # a read writes a device's last use down once a minute at most; a write, every time
 CODE_LIFE = 120                  # seconds a code works
 WRONG_LIMIT = 3                  # wrong codes that cancel one
 COOL_DOWN = 60                   # after three wrong codes, no new code from the Mac for a minute
 START_LIMIT, START_WINDOW = 5, 600
+LOCK_AFTER, LOCK_FIRST, LOCK_MOST = 3, 600, 86400   # requests in a row that went nowhere; the first wait; the longest
+FAILED = {"three-wrong", "wrong", "ran-out", "cancelled", "not-me", "replaced", "restart"}
 UNDO_LIFE = 10
 NAME_MOST = 40
 SECURE = False                   # server.py sets it: the hub's origin is https (Tailscale Serve)
@@ -54,12 +66,13 @@ BOOKKEEPING = {("POST", "reads"), ("POST", "settings/seen"), ("POST", "settings/
 # The pairing routes: an unpaired browser is the one that calls them. Each has its own proof (a code, a pairing id, an
 # undo token) or does nothing but withdraw a code.
 OPEN = {"access/pair/start", "access/pair/finish", "access/pair/cancel"}
-SIGNALS = {"ran-out", "cancelled", "not-me", "three-wrong", "too-many", "replaced", "restart"}
+SIGNALS = {"ran-out", "cancelled", "not-me", "three-wrong", "wrong", "too-many", "replaced", "restart"}
+MARKED = DIR / "devices.json.hub"
 _ID = re.compile(r"[0-9a-f]{16}")
 _SECRET = re.compile(r"[A-Za-z0-9_-]{43}")
 
 _lock = threading.RLock()
-_rec = None          # {"on", "devices": [...], "seen"}: the authority while the hub runs
+_rec = None          # {"on", "devices": [...], "seen", "dismissed", "damaged"}: the authority while the hub runs
 _stamp = None        # devices.json as this hub last wrote or read it: (mtime_ns, size, ino) or None
 _attempts = None     # the folded attempts, newest last
 _pending = {}        # pairing id -> a code from the Mac
@@ -110,24 +123,76 @@ def _file_stamp():
         return None
 
 
+def _num(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value != value:
+        raise TypeError("not a number")
+    return float(value)
+
+
 def _clean_rec(raw):
-    out = {"on": False, "devices": [], "seen": 0.0, "dismissed": 0.0}
-    if not isinstance(raw, dict):
-        return out
+    """The record as the hub keeps it. A device that isn't whole is dropped (out["dropped"] counts them); the rest of
+    the file still counts. None when the file isn't a record at all."""
+    if not isinstance(raw, dict) or not isinstance(raw.get("devices", []), list):
+        return None
+    out = {"on": False, "devices": [], "seen": 0.0, "dismissed": 0.0, "damaged": None, "dropped": 0}
     for d in raw.get("devices") or []:
-        if isinstance(d, dict) and isinstance(d.get("id"), str) and _ID.fullmatch(d["id"]) and isinstance(d.get("salt"), str) and isinstance(d.get("hash"), str):
-            out["devices"].append({"id": d["id"], "name": str(d.get("name") or "A browser")[:NAME_MOST], "claim": str(d.get("claim") or "")[:NAME_MOST],
-                                   "salt": d["salt"], "hash": d["hash"], "paired_at": float(d.get("paired_at") or 0), "used_at": float(d.get("used_at") or 0),
-                                   "renewed": float(d.get("renewed") or 0)})
-    out["on"] = bool(raw.get("on")) and bool(out["devices"])
+        try:
+            if not (isinstance(d, dict) and isinstance(d.get("id"), str) and _ID.fullmatch(d["id"]) and isinstance(d.get("salt"), str) and isinstance(d.get("hash"), str)
+                    and re.fullmatch(r"[0-9a-f]{64}", d["hash"]) and isinstance(d.get("name", ""), str) and isinstance(d.get("claim", ""), str)):
+                raise TypeError("not a device")
+            out["devices"].append({"id": d["id"], "name": (d.get("name") or "A browser")[:NAME_MOST], "claim": (d.get("claim") or "")[:NAME_MOST],
+                                   "salt": d["salt"], "hash": d["hash"], "paired_at": _num(d.get("paired_at", 0)), "used_at": _num(d.get("used_at", 0)),
+                                   "renewed": _num(d.get("renewed", 0))})
+        except (TypeError, ValueError):
+            out["dropped"] += 1
+    out["on"] = raw.get("on") is True and bool(out["devices"])
     for mark in ("seen", "dismissed"):  # Home's row goes once seen; the section's line once he says "That was me"
-        out[mark] = float(raw.get(mark) or 0) if isinstance(raw.get(mark), (int, float)) else 0.0
+        out[mark] = float(raw.get(mark) or 0) if isinstance(raw.get(mark), (int, float)) and not isinstance(raw.get(mark), bool) else 0.0
+    damaged = raw.get("damaged")
+    if isinstance(damaged, dict) and damaged.get("what") in ("unreadable", "unmarked", "records") and isinstance(damaged.get("at"), (int, float)):
+        out["damaged"] = {"what": damaged["what"], "at": float(damaged["at"]), "n": int(damaged.get("n") or 0) if isinstance(damaged.get("n"), int) else 0}
     return out
+
+
+def _empty():
+    return {"on": False, "devices": [], "seen": 0.0, "dismissed": 0.0, "damaged": None, "dropped": 0}
+
+
+# ── the hub's mark on its own file ──
+def _key():
+    import hub_roles  # its key: <state>/roles-key, made once, denied to sessions (hub_data.prepare)
+    return hub_roles._key(make=True)
+
+
+def _mark(data: bytes) -> str:
+    return hmac.new(_key(), b"context-hub devices\0" + data, hashlib.sha256).hexdigest()
+
+
+def _marked_copy():
+    """The text of devices.json as the hub last wrote it, when its mark holds; else None."""
+    try:
+        held = json.loads(MARKED.read_text())
+        text = held["devices"]
+        if isinstance(text, str) and isinstance(held.get("mark"), str) and hmac.compare_digest(held["mark"], _mark(text.encode())):
+            return text
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        pass
+    return None
+
+
+def _aside(why):
+    """The file as it was, kept beside for him to look at: devices.json.damaged-<time>."""
+    try:
+        os.replace(DEVICES, DEVICES.with_name(f"devices.json.{why}-{time.strftime('%Y%m%d-%H%M%S', time.localtime(_now()))}"))
+    except OSError:
+        pass
 
 
 def _save():
     global _stamp
-    _write(DEVICES, json.dumps(_rec, indent=1) + "\n")
+    text = json.dumps({k: v for k, v in _rec.items() if k != "dropped"}, indent=1) + "\n"
+    _write(MARKED, json.dumps({"mark": _mark(text.encode()), "devices": text}) + "\n")
+    _write(DEVICES, text)
     _stamp = _file_stamp()
 
 
@@ -137,15 +202,52 @@ def _load():
     global _rec, _stamp, _attempts
     if _rec is not None:
         return
-    try:
-        raw = json.loads(DEVICES.read_text())
-    except (OSError, ValueError):
-        raw = None
-    _rec, _stamp = _clean_rec(raw), _file_stamp()
     _attempts = _fold()
+    try:
+        text = DEVICES.read_text()
+    except FileNotFoundError:
+        text = None
+    except (OSError, ValueError):
+        text = ""
+    marked, now, line = _marked_copy(), _now(), None
+    if text is not None and marked is not None and text == marked:
+        rec = _clean_rec(_parse(text))
+    elif marked is not None:  # changed (or deleted) while the hub was stopped: its own copy back, and the line
+        if text is not None:
+            _aside("damaged")
+        rec, line = _clean_rec(_parse(marked)), "devices"
+        if rec is not None and text:
+            was = _clean_rec(_parse(text))
+            if was is not None and sorted(map(str, was["devices"])) == sorted(map(str, rec["devices"])) and was["on"] != rec["on"]:
+                line = "switch"
+    elif text is None and not any(a.get("how") == "paired" for a in _attempts):
+        rec = _empty()  # never paired: nothing to say
+    else:  # nothing the hub marked: no device is believed, so the protection is off, and that is said loudly
+        if text is not None:
+            _aside("damaged")
+        rec = _empty()
+        rec["damaged"] = {"what": "unreadable" if text is None or _clean_rec(_parse(text)) is None else "unmarked", "at": now, "n": 0}
+    if rec is None:
+        rec = _empty()
+        rec["damaged"] = {"what": "unreadable", "at": now, "n": 0}
+    if rec.get("dropped"):
+        rec["damaged"] = {"what": "records", "at": now, "n": rec["dropped"]}
+    _rec = rec
+    if line or (rec.get("damaged") and rec["damaged"]["at"] == now):
+        _save()  # put back, or the loud line kept for the next start too: both marked as the hub's
+    _stamp = _file_stamp()
+    if line:
+        _append({"ref": secrets.token_hex(4), "at": now, "outside": line})
     for a in _attempts:
         if not a.get("how"):
-            _append({"ref": a["ref"], "end": "restart", "ended": _now()})
+            _append({"ref": a["ref"], "end": "restart", "ended": now})
+
+
+def _parse(text):
+    try:
+        return json.loads(text or "")
+    except ValueError:
+        return None
 
 
 def _fold():
@@ -158,19 +260,27 @@ def _fold():
     for line in lines:
         try:
             row = json.loads(line)
-        except ValueError:
-            continue
-        if not isinstance(row, dict):
-            continue
-        if row.get("outside"):
-            out.append({"ref": row.get("ref") or secrets.token_hex(4), "at": float(row.get("at") or 0), "how": "outside", "what": str(row["outside"])})
-        elif row.get("ref") and row.get("start"):
-            entry = {"ref": row["ref"], "at": float(row.get("at") or 0), "kind": row.get("kind") or "mac", "claim": str(row.get("claim") or "")[:60], "how": "", "wrong": 0, "ended": 0.0}
-            by[row["ref"]] = entry
-            out.append(entry)
-        elif row.get("ref") and row.get("end") and row["ref"] in by:
-            by[row["ref"]].update(how=str(row["end"]), wrong=int(row.get("wrong") or 0), ended=float(row.get("ended") or 0))
+            if isinstance(row, dict):
+                _fold_row(row, by, out)
+        except (ValueError, TypeError, AttributeError):
+            continue  # a line the hub didn't write as it is: left out
     return out
+
+
+def _fold_row(row, by, out):
+    if row.get("ref") is not None and not isinstance(row["ref"], str):
+        raise TypeError("ref")
+    if row.get("outside"):
+        out.append({"ref": row.get("ref") or secrets.token_hex(4), "at": _num(row.get("at", 0)), "how": "outside", "what": str(row["outside"])})
+    elif row.get("ref") and row.get("start"):
+        entry = {"ref": row["ref"], "at": _num(row.get("at", 0)), "kind": "code" if row.get("kind") == "code" else "mac", "claim": str(row.get("claim") or "")[:60], "how": "", "wrong": 0, "ended": 0.0}
+        by[row["ref"]] = entry
+        out.append(entry)
+    elif row.get("ref") and row.get("end") and row["ref"] in by:
+        wrong = row.get("wrong", 0)
+        if isinstance(wrong, bool) or not isinstance(wrong, int):
+            raise TypeError("wrong")
+        by[row["ref"]].update(how=str(row["end"]), wrong=wrong, ended=_num(row.get("ended", 0)))
 
 
 def _append(row):
@@ -204,13 +314,14 @@ def _look():
         raw = json.loads(DEVICES.read_text())
     except (OSError, ValueError):
         raw = {"broken": True}
-    disk = _clean_rec(raw)
+    disk = _clean_rec(raw) or _empty()
     shape = lambda r: sorted((d["id"], d["salt"], d["hash"], d["name"]) for d in r["devices"])
-    lists = shape(disk) != shape(_rec) or (isinstance(raw, dict) and raw.get("broken")) or (raw is None)
-    switch = bool(isinstance(raw, dict) and raw.get("on")) != _rec["on"]
+    broken = not isinstance(raw, dict) or bool(raw.get("broken")) or disk.get("dropped")
+    lists = shape(disk) != shape(_rec) or broken
+    switch = bool(isinstance(raw, dict) and raw.get("on") is True) != _rec["on"]
     _save()
     now = _now()
-    if lists and (_rec["devices"] or disk["devices"] or (isinstance(raw, dict) and raw.get("broken"))):
+    if lists and (_rec["devices"] or disk["devices"] or broken):
         _append({"ref": secrets.token_hex(4), "at": now, "outside": "devices"})
     if switch:
         _append({"ref": secrets.token_hex(4), "at": now, "outside": "switch"})
@@ -259,31 +370,44 @@ def _cookie_header(value, age=COOKIE_AGE):
     return f"Set-Cookie: {COOKIE}={value}; Path=/; HttpOnly; SameSite=Strict; Max-Age={age}{'; Secure' if SECURE else ''}\r\n"
 
 
-def _cookie(headers):
+def _cookies(headers):
+    """Every hub_device value the request carries (a browser sends one per path and host it was set for, in any order)."""
+    out = []
     for part in str(headers.get("cookie", "")).split(";"):
         key, _, value = part.strip().partition("=")
         if key == COOKIE:
-            return value
-    return ""
+            out.append(value)
+    return out[:8]
 
 
-def device_of(headers):
-    """(the paired device this request comes from, or None; a Set-Cookie line when the cookie is due its renewal)."""
+def _match(raw):
+    did, _, secret = raw.partition(".")
+    if not (_ID.fullmatch(did) and _SECRET.fullmatch(secret)):
+        return None
+    found = next((d for d in _rec["devices"] if d["id"] == did), None)
+    want = found["hash"] if found else "0" * 64
+    got = _digest(found["salt"] if found else "x", secret)
+    return found if hmac.compare_digest(got, want) and found else None
+
+
+def device_of(headers, write=False):
+    """(the paired device this request comes from, or None; a Set-Cookie line when the cookie is due its renewal).
+    Any of the request's hub_device values that is valid counts. A write marks the device used at once; a read, once
+    a minute at most."""
     with _lock:
         _load()
         if not _rec["devices"]:
             return None, ""
-        raw = _cookie(headers)
-        did, _, secret = raw.partition(".")
-        if not (_ID.fullmatch(did) and _SECRET.fullmatch(secret)):
-            return None, ""
-        found = next((d for d in _rec["devices"] if d["id"] == did), None)
-        want = found["hash"] if found else "0" * 64
-        got = _digest(found["salt"] if found else "x", secret)
-        if not hmac.compare_digest(got, want) or not found:
+        raw, found = "", None
+        for value in _cookies(headers):
+            found = _match(value)
+            if found:
+                raw = value
+                break
+        if not found:
             return None, ""
         now, renew, dirty = _now(), "", False
-        if now - found["used_at"] > USED_EVERY:
+        if write or now - found["used_at"] > USED_EVERY:
             found["used_at"], dirty = now, True
         if now - found["renewed"] > RENEW_EVERY:
             found["renewed"], renew, dirty = now, _cookie_header(raw), True
@@ -313,8 +437,12 @@ def refuses(method, parts, device):
 
 def gate(method, parts, headers):
     """server.py's one call per API request: (the paired device or None, a renewal Set-Cookie line, the refusal or None)."""
-    device, renew = device_of(headers)
+    device, renew = device_of(headers, write=method not in ("GET", "HEAD") and not _bookkeeping(method, parts))
     return device, renew, refuses(method, parts, device)
+
+
+def _bookkeeping(method, parts):
+    return (method, "/".join(parts[1:])) in BOOKKEEPING
 
 
 def watch_only(headers) -> bool:
@@ -477,6 +605,33 @@ def _close(entry):
                 pass
 
 
+def _streak():
+    """(how many requests for a code from the Mac in a row went nowhere, when the last of them ended). A pairing, by
+    either way, ends the run."""
+    n, last = 0, 0.0
+    for a in reversed(_attempts):
+        if a.get("how") == "paired":
+            break
+        if a.get("kind") == "mac" and a.get("how") in FAILED:
+            n += 1
+            last = max(last, a.get("ended") or a.get("at") or 0)
+    return n, last
+
+
+def _wait_until():
+    """When a new code may be asked for after a run of requests that went nowhere: 0 when it may now."""
+    n, last = _streak()
+    if n < LOCK_AFTER:
+        return 0.0
+    return last + min(LOCK_MOST, LOCK_FIRST * 2 ** min(n - LOCK_AFTER, 20))
+
+
+def _when(at):
+    """14:12 today, else 19 Dec, 14:12."""
+    same = time.strftime("%Y%m%d", time.localtime(at)) == time.strftime("%Y%m%d", time.localtime(_now()))
+    return _hhmm(at) if same else time.strftime("%-d %b, %H:%M", time.localtime(at))
+
+
 def _dialog_up():
     return any(e.get("proc") is not None and e["proc"].poll() is None for e in _pending.values())
 
@@ -491,6 +646,13 @@ def start(body, ua):
     claim = short_ua(ua)
     if now < _cool_until:
         raise _Refusal(f"Three wrong codes, so no new code until {_hhmm(_cool_until)}.", "429 Too Many Requests", again_at=_cool_until)
+    wait = _wait_until()
+    if now < wait:
+        ref = secrets.token_hex(6)
+        _append({"ref": ref, "start": True, "at": now, "kind": "mac", "claim": claim})
+        _append({"ref": ref, "end": "too-many", "ended": now})
+        n, _ = _streak()
+        raise _Refusal(f"{n} requests in a row ended without a pairing, so no new code until {_when(wait)}.", "429 Too Many Requests", again_at=wait, waits=True)
     if _starts_since(now - START_WINDOW) >= START_LIMIT:
         firsts = sorted(a["at"] for a in _attempts if a.get("kind") == "mac" and a.get("at", 0) >= now - START_WINDOW and a.get("how") != "too-many")
         again = (firsts[-START_LIMIT] if len(firsts) >= START_LIMIT else now) + START_WINDOW
@@ -501,7 +663,8 @@ def start(body, ua):
     for old in list(_pending.values()):
         _end(old, "replaced")
     pairing = secrets.token_urlsafe(18)
-    entry = {"id": pairing, "ref": secrets.token_hex(6), "kind": "mac", "code": _code(), "at": now, "until": now + CODE_LIFE, "wrong": 0, "claim": claim, "proc": None}
+    most = 1 if _streak()[0] >= LOCK_AFTER else WRONG_LIMIT  # after a run that went nowhere, a code takes one wrong try
+    entry = {"id": pairing, "ref": secrets.token_hex(6), "kind": "mac", "code": _code(), "at": now, "until": now + CODE_LIFE, "wrong": 0, "most": most, "claim": claim, "proc": None}
     if not _show(entry):
         raise _Refusal("The Mac couldn't show the code: its screen is locked or nobody is logged in at it. Unlock it and try again.", "503 Service Unavailable", nodialog=True)
     entry["shown"] = True
@@ -518,9 +681,20 @@ def _why_ended(ended):
         return _Refusal("The request was refused at the Mac. Nothing was paired.", refused=True)
     if state == "three-wrong":
         return _Refusal(f"Three wrong codes, so that code is cancelled. You can ask for a new code at {_hhmm(_cool_until)}.", cancelled=True, again_at=_cool_until)
+    if state == "wrong":
+        return _Refusal(f"That wasn't the code, so it is cancelled. {_again_words()}", cancelled=True, again_at=_again_at())
     if state == "paired":
         return _Refusal("That code was used already.", used=True)
     return _Refusal("That code was cancelled. Nothing was paired.", cancelled=True)
+
+
+def _again_at():
+    return max(_cool_until, _wait_until())
+
+
+def _again_words():
+    at = _again_at()
+    return f"You can ask for a new code at {_when(at)}." if at > _now() else "You can ask for a new code now."
 
 
 def finish(body, ua, device):
@@ -540,6 +714,9 @@ def finish(body, ua, device):
             raise _why_ended(ended) if ended else _Refusal("That code isn't waiting any more. Ask for a new one.", cancelled=True)
         if not hmac.compare_digest(code, entry["code"]):
             entry["wrong"] += 1
+            if entry.get("most", WRONG_LIMIT) == 1:
+                _end(entry, "wrong")
+                raise _Refusal(f"That wasn't the code, so it is cancelled. {_again_words()}", cancelled=True, again_at=_again_at())
             if entry["wrong"] >= WRONG_LIMIT:
                 _cool_until = _now() + COOL_DOWN
                 _end(entry, "three-wrong")
@@ -561,6 +738,8 @@ def finish(body, ua, device):
     _rec["devices"].append({"id": did, "name": name, "claim": short_ua(ua), "salt": salt, "hash": _digest(salt, secret), "paired_at": now, "used_at": now, "renewed": now})
     if first:
         _rec["on"] = True
+    if _rec.get("damaged") and _rec["damaged"]["what"] != "records":
+        _rec["damaged"] = None  # paired again: the loud line has done its work
     _save()
     _end(entry, "paired", name)
     return {"ok": True, "device": _public(_rec["devices"][-1], did), "on": _rec["on"], "first": first}, _cookie_header(f"{did}.{secret}")
@@ -621,7 +800,8 @@ def view(device) -> dict:
     attempts = [{"at": a["at"], "how": a["how"], "kind": a.get("kind", ""), "claim": a.get("claim", ""), "wrong": a.get("wrong", 0), "what": a.get("what", ""),
                  "unseen": a["at"] > seen, "open": a["at"] > _rec["dismissed"]} for a in reversed(_signals())][:50]
     pending = [{"kind": e["kind"], "until": e["until"]} for e in [*_pending.values(), *_gives.values()]]
-    return {"on": _rec["on"], "paired": bool(device), "devices": devices, "attempts": attempts, "pending": pending, "seen": seen, "dismissed": _rec["dismissed"]}
+    return {"on": _rec["on"], "paired": bool(device), "devices": devices, "attempts": attempts, "pending": pending, "seen": seen, "dismissed": _rec["dismissed"],
+            "damaged": _rec.get("damaged"), "waits_until": _wait_until() if _wait_until() > _now() else None}
 
 
 def summary():
@@ -631,10 +811,14 @@ def summary():
         _sweep()
         _look()
         unseen = [a for a in _signals() if a["at"] > _rec["seen"]]
-        if not unseen:
+        damaged = _rec.get("damaged")
+        if not unseen and not damaged:
             return None
-        last = unseen[-1]
-        return {"unseen": len(unseen), "since": unseen[0]["at"], "last": {"at": last["at"], "how": last["how"], "claim": last.get("claim", ""), "what": last.get("what", "")}}
+        out = {"unseen": len(unseen), "since": unseen[0]["at"] if unseen else None, "damaged": damaged, "outside": sum(1 for a in unseen if a["how"] == "outside")}
+        if unseen:
+            last = unseen[-1]
+            out["last"] = {"at": last["at"], "how": last["how"], "claim": last.get("claim", ""), "what": last.get("what", "")}
+        return out
 
 
 def rename(device, did, body):
@@ -689,8 +873,13 @@ def seen(device, body):
     """POST /api/access/attempts/seen {what}: "home" when the section was opened (Home's row goes), "line" for That was
     me (the section's line goes too)."""
     _look()
+    what = (body or {}).get("what")
+    if what == "damaged":  # the loud line, put away from a paired browser
+        _rec["damaged"] = None
+        _save()
+        return view(device)
     _rec["seen"] = _now()
-    if (body or {}).get("what") == "line":
+    if what == "line":
         _rec["dismissed"] = _now()
     _save()
     return view(device)

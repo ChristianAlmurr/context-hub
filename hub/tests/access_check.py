@@ -459,6 +459,15 @@ print(json.dumps([src, why]))
     s, a, _ = call("POST", "/api/access/attempts/seen", {}, cookie=c1)
     s, st, _ = call("GET", "/api/state")
     check("seen (That was me, or the section opened): Home's row goes", st.get("access") is None and not any(x["unseen"] for x in call("GET", "/api/access")[1]["attempts"]), st.get("access"))
+    s, a, _ = call("GET", "/api/access", cookie=c1)
+    check("after three requests in a row that went nowhere, the wait is in GET /api/access (waits_until, ten minutes on)", a.get("waits_until") and a["waits_until"] > time.time() + 500, a.get("waits_until"))
+    s, a, _ = call("POST", "/api/access/pair/code", {}, cookie=c1)
+    GIVEN.add(a.get("code", ""))
+    s, a, h = call("POST", "/api/access/pair/finish", {"code": a.get("code", "")}, ua=phone)
+    cx, _ = cookie_of(h)
+    s, a, _ = call("GET", "/api/access", cookie=c1)
+    check("…a pairing (here with a code from the paired browser) ends the run: no wait", cx and a.get("waits_until") is None, a.get("waits_until"))
+    call("DELETE", f"/api/access/devices/{cx.split('=')[1].split('.')[0]}", cookie=c1)
 
     # ── 8. files changed outside the hub while it runs: put back, and said ──
     devices_file = STATE / "access" / "devices.json"
@@ -553,6 +562,47 @@ print(json.dumps([src, why]))
     check("…the devices and the switch are kept, and the cookie still works", a["paired"] is True and a["on"] is True and len(a["devices"]) == 1, a)
     check("…and the code nobody used is recorded as ended by the restart", a["attempts"][0]["how"] == "restart", a["attempts"][:2])
     check("the switch on after the restart: still refused without the cookie", unpaired(call("POST", "/api/groups", {})))
+    check("the hub keeps its own marked copy beside devices.json (devices.json.hub, 0600)", (STATE / "access" / "devices.json.hub").exists()
+          and oct((STATE / "access" / "devices.json.hub").stat().st_mode & 0o777) == "0o600")
+
+    # ── 9b. across a restart: a file changed while the hub was stopped is put back from its marked copy ──
+    stop(server)
+    held = json.loads(devices_file.read_text())
+    devices_file.write_text(json.dumps({**held, "on": False}))
+    server = serve()
+    wait(lambda: call("GET", "/api/state")[0] == 200, 25)
+    s, a, _ = call("GET", "/api/access", cookie=c1)
+    check("the switch turned off in devices.json while the hub was stopped: put back at start (still on), and said",
+          s == 200 and a["on"] is True and a["attempts"][0]["how"] == "outside" and a["attempts"][0]["what"] == "switch" and unpaired(call("POST", "/api/groups", {})), (s, a.get("on"), a.get("attempts", [])[:1]))
+    check("…the file as it was is kept aside (devices.json.damaged-<time>)", list((STATE / "access").glob("devices.json.damaged-*")), list((STATE / "access").iterdir()))
+
+    # ── 9c. a damaged file with no marked copy: no 500, the protection off, and said loudly until he pairs ──
+    stop(server)
+    devices_file.write_text("{ this isn't JSON")
+    (STATE / "access" / "devices.json.hub").unlink()
+    server = serve()
+    check("devices.json that isn't JSON and no marked copy: the hub starts", bool(wait(lambda: call("GET", "/api/state")[0] == 200, 25)), (ROOT / "server.log").read_text()[-600:])
+    s, a, _ = call("GET", "/api/access", cookie=c1)
+    s2, st, _ = call("GET", "/api/state")
+    check("…GET /api/access: 200, off, no device, damaged (unreadable)", s == 200 and a["on"] is False and a["devices"] == [] and (a.get("damaged") or {}).get("what") == "unreadable", (s, a))
+    check("…/api/state carries it for Home's loud line", s2 == 200 and ((st.get("access") or {}).get("damaged") or {}).get("what") == "unreadable", st.get("access"))
+    check("…nothing is refused for want of a device now (off, said, not silent)", not unpaired(call("POST", "/api/groups", {})))
+    s, a, _ = call("GET", "/api/access")
+    check("…and it stays after another look", (a.get("damaged") or {}).get("what") == "unreadable", a.get("damaged"))
+    # two finishes of one code at once: one pairs, the other is refused
+    mode("")
+    s, a, _ = call("POST", "/api/access/pair/start", {})
+    pairing, code = a.get("pairing"), last_code()
+    answers = []
+    threads = [threading.Thread(target=lambda n=n: answers.append(call("POST", "/api/access/pair/finish", {"pairing": pairing, "code": code, "name": f"Racer {n}"}))) for n in range(6)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    won = [x for x in answers if x[0] == 200]
+    check("six finishes of one code at once: exactly one pairs, the others are refused (used already)", len(won) == 1 and all(x[0] == 409 and x[1].get("used") for x in answers if x[0] != 200), [x[:2] for x in answers])
+    c1, _ = cookie_of(won[0][2]) if won else ("", "")
+    sec1 = c1.split(".")[-1] if c1 else sec1
+    s, a, _ = call("GET", "/api/access", cookie=c1)
+    check("…pairing again puts the loud line away, and the protection is on again", a.get("damaged") is None and a["on"] is True and len(a["devices"]) == 1, (a.get("damaged"), a.get("on")))
 finally:
     stop(server)
     tmux("kill-server")
@@ -582,6 +632,15 @@ os.environ.update({**ENV, "HUB_STATE": str(ROOT / "state2")})
 sys.path.insert(0, str(HUB))
 import hub_base as base
 import hub_access as acc
+_real_show = acc._show
+
+
+def _never_osascript(entry):
+    """No check here ever shows the Mac's real dialog: only the stand-in, or the fake Popen of the osascript check."""
+    if acc._show_command() is None and not getattr(acc.subprocess.Popen, "fake", False):
+        raise SystemExit("access_check would have shown a real dialog: HUB_PAIR_SHOW is missing")
+    return _real_show(entry)
+acc._show = _never_osascript
 clock = [time.time()]
 acc._now = lambda: clock[0]
 mode("")
@@ -604,20 +663,80 @@ with acc._lock:
     e = refused_with(acc.finish, {"pairing": a["pairing"], "code": last_code()}, UA, None)
     check("expiry: a code 121 s old is refused, saying when it ran out", e is not None and e.more.get("ran_out") and str(e).startswith("That code ran out at"), e)
     check("…and is recorded as ran out", acc._attempts[-1]["how"] == "ran-out")
-    for i in range(4):
+    clock[0] += 30
+    a = acc.start({}, UA)
+    result, line = acc.finish({"pairing": a["pairing"], "code": last_code()}, UA, None)
+    check("a device named from its browser: Chrome on Mac", result["device"]["name"] == "Chrome on Mac", result)
+    for i in range(3):
         clock[0] += 30
-        acc.cancel({"pairing": acc.start({}, UA)["pairing"]})
+        acc.finish({"pairing": acc.start({}, UA)["pairing"], "code": last_code()}, UA, None)
     clock[0] += 30
     e = refused_with(acc.start, {}, UA)
     check("rate limit: the sixth code asked for in ten minutes is refused, 429, with when", e is not None and e.status.startswith("429") and str(e).startswith("Five codes were asked for in ten minutes"), e)
     check("…and the refusal is in the signal", acc._attempts[-1]["how"] == "too-many")
     clock[0] += 600
+
+    # ── the growing wait: three requests in a row that went nowhere, then 10 minutes, doubling to a day ──
+    for i in range(3):
+        clock[0] += 30
+        acc.cancel({"pairing": acc.start({}, UA)["pairing"]})
+    clock[0] += 30
+    e = refused_with(acc.start, {}, UA)
+    check("three requests in a row that went nowhere: the fourth waits, 429, saying until when", e is not None and e.status.startswith("429") and e.more.get("waits")
+          and str(e).startswith("3 requests in a row ended without a pairing, so no new code until ") and abs(e.more["again_at"] - (clock[0] - 30 + 600)) < 1, e)
+    clock[0] = e.more["again_at"] + 1
     a = acc.start({}, UA)
-    check("…ten minutes later a code may be asked for again", bool(a.get("pairing")))
+    e = refused_with(acc.finish, {"pairing": a["pairing"], "code": f"{(int(last_code()) + 1) % 1000000:06d}"}, UA, None)
+    check("…ten minutes on a code may be asked for, and takes one wrong try: it is cancelled, saying when the next may be asked for",
+          e is not None and e.more.get("cancelled") and str(e).startswith("That wasn't the code, so it is cancelled. You can ask for a new code at"), e)
+    e = refused_with(acc.start, {}, UA)
+    check("…the next wait is twice as long (20 minutes)", e is not None and abs(e.more["again_at"] - (clock[0] + 1200)) < 1, (e, e and e.more.get("again_at"), clock[0]))
+    waits = []
+    for i in range(12):
+        clock[0] = e.more["again_at"] + 1
+        acc.cancel({"pairing": acc.start({}, UA)["pairing"]})
+        e = refused_with(acc.start, {}, UA)
+        waits.append(round(e.more["again_at"] - clock[0]))
+    check("…doubling each time to a day at most", waits[:6] == [2400, 4800, 9600, 19200, 38400, 76800] and set(waits[6:]) == {86400}, waits)
+    check("…a wait past today says the day too", re.search(r"until \d{1,2} \w{3}, \d\d:\d\d\.$", str(e)), str(e))
+    s_, v = acc._streak(), acc.view(None)
+    check("the wait is in GET /api/access (waits_until)", v.get("waits_until") == e.more["again_at"], v.get("waits_until"))
+    clock[0] = e.more["again_at"] + 1
+    a = acc.start({}, UA)
+    acc.finish({"pairing": a["pairing"], "code": last_code()}, UA, None)
+    clock[0] += 30
+    for i in range(2):
+        acc.cancel({"pairing": acc.start({}, UA)["pairing"]})
+    check("a pairing ends the run: two that went nowhere since, and no wait", acc._wait_until() == 0 and bool(acc.start({}, UA).get("pairing")))
+    acc.finish({"pairing": next(iter(acc._pending)), "code": last_code()}, UA, None)  # the year starts just after a pairing: no run yet
+
+    # ── a year of guessing with nobody at the Mac: under one chance in a thousand ──
+    real_show = acc._show
+    acc._show = lambda entry: True  # nobody sees the dialog; the stand-in isn't needed a few hundred times over
+    year_end, guesses, codes = clock[0] + 365 * 86400, 0, 0
+    try:
+        while clock[0] < year_end:
+            try:
+                a = acc.start({}, "curl/8.7.1")
+            except base.Refused as refusal:
+                clock[0] = max(clock[0] + 1, (refusal.more.get("again_at") or clock[0]) + 1)
+                continue
+            codes += 1
+            entry = acc._pending[a["pairing"]]
+            while a["pairing"] in acc._pending:
+                guesses += 1
+                refused_with(acc.finish, {"pairing": a["pairing"], "code": f"{(int(entry['code']) + guesses) % 1000000:06d}"}, "curl/8.7.1", None)
+            clock[0] += 1
+    finally:
+        acc._show = real_show
+    chance = 1 - (1 - 1e-6) ** guesses
+    print(f"      a year unattended: {codes} codes asked for, {guesses} guesses, so the chance of a right one is at most {chance:.6f} (1 in {round(1 / chance):,})")
+    check("a year of guessing alone stays under 1 in 1,000", chance < 0.001, chance)
+    clock[0] += 60
+    a = acc.start({}, UA)
     result, line = acc.finish({"pairing": a["pairing"], "code": last_code()}, UA, None)
-    dev = acc._rec["devices"][0]
     cookie = re.match(r"Set-Cookie: hub_device=([^;]+)", line)[1]
-    check("a device named from its browser: Chrome on Mac", result["device"]["name"] == "Chrome on Mac", result)
+    dev = next(x for x in acc._rec["devices"] if x["id"] == cookie.split(".")[0])
     d, renew = acc.device_of({"cookie": f"hub_device={cookie}"})
     check("the cookie isn't renewed within a day", d and renew == "")
     clock[0] += 86401
@@ -626,6 +745,21 @@ with acc._lock:
     acc.SECURE = True
     check("over https the cookie is Secure", acc._cookie_header("x").rstrip().endswith("; Secure"))
     acc.SECURE = False
+    # ── two hub_device cookies (a browser sends one per path or host it was set for): any valid one counts ──
+    check("two hub_device cookies, the valid one second: paired", acc.device_of({"cookie": f"hub_device=0123456789abcdef.{'A' * 43}; hub_device={cookie}"})[0] is not None)
+    check("…the valid one first: paired", acc.device_of({"cookie": f"hub_device={cookie}; hub_device=0123456789abcdef.{'A' * 43}"})[0] is not None)
+    check("…neither valid: not paired", acc.device_of({"cookie": f"hub_device=0123456789abcdef.{'A' * 43}; hub_device=junk"})[0] is None)
+    # ── a device's last use: at once on a write, once a minute on reads ──
+    clock[0] += 5
+    acc.device_of({"cookie": f"hub_device={cookie}"}, write=True)
+    check("a write marks the device used at once", next(x for x in acc._rec["devices"] if x["id"] == dev["id"])["used_at"] == clock[0])
+    used = clock[0]
+    clock[0] += 30
+    acc.device_of({"cookie": f"hub_device={cookie}"})
+    check("…a read within a minute doesn't write it down", next(x for x in acc._rec["devices"] if x["id"] == dev["id"])["used_at"] == used)
+    clock[0] += 31
+    acc.device_of({"cookie": f"hub_device={cookie}"})
+    check("…a read a minute on does", next(x for x in acc._rec["devices"] if x["id"] == dev["id"])["used_at"] == clock[0])
     out = acc._remove(d, {dev["id"]})
     clock[0] += 11
     e = refused_with(acc.undo, {"token": out["undo"]})
@@ -652,13 +786,15 @@ with acc._lock:
     def fake_popen(args, **kw):
         seen_args.append(("argv", list(args)))
         return FakeProc()
+    fake_popen.fake = True
     os.environ.pop("HUB_PAIR_SHOW")
     acc.subprocess.Popen = fake_popen
     try:
         entry = {"id": "x", "ref": "r", "kind": "mac", "code": "418207", "at": clock[0], "until": clock[0] + 120, "wrong": 0, "claim": 'Safari "on" iPhone', "proc": None}
-        shown_ok = acc._show(entry)
+        shown_ok = _real_show(entry)
     finally:
         acc.subprocess.Popen = real_popen
+        os.environ["HUB_PAIR_SHOW"] = str(STANDIN)  # never a real dialog in what follows
     argv = [x[1] for x in seen_args if x[0] == "argv"]
     script = b"".join(x[1] for x in seen_args if x[0] == "stdin").decode()
     check("the Mac's dialog: osascript reads its script from standard input, so the code is never in a process's arguments (ps)",
@@ -666,6 +802,83 @@ with acc._lock:
     check("…the script: the code, the title, Not me and Done, gives up after 120 s; a quote in the browser's name is escaped",
           '"418 207"' in script and 'with title "Context Hub pairing code"' in script and 'buttons {"Not me", "Done"} default button "Done"' in script
           and "giving up after 120" in script and '\\"on\\"' in script, script)
+
+# ══ damaged files at start, in process: never a 500, never the protection off without a word ══
+def restart():
+    acc.reset_for_tests()
+    with acc._lock:
+        acc._load()
+
+
+def files_aside():
+    return sorted(p.name for p in acc.DIR.glob("devices.json.damaged-*"))
+
+
+with acc._lock:
+    clock[0] += 60
+    a = acc.start({}, UA)
+    acc.finish({"pairing": a["pairing"], "code": last_code()}, UA, None)
+    acc.set_on(True)
+    kept = [x["id"] for x in acc._rec["devices"]]
+restart()
+check("a restart with the hub's own files: the devices and the switch as they were", [x["id"] for x in acc._rec["devices"]] == kept and acc._rec["on"] is True and not acc._rec.get("damaged"))
+acc.DEVICES.write_text("not JSON at all {")
+before = files_aside()
+restart()
+check("devices.json that isn't JSON, its marked copy whole: put back from the copy, the protection still on", [x["id"] for x in acc._rec["devices"]] == kept and acc._rec["on"] is True)
+check("…said as a change outside the hub, and the bad file kept aside", acc._attempts[-1]["how"] == "outside" and len(files_aside()) == len(before) + 1, (acc._attempts[-1], files_aside()))
+forged = json.loads(acc.DEVICES.read_text())
+forged["devices"].append({**forged["devices"][0], "id": "f0f0f0f0f0f0f0f0", "name": "A program"})
+acc.DEVICES.write_text(json.dumps(forged))
+restart()
+check("a device added to devices.json while the hub was stopped: not believed, the marked copy put back", [x["id"] for x in acc._rec["devices"]] == kept and acc._attempts[-1]["how"] == "outside")
+marked = json.loads(acc.MARKED.read_text())
+acc.MARKED.write_text(json.dumps({**marked, "mark": "0" * 64}))
+acc.DEVICES.write_text(json.dumps(forged))
+restart()
+check("a marked copy whose mark doesn't hold, and a changed file: neither is believed: off, no device, said (unmarked)",
+      acc._rec["on"] is False and acc._rec["devices"] == [] and acc._rec["damaged"]["what"] == "unmarked", acc._rec)
+sm = acc.summary()
+check("…Home's summary carries the loud line", sm and sm["damaged"]["what"] == "unmarked", sm)
+check("…and so does the section", acc.view(None)["damaged"]["what"] == "unmarked")
+restart()
+check("…it stays across another restart (kept in the hub's own marked file)", (acc._rec.get("damaged") or {}).get("what") == "unmarked", acc._rec.get("damaged"))
+acc.DEVICES.unlink()
+acc.MARKED.unlink()
+restart()
+check("both files deleted after a pairing: not taken as never paired: off and said (unreadable)", acc._rec["on"] is False and (acc._rec.get("damaged") or {}).get("what") == "unreadable", acc._rec.get("damaged"))
+with acc._lock:
+    clock[0] += 60
+    a = acc.start({}, UA)
+    res, line = acc.finish({"pairing": a["pairing"], "code": last_code()}, UA, None)
+    check("pairing again puts the loud line away and turns the protection on", acc._rec.get("damaged") is None and acc._rec["on"] is True)
+    c3 = re.match(r"Set-Cookie: hub_device=([^;]+)", line)[1]
+    acc.set_on(True)
+# a record of the wrong shape inside a file the hub marked: dropped with a line, the rest kept
+rec = json.loads(acc.DEVICES.read_text())
+rec["devices"].append({**rec["devices"][0], "id": "a0a0a0a0a0a0a0a0", "paired_at": "yesterday"})
+rec["devices"].append(["not", "a", "device"])
+text = json.dumps(rec, indent=1) + "\n"
+acc.DEVICES.write_text(text)
+acc.MARKED.write_text(json.dumps({"mark": acc._mark(text.encode()), "devices": text}))
+restart()
+check("a record with a wrong type (in a file the hub marked): dropped, the others kept, the protection still on",
+      [x["id"] for x in acc._rec["devices"]] == [c3.split(".")[0]] and acc._rec["on"] is True and acc._rec["damaged"] == {"what": "records", "at": clock[0], "n": 2}, acc._rec.get("damaged"))
+with acc._lock:
+    v = acc.seen({"id": c3.split(".")[0], "name": "x"}, {"what": "damaged"})
+check("…its line is put away from a paired browser", v["damaged"] is None and acc._rec.get("damaged") is None)
+# wrong types in attempts.jsonl
+with open(acc.ATTEMPTS, "a") as f:
+    for bad in ('{"ref": 5, "start": true}', '{"ref": "abc", "start": true, "at": "noon"}', '{"ref": "abd", "start": true, "at": 1}', '{"ref": "abd", "end": "ran-out", "wrong": "2"}',
+                '[1, 2]', '"text"', '{"outside": "devices", "at": [1]}', 'null', '{"ref": "abe", "start": true, "at": true}'):
+        f.write(bad + "\n")
+try:
+    restart()
+    with acc._lock:
+        v, sm = acc.view(None), acc.summary()
+    check("attempts.jsonl with lines of the wrong types: they are left out, nothing fails, the devices kept", acc._rec["on"] is True and isinstance(v["attempts"], list), v["attempts"][:2])
+except Exception as error:
+    check("attempts.jsonl with lines of the wrong types: they are left out, nothing fails", False, repr(error))
 
 for label, ua, want in (("Safari on iPhone", "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1", "Safari on iPhone"),
                         ("Firefox on Windows", "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0", "Firefox on Windows"),

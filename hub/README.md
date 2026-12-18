@@ -2419,7 +2419,10 @@ devices** on or off (`access_paired_only`).
   minutes, and only for the request that asked for it. It is never in an answer, a log, the state folder or a test's
   evidence; the dialog's words go to `osascript` on its standard input, not its arguments. One dialog at a time;
   three wrong codes cancel it and the next code can be asked for a minute later; five codes in ten minutes is the
-  most. If no one is logged in at the Mac or its screen is locked, there is no dialog and nothing can be paired:
+  most. After three requests in a row that ended without a pairing (wrong codes, run out, cancelled, Not me), the
+  next waits ten minutes, then twice as long each time up to a day, and each code takes one wrong try meanwhile; a
+  pairing ends the wait. So guessing alone for a year has under one chance in a thousand (the check works it out:
+  about 380 guesses at one in a million each). If no one is logged in at the Mac or its screen is locked, there is no dialog and nothing can be paired:
   **the first pairing needs the Mac's screen.**
 - **Pairing away from the Mac.** On a paired device, Pair another device shows a code (it can't be selected or
   copied: programs on this Mac can read the clipboard); type it on the new device's Pair this browser.
@@ -2434,8 +2437,14 @@ devices** on or off (`access_paired_only`).
   Changing the switch, pairing another device, renaming and removing need a paired device once one exists.
 - **The running hub is the authority.** It keeps the device list and the switch in memory; a `devices.json` or a
   switch value changed by something else while it runs is put back at its next look, with a line ("The paired
-  devices were changed outside the hub", "The switch was changed outside the hub"). Across a restart the files are
-  believed.
+  devices were changed outside the hub", "The switch was changed outside the hub"). Across a restart, the hub
+  believes `devices.json` only if it is the copy it wrote itself: beside each of its writes it keeps
+  `devices.json.hub`, the same text with an HMAC made with the roles key (`<state>/roles-key`, which the
+  orchestrator's guards and the Bash guard already protect). A file that doesn't match is set aside
+  (`devices.json.damaged-<time>`) and the marked copy put back, with the same line. With no copy that verifies, or a
+  file that can't be read, no device is believed: the protection is off, and Home and the section say so ("The
+  paired devices couldn't be read, so the protection is off. Pair this browser again.") until a browser is paired.
+  A device record of the wrong shape is dropped with a line; nothing in either file gives an error page.
 - **Nothing outside the page pairs or unpairs.** No command, config line, environment variable or link can pair a
   device or turn the protection off. `HUB_PAIR_SHOW` (A second instance) only changes where a code is shown, only on a
   second instance, and launchd's hub doesn't have it. `<state>/access/` is a protected place for the Bash guard and
@@ -2448,13 +2457,22 @@ hub's API, because it has the login and the Host but not a paired browser's cook
 - a program that reads the browser's own cookie store, or drives a paired browser (through the screen, a screen
   reader's interface or the browser's debugging port), acts as that browser;
 - a stolen, unlocked paired device is a paired device until you remove it on Settings › Access;
-- the terminal: its WebSocket is a GET and isn't held back, and a program running as you can drive tmux directly
-  anyway (`tmux -L agent-hub send-keys`), or write the files the hub reads (put back while it runs, as above);
-- the files across a restart: written while the hub is stopped, they are believed when it starts.
+- the terminal: with the switch on an unpaired browser's terminal only watches (tmux's read-only client; what it
+  types or sizes is dropped), but a program running as you can drive tmux directly anyway
+  (`tmux -L agent-hub send-keys`), or write the files the hub reads (put back while it runs, as above);
+- the files across a restart: a program running as you that can read the roles key can mark a `devices.json` of its
+  own, and it can cause the restart itself (stop the hub; launchd starts it again), so the mark catches an ordinary
+  edit and not that;
+- any other server on the hub's host: cookies belong to a host, not a port, so a paired browser that opens a page on
+  the same host at another port (a dev server opened directly, not through the hub's preview) sends it `hub_device`
+  too. The preview listener strips it and never lets a dev server set it; a page opened directly gets it;
+- the page itself: a program that can edit the files under `hub/ui/` runs its own script inside the paired browser
+  the next time the page loads, and acts as that browser.
 
-`tests/access_check.py` checks the server offline (its own hub on port 8761, a stand-in dialog, a fake clock for the
-times): every family of write refused without a cookie and let through with one, the exempt routes, codes, limits,
-Not me, Undo, a change outside the hub, the Bash guard's protected place. `tests/access_browser_check.py` is the same
+`tests/access_check.py` checks the server offline (its own hub in a temporary folder on port 8766 and its preview
+listener on 8767, or `--port`; a stand-in dialog; a fake clock for the times): every family of write refused without a cookie and let through with one, the exempt routes, codes, limits,
+Not me, Undo, a change outside the hub, a damaged or unmarked file at start, two cookies, concurrent finishes, the
+growing wait and its year's bound, the terminal's socket, a dev server behind the preview listener. `tests/access_browser_check.py` is the same
 in the page on a lab (`--seed none` or `--seed paired` leaves a gallery; `--clear`), with the shared checks of
 `tests/browser_kit.py` at every width and in both themes.
 
