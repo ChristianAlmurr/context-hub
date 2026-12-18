@@ -671,6 +671,57 @@ two projects, the lesson's motion moment, Home's "What happened" lines.
   the project it came from unless the pattern appears in several allowed projects or the person says so.
 - **When.** On **Find patterns**. Weekly is a setting, off by default. Later runs read only what is new.
 
+### Interfaces of phase 4
+
+One builder builds both halves, so this is the list of what is stored and promised, not a split. The spine only
+(decision 12). Files: `hub/hub_templates.py`, `hub/ui/templates.js`, `templates.css`, hooks in `brief.js`, Home and the
+palette, `hub/tests/templates_check.py` and `templates_browser_check.py`.
+
+**Switches:** `feature_templates`, "Templates", on; `templates_weekly`, "Look for patterns every week", off, under it.
+Off: every `/api/templates` route answers 404, nothing runs, no page asks, Brief has two tabs as before.
+
+**Stored.** A template: `<config>/templates/<id>.json` (the person's settings, like roles; saved by the person's press
+or typing only): `{id, name, use_when, request, blanks: [{name, hint}], starts: "plain"|"orchestrator", roles: [],
+done: [], project: <name>|null (null: every project), seen?: {sessions, days, projects}, quotes?: [{project, session,
+date, words}], used, last_used, from: "proposal"|"brief"|"you", versions}`. Under `<state>/templates/`:
+`allowed.json` (the projects the finder may read; empty until the person ticks), `proposals/<id>.json`, `noes.json`
+(a pattern's key and how often it was refused: after two it is not proposed again), `cursor.json` (what was read, per
+project), `runs.jsonl` (`{at, projects, sessions, lines, found, kept_out, cost, seconds, said}`).
+
+**The finder** runs on the person's press (`POST /api/templates/find`), or weekly when that switch is on. It reads
+only what the person typed, in the allowed projects, new since the cursor: the kit archive's `**user**:` and `**user
+answer**:` entries, each session's first task, and the saved briefs' `task`. Never tool output, an agent's words, the
+hub's own prompts, or what an orchestrator wrote to a role. Everything goes through the kit's `redact`. One `claude
+-p` with no tools, no hooks, a system prompt file of the hub's, a JSON schema and a budget cap, as Brief's writer
+runs; the lines are fenced as data. It is also given, per project, what the dreams record as refused twice, so it
+doesn't propose the same again. **Code decides, not the model:** a pattern is kept only when each of its quotes is
+found word for word in the lines of the session it names, the sessions are three or more, on two or more days;
+otherwise it is dropped and counted in `kept_out`. With none kept, the run says it hasn't seen enough. A pattern
+whose sessions are all in one project belongs to that project, and holds no words of another's; one seen in two or
+more allowed projects is offered for every project. A pattern that is not a repeated job is shown as one plain line
+saying where it belongs (a role, project memory, `ORG.md` or Steering) and changes nothing.
+
+**Routes** (`hub_templates.route`; writes are the person's):
+
+```
+GET  /api/templates[?project=]        {templates, proposals, notes, allowed, projects, last, job?}
+POST /api/templates/allowed {projects}
+POST /api/templates/find              -> {job};  GET /api/templates/job/<id> -> {state, said, found?}
+POST /api/templates/proposals/<id>/yes {edits?} -> the template;  …/no
+POST /api/templates {from_brief: <id>} | {name, request, …}      keep a brief, or a new one, as a template
+GET | PUT | DELETE /api/templates/<id>;  POST …/<id>/restore;  POST …/<id>/share {every: bool};  POST …/<id>/used
+GET  /api/templates/match?project=&q=  -> {id, name}?     word overlap with name and use_when, in code; no model
+```
+
+**Using one.** Brief gets a third tab, `#/brief/templates` (`g t`), and a template's page `#/brief/templates/<id>`.
+**Use it** opens `#/brief?t=<id>`: Brief's own page with the request filled in and each blank a field; nothing starts
+by itself, and what starts is still Brief's Start. The palette (Go to) lists templates; New session links "From a
+template". In Brief, when what is typed matches one, a single quiet line offers it. A proposal is a sheet on the
+Templates page and one row on Home that opens it.
+
+**Not in this phase** (decision 12): the matching line outside Brief, proposing an update to a template the person
+keeps changing, answering a proposal on Home, a motion moment.
+
 ## Phase 5. Only if the earlier phases show a need
 
 Not built. Whether it is needed is said at the end of the build, from what phases 1 to 4 showed.
