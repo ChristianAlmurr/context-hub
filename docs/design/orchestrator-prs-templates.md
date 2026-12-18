@@ -104,6 +104,23 @@ merged to `main` by an agent.
 - Whether phase 5 is needed is for the owner after using this: nothing in phases 1 to 4 needed a role to be a full
   session, and no role needed its own view of memory.
 
+**The guard re-check of phase 1, done after phase 4** (commits `85c64c0`, `ec73380`, `77cbee5`, `64cf606` on this branch;
+details in `hub/README.md`, "Orchestrator": what the guards prevent, detect and don't).
+- The independent re-attack of phase 1's three guard fixes was stopped twice on Fable 5.2 by a model safety check and
+  ran on Opus 5.5 with the owner's yes. Two of the three fixes did not hold; two fix rounds followed, the second not
+  re-attacked by the reviewer (two rounds at most, by the owner's word).
+- A hook believes the hub only with a proof (an HMAC over the session, a fresh nonce and the exact answer). Without a
+  proven answer it refuses, after about three seconds' wait for a restart: the signed copy on disk may refuse, never
+  allow. So with the hub down, an orchestrator's roles can't launch, wake or use tools until it is back (decision by
+  the lead; the owner was told and may reverse it).
+- A person's stop and a message's recipient are decided from the hub's record, never from a run file.
+- The Bash guard (`hub/hub_shell.py`) reads a command as the shell does, refuses any word that spells a protected
+  path whatever program it is given to, and answers "ask" for a path it can't work out or a recursive command rooted
+  at home or `/` (2 of 117 ordinary commands ask). It is a second line: a script file or code that computes a path is
+  not read ahead of time, and a session that has read the key can answer in the hub's place.
+- Not checked: whether a session can switch its own hooks off through `.claude/settings.local.json` under Skip
+  permissions; what real Claude Code does with "ask" for a helper.
+
 ## What Claude Code already does, and what the hub adds
 
 The rule for the whole build: where Claude Code already does something, show it and steer it; don't build a second one.
