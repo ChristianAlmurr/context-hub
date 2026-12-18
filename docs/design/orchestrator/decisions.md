@@ -554,6 +554,12 @@ Numbered from 160: 150 to 155 belong to phase 3.
 177. **In the plan's sheet the "not paired" line belongs to the sticky foot.** Why: seen at 390 and 320, the sheet
      opened with two dimmed answers in view and the reason below the fold.
 
+### Lead's decisions, phase 5 (paired devices), 18 Dec
+
+- **The five bookkeeping POSTs stay exempt from "changes only from paired devices".** Why: the reviewer checked
+  each one (reads, settings/seen, settings/welcome, settings/tour, terminal/test) and none takes anything harmful.
+  (By the lead, after the review of phase 5.)
+
 ### Open, with the default taken
 
 - Does the merge (moment 4) read at 460 ms? Three beats, timed but never watched at speed; if not, drop a beat or allow it 600 ms. Default: 460 ms.
