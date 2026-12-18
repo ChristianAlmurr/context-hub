@@ -592,6 +592,7 @@
     finally { ed.sending = ""; await f.load(); ed.fns.forEach((fn) => fn(true)); tick(); if (ok) focusSaid(`plan:${sid}`, from); }
   };
   const sayChange = async (sid, input) => {
+    if (unpairedHere(input.closest(".or-plan, .hm-sheet, dialog, .or-ask"))) return;
     const ed = editorOf(sid), f = feed(sid), words = input.value.trim();
     if (!words || ed.sending) { if (!words) input.focus(); return; }
     if (offline()) { ed.note = "offline"; ed.fns.forEach((fn) => fn(true)); return; }
@@ -691,11 +692,11 @@
         plan.why || droppedLines(v).length ? h("div", { class: "or-why-box" }, h("p", { class: "or-why", dir: "auto" }, h("b", { textContent: "Why this team" }), plan.why || ""), droppedLines(v)) : null,
         can ? [
           h("p", { class: "or-gate" }, h("span", { class: "or-gatebar", "aria-hidden": "true" }), "Nothing starts until you approve."),
-          window.hubAccess ? hubAccess.need("answer", el) : null,  // not paired: said before the press (ui/access.js)
           h("div", { class: "hm-acts or-acts-foot" },
+            window.hubAccess ? hubAccess.need("answer", el) : null,  // not paired: said before the press, in the foot so it is in view at any height [177]
             h("button", { type: "button", class: "btn primary big", "data-key": "plan-approve", "aria-disabled": off || ed.sending || (window.hubAccess && hubAccess.locked()) ? "true" : undefined, "aria-busy": ed.sending === "approve" ? "true" : undefined, onclick: () => approve(sid) }, ed.sending === "approve" ? "Approving…" : "Approve and start", keys ? h("kbd", { textContent: "1" }) : null),
             h("button", { type: "button", class: "btn big", "data-key": "plan-alone", "aria-disabled": off || ed.sending || (window.hubAccess && hubAccess.locked()) ? "true" : undefined, onclick: () => alone(sid) }, ed.sending === "alone" ? "Sending…" : "Work alone instead", keys ? h("kbd", { textContent: "2" }) : null)),
-          where === "chat" ? null : h("div", { class: "qa-list" }, (words = words || wordsField(sid, keys)).el),
+          where === "chat" ? null : h("div", { class: "qa-list" }, lockWords((words = words || wordsField(sid, keys)).el)),
           ed.said ? h("p", { class: "or-said", role: "status" }, icon("check"), h("span", { textContent: ed.said })) : null,
         ] : answered);
       if (ed.lifted >= 0) { const g = el.querySelector(`[data-key="grip:${ed.lifted}"]`); if (g && document.activeElement !== g) g.focus({ preventScroll: true }); }
@@ -729,6 +730,14 @@
   };
   // "Or say what to change": one field for as long as its plan box lives, so a redraw or a failed send keeps the words
   // [R4-S5]. Kept for this tab too, per session, until they are sent.
+  // Not paired: the typed answer is dimmed and read-only like the buttons beside it (what is in it stays).
+  const lockWords = (box) => {
+    const locked = !!(window.hubAccess && hubAccess.locked());
+    box.toggleAttribute("data-locked", locked);
+    box.querySelectorAll("input, textarea").forEach((x) => { x.readOnly = locked; });
+    box.querySelectorAll(".qa-go").forEach((x) => { if (locked) x.setAttribute("aria-disabled", "true"); else x.removeAttribute("aria-disabled"); });
+    return box;
+  };
   const wordsField = (sid, keys) => {
     const store = `orch.words.${sid}`;
     let had = "";
@@ -797,8 +806,8 @@
           opts.map((o, i) => h("button", { type: "button", class: "qa-opt", role: "radio", "aria-checked": "false", "data-key": `gate-opt:${g.id}:${i + 1}`, "aria-disabled": sending || (window.hubAccess && hubAccess.locked()) ? "true" : undefined,
             onclick: () => answer(sid, g, { choice: i + 1 }, el, draw), onkeydown: (e) => radioKeys(e) },
             keys ? h("span", { class: "qa-n", "aria-hidden": "true", textContent: i + 1 }) : null, h("span", { class: "qa-text" }, h("span", { class: "qa-label", dir: "auto", textContent: o })))),
-          h("div", { class: "qa-opt qa-words" }, keys ? h("span", { class: "qa-n", "aria-hidden": "true", textContent: opts.length + 1 }) : null, input,
-            h("button", { type: "button", class: "qa-go", "data-key": `gate-send:${g.id}`, "aria-label": `Send your answer to ${the(name)}`, title: "Send", onclick: () => answer(sid, g, { words: input.value }, el, draw) }, icon("up")))),
+          lockWords(h("div", { class: "qa-opt qa-words" }, keys ? h("span", { class: "qa-n", "aria-hidden": "true", textContent: opts.length + 1 }) : null, input,
+            h("button", { type: "button", class: "qa-go", "data-key": `gate-send:${g.id}`, "aria-label": `Send your answer to ${the(name)}`, title: "Send", onclick: () => answer(sid, g, { words: input.value }, el, draw) }, icon("up"))))),
         h("p", { class: "or-gate" }, h("span", { class: "or-gatebar", "aria-hidden": "true" }), `${The(name)} stops here until you answer. Your words go back to the same ${name}.`));
       const radios = [...el.querySelectorAll(".qa-opt[role=radio]")];
       const at = radios.indexOf(document.activeElement);
@@ -1058,7 +1067,7 @@
       drawHead(v);
       if (focus) {
         if (gate) say(`${The(gate.name)} waits for you: ${gate.question || "it asks you something"}`);
-        requestAnimationFrame(() => { const b = el.querySelector('[data-key="plan-approve"], .qa-opt[role=radio], .qa-input'); if (b) b.focus({ preventScroll: true }); });
+        requestAnimationFrame(() => { const b = el.querySelector('.pd-need [data-key="pd-need-pair"], [data-key="plan-approve"], .qa-opt[role=radio], .qa-input'); if (b) b.focus({ preventScroll: true }); });
       }
     };
     const draw = () => {
@@ -1107,7 +1116,7 @@
       const opt = el.querySelector(`[data-key^="gate-opt:"][data-key$=":${n}"]`);
       if (opt) opt.click(); else { const w = el.querySelector(".qa-input"); if (w && n === el.querySelectorAll(".qa-opt[role=radio]").length + 1) w.focus(); }
     }, true);
-    const into = () => { const b = el.querySelector('[data-key="plan-approve"], .qa-opt[role=radio], .qa-input'); (b || el).focus({ preventScroll: true }); };
+    const into = () => { const b = el.querySelector('.pd-need [data-key="pd-need-pair"], [data-key="plan-approve"], .qa-opt[role=radio], .qa-input'); (b || el).focus({ preventScroll: true }); };
     el.addEventListener("click", (e) => { if (e.detail === 0 && e.target === el) into(); });
     return { el, nav: row.nav, inside: () => el.contains(document.activeElement), focus: into, press: into,
       update(next) { row = next; drawHead(feed(sid).data); },
@@ -1148,7 +1157,7 @@
     planDialog = dialog;
     // Until you move the focus yourself, it goes to Approve as soon as the plan is there to approve.
     let placed = false;
-    const place = () => { if (placed) return; const b = dialog.querySelector('[data-key="plan-approve"]'); if (b) { placed = true; b.focus({ preventScroll: true }); } };
+    const place = () => { if (placed) return; const b = dialog.querySelector('.pd-need [data-key="pd-need-pair"], [data-key="plan-approve"]'); if (b) { placed = true; b.focus({ preventScroll: true }); } };
     const wait = watch(sid, () => requestAnimationFrame(() => { const a = document.activeElement; if (!a || a === document.body || a === dialog || a.dataset.key === "plan-close" || (a.matches("h2[tabindex='-1']") && dialog.contains(a))) place(); }));
     dialog.addEventListener("keydown", (e) => {
       if (e.key !== "Escape") placed = placed || e.key === "Tab";
@@ -1160,7 +1169,7 @@
     dialog.addEventListener("close", () => { wait(); body.stop(); if (planDialog === dialog) planDialog = null; if (location.hash === `#/s/${sid}/plan`) history.replaceState(null, "", `#/s/${sid}`); setTimeout(() => { const all = [...document.querySelectorAll(`.crew-layer:not([hidden]) [data-orch-plan="${sid}"]`), ...document.querySelectorAll(`[data-orch-plan="${sid}"]`)]; for (const back of all) { if (!back.offsetParent || back.closest("[inert], [hidden]")) continue; back.focus({ preventScroll: true }); if (document.activeElement === back) break; } }, 0); });
     sheet(dialog);
     body.draw(true);
-    requestAnimationFrame(() => { const b = dialog.querySelector('[data-key="plan-approve"]'); if (b) { placed = true; b.focus({ preventScroll: true }); } else { const t = dialog.querySelector("h2"); if (t) t.focus({ preventScroll: true }); } });  // not Close: its tooltip would take the first Esc [M9]
+    requestAnimationFrame(() => { const b = dialog.querySelector('.pd-need [data-key="pd-need-pair"], [data-key="plan-approve"]'); if (b) { placed = true; b.focus({ preventScroll: true }); } else { const t = dialog.querySelector("h2"); if (t) t.focus({ preventScroll: true }); } });  // not Close: its tooltip would take the first Esc [M9]
   };
   // The address may be read before the hub has said the session is an orchestrator's (a cold load, a slow first poll):
   // planRoute then finds nothing to open. So while the address still ends in /plan and no sheet is up, it is asked again
