@@ -62,7 +62,14 @@ def prepare():
     names = ("SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "PreCompact", "PostCompact", "PermissionRequest", "Stop", "StopFailure", "SessionEnd", "Notification", "SubagentStart", "SubagentStop", "PostToolBatch")
     # A session may set its own title (hub_title.py) without asking; nothing else is allowed here.
     titles = {"permissions": {"allow": [f"Bash(/usr/bin/python3 {shlex.quote(str(APP / 'hub_title.py'))} *)"]}}
-    text = json.dumps({**titles, "hooks": {name: hook for name in names}})
+    # A helper Claude Code starts in a worktree of its own gets the project's memory/ link and starts from the session's
+    # commit, also in a repo whose settings the kit hasn't reached yet: Claude Code turns git hooks off for its worktrees,
+    # so the kit's post-checkout link never runs there, and by default branches them from the remote's default branch.
+    # An orchestrator is a hub session, and its helpers must start from its commit. The list is added to the repo's own
+    # (Claude Code merges lists and the worktree object); baseRef here wins over the repo's, for hub sessions only (these
+    # settings come before the project's). Sessions started outside the hub keep the repo's own baseRef.
+    tree = {"worktree": {"symlinkDirectories": ["memory"], "baseRef": "head"}}
+    text = json.dumps({**titles, **tree, "hooks": {name: hook for name in names}})
     if not HOOKS.exists() or HOOKS.read_text() != text:  # running sessions read this file, so it is never seen half written
         spare = HOOKS.with_suffix(".tmp")
         spare.write_text(text)
@@ -77,7 +84,7 @@ def prepare():
     deny = deny or ["Edit(~/agent-memory/*/ORG.md)", "Edit(~/agent-memory/*/STEERING.md)", "Edit(~/agent-memory/*/INDEX.md)", "Edit(~/agent-memory/*/CHANGELOG.md)",
                     "Edit(~/agent-memory/*/project/**)", "Edit(~/agent-memory/*/dreams/*-applied.json)", "Bash(chflags *)"]
     guard = {"matcher": "Bash", "hooks": [{"type": "command", "command": f"python3 {shlex.quote(str(KIT / 'scripts' / 'guard_memory.py'))}"}]}
-    hub_text = json.dumps({"permissions": {"deny": deny}, "hooks": {name: hook + ([guard] if name == "PreToolUse" else []) for name in names}})
+    hub_text = json.dumps({"permissions": {"deny": deny}, **tree, "hooks": {name: hook + ([guard] if name == "PreToolUse" else []) for name in names}})
     if not HUB_SETTINGS.exists() or HUB_SETTINGS.read_text() != hub_text:
         spare = HUB_SETTINGS.with_suffix(".tmp")
         spare.write_text(hub_text)
@@ -1410,10 +1417,11 @@ def make_worktree(repo: str, name: str, project: str = "") -> str:
 
 
 def session_env(sid: str, code: bool = False) -> list:
-    """What a session's shell is told: which session it is, which hub's state folder its hook writes to, and whether
-    Claude starts in Code Mode."""
+    """What a session's shell is told: which session it is, which hub's state folder its hook writes to, whether Claude
+    starts in Code Mode, and that its --settings start helpers in worktrees from its commit (HUB_WORKTREE_BASE: the kit's
+    worktree_context.py hook can't read --settings, so this is how it knows what to tell the session)."""
     return ["-e", f"HUB_SESSION={sid}", "-e", f"HUB_STATE={STATE}", "-e", f"PATH={ENV['PATH']}", "-e", "FORCE_HYPERLINK=1",
-            *(["-e", f"{CODE_MODE}=1"] if code else [])]
+            "-e", "HUB_WORKTREE_BASE=head", *(["-e", f"{CODE_MODE}=1"] if code else [])]
 
 
 # Code Mode (https://code.claude.com/docs/en/code-mode): Claude writes JavaScript that calls its tools. Experimental, and

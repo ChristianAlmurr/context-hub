@@ -26,7 +26,9 @@ Nothing here decides a rule. The state file is read and judged by dream_due.load
 the back-off by dream_due.waiting(), a dream that is alive by dream_owner.holder(), the proposals and
 their states by dream_proposal.py, what a start loads by
 memory_context.parts() and wanted(), integrity by memcheck.drift(), entries by build_index.lines(),
-Claude's own notes by own_notes.py, a store's repositories by store.py. Every one of those serves
+Claude's own notes by own_notes.py, a store's repositories by store.py, whether helpers in worktrees of their own reach
+memory by worktree_context.problems() (from each repository's settings files and its git folder's list of worktrees, with
+no git started). Every one of those serves
 the store it was started for (AGENT_MEMORY_DIR), so each store's record is made by a process of
 its own (--one), all of them at once, and all of them within LIMIT seconds.
 
@@ -53,6 +55,7 @@ import needs
 import own_notes
 import scheduler
 import store
+import worktree_context
 
 KIT = Path(__file__).resolve().parent.parent
 MEM = dream_due.MEM
@@ -249,6 +252,7 @@ def repo_record(repo: str, problems: list) -> dict:
     """One line of roots.txt: whether the folder exists, how it is tied to the store, and Claude Code's own notes there."""
     tie, wrong = store.linked(MEM, repo)
     problems += [wrong] if wrong else []
+    problems += field(problems, f"the worktree settings of {repo}", lambda: worktree_context.problems(Path(repo), MEM, KIT)) or []
     notes = lambda: {"on": own_notes.enabled(repo), "notes": len(own_notes.notes(repo)), "folder": str(own_notes.folder(repo))}
     return {"path": repo, "exists": Path(repo).is_dir(), "linked": tie, "own_notes": field(problems, f"Claude's own notes for {repo}", notes)}
 
@@ -509,6 +513,11 @@ def detail(r: dict) -> str:
         notes = repo["own_notes"]
         row("repo", repo["path"] + ("" if repo["exists"] else " (no longer exists)") + f" · tied by {repo['linked']}"
             + (f" · Claude's own notes {'on' if notes['on'] else 'off'}, {notes['notes']} kept" if notes else ""))
+        try:  # what is so by the repo's own choice (its worktree.baseRef): said under the repo, never counted as a problem
+            for said in worktree_context.notes(Path(repo["path"]), Path(r["path"]), KIT):
+                row("note", said)
+        except (OSError, ValueError):
+            pass
     if not r["repos"]:
         row("repo", "none")
     if r["state"]["status"] == "refused":

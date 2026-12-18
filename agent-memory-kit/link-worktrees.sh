@@ -38,12 +38,24 @@ fi
 exit 0
 EOF
 chmod +x "$hook"
-# Worktrees that already exist.
+# Worktrees that already exist. One whose memory/ is something else (a folder or file of its own, a link elsewhere, a link to
+# nothing) is left alone and named, and only those whose memory/ reaches the store afterwards are counted as linked.
+real=$(cd "$store" 2>/dev/null && pwd -P) || real=$store
 n=0
 while IFS= read -r w; do  # a line at a time: a path may hold spaces
   [ -d "$w" ] || continue
+  if [ -L "$w/memory" ] && [ ! -e "$w/memory" ]; then
+    echo "not linked: $w/memory is a link to nothing; remove it by hand and run this again" >&2; continue
+  elif [ -e "$w/memory" ] && [ "$(cd "$w/memory" 2>/dev/null && pwd -P)" != "$real" ]; then
+    if [ -L "$w/memory" ]; then
+      echo "not linked: $w/memory is a link to somewhere else; remove it by hand if it is wrong and run this again" >&2
+    else
+      echo "not linked: $w/memory is a folder or file of its own; move what is in it into memory, remove it and run this again" >&2
+    fi
+    continue
+  fi
   (cd "$w" && "$hook")
-  n=$((n + 1))
+  if [ "$(cd "$w/memory" 2>/dev/null && pwd -P)" = "$real" ]; then n=$((n + 1)); fi
 done <<LIST
 $(git -C "$repo" worktree list --porcelain | sed -n 's/^worktree //p')
 LIST

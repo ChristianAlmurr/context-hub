@@ -6,7 +6,7 @@
 With --check it only says whether the repo's CLAUDE.md can be merged. sync-kit.sh asks that of every
 repo before it copies anything, so one repo that can't be merged never leaves the others half-updated.
 """
-import json, os, re, sys
+import json, os, re, shlex, sys
 
 kit, repo, name = sys.argv[1:4]
 CHECK = "--check" in sys.argv[4:]  # say whether this repo can be merged, and write nothing
@@ -35,10 +35,18 @@ SHIPPED = """\
 
 
 def load(path):
+    """A settings file, or {} when there is none. One that isn't a JSON object stops the merge before anything is written,
+    with one line that says which file: the sync stops too, since it asks this of every repo first (--check)."""
     if not os.path.exists(path):
         return {}
-    with open(path) as f:
-        return json.load(f)
+    try:
+        with open(path) as f:
+            data = json.load(f)
+    except (OSError, ValueError) as error:
+        sys.exit(f"{path} isn't valid JSON ({str(error).splitlines()[0]}). Put it right by hand, then run this again. Nothing in this repo was changed.")
+    if not isinstance(data, dict):
+        sys.exit(f"{path} isn't a JSON object. Put it right by hand, then run this again. Nothing in this repo was changed.")
+    return data
 
 
 def save(path, data):
@@ -170,6 +178,8 @@ def with_protocol(text, block):
 doc = os.path.join(repo, "CLAUDE.md")
 text = read(doc) if os.path.exists(doc) else ""
 updated = with_protocol(text, read(os.path.join(kit, "CLAUDE.md.snippet")))
+for name_ in ("settings.json", "settings.local.json"):  # read before anything is written, so one that can't be read changes nothing
+    load(os.path.join(repo, ".claude", name_))
 if CHECK:
     sys.exit(0)
 
@@ -183,6 +193,16 @@ for key in ("deny", "allow"):
 for event, wanted in new["hooks"].items():
     have = cur.setdefault("hooks", {}).setdefault(event, [])
     have += [x for x in wanted if x not in have]
+# A helper Claude Code starts in a worktree of its own gets memory/ through symlinkDirectories (Claude Code turns git hooks
+# off for the worktrees it makes, so the post-checkout link never runs there) and starts from this checkout's commit
+# (baseRef "head"; the default branches from the remote's default branch). The repo's own choices stay: its other
+# directories, and a baseRef it set itself. A worktree value that isn't an object is the repo's to put right, and is left.
+tree = cur.setdefault("worktree", {})
+if isinstance(tree, dict):
+    links = tree.setdefault("symlinkDirectories", [])
+    if isinstance(links, list):
+        links += [d for d in new["worktree"]["symlinkDirectories"] if d not in links]
+    tree.setdefault("baseRef", new["worktree"]["baseRef"])
 save(settings, cur)
 
 # Personal: this machine's path to the store, in the file git ignores.
@@ -192,6 +212,14 @@ dirs = cur.setdefault("permissions", {}).setdefault("additionalDirectories", [])
 store = f"~/agent-memory/{name}"
 if store not in dirs:
     dirs.append(store)
+# A helper in a worktree with no copy of the scripts (the kit not committed) is sent to this checkout's memwrite.py by its
+# start note (memory_context.borrowed). That spelling needs its own allow rule, and the path is this machine's. Claude Code
+# reads this file at the main checkout's root for its worktrees too. The path is spelled as the note spells it (shlex.quote),
+# so a path that needs quoting (a space) matches it.
+rule = f"Bash(python3 {shlex.quote(os.path.realpath(repo) + '/scripts/memwrite.py')} *)"
+allow = cur["permissions"].setdefault("allow", [])
+if isinstance(allow, list) and rule not in allow:
+    allow.append(rule)
 save(local, cur)
 
 if updated != text:

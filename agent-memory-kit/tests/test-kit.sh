@@ -2,6 +2,7 @@
 # End-to-end test of the memory kit in a throwaway HOME. Nothing outside $T is touched.
 KIT=$(cd "$(dirname "$0")/.." && pwd)
 JJ=$(command -v jj || true)  # looked for before PATH is cut down: the store checks use a real jj when there is one
+CLAUDE_FOUND=$(command -v claude || true)  # the same for the real Claude Code, which the worktree checks drive against a stand-in
 tmp=${TMPDIR:-/tmp}; T=$(cd "$(mktemp -d "${tmp%/}/kit-test.XXXXXX")" && pwd -P)  # the real path: macOS ends TMPDIR in / and links /var to /private/var, and a repo path the store never wrote is a test artifact
 export HOME=$T
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin
@@ -8284,6 +8285,12 @@ check "memory proof: a run without a budget that covers it is refused" '! PATH=$
 check "memory proof: and one with no sign-in to give the sessions" '! PATH=$T/proof:$PATH python3 $KIT/eval/memory_proof.py --run --budget 99 2>&1 | grep -v "Nothing was started" | grep -q . && [ ! -e $T/proof/ran ]'
 PATH=$T/proof:$PATH ANTHROPIC_API_KEY=x python3 $KIT/eval/memory_proof.py --run --budget 5 --runs 1 --out $T/proof/rows.json > $T/proof/live 2>&1
 check "memory proof: a run grades every task in both arms, and a claude that does nothing passes none" '[ "$(wc -l < $T/proof/ran | tr -d " ")" = 10 ] && grep -q "^all  *0/5  *0/5$" $T/proof/live && python3 -c "import json, sys; assert len(json.load(open(sys.argv[1]))[\"rows\"]) == 10" $T/proof/rows.json'
+
+# ── helpers in worktrees of their own, with the real Claude Code and the stand-in model (tests/test-worktrees.py): offline, no cost ──
+WT_BEGAN=$(date +%s)
+CLAUDE=${CLAUDE:-$CLAUDE_FOUND} JJ=$JJ python3 $KIT/tests/test-worktrees.py > $T/worktrees.log 2>&1; WT=$?
+grep -E '^(FAIL|SKIP)' $T/worktrees.log; tail -1 $T/worktrees.log
+check "worktrees: every check of helpers in worktrees passed, or was skipped for want of claude ($(( $(date +%s) - WT_BEGAN )) s)" '[ $WT -eq 0 ] && tail -1 $T/worktrees.log | grep -qE "^--- worktrees: .*failures: 0$|^--- worktrees: skipped \(no claude\)$"'
 
 ( finished=; last="a check that ran"; trap ended EXIT; eval ': $((6 + ))' ) > $T/abort.out 2>&1
 check "the suite: a shell error that kills it is said, with the last check that ran, and is not a pass" '[ $? -ne 0 ] && grep -q "^--- ABORTED after the check \"a check that ran\": the suite stopped before its end" $T/abort.out'

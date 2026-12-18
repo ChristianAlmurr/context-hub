@@ -709,6 +709,27 @@ def problems(store: Path) -> list:
     return [line.strip() for line in result.stdout.splitlines() if line.strip()] or [said(result)]
 
 
+def worktree_trouble(names: list) -> dict:
+    """What keeps helpers in worktrees of their own from memory, or from the person's commit, in each store's repositories:
+    {store: {repo: [{"kind", "by", "text", "where"}]}}, from the kit's own check (worktree_context.py check), which reads settings files and
+    each repository's list of worktrees and starts no git. Raises Silent when the kit doesn't answer, Refused when it fails."""
+    if not names:
+        return {}
+    environment = {key: value for key, value in ENV.items() if key not in NOT_THE_HUBS}
+    try:
+        result = subprocess.run(["python3", str(KIT / "scripts" / "worktree_context.py"), "check", "--json", *names], env=environment,
+                                capture_output=True, text=True, timeout=TIMEOUT)
+    except subprocess.TimeoutExpired:
+        raise Silent("The kit didn't answer in time about worktrees.")
+    try:
+        found = json.loads(result.stdout) if result.returncode == 0 else None
+    except ValueError:
+        found = None
+    if not isinstance(found, dict):
+        raise Refused(said(result))
+    return found
+
+
 # ── Claude Code's own notes ──
 OWN_NOTES_LINE = re.compile(r"^(?P<repo>.+): auto memory (?P<on>on|off), (?P<notes>\d+) notes in (?P<folder>.+), \d+ not yet read by a dream$")
 

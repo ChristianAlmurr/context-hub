@@ -1456,7 +1456,20 @@ Settings writes the same file, so there is one switch. `"dream_catcher_auto"` at
 starting point before the switch is first used, and Health says when the two disagree.
 
 Health lists what is wrong with the config and whether Claude Code, tmux, the hub's hooks, the kit and the launchd job
-are in place, each with a fix. `python3 hub/server.py --check` prints the same in a terminal and exits 1 when
+are in place, each with a fix. **Helpers in worktrees** says whether a helper Claude Code starts in a worktree of its
+own can reach memory and starts from your commit, in every project: "They reach memory and start from your commit.
+Proven with Claude Code 2.1.351." Hub sessions carry both settings themselves, so what it finds is about sessions started
+outside the hub, and about worktrees that already exist with no link: "In tidepool, helpers started outside the hub can't
+reach memory and start from the default branch, not your commit. Hub sessions are fine." (only the half that fails is
+said; three projects or more are counted, with at most three names), and "2 worktrees of tidepool have no link to memory.",
+with the kit's sync of every such project as the fix. A state the sync can't mend (settings that aren't JSON, a value of
+the wrong type, a worktree's `memory` that is a folder, a link elsewhere or dangling) gets one short sentence of what to
+do by hand. A repo whose own settings choose another `baseRef` keeps the row OK: "atlas-notes chose otherwise: outside the
+hub, its helpers start from the default branch." When the installed Claude Code differs from the one the kit's
+`tests/test-worktrees.py` last passed with, the row stays OK, says only "The settings are in place." and both versions,
+and gives that test as the fix (nothing is known to be wrong, only unproven); the Settings nav counts a cross only. The
+words follow `docs/design/orchestrator/spec.md`. It reads settings files and runs no git (the kit's `worktree_context.py
+check`), and leaves out repos listed as `no_vcs`. `tests/worktree_health_check.py` checks it offline. `python3 hub/server.py --check` prints the same in a terminal and exits 1 when
 something is wrong. About shows the version and the branch followed, checks for updates, and lists what changed since
 the version you last saw; after an update a banner offers it once. The server keeps the commit it started from
 (`running.json`): when its clone has moved on and the hub's code with it, the notice offers the restart, and `update.sh`
@@ -1692,4 +1705,16 @@ they say).
 
 - One Mac only, and macOS only (launchd, `sips`, `chflags`, `lsof` as macOS ships it).
 - Terminal state on a phone browser is workable, but the Claude app through Remote Control is the better phone route.
-- Worktrees are made with plain `git worktree add`, because `claude --worktree` didn't get the kit's memory link.
+- The hub makes its worktrees with plain `git worktree add`, which runs the kit's `post-checkout` hook. Claude Code's own
+  worktrees (a helper with `isolation: "worktree"`, `claude --worktree`) now get the memory link too: the kit's settings
+  name `memory` in `worktree.symlinkDirectories` and set `worktree.baseRef` to `"head"`. Every session the hub starts
+  carries both settings itself, so a hub session's helpers get the link and start from its commit even in a project a
+  sync hasn't reached, and even where the repo's own settings choose another `baseRef` (`--settings` wins over the
+  project's file; the kit's `tests/test-worktrees.py` checks this against Claude Code). Sessions started outside the
+  hub follow the repo's settings. A hook can't read `--settings`, so every session's shell is also told
+  `HUB_WORKTREE_BASE=head`, and the kit's `worktree_context.py` hook then tells the session its helper starts from its
+  commit. It also adds a note to the helper's own prompt naming the uncommitted files it won't have. In a jj repo with no
+  `.git`, Claude Code makes no worktree at all, and a helper that asks for one doesn't start. In a repo where the kit
+  isn't committed, a helper gets the memory and is sent to the main checkout's scripts to write. A `claude --worktree`
+  session there gets only the link, with no guard hook: Claude Code refused shell and Write changes to memory there in
+  the kit's tests, but nothing of the kit's does, so commit the kit first.

@@ -1,0 +1,303 @@
+# Orchestrator, roles, pull requests, learning and templates
+
+The design for one loop: brief → orchestrator → roles do the work → a pull request, followed to the end → lessons →
+better roles and a better next brief. Built in five phases, one branch and one pull request each, each on the one before.
+
+This page is the engineering half: stored data, flows, gates, failures, decisions. The interface half is in
+[`orchestrator/`](orchestrator/): `research.md` (what was studied), `ia.md` (the map before and after), `directions.md`
+(the directions explored and the one chosen), `spec.md` (every screen and state, for builders), `motion.md`, the
+clickable mock-up in `orchestrator/mockup/index.html`, and `decisions.md` (the designer's reasons).
+
+## Where the build stands
+
+Updated at the end of each phase. A fresh session reads this section first.
+
+| Phase | What | Branch | State |
+|---|---|---|---|
+| 0 | Helpers in worktrees reach memory and start from the orchestrator's commit | `feat/orch-0-worktrees` | built, pull request open |
+| 1 | Orchestrator, roles, Settings › Roles, Brief, evidence | `feat/orch-1-roles` | designed below |
+| 2 | Pull request tracker | `feat/orch-2-prs` | designed below |
+| 3 | Learning: evidence → proposals → did it help | `feat/orch-3-learning` | designed below |
+| 4 | Templates | `feat/orch-4-templates` | designed below |
+| 5 | Roles as full sessions; a role's view of memory | not in this build | see "Phase 5" |
+
+**How the build is run.** The base is `origin/main` at `221dc71`. Work happens in a git worktree of its own
+(`~/projects/ctx-orch`), never in the checkouts the installed hub and the kit's jobs run from. A lab hub from that
+worktree runs on its own port, state folder, tmux socket and config (`hub/README.md`, "A second instance"). Nothing is
+merged to `main` by an agent.
+
+## What Claude Code already does, and what the hub adds
+
+The rule for the whole build: where Claude Code already does something, show it and steer it; don't build a second one.
+
+| Need | Claude Code does it | The hub adds |
+|---|---|---|
+| Run a role | Subagents, defined for one session with `--agents '{…}'` (no file written); model, effort, tools and preloaded `skills` per agent | The roles themselves, their versions, and the copy a session started with |
+| Run roles side by side, in worktrees | The Agent tool, `isolation: "worktree"` | Phase 0's repair, so a worktree has `memory/` and starts from the orchestrator's commit |
+| Continue the same role | The parent resumes a subagent by its id, history intact, also after `claude --resume` | Remembering which id did which part, and for which pull request |
+| See what runs | Transcripts, `subagents/`, a workflow's journal | Crew and Map already read these; they gain role, step, gate and handover |
+| Stop a role finishing without proof | A `SubagentStop` hook can refuse, once | The hook, and the record of steps it checks against |
+| Ask the person | Only the top-level session can | Gates: a role stops with a proposal, the hub holds the gate, the orchestrator resumes the role with the person's own words |
+| A large repetitive job | Workflows, with the same agent definitions | Nothing new. A workflow can't ask the person, so the orchestrator splits it where an approval is due |
+
+The hub builds no agent runner, no queue and no messaging between agents.
+
+## Phase 0. Helpers in worktrees
+
+Built on `feat/orch-0-worktrees`. Every claim below is a check in `agent-memory-kit/tests/test-worktrees.py`, which
+drives the real `claude` (2.1.351 on macOS) against a stand-in for the model: offline, no cost, about 40 seconds.
+
+**What was found on this Mac.** The four findings of the owner's table repeat. A helper gets `ORG.md`, the index and
+the protocol at its start. Before the fix its worktree has no `memory/`, so it can't search or write memory, because
+Claude Code turns git hooks off for the worktrees it makes and the kit's link was made by `post-checkout`. With a
+remote whose default branch is behind, it starts from the remote's commit, not the orchestrator's.
+
+**The fix.**
+
+| Part | What it does |
+|---|---|
+| `worktree.symlinkDirectories: ["memory"]`, `worktree.baseRef: "head"` | Written into a repo's `.claude/settings.json` by the installer and by every sync (`merge_settings.py`). A repo's own directories and its own `baseRef` are kept |
+| The hub's `--settings` | Every session the hub starts carries both keys itself, so an orchestrator's helpers start from its commit also in a project not yet synced. `--settings` wins over a project file that says otherwise (tested) |
+| `scripts/worktree_context.py`, a `PreToolUse` hook on `Agent` | Uncommitted work never reaches a worktree. Before an isolated helper starts, the session is told how many changed and untracked paths it won't see, the first five by name (never contents, never a secret-looking name), and the commit it starts from. The same note is put at the end of the helper's own prompt (`updatedInput`), except in auto mode, where Claude Code may refuse a call a hook changed. It never blocks. One `git status` without optional locks; silent on a clean tree, outside git, and in a `no_vcs` repo, where it starts no git |
+| An allow rule in `settings.local.json` | A helper in a repo where the kit isn't committed has no `scripts/` in its worktree; it is sent to the main checkout's `memwrite.py`, and that one command is allowed, quoted the same way in the rule and in the note |
+| Health, **Helpers in worktrees** | Reads files only (no git; 30 projects in about 40 ms). Says which project lacks the settings and the one command that fixes it; what only a person can mend gets its own sentence and no command. Ends with the Claude Code version the tests last passed with, and says so when the installed one differs |
+| `amk status` | The same check in a terminal |
+
+**For phase 1.** The hook can only see `isolation: worktree` in agent files. Roles given with `--agents` have no
+file, so the hub names them in `HUB_ISOLATED_AGENTS` (comma-separated) in the session's environment; phase 1 fills it.
+The hub also sets `HUB_WORKTREE_BASE=head` there, so the hook tells a hub session the truth about where a helper starts.
+
+**Covered** (each a test): a new project (installer, and the hub's New project), an existing project (sync, twice
+changes nothing), Agent isolation, `claude --worktree`, `git worktree add` (the old hook still links), the kit not
+committed, jj beside git, `no_vcs`, paths with spaces and apostrophes.
+
+**What it can't do.**
+- A jj repo with no `.git`: Claude Code refuses to make the worktree and the helper never starts. No `WorktreeCreate`
+  hook was added: it would replace git worktrees for every repo.
+- A `claude --worktree` session in a repo where the kit isn't committed has `memory/` but none of the kit's hooks.
+  Claude Code itself refused writes to the shared checkout there in the tests; nothing of the kit's stands in the way.
+- A foreground helper's launcher reads the note with the helper's result; the helper itself has it from the start.
+- Health proves that the settings are there, not that Claude Code honours them. The test does that, and records the
+  version it passed with.
+- `hub/tests/worktrees_check.py` (older) starts real Claude sessions, so it is not offline.
+
+**The stand-in** (`agent-memory-kit/tests/standin/`) answers Claude Code's model requests from a scripted scenario
+and records every request, under a throwaway home, a dummy key and a sandbox that allows loopback only. Phases 1 to 4
+use it for every test that needs `claude`. It shows what agents receive and what commands do, not how well a model works.
+
+## Phase 1. Orchestrator and roles
+
+### Stored data
+
+| What | Where | Written by |
+|---|---|---|
+| A role, as it is now | `<config>/roles/<id>/role.json` | the hub, on the person's press only |
+| Each version of it, with what changed, why and where the change came from | `<config>/roles/<id>/versions/<n>.json` | the hub |
+| A project's own version of a role (only the parts that differ) | `<config>/roles/<id>/projects/<project>.json` | the hub |
+| The copy a session started with: the roles, the compiled `--agents` JSON, the orchestrator's text, the brief | `<state>/orch/<sid>/` (`roles.json`, `agents.json`, `orchestrator.md`, `brief.md`) | the hub, at start; read again on resume |
+| The plan, each version, and its approval | `<state>/orch/<sid>/plan.json` | proposed by the session through `hub_plan.py`; approved by the hub on the person's press |
+| Each role run: its agent id, role, version, steps recorded, what each produced, gates, how it ended | `<state>/orch/<sid>/runs/<agent-id>.json` | the hub's hooks |
+| A gate and its answer, in the person's words | `<state>/orch/<sid>/gates/<gate>.json` | opened by a hook, answered by the hub on the person's press |
+| Evidence for learning (from this phase on) | `<state>/evidence/<project>.jsonl` | the hub |
+
+`<config>` is the folder of the instance's `config.json` (as `sync/` already is), so roles are the person's settings
+and a second instance has its own. `<state>` is the instance's state folder.
+
+Roles are what agents run by, so they are the person's tier: every write goes through `the_person` and is logged in
+`person-actions.jsonl`; sessions the hub starts get deny rules for the roles folder; and each `role.json` must be the
+latest version file, byte for byte, or Health says a role was changed outside the hub. What this can't prevent is the
+same as for the rest of the person's tier (`hub/README.md`, "Access"): a program running as you can write any file of
+yours. It is detected, not prevented.
+
+### A role
+
+```
+id, name, mark, use_when, draft
+instructions            short: what it cares about, what good looks like, the person's examples
+steps[]                 id, name, do, skill?, produces, gate: "go" | "check" (with a list) | "wait"
+done[]                  the proof it must give
+skills.always[]         loaded in full at the start (Claude Code's own `skills`)
+skills.may[]            named in its text; needs the Skill tool, which the hub keeps in step
+model, effort, tools    empty means Claude Code's default
+limit                   the most characters its compiled text may have
+version, changed, why, source
+```
+
+A role compiles to one Claude Code agent definition: `description` is its "use it when" line, `prompt` is its
+instructions, steps, gates and proof written out, with how to record a step. A read-only role gets no write tools,
+because Claude Code ignores a role's own permission mode while the session is in auto, accept-edits or bypass mode. A
+role never has more permission than its orchestrator: a role's tools are cut to what the session's mode allows.
+Claude Code's own `memory` field is never set: it would be a second memory outside the kit's checks.
+
+Agents already in `~/.claude/agents` or a project's `.claude/agents` are listed as they are, read only. One can be
+copied into a role; the file is never changed.
+
+### How a session starts
+
+An orchestrator is a normal Claude Code session:
+
+```
+claude "<the brief>" --settings <hooks> --name … --remote-control …
+       --append-system-prompt-file <state>/orch/<sid>/orchestrator.md
+       --agents "$(cat <state>/orch/<sid>/agents.json)"
+```
+
+`--append-system-prompt-file` keeps Claude Code's own instructions; `--agent` would replace them. On resume the same
+two files are passed again, so a session keeps the roles it started with while the roles themselves move on.
+
+**"Run as"** (the picker on New session). Decision: a hub role is run as a normal session with the role's text
+appended, for the same reason. An agent file of the person's own still starts with `--agent`, as today, because its
+frontmatter (tools, hooks, skills) only means what its author intended under `--agent`; the picker says that this
+replaces Claude Code's own instructions and offers to copy it into a role.
+
+### The flow, and who holds what
+
+1. **Start.** From Home, New session, Brief or a project. The brief is saved as `brief.md` and stays the source of
+   truth: every role is handed the file, never a retelling.
+2. **Plan.** The orchestrator decides the smallest team, often nobody. With a team, it writes the plan through
+   `hub_plan.py` (who, what, order, what each may touch, what proves it is done) and ends its turn.
+3. **The plan gate.** The session needs the person. They edit, remove, add or approve, on any device. The hub writes
+   the approved plan and tells the session where it is. A `PreToolUse` hook refuses to launch a role that is not in an
+   approved plan. "Small plans start by themselves" is a setting, off by default, and what counts as small is fixed in
+   code (one role besides a Reviewer, nothing outside the session's folder).
+4. **Roles run** as subagents. A `SubagentStart` hook gives each its run id, its scratchpad name (one per helper, so two
+   Coders never share one) and how to record steps. Each finished step is recorded through `hub_step.py`, with what it
+   produced.
+5. **A role's gate.** At a "wait for me" step the role records the gate with its proposal (a file) and ends its turn.
+   The session needs the person, who answers in place. The hub keeps the answer and tells the orchestrator, which
+   resumes the same role. A hook refuses to resume a role whose gate is still shut, and hands the resumed role the
+   person's words from the hub's own file: only the person's answer opens a gate, never an agent's claim.
+6. **Finishing.** A `SubagentStop` hook checks the role's steps and proof. Missing: it is sent back once, with what is
+   missing. Still missing: the run ends as "not finished", never as done. It can't loop.
+7. **Review and report.** The Reviewer gets the brief, its "done" and the result, not the builder's reasoning, and has
+   no write tools. A finding goes back to the same builder, resumed. If code changed, one pull request opens.
+
+### Keeping quality when work changes hands
+
+Written into the orchestrator's text and checked where code can check it: split by what can be built and checked
+alone; resume before relaunch; hand over files (a mock-up and a list of decisions, research with sources); give each
+role the goal, the person's own words, the files to read, its limits, what to return and what proves it is done; two
+roles never edit the same files at once (the plan says what each may touch, the plan page marks an overlap, and a hook
+tells a role when it edits a file another running role in the same checkout has changed).
+
+### Memory
+
+One memory per project, shared by every role. A fact, trap or decision goes to `project/*.md` as now; how a kind of
+work is done here goes to a topic file such as `project/design.md`; a better way for a role to work anywhere is a
+proposed change to the role (phase 3); what the person always wants stays in `ORG.md` and Steering. Helpers still
+report what is worth keeping and the top-level session writes it once. The session archive and each write's log row
+gain the role, its version and its step.
+
+### Failures, each designed and tested
+
+| What happens | What the hub does |
+|---|---|
+| A role fails, is stuck, or ends without a report | The run says so with its last step; the orchestrator is told and may resume it. Nothing is marked done |
+| A role in a worktree waits for the person and is resumed later | The run keeps the worktree's path and branch. If Claude Code removed an unchanged worktree, the resumed role is told and starts from the branch |
+| Two roles change the same file | Marked on the plan before approval; told to the role at the edit |
+| The person stops one role | The orchestrator is told to stop that agent id; the run ends as stopped, its work kept |
+| The session is closed, or the Mac restarts, while roles work | Runs still marked working become "stopped when the session closed". On resume the orchestrator is handed the list with each agent id |
+| Usage runs out | The session's existing error state; plan, runs and gates are on disk and stand |
+| The conversation is compacted halfway | A hook hands the plan, the runs and the open gates back after the compaction |
+| Anything closes | Work is never deleted because something closed |
+
+### How it meets Brief
+
+Brief decides what is wanted, what proves it is done, the limits and the report, and whether to start plain or with an
+orchestrator, and why. The orchestrator decides who does what, in which order. A role decides how its own part is done.
+The writer is given the roles with their "use it when" lines, and the project's memory index and decisions, fenced as
+notes and within a fixed size. Ticked roles are a wish the orchestrator follows or argues with. With an orchestrator,
+the playbook techniques that would compete with it (subagents, agent team, workflow, batch, a review afterwards) are
+left out, and the page says why. A brief keeps the link to its session, its roles and its pull request, and is kept
+past the last 40 while its pull request is open.
+
+### The trial
+
+On by default since the owner's decision 10, and marked as a trial until it is proven: five real tasks, each run once
+plain and once with the orchestrator, compared on the result, the person's corrections, time and usage
+(`agent-memory-kit/eval`). The comparison is prepared with its cost stated and is never run without the person's yes.
+
+## Phase 2. The pull request tracker
+
+A tracker is a record of its own, `<state>/prs/<host>__<owner>__<repo>__<number>.json`. It starts when a pull request
+is first seen and stays open until the pull request is merged or closed, whatever happens to the session.
+
+- **Found by** the link Claude Code records in the transcript when a session opens one, else by a `gh pr create`
+  answer in the transcript, else added by its link. Never by a branch name alone.
+- **Holds** the pull request, its project, the sessions, the role run and the brief it came from, its status, what
+  happened when, when GitHub last answered, and whether the person stopped tracking it (which asks nothing and can be
+  undone).
+- **Kept fresh** by a loop of its own in the server, which runs with no page open, only while the switch is on and a
+  tracker is open: open pull requests only, many in one request, slower when quiet, backing off on errors. If `gh` is
+  missing, signed out or offline, it says so once with the fix, shows the last known status with its time, and never
+  guesses that something closed.
+- **Pings** on a failed check, a pass after failing, a comment, a review, an approval, a request for changes, a
+  conflict, a merge or a close; grouped when they arrive together; nothing for the person's own actions, for what
+  happened before the hub first saw it, or twice for one event.
+- **Buttons** build a message the person can read and edit first, and send it to the session that made the pull
+  request, where the orchestrator wakes the same role by its id. When that role can't be woken, a new one starts on
+  the branch with the brief, the diff and the tracker's history, and the hub says so. A busy session queues it.
+- **Safety.** Comments and logs are written by others: fenced as data, never instructions; a comment from someone
+  without write access is marked and goes to an agent only when ticked; nothing goes without the person's press. The
+  agent may push to that branch; it may not merge, force-push or reply to people unless asked.
+- **The end.** Merged: the tracker closes and the checkout is offered for removal. Closed without merging: one tap for
+  why, with room for the person's words, or skip. Both are evidence for phase 3.
+
+## Phase 3. Agents that get better
+
+The model doesn't change; what it is given does. Learning means the right change lands in the right place, and then
+it is checked whether the mistake stopped.
+
+- **Evidence** (kept from phase 1): what the person changed or refused at a gate, corrections in a session, what the
+  Reviewer found, steps sent back, failed checks, review comments, pull requests closed without merging and how each
+  was solved, errors that came back (the kit's ledger), and what worked. Each piece names its project, role, role
+  version, step, brief and pull request. Words from pull request comments and logs stay marked as untrusted.
+- **To the dream** as a file of its own in the batch, through the kit's redaction, since a dream reads only a digest
+  of a helper's run and isn't told its role.
+- **A proposal** through the dream and its page: a memory line, a step or proof or gate in a role, a skill or a better
+  example, a test or a hook, a better template or a question for Brief. Seen twice, or once if severe or corrected by
+  the person. When memory already held the lesson, one row stronger.
+- **The person's yes** makes a new version of the role, with the old and new words, why and the evidence. Running
+  sessions keep theirs.
+- **Did it help.** The next ten runs where the change could have mattered are watched: "hasn't come back in 8 runs" or
+  "came back twice", and then a proposal to make it stronger or take it out.
+- **Shared roles, separate dreams.** A lesson changes a role for every project only when seen in two projects or the
+  person says so; until then it is that project's. Project names, client names and code are taken out. A project can
+  be kept out completely.
+- **Better, not bigger.** A full role's proposal must also say what to merge or remove.
+
+## Phase 4. Templates
+
+- **The finder** reads only what the person typed: the archive's `**user**:` and `**user answer**:` lines, saved
+  briefs, and each session's first task. A pattern needs three separate sessions on two different days, checked by
+  code against the lines themselves, not taken on the model's word. With less, it says it hasn't seen enough.
+- **Not a third pattern finder.** It shares the dreams' evidence and their record of what the person refused, and
+  looks across projects.
+- **It proposes, the person decides.** After two noes it stays away. A repeated job becomes a template; how a kind of
+  work is done becomes a change to a role; a fact about one project becomes memory; what the person always wants
+  becomes a suggestion for `ORG.md` or Steering.
+- **Privacy.** Before the first run the person ticks which projects it may read, none ticked. A template belongs to
+  the project it came from unless the pattern appears in several allowed projects or the person says so.
+- **When.** On **Find patterns**. Weekly is a setting, off by default. Later runs read only what is new.
+
+## Phase 5. Only if the earlier phases show a need
+
+Not built. Whether it is needed is said at the end of the build, from what phases 1 to 4 showed.
+
+## Decisions
+
+Each with its reason. Added to as the build goes.
+
+| # | Decision | Why |
+|---|---|---|
+| 1 | The build's base is `origin/main` (`221dc71`), in a worktree of its own | The owner's hub and the kit's jobs run from other checkouts, which must not move |
+| 2 | Roles live beside `config.json`, not in the state folder and not in a memory store | They are the person's settings for the whole hub; a store is one project's |
+| 3 | A session keeps the compiled roles it started with | A role edited mid-run must not change a running team, and resume must hand back the same team |
+| 4 | Gates are held by hooks and files the hub writes on the person's press | A model's word that "the person agreed" is not an approval |
+| 5 | "Run as": a hub role is appended to Claude Code's instructions; a personal agent file keeps `--agent` | See "How a session starts" |
+| 6 | Helpers for this build are defined per launch (model and effort named each time), nothing in `~/.claude` | The owner's files stay as they are |
+| 7 | Hub sessions force `worktree.baseRef: "head"` through `--settings`, over a repo's own choice | An orchestrator's helpers must start from its commit, also in a project not yet synced. Outside the hub the repo's choice stands |
+| 8 | The uncommitted-work hook informs and never blocks | Blocking a launch would stop work for something the session can put right itself |
+| 9 | The kit's hook reads the hub config's `no_vcs` list, read-only | One list of repos where no git may start, not two |
+| 10 | The four feature switches ship on; "small plans start by themselves" and the weekly pattern search ship off (owner, 17 Dec 2026) | The owner's words: "ship with all features switched on". The two settings act or spend without a press |
+| 11 | No sidebar row for pull requests; a plan with no team doesn't stop to ask; a role proposal always offers "only in this project" (designer's defaults, owner said yes to the last, 17 Dec 2026) | See `orchestrator/decisions.md` |

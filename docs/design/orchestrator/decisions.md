@@ -1,0 +1,284 @@
+# Design decisions: orchestrator, roles, pull requests, learning, templates
+
+A running log. Each line is a decision and its reason, so the design can be picked up after a gap without re-deriving
+it. Newest stage at the bottom. Where a decision was the owner's or the lead's, it says so; the rest are the designer's
+and can be reopened with a reason.
+
+Read with: `ia.md` (where things live), `directions.md` (what was weighed), `spec.md` (how to build it),
+`motion.md` (the five moments), `mockup/index.html` (the design itself).
+
+## Given, not reopened (the lead's brief, 2026-12-17)
+
+- The orchestrator is a normal session with a short role text. Roles run as Claude Code subagents and already show in
+  Crew. The hub defines roles, shows the plan, holds the gates and remembers. It builds no agent runner.
+- Nothing agents run by changes without the owner's yes. Roles, steps, skills, memory rules and templates are
+  proposed, shown as a change (old and new words), and can be undone.
+- Every feature has a switch in Settings › Features. Off means no trace. A plain session is as calm as today.
+- True data only. Under ten runs: cases, no percentage.
+- Four starter roles, marked as drafts: Designer, Coder, Researcher, Reviewer.
+- The hub never commits, pushes or merges.
+
+## Stage 1 (2026-12-17), before anything is built
+
+### Where things live
+
+1. **No new sidebar row and no new project tab.** Why: the sidebar is where you go, and none of the new things is a
+   place you go to start work. A plan and a gate are questions, so they live where questions live (Home and the
+   session). Roles are something you set, so they live in Settings. Templates are a way to ask, so they live in Brief.
+   A sidebar row for "Orchestrators" or "Pull requests" would be a second Sessions list to keep in sync.
+2. **Home stays the one place for what needs you.** A plan, a role's gate, a failing check, a role proposal and a
+   template proposal are all answered in place there, in the same raised sheet a question uses today
+   (`.hm-ask.rv-sheet`). Why: five new kinds of "needs you" in five places would make the hub longer. In one place
+   they make Home more useful and nothing else noisier.
+3. **Pull requests get pages (`#/prs`, `#/pr/<owner>/<repo>/<number>`) but no sidebar row.** Reached from Home's section, the session's
+   panel, a project's page, Go to and `g p`. Why: a pull request outlives its session, so it needs an address; but
+   most days none needs you, and a permanent row for a mostly empty list is noise. Owner question 2 asks this.
+4. **Home gets one new section, "Pull requests", after Finished (key `4`).** Only the ones that don't need you; one
+   that needs you is a card in Needs you, like everything else. Why: who it waits for is the only sort that matters.
+5. **Settings › Roles sits in the Sessions group, after New sessions.** Why: a role is "what a helper starts with",
+   the same kind of thing as "what a new session starts with".
+6. **Templates is a third tab in Brief** (Write, Playbook, Templates). Why: picking a template is a way of writing a
+   brief; it opens in Write with its blanks. A page elsewhere would split "how do I ask".
+7. **"How to start" is a choice on a written brief, not a separate way in.** Two rows: With an orchestrator, One
+   session. Brief suggests one and says why in the side sheet. Why: nobody should have to learn what an orchestrator
+   is before they can start; they see the suggestion when it applies, with its reason, and can ignore it.
+
+### Names
+
+8. **"Waits for you", never "gate", in the interface.** The setting on a step reads "After this step: Carry on /
+   Check the list / Wait for me". Why: "gate" is the builder's word. The person's experience is that something waits.
+9. **"Team" is a word in a sentence; "Crew" stays the view's name.** Why: Crew already exists and shows every helper,
+   role or not. Renaming it would break what people know.
+10. **"Handed over", "Done means", "What it receives", "How it is doing", "What it learned", "Did it help?".** Plain
+    words for handoff, acceptance criteria, prompt, evaluation, lessons, effect. Why: the contract asks for plain words
+    that say what happens.
+11. **Proposal** is the one word for a suggested change, with its kind in front: Role proposal, Template proposal (and
+    Dreams' existing memory proposals). Why: one answer pattern (yes, no, undo) for all three.
+
+### The plan
+
+12. **Chosen: a short document answered in place** (direction A). One numbered row per role: a sentence, what it may
+    touch, what done means, where it waits. Rejected a graph canvas and a prose message; see `directions.md`.
+13. **A plan with a team always asks, unless "Small plans start by themselves" is on.** (The lead's rule; that
+    switch ships off.) **An orchestrator that works alone shows one line in the conversation and asks nothing.** Why:
+    asking permission to do the ordinary thing is the noise the brief warns against.
+14. **The same plan body in three places:** Home's sheet, under the turn in the conversation, and a sheet over Crew
+    (`#/s/<id>/plan`). In the conversation it leaves out the "tell the orchestrator" field, because the message box
+    below it does that job. Why: one thing to learn, one thing to build.
+15. **A row edits in place and the edit has Move up, Move down and Remove as buttons.** Drag, Space-lift-arrows and
+    ⌥↑ ⌥↓ are faster ways to the same thing. Why: WCAG 2.5.7 asks for a way that isn't dragging, and on a phone a drag
+    inside a scrolling sheet fights the scroll.
+16. **Parallel roles share a number and a bracket on the left edge.** Why: order is the plan's main fact; a second
+    axis for "at the same time" would need a diagram.
+17. **File overlap between roles is a warning on the row**, in words, with what to do. It doesn't block. Why: the
+    lead's doc says the page marks overlap; a block would be wrong when the roles run one after another.
+18. **Approved, the plan folds to one line** ("You approved the plan at 14:02") and becomes the rail above Crew's
+    tiles. Why: after the yes, the plan's job is to show where the run is.
+
+### The gate marker
+
+19. **One small mark means "it stops here until you answer": a rose bar, 24 by 6.** It cuts the line on a role's page,
+    sits beside "Nothing starts until you approve" on a plan, and beside "The Designer stops here until you answer" on
+    a role's question. Answered, its halves part and turn periwinkle. Why: a first try with a full-width rose rule in
+    the sheet read as an error. A small mark with a sentence reads as a fact, and the same mark in three places teaches
+    itself.
+
+### Crew and Map
+
+20. **Crew is extended, not replaced.** A rail of the plan's roles above the tiles; a role's tile gains its mark, its
+    step line and "Step 2 of 6"; sections are Waits for you or Working now, To come, Done. Why: decided by the lead;
+    and the tile grid already answers "who is doing what".
+21. **The step line** (`.or-steps`): one 6 px square per step, a 2 px bar where the role waits. Hollow is to come,
+    jade is in hand, periwinkle is done, rose waits for you. The same line is in the roles list, a tile, the rail and
+    the plan. On Home's row the team shrinks once more to one square per role. Why: one drawing of "how far along",
+    at three sizes.
+22. **A role's mark is a hand-drawn 5×5 glyph in ink, with no colour of its own.** Why: colour is a project's
+    (contract), and the four state colours are taken. Shape is free.
+23. **Map for a team is a list in the plan's order joined by what was handed over**, not a free graph. Why: with
+    three to six roles the order is the story; the files handed over are what a person wants to check.
+24. **The sidebar gains nothing new.** The session's second line says what the team is doing ("Designer waits for
+    you"); the existing Crew fold lists the roles with their step ("2/6", "waits", "done").
+
+### Roles
+
+25. **Chosen: the line, read downward** (direction A). Rejected stations across with a drawer, and a form.
+26. **A summary sentence leads the page**: "Six steps. It waits for you once, after 'Offer directions'. Three steps
+    bring their own skill." Why: the five-second read. It is generated from the role, so it is always true.
+27. **Sections under the line, not tabs**: Skills, What it receives, How it is doing, History. Links at the top jump
+    to them; each has its own address (`#/settings/roles/<id>/skills`). Why: tabs hide that a skill belongs to a step.
+    One scroll keeps the line in reach.
+28. **Text is edited where it is read.** Press a name or a sentence and type. No edit mode. Why: a mode doubles the
+    page; the owner is a designer and will change words often.
+29. **Edits gather; nothing is in use until "Use them".** A bar at the foot counts them ("3 changes, not in use yet"),
+    takes a few words on what changed, and makes one version. Why: a version per keystroke would bury History, and a
+    half-edited role must never reach a running team. This also keeps "nothing changes without your yes" true for the
+    owner's own edits.
+30. **Going back to a version makes a new version.** No confirm. Why: nothing is lost, so there is nothing to
+    confirm; and History stays a straight line.
+31. **Sessions already running keep the version they started with.** Said on the page and in every "it changed"
+    message. (The lead's design stores the copy a session started with.)
+32. **"After this step" lives in the step's own edit**, opened by the step's handle, with Add a step below and Remove
+    step. Why: showing a control on every step would make a calm line into six dropdowns.
+33. **Skills: Always, May use, At a step, as one three-way choice per skill.** The cost of Always is said in words and
+    in words counted from the skill's file ("about 1,900 words, in every session that uses this role, whether it needs
+    them or not"). A line closes the section with what the Always skills add to every start ("about 1,900 words"). Words
+    are the skill's `SKILL.md` split on whitespace. Why: the hub can count words in a file; it can't know tokens or
+    money, so it shows neither. (Confirmed by the lead.)
+34. **A missing skill is said three times, calmly**: a tag in the list, a warning at the top of the role, and the
+    skill's row. Each says what would happen ("the role would start without it and say nothing") and offers the two
+    fixes. Why: silent failure is the worst kind here.
+35. **"What it receives" shows the real text in the real order**, in six parts that open, each with its word count.
+    Why: it answers "what does it actually get" without a debugging tool.
+36. **"Try it" runs the role on one small task in a scratch folder** and doesn't count in "How it is doing". It uses
+    the unsaved changes if there are any. Why: you should be able to test a change before it is in use.
+37. **"Room" is "N of LIMIT characters", a small meter and a sentence.** It counts the role's own compiled text
+    (instructions, steps and proof, without skills) against the role's `limit`. Skills are never added to it: they
+    are words, said in their own section. When full, a proposal must also take something out, and shows both
+    changes. Why not a percentage: it hides the limit. (The lead's definition.)
+38. **Agents that are only files** (`.claude/agents`) are listed under the roles, plainly, with "Make it a role". Why:
+    they exist and an orchestrator can use them; hiding them would be untrue.
+
+### Pull requests
+
+39. **Chosen: one line each by who it waits for, and a page that leads with a sentence** (direction A). Rejected a
+    mirror of GitHub and a board.
+40. **Fix checks is two presses on purpose.** The first opens the message in place: who gets it, the words (editable),
+    and what is attached. The second sends. Why: the owner must see what an agent is told before it is told; and the
+    log is someone else's text.
+41. **The log is shown and sent as outside text.** A caption under it and a line by the message say so. A comment from
+    someone without write access is unticked and tagged. Why: text from GitHub must never read as an instruction.
+42. **The page's side column says who made it** (role and version, session, brief). Why: that is what makes "wake the
+    same Coder" make sense, and what learning reads later.
+43. **Closed without merging asks why, once, with four chips and a skip.** Why: one tap of evidence is worth more than
+    none; a required field would be resented.
+44. **Merged: the sheet offers to remove the checkout** and says the branch stays on GitHub. Nothing is removed
+    without the press.
+45. **"GitHub last answered 14:02" is always shown; offline shows the last known state and says so.** Nothing is
+    guessed.
+
+### Learning
+
+46. **A role proposal is a Dreams change card** (`.dr-diff`, old and new words), with the evidence under it as plain
+    sentences and links, and three answers: Yes, No, Only in this project. Why: the pattern exists; a role is
+    one more thing a dream may propose to change.
+47. **"Did it help?" is counted in runs, shown as squares, and worded as cases**: "It hasn't come back in 8 runs",
+    then "8 runs is few. It reads as cases, not as a rate." Under ten, never a percentage. It always sits next to
+    "Go back to version 3".
+48. **"How it is doing" lists each run with how it ended** (accepted the first time, sent back, changed by you).
+    Why: the owner's rule; and each line is a thing the hub saw.
+
+### Templates
+
+49. **A template is a request with blanks.** The blanks are what differed between the times you asked. In Brief they
+    are fields inside the sentence.
+50. **The proposal shows your own words, three times, with dates**, then what it would read. Why: it proves the
+    pattern and shows nothing was invented.
+51. **The finder reads nothing until you tick projects, and none is ticked.** Its panel sits beside the list with the
+    button "Find patterns" (the lead's name). Weekly is a switch, off.
+52. **The offer on Home is one quiet line under the box** ("This looks like New settings page. Use the template"). It
+    appears as you type, never moves the box, and never starts anything.
+
+### Motion
+
+53. **Five moments, each once, each tied to something that happened**, in the pixel language (steps, squares), each
+    over within 500 ms. The rule, the list and the budget are in the contract (`docs/design/2026-12-revamp.md`,
+    "Special moments"); `motion.md` is the detail. Why these five: they are the five times the state of the world changes in a way worth feeling: a team
+    starts, work changes hands, you let something through, a pull request ends, a role learns.
+54. **None plays on a redraw or a poll, and none delays a press.** The answer is sent first; the motion is the
+    receipt.
+
+### The mock-up
+
+55. **Two stylesheets**: `hub.css` is the hub as it is (values copied from `hub/ui/app.css`), `orch.css` is what is
+    new. Why: a builder can see at a glance what to lift and what already exists.
+56. **Fonts are copied into `mockup/fonts/`** (OFL, with the licence). Why: no outside request, and the folder works
+    when served alone.
+57. **The mock-up's own controls are dashed** (the strip at the top). Why: nobody should build them.
+58. **Every name, project and number is made up.** tidepool, atlas-notes, ferry-times, quartz-ledger.
+59. **Existing rounded bits are drawn square** in the mock-up (`.crew-strip`, `.proj-pill`, `.crew-from`). In
+    `app.css` they still have radii from before the revamp. Phase 0 leaves them; phase 1 makes them square in the
+    change that extends Crew, as an explicit step in `spec.md` 1.3. (The lead's call.)
+
+### Switches
+
+60. **Six switches. The four features ship on, the two behaviours ship off.** On: Orchestrator and roles (still
+    tagged Trial), Pull requests, Roles learn, Templates. Off: Small plans start by themselves, Look for patterns
+    every week. Off still means no trace and no background work. (The owner's decision, 17 Dec; it replaces my
+    default of everything off.)
+
+### Changed after looking at the screenshots (2026-12-17)
+
+Each of these was wrong in a PNG and is fixed in the mock-up and the spec.
+
+61. **Placeholders are short enough for 320 px**: "Or say what to change", "Or in your own words". Why: the longer
+    ones were cut mid-word in the phone's field, and a cut instruction is no instruction.
+62. **A note in the conversation is running text with its mark inline**, not a flex row. Why: at a 300 px pane each
+    file name became its own column and the sentence fell apart.
+63. **Under 460 px of pane the session's head drops words, not controls** ("1 working" keeps its mark and count, the
+    project keeps its mark). Why: at 900 px with the side panel open, "Crew" was pushed off the edge.
+64. **A role still to come shows its step count in the tile's foot** ("5 steps"), not "After the Designer" a second
+    time. Why: the same words twice in one tile.
+65. **The mark for changed text is a bar beside the whole paragraph.** Why: drawn on the inline text it showed as a
+    speck on the first line and overlapped the first letter.
+66. **On a phone the role's jump links are a two-column grid**, a role's tags wrap under its name, and a pull
+    request row closes its gap. Why: a lone "History 3" on a third row, "Researc…" cut by its own tags, and a row
+    that read as two.
+67. **The Health row's cross sits beside the title**, not centred on the whole row. Why: centred, it pointed at the
+    fix, not at what is wrong.
+68. **The "very many roles" state sorts its tiles like any other** (working, then to come). Why: three waiting tiles
+    sat under "Working now".
+69. **No "gate" in any visible text**, including the mock-up's own captions and one evidence line ("You changed its
+    direction when it waited for you"). The motion page keeps the word as a design term only.
+
+70. **A sheet opens with focus in its field at a desk, on its close button on a phone**, and the picker's search
+    row shows focus itself (a 2 px line under it). Why: the field had no visible focus, and on a phone a focused field
+    raises the keyboard over the list before it has been seen.
+71. **The quiet template offer is running text**, with a full touch target for its link on a phone. Why: as a flex
+    row it read "New settings page  .  Use the template".
+72. **A long path or command breaks after a slash, never inside a word** (a `<wbr>` after each "/"; no
+    `overflow-wrap: anywhere`). Why: at 320 px the checkout's path pushed the merged pull request's sheet off the
+    screen, and wrapping anywhere then cut it mid-word ("no|tifications-page").
+
+### After the lead's answers, 17 Dec
+
+73. **Every moment runs for at most 500 ms, first frame to last, fades included, at any size of team or list** (the owner's limit, "up to about
+    500 ms"). What changed to get there: the team's stagger stops at the fourth tile and marks print at 10 ms a
+    pixel (was 18); work passes in 300 ms and six steps (was 420 and seven) with the wake at 260; the merge is
+    180 + 140 + 160 on fixed delays (was 300 + 180 + 200, each waiting for the last); the lesson settles in 280 ms
+    and its light fades in 200 (was 480, then a 500 ms fade that ended at 980). Timed in headless Chrome, first
+    start to last end: 360 to 480 ms, on the Motion page and in the story.
+74. **Beats run on fixed delays, never on another animation's end, and one place sets each delay.** Why: waiting
+    for `animationend` and the next frame put the merge at 577 ms when measured, though its CSS added up to 480; and
+    a delay left by hand in the markup made it 580 in the story while the Motion page showed 460.
+75. **The Health row is named "Helpers in worktrees" and never changes its name; the text says how things are, in one
+    or two short sentences.** It reads files only. Its fix is a command the person runs, on the existing Fix line.
+    There is no Repair button: the hub never changes a project's settings by itself. (The lead's facts; replaces the
+    placeholder that had a Repair button.)
+76. **With another Claude Code version installed, the fine row stops claiming what it hasn't seen**: "The settings
+    are in place. Proven with Claude Code X; this Mac now has Y." Why: "they reach memory" is only known for X.
+77. **A pull request's address is `#/pr/<owner>/<repo>/<number>`**, with a host in front when it isn't github.com;
+    the page shows "#128", never the address. (The lead's format.)
+
+78. **On and unused, a feature adds a way in and nothing else**: no count, badge, empty section, notice or tour, and
+    no background work. The table is in `ia.md`, "On, and not used yet"; `spec.md` 1.6 lists the checks. Why: with the
+    switches on by default, "a plain session as calm as today" has to hold with everything on, not by leaving it off.
+79. **On a written brief, "How to start" is one quiet line when Brief suggests one session** ("Starts as one session.
+    Use an orchestrator instead"); the two-row choice shows only when Brief suggests a team, or on that press. Why:
+    with the switch on, two radio rows on every brief pushed orchestrators at requests that don't need one. (Before,
+    both rows always showed.)
+80. **Home's start box shows nothing about orchestrators.** The choice is inside More options only. Why: the mock-up
+    had a line under the box saying so; on by default it would sit on Home for everyone, for ever.
+81. **A missing or signed-out GitHub command line is a note in Health until a pull request is followed**, then a
+    cross with its fix. It is never a card on Home. Why: Pull requests is on by default, and most days nobody follows
+    one; a failing row for a tool that isn't needed yet is a false alarm.
+82. **The Templates tab's empty state tells you to press Find patterns.** Why: it said "the finder proposes" as if it
+    ran by itself, and with "Look for patterns every week" off it never does.
+83. **Nothing announces the features on an update**: no tour, no "New" tag, no first-run card. Settings › About
+    already says what is new.
+
+### Open, with the default taken
+
+- Does the merge (moment 4) read at 460 ms? Three beats, timed but never watched at speed; if not, drop a beat or allow it 600 ms. Default: 460 ms.
+- Should a plan with no team ever ask? Default: no (decision 13).
+- Should Pull requests have a sidebar row? Default: no (decision 3).
+- Should "Only in tidepool" be offered on every role proposal? Default: yes, as the quiet third answer.

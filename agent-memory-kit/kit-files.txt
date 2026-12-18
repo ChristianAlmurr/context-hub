@@ -13,6 +13,7 @@ scripts/memory_context.py
 scripts/topic_context.py
 scripts/errors.py
 scripts/error_context.py
+scripts/worktree_context.py
 scripts/dream_finish.py
 scripts/dream_due.py
 scripts/dream_try.py
