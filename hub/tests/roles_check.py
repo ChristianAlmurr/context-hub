@@ -303,6 +303,7 @@ try:
     check("a role.json that isn't its latest version is said on the role", status == 200 and "changed outside the hub" in one["outside"] and one["role"]["instructions"] == "Changed by hand.", one.get("outside"))
     status, listed = call("GET", "/api/roles")
     check("and in the list", "changed outside the hub" in next(r for r in listed["roles"] if r["id"] == "designer")["outside"])
+    check("outside_can: a file there that keeps every rule can be kept, and back names the last version the hub wrote", one.get("outside_can") == {"keep": True, "back": 4}, one.get("outside_can"))
     row = roles.health_row()
     check("and in Health, as a cross", row and row["ok"] is False and "Designer: changed outside the hub" in row["text"], row)
     check("it is never put right quietly: the file stays as it was changed", json.loads(path.read_text())["instructions"] == "Changed by hand.")
@@ -314,9 +315,17 @@ try:
     check("keep makes the outside change a new version", status == 200 and kept_it["version"] == 5 and not kept_it["outside"] and same_bytes("designer") == (True, 5)
           and kept_it["role"]["instructions"] == "Changed by hand.", kept_it)
     check("keep with nothing changed outside is refused", call("POST", "/api/roles/designer/keep", {})[0] == 409)
+    check("outside_can is null when nothing was changed outside the hub", "outside_can" in call("GET", "/api/roles/designer")[1] and call("GET", "/api/roles/designer")[1]["outside_can"] is None)
+    ruled = {**kept_it["role"], "model": "opus --dangerously-skip-permissions"}
+    path.write_text(json.dumps(ruled, indent=2))
+    status, one = call("GET", "/api/roles/designer")
+    check("outside_can: a file that breaks a rule can't be kept", one.get("outside_can") == {"keep": False, "back": 5} and call("POST", "/api/roles/designer/keep", {})[0] != 200, one.get("outside_can"))
     path.write_text("{ not json")
     status, one = call("GET", "/api/roles/designer")
     check("a role.json that can't be read is said, and its last version shown", status == 200 and "can't be used" in one["outside"] and one["role"]["version"] == 5, one.get("outside"))
+    check("outside_can: a file that can't be read can't be kept", one.get("outside_can") == {"keep": False, "back": 5}, one.get("outside_can"))
+    path.unlink()
+    check("outside_can: a file that is gone can't be kept", call("GET", "/api/roles/designer")[1].get("outside_can") == {"keep": False, "back": 5}, call("GET", "/api/roles/designer")[1].get("outside_can"))
     status, went = call("POST", "/api/roles/designer/back", {"version": 4, "base": 5})
     check("going back mends it, as a new version", status == 200 and went["version"] == 6 and same_bytes("designer") == (True, 6) and not went["outside"], went.get("outside"))
     check("Health is calm again but for the missing skill", (roles.health_row() or {}).get("ok") is None)
@@ -473,6 +482,7 @@ try:
     check("4b: and the session is told it was left out", any(d.get("role") == "coder" and d.get("project") == "tidepool" for d in snap.get("dropped", [])), snap.get("dropped"))
     status, here = call("GET", "/api/roles/coder?project=tidepool")
     check("4b: the role's page says the project's version was changed outside the hub", status == 200 and "outside the hub" in (here.get("projects", {}).get("tidepool", {}).get("outside") or ""), here.get("projects"))
+    check("outside_can in projects.<p>: never keep, and back names its last version the hub wrote", here.get("projects", {}).get("tidepool", {}).get("outside_can") == {"keep": False, "back": 2}, here.get("projects", {}).get("tidepool"))
     hand_proj.unlink()
     shutil.rmtree(ROLES / "coder" / "projects" / "tidepool", ignore_errors=True)
     mine2 = json.loads(json.dumps(call("GET", "/api/roles/coder")[1]["role"]))
@@ -496,6 +506,8 @@ try:
     snap = roles.snapshot("tidepool", "manual")
     check("4b: a project version file and its current file written together are caught", snap["agents"]["coder"].get("effort") == "high"
           and any(d.get("role") == "coder" and "outside the hub" in d.get("why", "") for d in snap.get("dropped", [])), snap.get("dropped"))
+    tp = call("GET", "/api/roles/coder")[1].get("projects", {}).get("tidepool", {})
+    check("outside_can in projects.<p>: back names the project's last version the hub wrote", tp.get("outside_can") == {"keep": False, "back": newest}, tp)
     call("POST", "/api/roles/coder/project/clear", {"project": "tidepool"})
 
     # ── 4c: a project version that can't be read ──
@@ -576,6 +588,7 @@ try:
     status, one = call("GET", "/api/roles/coder")
     check("and each role says so, and can be kept as the hub's again", "outside the hub" in one["outside"] and call("POST", "/api/roles/coder/keep", {})[0] == 200
           and "coder" in roles.snapshot(None, "manual")["agents"])
+    check("outside_can: with no version the hub wrote, the file can be kept and there is nothing to go back to", one.get("outside_can") == {"keep": True, "back": None}, one.get("outside_can"))
 
     # ── off again: nothing moves ──
     settings(feature_orchestrator=False)

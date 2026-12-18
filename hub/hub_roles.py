@@ -1101,13 +1101,27 @@ def history(rid: str) -> list:
     return list(reversed(rows))
 
 
+def _outside_can(held: dict) -> dict:
+    """What the page may offer for a role changed outside the hub, so it never reads the sentence: keep (the file is there
+    and keeps every rule) and back (the last version the hub wrote, or None). None when nothing was changed outside."""
+    if not held["outside"]:
+        return None
+    keep = held["current"] is not None
+    if keep:
+        try:
+            check({k: held["current"][k] for k in EDITABLE if k in held["current"]}, rid=held["id"])
+        except (Refused, TypeError, AttributeError):
+            keep = False
+    return {"keep": keep, "back": held["version"] or None}
+
+
 def one(rid: str, project: str = None) -> dict:
     """GET /api/roles/<id>: the role, its history, each project's own version (what differs, its history, and what was
     wrong with it), its room, its missing skills, and whether anything of it was changed outside the hub."""
     held = _role_or_refuse(rid)
     role = held["shown"]
     out = {"id": rid, "version": held["version"], "role": role, "history": history(rid), "outside": held["outside"],
-           "broken": held["broken"], "starter": (SEEDS / f"{rid}.json").exists()}
+           "outside_can": _outside_can(held), "broken": held["broken"], "starter": (SEEDS / f"{rid}.json").exists()}
     if role is None:
         return out
     usable, why = _usable(held)
@@ -1128,6 +1142,7 @@ def one(rid: str, project: str = None) -> dict:
         here, problem = _project_view(usable, p) if usable else (None, "")
         out["projects"][p] = {"differences": differences(usable, here) if usable else [], "version": ph["version"],
                               "outside": ph["outside"] and f"{p}'s own version was changed outside the hub ({ph['outside']}).", "problem": problem,
+                              "outside_can": {"keep": False, "back": ph["version"] or None} if ph["outside"] else None,
                               "base": (ph["latest"] or {}).get("base"), "changed": (ph["latest"] or {}).get("changed"),
                               "why": str((ph["latest"] or {}).get("why", "")), "history": project_history(rid, p)}
     if project and usable:

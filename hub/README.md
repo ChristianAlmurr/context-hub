@@ -1549,7 +1549,10 @@ that isn't recorded, or whose bytes or place differ, wasn't written by the hub, 
 or `projects/<project>.json` that isn't the last version the hub wrote. Either is "changed outside the hub": said on the
 role (`outside`, and its version in History as "Changed outside the hub"), on a project's own version
 (`projects.<p>.outside`), in the list, in Health (a cross), and in a session's snapshot. It is never put right quietly:
-Keep makes the change a new version, Go back a version replaces it, and until then a save is refused. A session always
+Keep makes the change a new version, Go back a version replaces it, and until then a save is refused. What the page
+may offer is `outside_can: {keep, back}` (null when nothing was changed outside): `keep` is true only when the file
+is there and keeps every rule, `back` is the last version the hub wrote or null; `projects.<p>.outside_can` is the
+same with `keep` always false (a project's own version is put right by going back, a new write or a clear). A session always
 starts with the last version the hub wrote, checked again by every rule as it is read; a project's own version that
 was changed outside the hub, can't be read or breaks a rule is left out and the role runs as it is everywhere. Every
 role or project version a snapshot leaves out, for any reason (none the hub wrote, a rule broken, turned off), is in
