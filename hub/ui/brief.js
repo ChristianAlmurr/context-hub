@@ -231,7 +231,7 @@
       const p = project(name);
       if (!differs(bar, name, p && p.display, p && p.icon, !tidy(box.value), phone.matches)) return;
       fill(bar, h("button", { type: "button", class: "pill big", "data-key": "brief-project", title: "Project", "aria-haspopup": "menu", "aria-label": `Project: ${label(name) || "none"}`, onclick: (e) => popover(e.currentTarget, S.projects.map((q) => ({ name: q.display, project: q, on: q.name === name, run: () => { name = q.name; saved.set("brief.project", name); drawAsk(); loadBook(); } }))) }, p ? mark(p, 15) : null, h("span", { dir: "auto", textContent: label(name) || "Pick a project" }), svg(UI.updown)),
-        h("span", { class: "grow" }), h("button", { type: "button", class: "btn primary big", "data-key": "brief-write", disabled: !tidy(box.value) || !name, onclick: () => begin() }, "Write my brief", phone.matches ? null : h("kbd", { textContent: "⌘↩" })));
+        h("span", { class: "grow" }), h("button", { type: "button", class: "btn primary big", "data-key": "brief-write", disabled: !tidy(box.value) || !name, onclick: () => begin(), onkeydown: (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.isComposing) { e.preventDefault(); begin(); } } }, "Write my brief", phone.matches ? null : h("kbd", { textContent: "⌘↩" })));
     };
     const drawWish = () => fill(picked, wish ? [h("span", {}, "It will use ", h("b", { dir: "auto", textContent: wish.name }), "."), link("Leave it out", () => { wish = null; drawWish(); box.focus(); })] : null);
     const gap = () => { const at = box.value.indexOf("…"); box.focus({ preventScroll: true }); if (at >= 0) box.setSelectionRange(at, at + 1); };
@@ -242,11 +242,12 @@
         BEGIN.map(([title, help, text, draw]) => h("button", { type: "button", class: "rv-row", onclick: () => { const mineText = tidy(box.value) && !BEGIN.some((b) => b[2] === box.value); box.value = mineText ? `${box.value.trimEnd()}\n\n${text}` : text; box.dispatchEvent(new Event("input")); gap(); box.scrollIntoView({ block: "nearest" }); } }, drawing(draw), h("span", { class: "br-two" }, h("strong", { textContent: title }), h("span", { textContent: help }))))),
       past);
 
-    const tpl = window.hubTemplates ? window.hubTemplates.inBrief({ box, sheet: ask.querySelector(".br-ask"), project: () => name, choose: (to) => { name = to; saved.set("brief.project", name); drawAsk(); loadBook(); } }) : null;  // ui/templates.js
+    const tpl = window.hubTemplates ? window.hubTemplates.inBrief({ box, sheet: ask.querySelector(".br-ask"), project: () => name, choose: (to) => { name = to; saved.set("brief.project", name); drawAsk(); loadBook(); }, write: () => begin() }) : null;  // ui/templates.js
 
     async function begin(more) {
       const task = tidy(box.value);
       if (writing() || begin.busy || !task || !name) return;
+      if (tpl && tpl.stops()) return;  // a template's blank is empty: nothing is sent (ui/templates.js says which)
       if (BEGIN.some((b) => b[2] === task)) { gap(); say("Fill in the first gap, then press again."); return; }
       begin.busy = true;
       answered = more && more.answer ? more : null;
@@ -623,7 +624,7 @@
     // ── which tab, which brief ──
     const goTab = (id, focus) => { go(id === "playbook" ? "#/brief/playbook" : job && job.state === "done" && job.brief && !job.brief.question ? `#/brief/${job.id}` : "#/brief"); if (focus) requestAnimationFrame(() => { const el = document.getElementById(id === "playbook" ? "br-t-book" : "br-t-write"); if (el) el.focus(); }); };
     const third = () => (window.hubTemplates ? window.hubTemplates.tabFor(false) : null);  // Templates, while its switch is on (ui/templates.js)
-    const drawTabs_ = () => fill(tabs, [["write", "br-t-write", "br-write", "Write a brief"], ["playbook", "br-t-book", "br-book", "Playbook"]].map(([id, at, panel, text]) => h("button", { type: "button", role: "tab", id: at, "aria-controls": panel, "aria-selected": tab === id ? "true" : "false", tabIndex: tab === id ? 0 : -1, textContent: text, onclick: () => goTab(id),
+    const drawTabs_ = () => fill(tabs, [["write", "br-t-write", "br-write", "Write a brief"], ["playbook", "br-t-book", "br-book", "Playbook"]].map(([id, at, panel, text]) => h("button", { type: "button", role: "tab", id: at, "aria-controls": panel, "aria-selected": tab === id ? "true" : "false", tabIndex: tab === id ? 0 : -1, textContent: id === "write" && matchMedia("(max-width: 359px)").matches ? "Write" : text, "aria-label": text, onclick: () => goTab(id),
       onkeydown: (e) => { if (e.key === "ArrowLeft" || e.key === "ArrowRight") { e.preventDefault(); const t3 = tabs.querySelector("#br-t-tpl"); if (t3 && ((id === "write" && e.key === "ArrowLeft") || (id === "playbook" && e.key === "ArrowRight"))) { go("#/brief/templates"); requestAnimationFrame(() => { const el = document.getElementById("br-t-tpl"); if (el) el.focus(); }); } else goTab(id === "write" ? "playbook" : "write", true); } } })), third());
     const sync = () => {
       const at = route().tab || "", next = at === "playbook" ? "playbook" : "write", turned = next !== tab;

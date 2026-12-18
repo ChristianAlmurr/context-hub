@@ -3639,7 +3639,8 @@ function composer({ name, full, splitWith, pick, unpicked = false }) {
         // More agents belong with the tasks, right under them
         p.hub || boxes.length >= 8 ? null : h("div", { class: "more-agents" },
           boxes.length < 8 ? h("button", { type: "button", class: "quiet", "data-key": "add-agent", onclick: () => addAgent() }, uiIcon("plus"), "Add another agent") : null,
-          boxes.length < 8 && S.projects.length > 1 ? h("button", { type: "button", class: "quiet", "aria-haspopup": "menu", "data-key": "add-elsewhere", onclick: (e) => projectsMenu(e.currentTarget, "", (to) => addAgent(to)) }, uiIcon("folderPlus"), "Add one in another project") : null),
+          boxes.length < 8 && S.projects.length > 1 ? h("button", { type: "button", class: "quiet", "aria-haspopup": "menu", "data-key": "add-elsewhere", onclick: (e) => projectsMenu(e.currentTarget, "", (to) => addAgent(to)) }, uiIcon("folderPlus"), "Add one in another project") : null,
+          window.hubTemplates ? window.hubTemplates.newSessionLink() : null),  // "From a template" (ui/templates.js)
         p.hub ? null : h("div", { class: "choice" }, h("h2", { textContent: "Mode" }), h("div", { class: "tiles modes", role: "radiogroup", "aria-label": "Mode" }, MODES.map((m) => tile(m, prefs.mode === m.id, () => { prefs.mode = m.id; keep(); paint(); })))),
         orchPick ? orchPick.el({ tasks: boxes.length, agent: prefs.agent, mode: prefs.mode }) : null,
         runAs ? runAs.row(prefs.agent, agents) : null,
@@ -3760,7 +3761,7 @@ function pageNewSession(name, splitWith) {
       h("p", {}, "A Claude session that belongs to no project. It works on every project's memory store in ", h("code", { textContent: (S.hubwide || {}).stores || "~/agent-memory" }), ", so it can apply memory changes across all of them, and starts in your home folder."),
       h("p", { class: "hub-warn" }, h("b", { textContent: "Permissions are skipped." }), " It won't stop to ask before it edits a file or runs a command. It's told to write memory only through the kit's amk commands and never to unlock ORG.md. Say exactly what you want changed."),
       live.length ? h("div", { class: "hub-live" }, h("h2", { textContent: "Running now" }), live.map((s) => h("a", { class: "hub-run", href: `#/s/${s.id}` }, rowOrb(shownState(s)), h("span", { class: "t", dir: "auto", title: s.title, textContent: bareTitle(s) }), h("time", { textContent: ago(s.created) })))) : null) : null,
-    compose.el, !p.hub && window.hubTemplates ? window.hubTemplates.newSessionLink() : null);  // "From a template" (ui/templates.js)
+    compose.el);
   view.append(root);
   // Start stays at the foot while the page has room for two rows of choices above it. With large text on a small screen
   // it would lie over them, so there it waits at the end of the page.

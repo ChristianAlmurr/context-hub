@@ -61,7 +61,7 @@
   const pieces = (request) => {
     const out = [];
     let at = 0;
-    String(request || "").replace(BLANK, (all, name, i) => { if (i > at) out.push({ text: request.slice(at, i) }); out.push({ blank: name.trim() }); at = i + all.length; return all; });
+    String(request || "").replace(BLANK, (all, name, i) => { if (!name.trim()) return all; if (i > at) out.push({ text: request.slice(at, i) }); out.push({ blank: name.trim() }); at = i + all.length; return all; });
     if (at < String(request || "").length) out.push({ text: request.slice(at) });
     return out;
   };
@@ -89,11 +89,21 @@
     const waiting = F.data && F.data.proposals ? F.data.proposals.length : 0;
     const row = hk("div", { class: "br-tabs", role: "tablist", "aria-label": "Brief" });
     const move = (by) => { const i = ids.findIndex((x) => x[0] === current); const next = ids[(i + by + ids.length) % ids.length]; go(next[2]); requestAnimationFrame(() => { const el = document.getElementById(next[1]); if (el) el.focus(); }); };
-    ids.forEach(([id, at, href, text]) => row.append(hk("button", { type: "button", role: "tab", id: at, "aria-selected": current === id ? "true" : "false", tabIndex: current === id ? 0 : -1,
+    ids.forEach(([id, at, href, text]) => row.append(hk("button", { type: "button", role: "tab", id: at, "aria-selected": current === id ? "true" : "false", tabIndex: current === id ? 0 : -1, "aria-label": id === "write" ? text : null,
       onclick: () => go(href), onkeydown: (e) => { if (e.key === "ArrowLeft" || e.key === "ArrowRight") { e.preventDefault(); move(e.key === "ArrowRight" ? 1 : -1); } } },
-      text, id === "templates" && waiting ? hk("span", { class: "tp-count", "aria-label": `, ${plural(waiting, "proposal")} waiting` }, String(waiting)) : null)));
+      id === "write" && matchMedia("(max-width: 359px)").matches ? "Write" : text,
+      id === "templates" && waiting ? hk("span", { class: "tp-count", "aria-label": `, ${plural(waiting, "proposal")} waiting` }, String(waiting)) : null)));
+    showCurrent(row);
     return row;
   };
+  // The strip scrolls so the current tab is in view, on every draw (at 320 px "Templates" would be cut).
+  const showCurrent = (row) => requestAnimationFrame(() => {
+    const cur = row.querySelector("[aria-selected=true]");
+    if (!row.isConnected || !cur) return;
+    const a = row.getBoundingClientRect(), b = cur.getBoundingClientRect();
+    if (b.right > a.right) row.scrollLeft += b.right - a.right + 8;
+    else if (b.left < a.left) row.scrollLeft -= a.left - b.left + 8;
+  });
   // For brief.js: its tab row gets this third tab while the switch is on.
   const tabFor = (selected) => (!on() ? null : (() => { const waiting = F.data && F.data.proposals ? F.data.proposals.length : 0; freshen();
     return hk("button", { type: "button", role: "tab", id: "br-t-tpl", "aria-selected": selected ? "true" : "false", tabIndex: selected ? 0 : -1, onclick: () => go("#/brief/templates"),
@@ -163,14 +173,15 @@
         const nameIn = hk("input", { class: "inp tp-in", type: "text", value: e.name, maxLength: 120, "aria-label": "Name", "data-key": "tp-edit-name", oninput: (ev) => { e.name = ev.currentTarget.value; } });
         const whenIn = hk("input", { class: "inp tp-in", type: "text", value: e.use_when, maxLength: 300, "aria-label": "When to use it", "data-key": "tp-edit-when", oninput: (ev) => { e.use_when = ev.currentTarget.value; } });
         const reqIn = hk("textarea", { class: "inp tp-area", rows: 4, value: e.request, maxLength: 6000, "aria-label": "The request", "aria-describedby": "tp-edit-help", "data-key": "tp-edit-req", oninput: (ev) => { e.request = ev.currentTarget.value; } });
-        fill(sheetBox, hk("section", { class: "rv-sheet tp-sheet", "aria-label": "A proposal for a template" }, head,
+        const cancel = () => { st.editing = null; paint(true); requestAnimationFrame(() => { const b = sheetBox.querySelector("[data-key=tp-edit]"); if (b) b.focus(); }); };
+        fill(sheetBox, hk("section", { class: "rv-sheet tp-sheet", "aria-label": "A proposal for a template", onkeydown: (ev) => { if (ev.key === "Escape" && !ev.isComposing) { ev.preventDefault(); ev.stopPropagation(); cancel(); } } }, head,
           hk("h2", { class: "dr-title" }, "Edit it before you keep it"),
           hk("label", { class: "tp-field" }, hk("span", {}, "Name"), nameIn),
           hk("label", { class: "tp-field" }, hk("span", {}, "When to use it"), whenIn),
           hk("label", { class: "tp-field" }, hk("span", {}, "The request"), reqIn),
           hk("p", { class: "or-note", id: "tp-edit-help" }, "Write a blank as {name}: it becomes a field when you use the template."),
           hk("div", { class: "tp-acts" }, hk("button", { type: "button", class: "btn primary big", "data-key": "tp-keep-edited", onclick: () => answer("yes", p, { name: e.name, use_when: e.use_when, request: e.request }) }, "Keep it"),
-            hk("button", { type: "button", class: "btn big", "data-key": "tp-edit-cancel", onclick: () => { st.editing = null; paint(true); requestAnimationFrame(() => { const b = sheetBox.querySelector("[data-key=tp-edit]"); if (b) b.focus(); }); } }, "Cancel"))));
+            hk("button", { type: "button", class: "btn big", "data-key": "tp-edit-cancel", onclick: cancel }, "Cancel"))));
         return;
       }
       fill(sheetBox, hk("section", { class: "rv-sheet tp-sheet", "aria-label": "A proposal for a template", "data-proposal": p.id }, head,
@@ -208,12 +219,15 @@
         return;
       }
       const filterIn = all.length >= 12 ? (listBox.querySelector(".tp-filter input") || hk("input", { class: "br-in", type: "search", placeholder: "Filter by name", "aria-label": "Filter your templates", "data-key": "tp-filter",
-        oninput: (e) => { st.filter = e.currentTarget.value; drawRows(); } })) : null;
+        oninput: (e) => { st.filter = e.currentTarget.value; st.drawRows(); },
+        onkeydown: (e) => { if (e.key === "Escape" && !e.isComposing) { e.preventDefault(); e.stopPropagation(); const f = e.currentTarget; f.value = ""; st.filter = ""; st.drawRows(); f.focus(); } } })) : null;  // app.js blurs a field on Esc first: the focus comes back
       const rows = hk("div", { class: "tp-rows", role: "list", "aria-label": "Your templates" });
+      if (filterIn && filterIn.value !== (st.filter || "")) filterIn.value = st.filter || "";
       const drawRows = () => {
         const list = st.filter ? all.filter((t) => `${t.name} ${t.use_when || ""}`.toLowerCase().includes(st.filter.toLowerCase())) : all;
         fill(rows, list.length ? list.map(row) : hk("p", { class: "or-note", role: "listitem" }, "None has those words in its name."));
       };
+      st.drawRows = drawRows;  // the filter field is kept across redraws; it always filters the rows drawn last
       fill(listBox, head, filterIn ? hk("div", { class: "tp-filter" }, filterIn) : null, rows);
       drawRows();
     };
@@ -256,8 +270,8 @@
       let kids;
       if (running()) kids = hk("p", { class: "tp-finding" }, hk("span", { class: "tp-orb", "aria-hidden": "true" }, typeof orbOf === "function" ? orbOf("templates:find", "working", 14) : null), hk("span", {}, `Reading what you asked ${sinceWords()}. Usually a minute or two; you can leave this page.`));
       else if (none) kids = hk("p", { class: "tp-none", role: st.noneSaid ? "alert" : null }, hk("b", {}, "None is ticked."), " It reads nothing until you tick one.");
-      else if (st.findErr) kids = hk("div", { class: "fail-line" }, hk("span", {}, st.findErr), hk("button", { type: "button", class: "btn", "data-key": "tp-retry", onclick: () => find() }, "Try again"));
-      else if (last && last.failed) kids = hk("div", { class: "fail-line" }, hk("span", { dir: "auto" }, String(last.said || "It stopped before it finished. Nothing was changed.")), hk("button", { type: "button", class: "btn", "data-key": "tp-retry", onclick: () => find() }, "Try again"));
+      else if (st.findErr) kids = hk("div", { class: "fail-line" }, hk("span", {}, st.findErr), hk("button", { type: "button", class: "btn", "data-key": "tp-retry", onclick: () => { findBtn.focus(); find(); } }, "Try again"));
+      else if (last && last.failed) kids = hk("div", { class: "fail-line" }, hk("span", { dir: "auto" }, String(last.said || "It stopped before it finished. Nothing was changed.")), hk("button", { type: "button", class: "btn", "data-key": "tp-retry", onclick: () => { findBtn.focus(); find(); } }, "Try again"));
       else if (last && last.found) kids = hk("p", { class: "or-note" }, `Last looked ${dayWords(last.at)}: ${plural(last.lines || 0, "request")} read, ${plural(last.found, "pattern")} found.`);
       else if (last && /^It hasn't seen enough/.test(last.said || "")) kids = hk("p", { class: "or-note tp-enough" }, hk("b", {}, "It hasn't seen enough yet."), " ", String(last.said).replace(/^It hasn't seen enough yet\.\s*/, ""), hk("span", { class: "tp-when-ran" }, ` Last looked ${dayWords(last.at)}: ${plural(last.lines || 0, "request")} read.`));
       else if (last) kids = hk("p", { class: "or-note" }, `Last looked ${dayWords(last.at)}: ${lowerLead(String(last.said || "nothing found."))}`);
@@ -331,21 +345,37 @@
     const here = () => page === mine;
     const root = hk("div", { class: "rv-page tp-page tp-one" });
     view.append(root);
-    let t = null, err = "", status = 0, timer = 0, savedAt = 0;
+    // t: what the page shows: the hub's copy (server) with what the person changed and the hub hasn't confirmed (pending)
+    // laid over it. A poll only moves `server`; a field in `pending` or with the focus is never written over (M3).
+    let t = null, server = null, err = "", status = 0, timer = 0;
+    const pending = {};
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
     const st = { editReq: false, versions: false };
     const top = () => setTop([tail("Brief"), tabs("templates")], [], true);
     top();
     const savedNote = hk("p", { class: "tp-saved", "aria-live": "polite" });
+    // A save sends only the fields the person changed (S8: two tabs never wipe each other's other fields), and says
+    // Saved only when the hub has taken every change.
+    const save = async () => {
+      clearTimeout(timer);
+      timer = 0;
+      const sending = { ...pending };
+      if (!Object.keys(sending).length) return;
+      try {
+        const got = await send("PUT", `/api/templates/${P_(id)}`, sending);
+        Object.keys(sending).forEach((k) => { if (same(pending[k], sending[k])) delete pending[k]; });
+        server = got;
+        t = { ...got, ...pending };
+        K.text(savedNote, Object.keys(pending).length ? "Saving…" : "Saved.");
+        K.redrawIfChanged("tp1:facts", [t.versions, t.project, t.used], drawFacts, facts);
+      } catch (e) { K.text(savedNote, e.message); }
+    };
     const queue = (fields) => {
       Object.assign(t, fields);
+      Object.assign(pending, fields);
       clearTimeout(timer);
       K.text(savedNote, "Saving…");
-      timer = setTimeout(async () => {
-        try { const got = await send("PUT", `/api/templates/${P_(id)}`, { name: t.name, use_when: t.use_when, request: t.request, done: t.done });
-          t.blanks = got.blanks; t.versions = got.versions; savedAt = Date.now(); K.text(savedNote, "Saved.");
-          K.redrawIfChanged("tp1:facts", [t.versions, t.project, t.used], drawFacts, facts);
-        } catch (e) { K.text(savedNote, e.message); }
-      }, 500);
+      timer = setTimeout(save, 500);
     };
     const nameIn = hk("textarea", { class: "rv-line tp-name-in", rows: 1, maxLength: 120, "aria-label": "Name", "data-key": "tp-name", spellcheck: true, oninput: (e) => { e.currentTarget.value = e.currentTarget.value.replace(/\n/g, " "); queue({ name: e.currentTarget.value }); } });
     const whenIn = hk("textarea", { class: "br-lead tp-when-in", rows: 1, maxLength: 300, placeholder: "When to use it", "aria-label": "When to use it", "data-key": "tp-when", oninput: (e) => queue({ use_when: e.currentTarget.value.replace(/\n/g, " ") }) });
@@ -400,7 +430,7 @@
           st.versions ? hk("ol", { class: "tp-versions" }, [...versions].reverse().map((v) => hk("li", {}, hk("span", { class: "mono" }, K.clock(v.at)), hk("span", { dir: "auto" }, String(v.name || "")),
             hk("button", { type: "button", class: "rv-link", onclick: () => { nameIn.value = v.name; whenIn.value = v.use_when || ""; doneIn.value = (v.done || []).join("\n"); queue({ name: v.name, use_when: v.use_when || "", request: v.request, done: v.done || [] }); drawReq(); drawStarts(); say("That version is back. It saves as the newest."); } }, "Bring it back")))) : null)));
     };
-    const useIt = async () => { try { await api.post(`/api/templates/${P_(id)}/used`, {}); } catch { /* not worth stopping for */ } go(`#/brief?t=${P_(id)}`); };
+    const useIt = async () => { await save(); try { await api.post(`/api/templates/${P_(id)}/used`, {}); } catch { /* not worth stopping for */ } go(`#/brief?t=${P_(id)}`); };
     const duplicate = async () => {
       try { const c = await api.post("/api/templates", { name: `Copy of ${t.name}`.slice(0, 120), request: t.request, use_when: t.use_when, done: t.done, starts: t.starts, roles: t.roles, project: t.project || "" });
         go(`#/brief/templates/${P_(c.id)}`); say("A copy, saved."); } catch (e) { explain(e); }
@@ -427,17 +457,20 @@
       }
       fill(failBox);
       nameIn.hidden = whenIn.hidden = false; root.querySelector(".tp-two").hidden = false;
-      if (document.activeElement !== nameIn && nameIn.value !== t.name) nameIn.value = t.name;
-      if (document.activeElement !== whenIn && whenIn.value !== (t.use_when || "")) whenIn.value = t.use_when || "";
-      if (document.activeElement !== doneIn && doneIn.value !== (t.done || []).join("\n")) doneIn.value = (t.done || []).join("\n");
+      const put = (el, key, value) => { if (document.activeElement !== el && !(key in pending) && el.value !== value) el.value = value; };
+      put(nameIn, "name", t.name);
+      put(whenIn, "use_when", t.use_when || "");
+      put(doneIn, "done", (t.done || []).join("\n"));
       drawReq(); drawStarts(); drawFrom(); drawFacts();
       bind([["↵", "use it"]], { Enter: () => useIt() });
     };
     const fetchOne = async () => {
       try { const got = await api.get(`/api/templates/${P_(id)}`); err = ""; status = 200;
-        if (!t) { t = got; draw(); return; }
-        if (Date.now() - savedAt < 3000 || timer && document.activeElement && root.contains(document.activeElement) && isTyping(document.activeElement)) return;  // never under typing
-        K.redrawIfChanged(`tp1:${id}`, [got.name, got.use_when, got.request, got.done, got.project, got.used, got.versions && got.versions.length], () => { t = got; draw(); }, root);
+        if (server && (got.edited || 0) < (server.edited || 0)) return;  // an answer older than the copy a save brought back
+        server = got;
+        if (!t) { t = { ...got }; draw(); return; }
+        // Held while a field has the focus; when it runs, it takes the hub's copy as it is then, under what is pending.
+        K.redrawIfChanged(`tp1:${id}`, [got.name, got.use_when, got.request, got.done, got.project, got.used, got.versions && got.versions.length], () => { t = { ...server, ...pending }; draw(); }, root);
       } catch (e) { if (e.off) return; err = e.message; status = e.status || 0; if (!t) draw(); }
     };
     bind([["↵", "use it"]], { Enter: () => { if (t) useIt(); } });
@@ -445,7 +478,7 @@
     fetchOne();
     const poll = setInterval(() => { if (!document.hidden) fetchOne(); }, 6000);
     page.update = () => top();
-    page.leave = () => { clearInterval(poll); K.forget(`tp1:${id}`); K.forget("tp1:facts"); if (timer) { clearTimeout(timer); send("PUT", `/api/templates/${P_(id)}`, { name: t.name, use_when: t.use_when, request: t.request, done: t.done }).catch(() => {}); } };
+    page.leave = () => { clearInterval(poll); K.forget(`tp1:${id}`); K.forget("tp1:facts"); if (Object.keys(pending).length) save(); };  // what the fields hold, and only that
   };
 
   // ── A page of this feature: #/brief/templates[/<id>] ──
@@ -470,33 +503,55 @@
 
   // ══ Inside Brief: a template picked (4.4) and the one quiet line when what is typed matches one ══
   // brief.js calls inBrief({ box, sheet, project, choose }) once per page, then .update() on each of its updates.
-  const inBrief = ({ box, sheet, project: projectNow, choose }) => {
-    let shown = "", tpl = null, values = {}, matchTimer = 0, asked = "", leaving = false;
+  const inBrief = ({ box, sheet, project: projectNow, choose, write }) => {
+    let shown = "", tpl = null, matchTimer = 0, asked = "", leaving = false;
+    const values = new Map();  // a blank's name → what is typed: a Map, so {constructor} or {__proto__} is a name like any
     const from = hk("div", { class: "tp-from", role: "status", hidden: true });
     const fillBox = hk("div", { class: "tp-fill", hidden: true });
     const quiet = hk("p", { class: "quiet-line tp-quiet", "aria-live": "off" });
     // Put in place only while the switch is on, and taken away when it goes off: no trace in Brief while it is off.
     const place = (yes) => { if (yes && !from.isConnected) { sheet.before(from); box.before(fillBox); sheet.after(quiet); } else if (!yes && from.isConnected) { from.remove(); fillBox.remove(); quiet.remove(); } };
-    const compose = () => pieces(tpl.request).map((p) => (p.blank !== undefined ? (values[p.blank] || `{${p.blank}}`) : p.text)).join("");
+    const compose = () => pieces(tpl.request).map((p) => (p.blank !== undefined ? (values.get(p.blank) || `{${p.blank}}`) : p.text)).join("");
+    const empties = () => [...new Set(pieces(tpl.request).filter((p) => p.blank !== undefined && !(values.get(p.blank) || "").trim()).map((p) => p.blank))];
+    const alertNote = hk("p", { class: "or-note tp-empty", role: "alert" });
+    const sayEmpty = () => {
+      const left = tpl ? empties() : [];
+      fillBox.querySelectorAll("input[data-blank]").forEach((i) => { if (left.includes(i.dataset.blank)) i.setAttribute("aria-invalid", "true"); else i.removeAttribute("aria-invalid"); });
+      K.text(alertNote, !left.length ? "" : left.length === 1 ? `Fill “${left[0]}” first, or press Edit as text to take it out.` : `${left.length} blanks are empty: ${left.join(", ")}. Fill them first, or press Edit as text.`);
+      alertNote.hidden = !left.length;
+      return left;
+    };
+    // Brief asks this before it sends: with a blank left empty nothing is sent, and the first empty blank gets the focus.
+    const stops = () => {
+      if (!tpl || fillBox.hidden || !fillBox.isConnected) return false;
+      const left = sayEmpty();
+      if (!left.length) return false;
+      const first = [...fillBox.querySelectorAll("input[data-blank]")].find((i) => i.dataset.blank === left[0]);
+      if (first) first.focus();
+      return true;
+    };
     const push = () => { box.value = compose(); box.dispatchEvent(new Event("input")); };
     // The composed words stay in the box: Clear lets you write over them.
-    const clear = () => { shown = ""; tpl = null; values = {}; from.hidden = true; fillBox.hidden = true; box.hidden = false; fill(from); fill(fillBox); };
+    const clear = () => { shown = ""; tpl = null; values.clear(); from.hidden = true; fillBox.hidden = true; box.hidden = false; fill(from); fill(fillBox); };
     const draw = () => {
-      fill(from, hk("span", {}, "From the template ", hk("b", { dir: "auto" }, String(tpl.name || "")), ". Fill the blanks, or write over it."),
+      fill(from, hk("span", {}, "From the template ", hk("b", { dir: "auto" }, String(tpl.name || "")), ". Fill the blanks, or edit it as text."),
         hk("a", { class: "rv-link", href: `#/brief/templates/${P_(tpl.id)}`, "data-key": "tp-open-tpl" }, "Open the template"),
-        hk("button", { type: "button", class: "rv-link", "data-key": "tp-clear", onclick: () => { clear(); go("#/brief"); requestAnimationFrame(() => box.focus()); } }, "Clear"));
+        hk("button", { type: "button", class: "rv-link", "data-key": "tp-clear", onclick: () => { clear(); go("#/brief"); requestAnimationFrame(() => box.focus()); } }, "Edit as text"));
       const blanksSeen = new Set();
       const kids = pieces(tpl.request).map((p) => {
         if (p.blank === undefined) return p.text;
         const first = !blanksSeen.has(p.blank);
         blanksSeen.add(p.blank);
         const hint = ((tpl.blanks || []).find((b) => b.name === p.blank) || {}).hint || "";
-        return hk("input", { class: "tp-blank", type: "text", value: values[p.blank] || "", placeholder: p.blank, "aria-label": p.blank, title: hint || p.blank, "data-blank": p.blank, size: Math.max(6, Math.min(24, p.blank.length + 2)),
-          oninput: (e) => { values[p.blank] = e.currentTarget.value; fillBox.querySelectorAll(`input[data-blank]`).forEach((other) => { if (other !== e.currentTarget && other.dataset.blank === p.blank) other.value = e.currentTarget.value; }); push(); },
+        return hk("input", { class: "tp-blank", type: "text", value: values.get(p.blank) || "", placeholder: p.blank, "aria-label": p.blank, title: hint || p.blank, "data-blank": p.blank,
+          oninput: (e) => { values.set(p.blank, e.currentTarget.value); fillBox.querySelectorAll("input[data-blank]").forEach((other) => { if (other !== e.currentTarget && other.dataset.blank === p.blank) other.value = e.currentTarget.value; }); push(); if (!alertNote.hidden) sayEmpty(); },
+          onkeydown: (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.isComposing && write) { e.preventDefault(); write(); } },
           tabIndex: first ? 0 : -1 });
       });
       const roles = (tpl.roles || []).length;
-      fill(fillBox, hk("p", { class: "tp-fill-req", dir: "auto" }, kids),
+      alertNote.hidden = true;
+      K.text(alertNote, "");
+      fill(fillBox, hk("p", { class: "tp-fill-req", dir: "auto" }, kids), alertNote,
         hk("p", { class: "or-note" }, tpl.starts === "orchestrator" ? `This template starts with an orchestrator${roles ? ` and ${plural(roles, "role")}` : ""}; you see the plan first.` : "This template starts as one session."));
       from.hidden = false; fillBox.hidden = false; box.hidden = true;
       push();
@@ -506,7 +561,7 @@
       shown = id;
       try { tpl = await api.get(`/api/templates/${P_(id)}`); } catch (e) { if (shown === id && !e.off) { shown = ""; explain(e); } return; }
       if (shown !== id || leaving) return;
-      values = {};
+      values.clear();
       if (tpl.project && typeof project === "function" && project(tpl.project) && tpl.project !== projectNow()) choose(tpl.project);
       quiet.replaceChildren();
       draw();
@@ -536,7 +591,7 @@
       if (!on()) quiet.replaceChildren();
     };
     update();
-    return { update, leave: () => { leaving = true; clearTimeout(matchTimer); } };
+    return { update, stops, leave: () => { leaving = true; clearTimeout(matchTimer); } };
   };
 
   // ── Home: one row for a waiting proposal; it opens the Templates page (decision 12) ──
@@ -558,7 +613,8 @@
   };
   const keyGroup = () => ["Templates", [["g t", "Templates"], ["f", "On Templates: find patterns"], ["y n", "On Templates: keep a proposal, or not"], ["↵", "On a template: use it"]]];
   const chord = () => { if (on()) go("#/brief/templates"); };
-  const newSessionLink = () => (on() ? hk("p", { class: "tp-ns" }, hk("a", { class: "rv-link", href: "#/brief/templates", "data-key": "tp-from-template" }, "From a template")) : null);
+  // New session's quiet row under the box, after "Add one in another project".
+  const newSessionLink = () => (on() ? hk("a", { class: "quiet tp-ns", href: "#/brief/templates", "data-key": "tp-from-template" }, icon_("brief"), "From a template") : null);
 
   window.hubTemplates = { routeOf, page: pageOf, tabFor, inBrief, needRows, needs, palette, keyGroup, chord, on, newSessionLink };
 })();

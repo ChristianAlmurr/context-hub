@@ -523,6 +523,166 @@ try:
     check("reduced motion: nothing moves", not moving, moving)
     br.close(c)
 
+    # ══ the review's list and the designer's pass (round one): each check here failed before its fix ══
+    restart("many")
+    SPY = ("window.__t0 = performance.now(); window.__gets = []; window.__posts = []; const __f = window.fetch; window.fetch = (u, o) => { const m = (o && o.method) || 'GET';"
+           " if (/api.templates.[a-f0-9]{10}$/.test(String(u))) window.__gets.push([m, Math.round(performance.now() - window.__t0)]);"
+           " if (/api.brief.write/.test(String(u))) window.__posts.push(String((o && o.body) || '')); return __f(u, o); };")
+    ONE = "document.querySelector('[data-key=tp-name]') && document.querySelector('[data-key=tp-name]').value"
+
+    # M3: typing just before a poll, then leaving the field: never lost, never "Saved." over an old copy.
+    tid = "c3d4e5f6a7"
+    lost = []
+    for n, at in enumerate((5.3, 5.6, 5.8)):
+        c = tab()
+        c.call("Page.addScriptToEvaluateOnNewDocument", source=SPY)
+        br.load(c, f"#/brief/templates/{tid}", ONE)
+        api("PUT", f"/api/templates/{tid}", {"use_when": f"Changed elsewhere {n}"})  # the hub's copy moves while the page is open
+        c.js("document.querySelector('[data-key=tp-name]').focus()")
+        c.js(f"new Promise(ok => setTimeout(ok, Math.max(0, window.__gets[0][1] + {int(at * 1000)} - (performance.now() - window.__t0))))")
+        c.js("(() => { const i = document.querySelector('[data-key=tp-name]'); i.setSelectionRange(i.value.length, i.value.length); })()")
+        c.type(f" TYPED{n}")
+        c.js("document.querySelector('[data-key=tp-name]').blur()")
+        time.sleep(3.2)
+        shown = c.js("document.querySelector('[data-key=tp-name]').value")
+        held = api("GET", f"/api/templates/{tid}")[1]
+        if not (shown.endswith(f"TYPED{n}") and held.get("name", "").endswith(f"TYPED{n}")):
+            lost.append({"at": at, "shown": shown, "hub": held.get("name"), "note": c.js("document.querySelector('.tp-saved').textContent")})
+        br.close(c)
+    check("M3: typing in a template just before a poll, then leaving the field, is kept on the page and by the hub", not lost, lost)
+
+    # M3: the request edited after a poll was held: kept after Esc and in Brief after Use it.
+    c = look(f"#/brief/templates/{tid}", ONE)
+    c.click("[data-key=tp-req]")
+    time.sleep(7)
+    c.type(" Also run the suite twice.")
+    time.sleep(2)
+    c.key("Escape")
+    time.sleep(0.5)
+    after_esc = c.js("document.querySelector('.tp-req').textContent")
+    c.click("[data-key=tp-use]")
+    c.wait("document.querySelector('.tp-fill input')", 6)
+    composed = c.js("document.querySelector('#br-task').value")
+    hub_req = api("GET", f"/api/templates/{tid}")[1].get("request", "")
+    check("M3: the request typed after a held poll stays after Esc, in the hub and in Brief after Use it",
+          after_esc.endswith("Also run the suite twice.") and hub_req.endswith("Also run the suite twice.") and "Also run the suite twice." in (composed or ""), [after_esc, hub_req, composed])
+    br.close(c)
+
+    # S8: two tabs on one template never wipe each other's other fields.
+    tid2 = "e5f6a7b8c9"
+    a, b = tab(), tab()
+    br.load(a, f"#/brief/templates/{tid2}", ONE)
+    br.load(b, f"#/brief/templates/{tid2}", ONE)
+    b.js("(() => { const i = document.querySelector('[data-key=tp-name]'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); })()")
+    b.type(" B1")
+    time.sleep(1.2)
+    a.click("[data-key=tp-req]")
+    a.type(" ADDED-IN-TAB-A.")
+    time.sleep(1.5)
+    time.sleep(7)
+    b.type(" B2")
+    time.sleep(1.5)
+    now = api("GET", f"/api/templates/{tid2}")[1]
+    check("S8: a save sends only what changed: tab A's request survives tab B's typing in the name", "ADDED-IN-TAB-A" in now.get("request", "") and now.get("name", "").endswith("B1 B2"), {k: now.get(k) for k in ("name", "request")})
+    br.close(a); br.close(b)
+
+    # M4: blanks named like Object.prototype's own are names like any; { } is no blank.
+    s_, odd = api("POST", "/api/templates", {"name": "Odd blanks", "request": "Add a {constructor} page for {__proto__} and {toString} with {name}, { } and {hasOwnProperty}.", "project": "tidepool"})
+    c = look(f"#/brief?t={odd['id']}", "document.querySelector('.tp-fill input')")
+    fields = c.js("[...document.querySelectorAll('.tp-fill input')].map(i => [i.placeholder, i.value])")
+    check("M4: each blank is a field, empty, and { } is not a blank", fields == [["constructor", ""], ["__proto__", ""], ["toString", ""], ["name", ""], ["hasOwnProperty", ""]], fields)
+    check("M4: nothing of a function's text in what Brief would send", "function" not in (c.js("document.querySelector('#br-task').value") or "") and "{ }" in (c.js("document.querySelector('#br-task').value") or ""), c.js("document.querySelector('#br-task').value"))
+    c.js("document.querySelector('.tp-fill input[data-blank=\"__proto__\"]').focus()")
+    c.type("billing")
+    c.js("(() => { const i = document.querySelector('.tp-fill input[data-blank=\"constructor\"]'); i.focus(); })()")
+    c.type("alerts")
+    time.sleep(0.3)
+    check("M4: typing into {__proto__} and {constructor} fills them", "Add a alerts page for billing and" in (c.js("document.querySelector('#br-task').value") or ""), c.js("document.querySelector('#br-task').value"))
+    br.close(c)
+    api("DELETE", f"/api/templates/{odd['id']}")
+
+    # Designer 1: an empty blank is never sent: nothing is posted, focus to the first empty blank, one alert.
+    for width, mobile in ((1440, False), (390, True), (320, True)):
+        c = tab(width, mobile)
+        c.call("Page.addScriptToEvaluateOnNewDocument", source=SPY)
+        br.load(c, "#/brief?t=a1b2c3d4e5", "document.querySelector('.tp-fill input')")
+        time.sleep(0.4)
+        if width == 1440:
+            c.js("document.querySelector('.tp-fill input').focus()")
+            c.type("sounds")
+            c.key("Enter", modifiers=4)  # ⌘↵ in a blank
+        else:
+            c.click("[data-key=brief-write]")
+        time.sleep(0.6)
+        posted = c.js("window.__posts")
+        want = "Fill “what it sets” first, or press Edit as text to take it out." if width == 1440 else "2 blanks are empty: name, what it sets. Fill them first, or press Edit as text."
+        check(f"designer 1 at {width}: with a blank empty nothing is posted to /api/brief/write", posted == [], posted)
+        check(f"designer 1 at {width}: focus on the first empty blank, marked invalid, and one alert says which", c.js("document.activeElement?.getAttribute('aria-invalid')") == "true"
+              and c.js("document.activeElement?.dataset.blank") == ("what it sets" if width == 1440 else "name") and c.js("[...document.querySelectorAll('.tp-fill [role=alert]')].filter(e => !e.hidden).map(e => e.textContent)") == [want],
+              [c.js("document.activeElement?.outerHTML?.slice(0, 160)"), c.js("[...document.querySelectorAll('.tp-fill [role=alert]')].map(e => e.textContent)")])
+        check(f"designer 1 at {width}: the band says Edit as text", "Fill the blanks, or edit it as text." in (c.js("document.querySelector('.tp-from').innerText") or "") and c.js("document.querySelector('[data-key=tp-clear]').textContent") == "Edit as text")
+        c.shot(str(SHOTS / f"empty-blank-{width}.png"))
+        if width == 1440:
+            before = c.js("document.activeElement.getBoundingClientRect().width")
+            c.type("which sounds play, and when they play at night")
+            w = c.js("[document.activeElement.getBoundingClientRect().width, document.activeElement.scrollWidth <= document.activeElement.clientWidth + 1]")
+            check("designer 2: a blank's field grows with what is typed, and shows it whole", w[0] > before + 100 and w[1], [before, w])
+            c.key("Enter", modifiers=4)
+            time.sleep(0.8)
+            posted = c.js("window.__posts")
+            check("designer 1: filled, ⌘↵ in a blank posts the filled words, no placeholder", len(posted) == 1 and "Add a sounds page" in posted[0] and "which sounds play, and when" in posted[0] and "{" not in json.loads(posted[0]).get("task", "{"), posted)
+        br.close(c)
+
+    # Designer 3: Esc and Try again keep the person's place.
+    restart("found")
+    c = look("#/brief/templates", "!!document.querySelector('.tp-sheet [data-key=tp-edit]')")
+    c.click("[data-key=tp-edit]")
+    c.wait("document.activeElement?.dataset.key === 'tp-edit-name'", 3)
+    c.key("Escape")
+    check("designer 3: Esc in Edit first does what Cancel does, focus back on Edit first", c.wait("document.activeElement?.dataset.key === 'tp-edit' && !document.querySelector('[data-key=tp-edit-name]')", 3), c.js("document.activeElement?.outerHTML?.slice(0, 120)"))
+    br.close(c)
+    restart("many")
+    c = look("#/brief/templates", "!!document.querySelector('[data-key=tp-filter]')")
+    c.click("[data-key=tp-filter]")
+    c.type("number 1")
+    time.sleep(0.3)
+    c.key("Escape")
+    time.sleep(0.3)
+    check("designer 3: Esc in the filter empties it, every row shows, focus stays in it", c.js("document.querySelector('[data-key=tp-filter]').value") == "" and c.js("document.querySelectorAll('.tp-item').length") == 14 and c.js("document.activeElement?.dataset.key") == "tp-filter",
+          [c.js("document.querySelector('[data-key=tp-filter]').value"), c.js("document.querySelectorAll('.tp-item').length"), c.js("document.activeElement?.dataset.key")])
+    c.type("number 1")
+    c.js("page.update && page.update()")
+    (CONFIG_TEMPLATES / "f6a7b8c9d0.json").write_text(json.dumps({**json.loads((CONFIG_TEMPLATES / "f6a7b8c9d0.json").read_text()), "used": 3, "last_used": time.time()}))
+    time.sleep(9)  # a poll redraws the list
+    c.key("Escape")
+    time.sleep(0.3)
+    check("designer 3: …also after a poll redrew the list", c.js("document.querySelectorAll('.tp-item').length") == 14 and c.js("document.activeElement?.dataset.key") == "tp-filter", [c.js("document.querySelectorAll('.tp-item').length"), c.js("document.activeElement?.dataset.key")])
+    br.close(c)
+    restart("failed")
+    (LAB.dir / "finder-mode").write_text("slow")
+    c = look("#/brief/templates", "!!document.querySelector('[data-key=tp-retry]')")
+    c.click("[data-key=tp-retry]")
+    time.sleep(0.6)
+    check("designer 3: Try again puts the focus on Find patterns", c.js("document.activeElement?.dataset.key") == "tp-find", c.js("document.activeElement?.outerHTML?.slice(0, 120)"))
+    br.close(c)
+    (LAB.dir / "finder-mode").write_text("ok")
+
+    # Designer 4: at 320 the current tab is in view, and the first tab reads Write.
+    restart("found")
+    c = look("#/brief/templates", READY_LIST, 320, True)
+    time.sleep(0.5)
+    inview = c.js("(() => { const r = document.querySelector('.br-tabs').getBoundingClientRect(), t = document.querySelector('#br-t-tpl').getBoundingClientRect(); return t.left >= r.left - 1 && t.right <= r.right + 1; })()")
+    check("designer 4: at 320 the strip shows the current tab whole", inview, c.js("[document.querySelector('.br-tabs').getBoundingClientRect().right, document.querySelector('#br-t-tpl').getBoundingClientRect().right]"))
+    check("designer 4: under 360 px the first tab reads Write (and is named Write a brief)", c.js("document.querySelector('#br-t-write').textContent") == "Write" and c.js("document.querySelector('#br-t-write').getAttribute('aria-label')") == "Write a brief", c.js("document.querySelector('#br-t-write').outerHTML"))
+    c.shot(str(SHOTS / "tabs-320.png"))
+    br.close(c)
+    c = look("#/brief", "!!document.querySelector('#br-t-write')", 320, True)
+    check("designer 4: Brief's own tab row reads Write too under 360 px", c.js("document.querySelector('#br-t-write').textContent") == "Write" and c.js("document.querySelector('#br-t-write').getAttribute('aria-label')") == "Write a brief")
+    br.close(c)
+    c = look("#/p/tidepool/new", "!!document.querySelector('.more-agents')")
+    check("designer (room): New session's From a template sits in the quiet row after Add one in another project", c.js("(() => { const a = document.querySelector('.more-agents [data-key=tp-from-template]'); return !!a && a.previousElementSibling?.dataset.key === 'add-elsewhere'; })()"))
+    br.close(c)
+
     # settings late: never Brief's write page under the Templates address
     bad = kit.settings_late(br, "#/brief/templates", "document.querySelector('#br-write:not([hidden]) #br-task') ? 'Brief write' : ''", "!!document.querySelector('.tp-page .tp-yours h2')")
     check("settings late: #/brief/templates never draws something else first", not bad, bad)
