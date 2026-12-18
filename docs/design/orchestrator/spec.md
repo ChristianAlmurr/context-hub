@@ -1263,9 +1263,13 @@ nothing else moves.
 | Refused at the Mac | "The request was refused at the Mac. Nothing was paired." + **Ask again** | on Ask again |
 | The Mac can't show it | "The Mac couldn't show the code: its screen is locked or nobody is logged in at it. Unlock it and try again." + **Try again** | on Try again |
 | The hub didn't answer | `.fail-line`: "The hub didn't answer, so nothing was paired. Your code may still work: try again before 14:04." + **Try again**; the digits are kept | on Try again |
+| Too many codes (as built) | "Five codes were asked for in ten minutes, so no more until 14:12." + **Try again**, `aria-disabled` until then [176] | on Try again |
 | Paired | the block closes (160 ms); `[role=status]` toast as in 5.1, or from the second device on: "Paired as “Safari on iPhone”." | back on the control he came from (5.4), or on Settings › Access on this browser's new row |
 
 **Cancel** withdraws the code (the Mac's dialog closes) and closes the block. Leaving the page does the same.
+
+Once a code is dead (three wrong, ran out, refused at the Mac) the "where the code is" line and the "It works
+until" line go: only the line that says what happened stays, with its button.
 
 ### 5.3 The Mac's dialog
 
@@ -1293,8 +1297,8 @@ directly under the line.
 
 | Where | Before he presses | The line |
 |---|---|---|
-| A plan's sheet, a gate, a role proposal, a template proposal, a memory change on Dreams, lifting a stop | the answer buttons stay in place and are `aria-disabled`; the line sits directly above the action row. The answer keys (`1` `2` `3`, `y` `n`) answer nothing and move focus to the line. In the plan's sheet the sticky foot lets go while `.pd-pair` is open, as it does for a row's edit | "This browser isn't paired, so it can read this and not answer it." |
-| A session's message box | the box is read-only (its text is kept as a draft), the line replaces the hint row under it | "This browser isn't paired, so it can't write to a session." |
+| A plan's sheet, a gate, a role proposal, a template proposal | every answer stays in place and is `aria-disabled`, the typed one ("Or say what to change") read-only too; the line sits directly above the action row. The answer keys (`1` `2` `3`, `y` `n`) answer nothing and move focus to the line. In the plan's sheet the line is part of the sticky foot, above the answers, so it is in view when the sheet opens at any height; focus on open is on **Pair this browser**; and the foot lets go while `.pd-pair` is open, as it does for a row's edit | "This browser isn't paired, so it can read this and not answer it." |
+| A session's message box, a memory change on Dreams, lifting a stop [174] | nothing up front | after the press, the line with its button directly above the box, or under the control: "This browser isn't paired, so that wasn't done." What was typed stays in the box. Never at the top of the page, and nothing above the control moves |
 | Every Settings page, Roles and a role | one line under the page's lead; the controls stay as they are | "This browser isn't paired: settings can be read here, not changed." |
 | Home | the first line of the needs list; it is not counted as a need and has no rose mark | "This browser isn't paired: it can read everything and change nothing." |
 | Anything else (start, close, rename, mark done, a setting's control, Find patterns…) | nothing up front | after the press, the line appears directly under that control's row: "This browser isn't paired, so that wasn't done." The control goes back to what it was (a switch flips back in 120 ms); focus moves to **Pair this browser**. Where a row has no room under it, the same words go in the toast with the same button |
@@ -1353,11 +1357,13 @@ Mac, or took three wrong codes. A request that ends in a pairing leaves none, ho
 - **In the section** (`.pd-odd`, above the list, 13/18, `--soft` with the time in `--ink`): "Something asked to pair
   on 18 Dec, 14:02 and didn't finish. It called itself “Safari on iPhone”. Nothing was paired." + **That was me**
   (`.btn.quiet`), which takes the line away. Refused at the Mac: "…on 18 Dec, 14:02. You refused it at the Mac."
-  Several: only the newest, ending "…and 2 more times since 16 Dec."
+  Several: only the newest, with one more sentence: "It happened 2 more times since 16 Dec." (the same day: "since
+  14:02").
 - **On Home**, one row in the needs list, once: "Something asked to pair and didn't finish" · "18 Dec, 14:02 ·
-  nothing was paired". Enter opens `#/settings/access/paired`. It goes when he opens that section or presses
-  **That was me** on the row, and never comes back for the same attempt; attempts made before he looked fold into
-  the one row ("3 times since 14:02").
+  nothing was paired". Enter opens `#/settings/access/paired`. It goes when he opens that section, and never comes
+  back for the same attempt; attempts made before he looked fold into the one row ("3 times since 14:02"). The row
+  has no button of its own: Home's rows have none, and **That was me** is on the section's line [175]. While it
+  shows it is one of the things Home counts ("2 things need you").
 
 The words don't accuse: most of these are him, cancelling.
 

@@ -540,6 +540,20 @@ Numbered from 160: 150 to 155 belong to phase 3.
 173. **Settings › Access's lead becomes "Who can reach this hub, where, and which browsers may change things."**
      Why: "only shown here" stopped being true of the page; it stays true of the five facts and their note.
 
+### After the one pass on phase 5 (paired devices), 18 Dec
+
+174. **The message box, a memory change on Dreams and lifting a stop say "not paired" after the press, not
+     before; the line then sits at the control.** This changes 170 for those three. Why: the builder left them
+     as they are and the cost is small, since what was typed is kept and one press sends it after pairing. What
+     doesn't hold is where the line went: seen on the running page, a refused message put the line and its
+     button at the top of the page, 900 px from the box, and moved everything down.
+175. **Home's row for a pairing nobody finished has no "That was me"; opening the section clears it.** Why: no
+     row on Home carries a button, and the section's line has it. While the row shows, Home counts it.
+176. **A sixth state, as built: five codes in ten minutes and no more until a named minute.** Why: it is the
+     builder's limit and its words are plain; the spec now has it.
+177. **In the plan's sheet the "not paired" line belongs to the sticky foot.** Why: seen at 390 and 320, the sheet
+     opened with two dimmed answers in view and the reason below the fold.
+
 ### Open, with the default taken
 
 - Does the merge (moment 4) read at 460 ms? Three beats, timed but never watched at speed; if not, drop a beat or allow it 600 ms. Default: 460 ms.
