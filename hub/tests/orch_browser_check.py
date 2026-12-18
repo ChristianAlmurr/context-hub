@@ -1685,7 +1685,7 @@ try:
     check("no console errors anywhere", not c.errors, c.errors)
 except Exception as broke:  # a crash is never how a run ends: it is one failure, then the clean-up and the count
     import traceback
-    check("the run reached its end", False, "".join(traceback.format_exception(broke))[-1500:])
+    check("the run reached its end", False, "".join(traceback.format_exception(type(broke), broke, broke.__traceback__))[-1500:])
 finally:
     if chrome:
         chrome.terminate()
