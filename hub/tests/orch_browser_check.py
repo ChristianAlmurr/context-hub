@@ -1290,6 +1290,17 @@ try:
     early = z.js("document.activeElement?.tagName")
     check("R3-S7 the sheet opens on its heading while the plan loads, then the focus moves to Approve when it comes", early == "H2" and z.wait("document.activeElement?.dataset.key === 'plan-approve'", 6), [early, z.js("document.activeElement?.outerHTML.slice(0, 100)")])
     close(z)
+    # The designer's final pass: the plan's address opens its sheet however late the hub says the session is an orchestrator's,
+    # and the sheet opens with its answer in view at a desk of any height.
+    late = page_of(1440, 900, init="const _f2 = window.fetch, _t0 = Date.now(); window.fetch = (u, o) => _f2(u, o).then(async (r) => { if (!String(u).includes('/api/state') || Date.now() - _t0 > 2500) return r; const d = await r.clone().json(); for (const s of (d.sessions || [])) delete s.orch; return new Response(JSON.stringify(d), { status: r.status, headers: { 'Content-Type': 'application/json' } }); });")
+    check("the plan's address opens the sheet though the hub first answered without the session's plan", go(late, f"#/s/{S['plan']}/plan", "document.querySelector('dialog.or-sheet[open] .or-rows')"), late.js("location.hash"))
+    close(late)
+    for height in (900, 420):  # 420: lower than this plan is tall, so the row must stick to stay in view
+        d = page_of(1440, height)
+        go(d, f"#/s/{S['late']}/plan", "document.querySelector('dialog.or-sheet[open] [data-key=plan-approve]')")
+        seen = d.js("(() => { const s = document.querySelector('dialog.or-sheet').getBoundingClientRect(), b = document.querySelector('dialog.or-sheet [data-key=plan-approve]')?.getBoundingClientRect(); if (!b) return null; return [Math.round(b.top), Math.round(b.bottom), Math.round(s.top), Math.round(s.bottom), innerHeight]; })()")
+        check(f"at 1440 by {height} the sheet opens with Approve in view, inside the sheet", bool(seen) and seen[0] >= seen[2] and seen[1] <= min(seen[3], seen[4]), seen)
+        close(d)
 
     # "Answer its question first": a role stopped with its question open
     q = page_of(1440, 900)

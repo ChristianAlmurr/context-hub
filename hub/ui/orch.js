@@ -1155,8 +1155,20 @@
     body.draw(true);
     requestAnimationFrame(() => { const b = dialog.querySelector('[data-key="plan-approve"]'); if (b) { placed = true; b.focus({ preventScroll: true }); } else { const t = dialog.querySelector("h2"); if (t) t.focus({ preventScroll: true }); } });  // not Close: its tooltip would take the first Esc [M9]
   };
-  window.addEventListener("hashchange", () => setTimeout(planRoute, 0));
-  window.addEventListener("load", () => setTimeout(function wait() { if (hub.ready) planRoute(); else setTimeout(wait, 200); }, 0));
+  // The address may be read before the hub has said the session is an orchestrator's (a cold load, a slow first poll):
+  // planRoute then finds nothing to open. So while the address still ends in /plan and no sheet is up, it is asked again
+  // for a while, and the sheet opens however late the session's plan arrives.
+  let planTry = 0;
+  const planSoon = () => {
+    const mine = ++planTry, until = Date.now() + 30000;
+    (function again() {
+      if (mine !== planTry || !/^#\/s\/[a-f0-9]{8}\/plan$/.test(location.hash)) return;
+      if (hub.ready) planRoute();
+      if (!planDialog && Date.now() < until) setTimeout(again, 250);
+    })();
+  };
+  window.addEventListener("hashchange", () => setTimeout(() => { planRoute(); planSoon(); }, 0));
+  window.addEventListener("load", () => setTimeout(planSoon, 0));
   // p in Crew opens the plan; anywhere else it stays the side panel's key (app.js asks first).
   // `dry`: only whether p means the plan here (the key line at the foot says "p plan" then).
   // In Crew means the focus is in the team's layer, or on its pane's own controls while that layer shows (the Crew tab,
