@@ -54,6 +54,7 @@ a.tag:hover { color: var(--ink); }
 /* fields the page draws */
 .inp { width: 100%; min-height: 32px; padding: 6px 10px; border: 0; box-shadow: inset 0 0 0 1px var(--edge); background: none; color: var(--ink); outline: none; font-size: calc(14 * var(--tp)); line-height: calc(20 * var(--tp)); }
 .inp:focus { box-shadow: inset 0 0 0 1px var(--accent-ink); }
+:where(.ro-page, .ro-sheet) .inp:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 2px; }  /* the hub's own focus ring */
 select.inp { max-width: 100%; appearance: none; -webkit-appearance: none; padding-right: 28px; background: linear-gradient(45deg, transparent 50%, var(--soft) 50%) calc(100% - 15px) 14px / 5px 5px no-repeat, linear-gradient(-45deg, transparent 50%, var(--soft) 50%) calc(100% - 10px) 14px / 5px 5px no-repeat; }
 select.inp option { background: var(--panel); color: var(--ink); }
 
@@ -206,9 +207,9 @@ dialog.ro-sheet[open] { display: flex; flex-direction: column; }
 .ro-pick-list { overflow-y: auto; box-shadow: inset -1px 0 0 var(--line); min-height: 0; padding-bottom: 8px; }
 .ro-pick-list h3 { padding: 12px 16px 4px; color: var(--faint); font-size: calc(12 * var(--tp)); line-height: calc(16 * var(--tp)); font-weight: 400; }
 .ro-pick-list .or-note { padding: 16px; }
-.ro-opt { display: block; width: 100%; padding: 8px 16px; text-align: start; }
+.ro-opt { display: block; width: 100%; min-width: 0; max-width: 100%; padding: 8px 16px; text-align: start; }  /* a long word in a description wraps */
 .ro-opt b { display: block; font-family: var(--mono); font-size: calc(13 * var(--tp)); line-height: calc(18 * var(--tp)); font-weight: 400; color: var(--ink); overflow-wrap: anywhere; }
-.ro-opt small { display: block; color: var(--soft); font-size: calc(13 * var(--tp)); line-height: calc(18 * var(--tp)); }
+.ro-opt small { display: block; overflow-wrap: anywhere; color: var(--soft); font-size: calc(13 * var(--tp)); line-height: calc(18 * var(--tp)); }
 .ro-opt[aria-selected=true] { background: var(--accent-wash); box-shadow: inset 2px 0 0 var(--accent-ink); }
 .ro-opt.have b::after { content: "  on this role"; color: var(--faint); font-family: var(--sans); font-size: calc(12 * var(--tp)); }
 .ro-opt:focus-visible { outline-offset: -2px; }
@@ -249,6 +250,9 @@ pre.txt { margin: 0; padding: 12px; background: var(--term); color: var(--soft);
 .ro-ver > div { min-width: 0; }
 .ro-ver .v { font-family: var(--mono); font-size: calc(12 * var(--tp)); line-height: 20px; color: var(--faint); }
 .ro-ver .what { font-weight: 500; overflow-wrap: break-word; }
+.ro-ver .from .tag { margin-inline-end: 8px; }
+.ro-own-hist h3 { margin: 16px 0 4px; padding-inline: 8px; }
+.ro-part .ro-part-about { display: none; }  /* the summary says it at a desk */
 .ro-ver .from { color: var(--soft); font-size: calc(13 * var(--tp)); line-height: calc(18 * var(--tp)); }
 .ro-ver .from .rv-link { margin-inline-start: 4px; }
 .ro-ver ul { grid-column: 2 / -1; margin: 6px 0 0; padding: 0 0 0 16px; color: var(--soft); font-size: calc(13 * var(--tp)); line-height: calc(18 * var(--tp)); }
@@ -299,7 +303,10 @@ pre.txt { margin: 0; padding: 12px; background: var(--term); color: var(--soft);
   .ro-sheet-foot { padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); }
   .ro-sheet-foot .or-note { flex-basis: 100%; }
   .ro-sheet-foot .btn { flex: 1 1 100%; text-align: center; min-height: 44px; line-height: 44px; }
-  .ro-part summary { min-height: 48px; padding-block: 8px; } .ro-part summary span { display: none; }
+  .ro-part summary { min-height: 48px; padding-block: 8px; } .ro-part summary span { display: none; } .ro-part .ro-part-about { display: block; }
+  /* a text changed in place is pressable: its target reaches 44 px without moving the lines around it */
+  /* one-line texts changed in place are 44 px to press; the space comes from padding the line already had round it */
+  .ro-page [data-edit]:not([aria-multiline=true]) { display: inline-block; min-height: 44px; padding-block: 10px; margin-block: -6px; vertical-align: baseline; max-width: 100%; }
   .ro-part > .in { margin-inline-start: 8px; }
   .ro-ver { grid-template-columns: 32px minmax(0, 1fr); } .ro-ver > .btn, .ro-ver > .tag { grid-column: 2; justify-self: start; margin-top: 8px; } .ro-ver > .btn { min-height: 44px; }
   .ro-ver .from .rv-link { display: inline-flex; align-items: center; min-height: 44px; }

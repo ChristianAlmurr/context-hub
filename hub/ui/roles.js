@@ -20,8 +20,12 @@
     search: '<circle cx="7" cy="7" r="4.25"/><path d="m10.2 10.2 3.3 3.3"/>',
   };
   const icon = (name) => svg(IC[name] || UI[name]);
+  // Role ids, marks, skill and project names come from data: anything keyed by one is a map with no prototype, and a
+  // constant table is read only through its own properties, so "constructor" or "__proto__" is just a name.
+  const bag = () => Object.create(null);
+  const own = (o, k) => o != null && Object.prototype.hasOwnProperty.call(o, k) ? o[k] : undefined;
   const roleMark = (markId, size) => {
-    const cells = GLYPH[markId] ? GLYPH[markId].split(" ").map((c) => c.split(",").map(Number)) : glyphCells(markId || "role");
+    const cells = typeof own(GLYPH, markId) === "string" ? own(GLYPH, markId).split(" ").map((c) => c.split(",").map(Number)) : glyphCells(markId || "role");
     const tile = h("span", { class: "mark role", style: `width:${size}px;height:${size}px` });
     tile.innerHTML = `<svg viewBox="0 0 5 5" fill="currentColor" shape-rendering="crispEdges" aria-hidden="true">${cells.map(([x, y]) => `<rect x="${x}" y="${y}" width="1" height="1"/>`).join("")}</svg>`;
     return tile;
@@ -60,14 +64,14 @@
   const R = {
     root: null, host: null, key: null, part: "", timer: 0,
     list: null, listErr: "", listAt: 0, listOff: "",
-    detail: {}, detailErr: {}, detailOff: {},
+    detail: bag(), detailErr: bag(), detailOff: bag(),
     inv: null, invErr: "", invAt: 0,
-    ed: {},  // role id → { base, draft, why, open, tools, stale, err, said, left }
+    ed: bag(),  // role id → { base, draft, why, open, tools, stale, err, said, left }
     lift: null,  // { sid, from }: the step lifted by its handle
     undo: null,  // the role deleted last, while its Undo is offered
-    recv: {}, recvFor: "", recvBusy: "",
-    texts: {},  // skill name → its text, or { err }
-    caresOpen: {},  // role id → "What it cares about" shown whole
+    recv: bag(), recvOpen: bag(), recvFor: "", recvBusy: "",
+    texts: bag(),  // skill name → its text, or { err }
+    caresOpen: bag(),  // role id → "What it cares about" shown whole
     slow: 0,
   };
   const where = () => {
@@ -153,7 +157,7 @@
   // A piece of text you press and change in place.
   const ed = (id, path, label, ph, multi) => {
     const e = R.ed[id], now = read(e.draft, path), was = read(e.base, path);
-    const el = h("span", { "data-edit": path, "data-key": `ed-${path}`, contenteditable: "plaintext-only", spellcheck: "true", role: "textbox", "aria-label": label, "data-ph": ph || "",
+    const el = h("span", { "data-edit": path, "data-key": `ed-${path}`, dir: "auto", contenteditable: "plaintext-only", spellcheck: "true", role: "textbox", "aria-label": label, "data-ph": ph || "",
       "aria-multiline": multi ? "true" : undefined, class: now !== was && !(was === null && !now) ? "dirty" : "", textContent: now || "" });
     el.addEventListener("input", () => {
       let value = el.innerText.replace(/ /g, " ");
@@ -450,7 +454,7 @@
     ].filter(Boolean)) }, uiIcon("dots"));
     return h("div", { class: "ro-head", "data-key": "ro-head", tabIndex: -1, role: "group", "aria-label": r.name || id }, roleMark(r.mark || id, 40),
       h("h2", { class: "set-title" }, ed(id, "name", "The role's name", "Name it"), r.draft ? tag("Draft") : null, h("span", { class: "ver", textContent: `Version ${d.version}` })),
-      h("div", { class: "acts" }, h("button", { type: "button", class: "btn ro-try", "data-key": "ro-try", disabled: !!saved_.off, title: saved_.off ? "Turned off: turn it on to try it." : undefined,
+      h("div", { class: "acts" }, h("button", { type: "button", class: "btn ro-try", "data-key": "ro-try", disabled: !!saved_.off || !!d.unusable, title: saved_.off ? "Turned off: turn it on to try it." : d.unusable ? `It can't run: ${d.unusable}` : undefined,
         onclick: () => tryIt(id) }, "Try it", h("kbd", { textContent: "t" })), more),
       h("p", { class: "ro-when" }, h("b", { textContent: "Use when" }), ed(id, "use_when", "When an orchestrator should use this role", "Say when an orchestrator should use it")),
       saved_.off ? h("p", { class: "ro-off", role: "status" }, h("span", {}, h("b", { textContent: "Off:" }), " an orchestrator can't pick it."), r.off ? h("button", { type: "button", class: "rv-link", "data-key": "ro-turn-on", textContent: "Turn on", onclick: () => { r.off = false; changed(id); } }) : h("span", { textContent: "On again when you press Use them." })) : null);
@@ -458,13 +462,20 @@
   const warnings = (id, d, e) => {
     const out = [];
     if (d.outside) out.push(failLine(d.outside, null), h("div", { class: "fail-line", style: "box-shadow:none;padding-top:0;margin-top:-8px" },
-      h("button", { type: "button", class: "btn", "data-key": "ro-keep", textContent: "Keep it as a new version", onclick: once("Keeping…", async () => { const a = await post(`/api/roles/${encodeURIComponent(id)}/keep`); afterWrite(id, a); }) }),
+      /can't be used|its file is gone|none of its versions/.test(d.outside) ? null : h("button", { type: "button", class: "btn", "data-key": "ro-keep", textContent: "Keep it as a new version", onclick: once("Keeping…", async () => { const a = await post(`/api/roles/${encodeURIComponent(id)}/keep`); afterWrite(id, a); }) }),
       d.history && d.history[0] ? h("button", { type: "button", class: "btn", "data-key": "ro-back-out", textContent: `Go back to version ${d.version}`, onclick: once("Going back…", async () => { const a = await post(`/api/roles/${encodeURIComponent(id)}/back`, { version: d.version, base: d.version }); afterWrite(id, a); }) }) : null));
+    // A role no session can run (hub_roles._usable): said once, unless the change made outside already says it.
+    if (d.unusable && !(d.outside || "").includes(d.unusable)) out.push(h("div", { class: "or-warn", "data-key": "ro-unusable", role: "alert" }, icon("warn"), h("span", {}, `No session can start as this role. ${d.unusable}`)));
     if (R.detailOff[id]) out.push(failLine(`The hub can't be reached. This is the role as it was when it last answered; your changes are kept on this device.`, async () => { await loadRole(id); }, "Try again", true));
     const missing = missingOf(id);
     missing.forEach((m) => out.push(h("div", { class: "or-warn", "data-key": `warn-${m.skill}` }, icon("warn"), h("span", {}, missingWords(id, m), " The role would start without it and say nothing. ", h("a", { class: "rv-link ro-warn-act", href: `#/settings/roles/${id}/skills`, textContent: "Choose another, or take it out" })))));
     Object.entries(d.projects || {}).forEach(([p, own]) => {
       const n = own.differences.length, shown = (project(p) || {}).display || p;
+      // A project's own version the hub left out (changed outside, can't be read, breaks a rule): why, and what runs.
+      const wrong = own.problem || own.outside;
+      if (wrong) out.push(h("div", { class: "or-warn", "data-key": `own-problem-${p}` }, icon("warn"), h("span", {}, `${wrong} Sessions in ${shown} start with the role as it is everywhere. `,
+        h("a", { class: "rv-link ro-warn-act", href: `#/settings/roles/${id}/history`, textContent: `Go back to one of ${shown}'s versions` }))));
+      if (!n) return;
       out.push(h("div", { class: "fail-line calm", id: `ro-own-${p}`, "data-key": `own-${p}` }, h("span", {}, `In ${shown} this role differs in ${n === 1 ? "one place" : `${n} places`}. Everywhere else it is as shown here.`),
         h("button", { type: "button", class: "btn", textContent: `Use this one in ${shown} too`, onclick: once("…", async () => { const a = await post(`/api/roles/${encodeURIComponent(id)}/project/clear`, { project: p }); afterWrite(id, a); }) })));
       out.push(h("div", { class: "dr-diff" }, own.differences.flatMap((x) => [
@@ -806,7 +817,8 @@
       if (!R.inv) { fill(list, h("p", { class: "or-note", role: "status", textContent: R.invErr ? `The skills couldn't be read: ${R.invErr}` : "Loading the skills on this Mac…" })); paintRead(); return; }
       if (!R.inv.length) { fill(list, h("p", { class: "or-note", textContent: "No skills are installed. A skill is a folder with a SKILL.md." })); P_.sel = ""; paintRead(); return; }
       const rows = shownList();
-      if (!rows.length) { fill(list, h("p", { class: "or-note", role: "status", textContent: `Nothing matches ${q(P_.query.trim())}.` })); paintRead(); return; }
+      // Nothing shown, nothing chosen: Enter and Add can't add a skill the list doesn't show.
+      if (!rows.length) { fill(list, h("p", { class: "or-note", role: "status", textContent: `Nothing matches ${q(P_.query.trim())}.` })); P_.sel = ""; paintRead(); return; }
       if (!rows.some((s) => s.name === P_.sel)) P_.sel = (rows.find((s) => !has(s.name)) || rows[0]).name;
       fill(list, groups(rows).map(([label, items]) => [h("h3", { textContent: label, "aria-hidden": "true" }), items.map((s) =>
         h("button", { type: "button", class: `ro-opt${has(s.name) ? " have" : ""}`, role: "option", "aria-selected": s.name === P_.sel ? "true" : "false", tabIndex: s.name === P_.sel ? 0 : -1, "data-name": s.name, "data-key": `opt-${s.name}`,
@@ -847,7 +859,7 @@
           : h("pre", { class: "txt", tabIndex: 0, "aria-label": "The skill's own text", textContent: typeof R.texts[s.name] === "string" ? R.texts[s.name] : "Loading…" }));
     };
     const add = () => {
-      const s = (R.inv || []).find((x) => x.name === P_.sel);
+      const s = shownList().find((x) => x.name === P_.sel);
       if (!s || has(s.name)) return;
       if (opts.replace) {
         const old = opts.replace;
@@ -880,9 +892,10 @@
       const inner = p.key === "skills" ? (p.items.length ? p.items.map((it) => it.missing ? h("div", { class: "or-warn" }, icon("warn"), h("span", {}, h("code", { textContent: it.name }), ` ${it.about}`))
         : [h("h4", { textContent: `${it.name} · ${it.about_words}` }), h("pre", { class: "txt", tabIndex: 0, "aria-label": `The skill ${it.name}, whole`, textContent: it.text })]) : h("p", { textContent: p.about }))
         : p.key === "claude" ? h("p", { textContent: "Named, not shown: it is Claude Code's own, and the hub doesn't change it. Every session starts with it." })
-        : typeof p.text === "string" && p.text ? [p.about ? h("p", { textContent: plain(p.about) }) : null, h("pre", { class: "txt", tabIndex: 0, "aria-label": p.label, textContent: p.text })]
+        // The role's sentence is its summary's at a desk; on a phone the summary drops it, so the body says it there.
+        : typeof p.text === "string" && p.text ? [p.about ? h("p", { class: p.key === "role" ? "ro-part-about" : undefined, textContent: plain(p.about) }) : null, h("pre", { class: "txt", tabIndex: 0, "aria-label": p.label, textContent: p.text })]
         : h("p", { textContent: p.about || "Nothing." });
-      return h("details", { class: "ro-part", "data-key": `recv-${p.key}`, open: R.recvOpen && R.recvOpen[p.key] ? true : undefined, ontoggle: (ev) => { R.recvOpen = { ...(R.recvOpen || {}), [p.key]: ev.target.open }; } },
+      return h("details", { class: "ro-part", "data-key": `recv-${p.key}`, open: R.recvOpen[p.key] ? true : undefined, ontoggle: (ev) => { R.recvOpen[p.key] = ev.target.open; } },
         h("summary", {}, svg(UI.chev), h("b", { textContent: p.label }), h("span", { textContent: p.key === "role" ? plain(p.about) : p.key === "memory" ? (p.text ? "From the project's memory kit" : "") : p.key === "skills" ? (p.items.length ? `${plural(p.items.length, "skill")}, read whole` : "None read whole") : "" }), words ? h("time", { textContent: words }) : null),
         h("div", { class: "in" }, inner));
     };
@@ -903,16 +916,24 @@
     return h("section", { class: "rv-sec", id: "ro-history", "aria-labelledby": "ro-hist-h", "data-key": "sec-history" },
       h("header", {}, h("h2", { id: "ro-hist-h", textContent: "History" }), h("span", { class: "n", textContent: rows.length })),
       h("p", { class: "or-note", textContent: "Going back makes a new version, so nothing is lost. Sessions already running keep the version they started with." }),
-      rows.map((v) => {
-        if (v.broken) return h("div", { class: "ro-ver", "data-key": `ver-${v.version}` }, h("span", { class: "v", textContent: `v${v.version}` }), h("div", {}, h("p", { class: "what", textContent: "This version can't be read" }), h("p", { class: "from", textContent: v.broken })), h("span"));
-        const open = R.verOpen === `${id}:${v.version}`, what = v.why || (v.changes.length ? v.changes.slice(0, 2).join("; ") : "No change");
-        return h("div", { class: "ro-ver", "data-key": `ver-${v.version}` }, h("span", { class: "v", textContent: `v${v.version}` }),
-          h("div", {}, h("p", { class: "what", dir: "auto", textContent: what }),
-            h("p", { class: "from" }, `${v.from}${v.changed ? ` · ${dayOf(v.changed)}` : ""}`, v.changes.length ? h("button", { type: "button", class: "rv-link", "aria-expanded": open ? "true" : "false", "data-key": `ver-what-${v.version}`, textContent: open ? "Hide what changed" : `What changed (${v.changes.length})`,
-              onclick: () => { R.verOpen = open ? null : `${id}:${v.version}`; draw(); focusEl(`ver-what-${v.version}`); } }) : null)),
-          v.in_use ? tag("In use") : h("button", { type: "button", class: "btn", "data-key": `ver-back-${v.version}`, "aria-label": `Go back to version ${v.version}`, textContent: "Go back to this", onclick: once("Going back…", () => goBack(id, v.version)) }),
-          open ? h("ul", {}, v.changes.map((c) => h("li", { textContent: c }))) : null);
+      rows.map((v) => verRow(id, v, () => goBack(id, v.version))),
+      Object.entries(d.projects || {}).filter(([, own]) => (own.history || []).length).map(([p, own]) => {
+        const shown = (project(p) || {}).display || p;
+        return h("div", { class: "ro-own-hist", "data-key": `own-hist-${p}` }, h("h3", { class: "set-sub", textContent: `${shown}'s own version` }),
+          own.history.map((v) => verRow(`${id}@${p}`, { ...v, changes: v.parts || [], why: v.why || (v.cleared ? "Cleared: the role as it is everywhere" : "") },
+            async () => { const a = await post(`/api/roles/${encodeURIComponent(id)}/project/back`, { project: p, version: v.version, base: own.version }); afterWrite(id, a); }, `own-${p}-`)));
       }));
+  };
+  // One version in History: what changed, where from, and Go back; one the hub didn't write says so.
+  const verRow = (id, v, back, pre = "") => {
+        if (v.broken) return h("div", { class: "ro-ver", "data-key": `${pre}ver-${v.version}` }, h("span", { class: "v", textContent: `v${v.version}` }), h("div", {}, h("p", { class: "what", textContent: "This version can't be read" }), h("p", { class: "from", textContent: v.broken })), v.outside ? tag("Changed outside the hub", "warn") : h("span"));
+        const changes = v.changes || [], open = R.verOpen === `${id}:${v.version}`, what = v.why || (changes.length ? changes.slice(0, 2).join("; ") : "No change");
+        return h("div", { class: `ro-ver${v.outside ? " outside" : ""}`, "data-key": `${pre}ver-${v.version}` }, h("span", { class: "v", textContent: `v${v.version}` }),
+          h("div", {}, h("p", { class: "what", dir: "auto", textContent: what }),
+            h("p", { class: "from" }, v.outside ? tag("Changed outside the hub", "warn") : null, `${v.outside ? "" : v.from}${v.changed ? `${v.outside ? "" : " · "}${dayOf(v.changed)}` : ""}`, changes.length ? h("button", { type: "button", class: "rv-link", "aria-expanded": open ? "true" : "false", "data-key": `${pre}ver-what-${v.version}`, textContent: open ? "Hide what changed" : `What changed (${changes.length})`,
+              onclick: () => { R.verOpen = open ? null : `${id}:${v.version}`; draw(); focusEl(`${pre}ver-what-${v.version}`); } }) : null)),
+          v.in_use ? tag("In use") : h("button", { type: "button", class: "btn", "data-key": `${pre}ver-back-${v.version}`, "aria-label": `Go back to version ${v.version}`, textContent: "Go back to this", onclick: once("Going back…", back) }),
+          open ? h("ul", {}, changes.map((c) => h("li", { textContent: c }))) : null);
   };
   const goBack = async (id, n) => {
     const e = R.ed[id];
@@ -967,7 +988,7 @@
     const d = R.detail[id], back = document.activeElement, who = theName(id);
     if (!d || !d.role) return;
     const projects = S.projects.filter((p) => !p.hub);
-    const T = { project: R.recvFor || (projects[0] || {}).name || "", skills: {} };
+    const T = { project: R.recvFor || (projects[0] || {}).name || "", skills: bag() };
     const pick = h("select", { class: "inp", id: "ro-try-p", "data-key": "try-project", onchange: () => { T.project = pick.value; paintMissing(); } },
       projects.map((p) => h("option", { value: p.name, textContent: p.display || p.name, selected: p.name === T.project })));
     const task = h("textarea", { class: "inp", id: "ro-try-t", "data-key": "try-task", rows: 4, placeholder: "One small task, as you would give it to a person",
@@ -1120,6 +1141,19 @@
     const e = R.ed.new, r = e.draft;
     const id = slug(r.name);
     if (!id || id.length < 2) { e.err = { text: "Give it a name first." }; syncBar("new"); focusEd("name"); return; }
+    // Everything a role must have, said at once before anything is sent (hub_roles.check asks for one at a time).
+    const blankOf = (v) => !String(v || "").trim(), gaps = [];
+    if (blankOf(r.use_when)) gaps.push(["use_when", "“Use when”"]);
+    r.steps.forEach((st, i) => {
+      const parts = [["name", "name"], ["do", "what to do"], ["produces", "what it produces"]].filter(([k]) => blankOf(st[k]));
+      if (parts.length) gaps.push([`steps.${st.id}.${parts[0][0]}`, `step ${i + 1}'s ${parts.map(([, w]) => w).join(", ").replace(/, ([^,]*)$/, " and $1")}`]);
+    });
+    if (!r.done.some((x) => !blankOf(x))) gaps.push(["done.0", "what done means"]);
+    if (gaps.length) {
+      const words = gaps.map(([, w]) => w);
+      e.err = { text: `Still to fill in: ${words.length > 1 ? `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}` : words[0]}.` };
+      syncBar("new"); focusEd(gaps[0][0]); return;
+    }
     try {
       const a = await post("/api/roles", { role: { ...editable(r), id, mark: id } });
       delete R.ed.new;
