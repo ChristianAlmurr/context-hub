@@ -17,7 +17,7 @@ Updated at the end of each phase. A fresh session reads this section first.
 | 0 | Helpers in worktrees reach memory and start from the orchestrator's commit | `feat/orch-0-worktrees` | built, pull request open |
 | 1 | Orchestrator, roles, Settings › Roles, Brief, evidence | `feat/orch-1-roles` | built, pull request open (on phase 0's branch) |
 | 2 | Pull request tracker | `feat/orch-2-prs` | built, pull request open (on phase 1's branch) |
-| 3 | Learning: evidence → proposals → did it help | `feat/orch-3-learning` | designed below |
+| 3 | Learning: evidence → proposals → did it help | `feat/orch-3-learning` | built, pull request open (on phase 2's branch) |
 | 4 | Templates | `feat/orch-4-templates` | designed below |
 | 5 | Roles as full sessions; a role's view of memory | not in this build | see "Phase 5" |
 
@@ -66,6 +66,26 @@ merged to `main` by an agent.
 - An older weakness left as it is, for the owner to decide: `hub_data.live_claude` checks only that the tmux session
   exists, so "send review comments to a session" (`hub_diff.review`) can paste into a shell. The tracker's own sends
   check that Claude runs and is ready.
+
+**What comes after phase 3** (details in `hub/README.md`, "Learning", and this phase's contract below).
+- Phases 3 and 4 were built side by side from phase 2's branch, each by one builder, with one independent review and
+  one designer pass each (the owner asked for speed: one or two QA rounds at most). Phase 4's branch has phase 3 merged in.
+- A role changes only by the person's press: the hub makes the old and new words from the role as it is, refuses a
+  change that would write a word it didn't show, and refuses a stale one. The hub's record of an answer is its own file
+  under `<state>/learning/`; an `answered:` line in a proposal is a copy an agent could write and proves nothing.
+- `hub_orch.lines_of` now skips a bad evidence line by itself, and the writer starts on a fresh line after a cut-off one.
+- Page keys (`y`, `n`) that answer something must check the thing is in view and ignore a held key: `learn.js` does;
+  `app.js` runs page keys on auto-repeat unless the page guards it.
+- A browser check must never type into a role's own fields in a lab: the draft stays in the lab Chrome's storage
+  across seeds. A step list must not end with a stray `y` on a Dreams page: it answers a memory change.
+- `worktree_health_check.py` depended on the Claude Code installed that day; it now asks only for the proven version.
+- Not done, by decision 12 or left for the polish pull request: a lesson spreading by itself once seen in two projects
+  (Everywhere is the person's press), Home's "What happened" lines for learning, the lesson's motion moment, a
+  taken-back lesson keeping its counts in the soft colour, the designer's notes (`orchestrator/decisions.md`, 150–155).
+- Left as it is: the kit's reader splits a proposal on `\n` only; a project's lesson is counted from the time of the
+  yes, since evidence rows carry only the role's overall version.
+- Not proven: a real dream on the real model writing a `## Roles` section (it costs; the dream's side is tested through
+  its files and checks); a running session keeping its role version across a yes on the real model.
 
 ## What Claude Code already does, and what the hub adds
 
