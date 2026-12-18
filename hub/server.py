@@ -437,7 +437,14 @@ def controlling_tty():
     fcntl.ioctl(0, termios.TIOCSCTTY, 0)
 
 
-async def terminal(reader, writer, headers, sid, query):
+def session_size(target) -> list:
+    try:
+        return subprocess.run([hub.TMUX, *hub.SOCKET, "display-message", "-p", "-t", target, "#{window_width} #{window_height}"], env=hub.ENV, capture_output=True, text=True, timeout=5).stdout.split()
+    except (OSError, subprocess.SubprocessError):
+        return []
+
+
+async def terminal(reader, writer, headers, sid, query, watch=False):
     target = f"{hub_terminal.SCRATCH if query.get('pop') == ['1'] else 'hub-'}{sid}"  # pop-<sid>: the session's scratch shell
     if target not in await asyncio.get_event_loop().run_in_executor(None, hub.tmux_sessions):
         return await respond(writer, "404 Not Found", {"error": "That session has ended."})
@@ -445,6 +452,10 @@ async def terminal(reader, writer, headers, sid, query):
         cols, rows = int(query.get("cols", ["120"])[0]), int(query.get("rows", ["36"])[0])
     except ValueError:
         return await respond(writer, "400 Bad Request", {"error": "Bad request."})
+    if watch:  # tmux lets a lone ignore-size client size the session, so a watcher's terminal takes the session's own size
+        shown = await asyncio.get_event_loop().run_in_executor(None, session_size, target)
+        if len(shown) == 2 and all(x.isdigit() for x in shown):
+            cols, rows = int(shown[0]), int(shown[1])
     key = headers.get("sec-websocket-key", "")
     accept = base64.b64encode(hashlib.sha1((key + GUID).encode()).digest()).decode()
     writer.write(f"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n".encode())
@@ -452,13 +463,15 @@ async def terminal(reader, writer, headers, sid, query):
 
     # A viewer whose terminal is hidden behind the chat stays attached but quiet: nothing it would draw is sent (muted),
     # and a phone's never sizes the session either (tmux's ignore-size). Shown again, it is redrawn whole.
+    # Watching only (Paired devices, with the switch on and no paired device's cookie): tmux's own read-only client,
+    # which never sizes the session, and nothing typed or sized here is passed on; the page is told, to say so.
     muted = [query.get("mute") == ["1"]]
-    nosize = [query.get("nosize") == ["1"]]
+    nosize = [query.get("nosize") == ["1"] or watch]
     master, slave = os.openpty()
     try:
         set_size(master, cols, rows)
         tty = os.ttyname(slave)
-        process = subprocess.Popen([hub.TMUX, *hub.SOCKET, "-u", "attach-session", *(["-f", "ignore-size"] if nosize[0] else []), "-t", target], stdin=slave, stdout=slave, stderr=slave,
+        process = subprocess.Popen([hub.TMUX, *hub.SOCKET, "-u", "attach-session", *(["-f", "read-only,ignore-size"] if watch else ["-f", "ignore-size"] if nosize[0] else []), "-t", target], stdin=slave, stdout=slave, stderr=slave,
                                    env=hub.ENV, start_new_session=True, preexec_fn=controlling_tty, close_fds=True)
     except BaseException:
         os.close(master)
@@ -467,6 +480,8 @@ async def terminal(reader, writer, headers, sid, query):
         os.close(slave)
     loop = asyncio.get_event_loop()
     closed = loop.create_future()
+    if watch:
+        writer.write(frame(1, b'{"t":"watch"}'))
     heard = [time.monotonic()]  # browsers answer every ping, so a viewer that stays silent has gone (a phone asleep, a dropped network)
 
     def on_output():
@@ -500,6 +515,8 @@ async def terminal(reader, writer, headers, sid, query):
                 writer.write(frame(10, data))
             elif opcode == 1:
                 message = json.loads(data)
+                if watch and message.get("t") in ("i", "r"):
+                    continue  # dropped: this browser isn't paired
                 if message.get("t") == "i":
                     os.write(master, message.get("d", "").encode())
                 elif message.get("t") == "r":
@@ -513,7 +530,7 @@ async def terminal(reader, writer, headers, sid, query):
 
     async def quiet(on, ignore_size):
         """One tmux call at most: the size flag and the redraw go together, and the reset goes out before either draws."""
-        commands, want = [], on and ignore_size
+        commands, want = [], (on and ignore_size) or watch  # a watcher never sizes the session
         if want != nosize[0]:
             nosize[0] = want
             commands.append(["-f", "ignore-size" if want else "!ignore-size"])
@@ -582,7 +599,8 @@ async def handle(reader, writer):
                 return await respond(writer, "403 Forbidden", {"error": "Wrong origin."})
         if upgrade:
             if len(parts) == 3 and parts[:2] == ["ws", "term"] and hub.SESSION_ID.match(parts[2]):
-                return await terminal(reader, writer, headers, parts[2], query)
+                watch = await asyncio.get_event_loop().run_in_executor(None, hub_access.watch_only, headers)  # Paired devices: unpaired, it only watches
+                return await terminal(reader, writer, headers, parts[2], query, watch)
             return await respond(writer, "404 Not Found", {"error": "Not found"})
         if method == "GET" and parts == ["api", "stream"]:
             return await hub_push.stream(reader, writer, SECURITY, query.get("bg") == ["1"])

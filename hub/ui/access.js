@@ -102,6 +102,11 @@
     setMine({ on: true, paired: false, any: true });
     if (m.on && !m.paired && A.need && A.need.isConnected && A.need.contains(document.activeElement)) return;
     const press = A.press && Date.now() - A.press.at < 20000 ? A.press : null;
+    // A place that draws its own line before the press (a session's message box: data-pd-at) has it now: the focus goes
+    // there, and nothing is put at the top of the page.
+    const own = press && press.el.isConnected && press.el.closest("[data-pd-at]");
+    const ownButton = own && own.querySelector(".pd-need [data-key=pd-need-pair]");
+    if (ownButton) { ownButton.focus({ preventScroll: true }); return; }
     const view_ = document.getElementById("view");
     let row = press && press.row && press.row.isConnected ? press.row : press && press.rowName && view_ ? view_.querySelector(press.rowName) : null;
     if (row && (!view_ || !view_.contains(row))) row = null;

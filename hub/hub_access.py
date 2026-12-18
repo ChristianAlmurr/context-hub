@@ -317,6 +317,13 @@ def gate(method, parts, headers):
     return device, renew, refuses(method, parts, device)
 
 
+def watch_only(headers) -> bool:
+    """The terminal's socket (server.py upgrades it before the gate): with the switch on, a browser or program with no
+    paired device's cookie may watch a session and not type into it or size it."""
+    device, _ = device_of(headers)
+    return device is None and on()
+
+
 def refuses_setting(body, device):
     """PUT /api/settings naming the switch, from a browser that isn't paired while a device is: refused (with the
     switch on, refuses() already refused it)."""

@@ -4477,6 +4477,7 @@ const termCopied = () => {
     drop() { clearTimeout(timer); },
   };
 };
+window.addEventListener("hub:access", () => { liveTerms.forEach((t) => t.onAccess && t.onAccess()); document.querySelectorAll(".chat-view").forEach((v) => v.drawLock && v.drawLock()); });
 let parkTimer = 0;
 document.addEventListener("visibilitychange", () => {
   clearTimeout(parkTimer);
@@ -4546,8 +4547,23 @@ function openTerminal(s) {
     send(quietMessage());
   };
   const output = termOutput(term);
-  term.onData((d) => send({ t: "i", d }));
-  term.onResize(({ cols, rows }) => send({ t: "r", c: cols, r: rows }));
+  term.onData((d) => { if (!state.watching) send({ t: "i", d }); });
+  term.onResize(({ cols, rows }) => { if (!state.watching) send({ t: "r", c: cols, r: rows }); });
+  // Paired devices: with the protection on, an unpaired browser's socket only watches (the hub says so when it opens).
+  // The line sits over the foot of the terminal; once this browser is paired, the socket opens again and types.
+  const watchBox = h("div", { class: "term-need", hidden: true });
+  const drawWatch = () => {
+    const line = state.watching && window.hubAccess ? hubAccess.need("message", state) : null;
+    watchBox.hidden = !line;
+    if (line && line.parentNode !== watchBox) watchBox.replaceChildren(line);
+    if (!line) watchBox.replaceChildren();
+  };
+  state.onAccess = () => {
+    if (!state.watching || !window.hubAccess || hubAccess.locked()) return;
+    state.watching = false; drawWatch();
+    if (state.ws && state.ws.readyState < 2) { const old = state.ws; state.ws = null; old.onclose = null; old.close(); }
+    if (state.started && !state.parked && !state.closed) connect();  // opened again with the cookie: this one types
+  };
   // A terminal that connects quietly with nothing on its screen yet takes tmux's first screen before it goes quiet, so
   // it has something to show the moment it is chosen (and after a phone's chat let it go: the screen stays).
   const connect = () => {
@@ -4558,13 +4574,13 @@ function openTerminal(s) {
     ws.binaryType = "arraybuffer";
     state.ws = ws;
     ws.onopen = () => {
-      state.retry = 0; output.restart(); setLink("open");  // the last screen stays until tmux's first draw replaces it, in one frame
+      state.retry = 0; output.restart(); setLink("open"); state.watching = false; drawWatch();  // the last screen stays until tmux's first draw replaces it, in one frame
       // Chosen or put behind the chat while it was connecting: the server hears what the URL no longer says.
       if (state.quiet ? asked.nosize !== (state.quiet === "nosize") : asked.mute || asked.nosize) send(quietMessage());
     };
     let first = !asked.mute;
     ws.onmessage = (event) => {
-      if (typeof event.data === "string") { if (event.data.includes('"reset"')) output.restart(); return; }
+      if (typeof event.data === "string") { if (event.data.includes('"reset"')) output.restart(); if (event.data.includes('"watch"')) { state.watching = true; drawWatch(); } return; }
       output.take(new Uint8Array(event.data));
       state.drawn = true;
       if (first) { first = false; if (state.quiet) setTimeout(() => { if (state.quiet && state.ws === ws) send(quietMessage()); }, 120); }  // the screen's first draw, then quiet
@@ -4626,7 +4642,7 @@ function openTerminal(s) {
     state.opened = true;
     term.open(host);
     state.renderer = termRenderer(term);
-    host.append(linkSay, bar, copied.el);
+    host.append(linkSay, bar, watchBox, copied.el);
     touchScroll();
     dressTerm(state);
     fit.fit();
@@ -6031,7 +6047,8 @@ function pageSession(startLayout) {
     // While Claude asks, its question is the one place to type: the message box and its send step aside (.asking), and
     // the keys button joins the question's own row.
     const row = h("div", { class: "chat-row" }, keysBtn, attach, input, send);
-    const dock = h("div", { class: "chat-dock" }, note, keyRow, tray, row);
+    const lockBox = h("div", { class: "chat-need" });  // Paired devices: the line under the box while this browser isn't paired
+    const dock = h("div", { class: "chat-dock" }, note, keyRow, tray, lockBox, row);
     dock.addEventListener("dragover", (e) => { if ([...e.dataTransfer.types].includes("Files")) { e.preventDefault(); dock.classList.add("dropping"); } });
     dock.addEventListener("dragleave", (e) => { if (!dock.contains(e.relatedTarget)) dock.classList.remove("dropping"); });
     dock.addEventListener("drop", (e) => { e.preventDefault(); dock.classList.remove("dropping"); addFiles(e.dataTransfer.files); });
@@ -6053,7 +6070,7 @@ function pageSession(startLayout) {
     const jump = h("button", { type: "button", class: "chat-jump", title: "Newest message", "aria-label": "Go to the newest message", hidden: true,
       onclick: () => { log.dataset.stuck = "1"; log.scrollTo({ top: log.scrollHeight, behavior: stillMotion() ? "auto" : "smooth" }); jump.hidden = true; jump.classList.remove("fresh"); } }, uiIcon("down"));
     let drawnTo = 0;
-    const viewBox = h("div", { class: "chat-view", id: `chat-${id}`, role: "tabpanel", "aria-label": "Chat" }, h("div", { class: "chat-scroll" }, log, jump), dock);
+    const viewBox = h("div", { class: "chat-view", id: `chat-${id}`, role: "tabpanel", "aria-label": "Chat", "data-pd-at": "" }, h("div", { class: "chat-scroll" }, log, jump), dock);
     entry.body.append(viewBox);
     let data = null, sending = false, shownAsk = "", pending = null, autoKeys = false;
     const panel = questionPanel(id, { tools: () => [keysBtn], onSent: () => { shownAsk = ""; tick(); setTimeout(loadPeek, 150); setTimeout(loadPeek, 800); setTimeout(loadRecord, 900); } });
@@ -6076,11 +6093,19 @@ function pageSession(startLayout) {
     const paintSend = () => {
       const stop = stops();
       if (send.classList.contains("stop") !== stop) { send.classList.toggle("stop", stop); fill(send, uiIcon(stop ? "stop" : "send")); send.title = stop ? "Stop Claude" : "Send"; send.setAttribute("aria-label", send.title); }
-      send.disabled = stop ? false : sending || (!input.value.trim() && !ready().length) || attached.some((a) => a.state === "up") || !!blocked(); input.placeholder = blocked() || (window.hubOrch && window.hubOrch.placeholder(id)) || (sessionWorking() ? "Queue a message" : "Message Claude");
+      send.disabled = stop ? false : sending || (!input.value.trim() && !ready().length) || attached.some((a) => a.state === "up") || !!blocked() || !!(window.hubAccess && hubAccess.locked()); input.placeholder = blocked() || (window.hubOrch && window.hubOrch.placeholder(id)) || (sessionWorking() ? "Queue a message" : "Message Claude");
     };
     const sessionWorking = () => (session(id) || {}).state === "working";
     const say_ = (text) => { note.hidden = !text; note.textContent = text || ""; };
     input.addEventListener("input", () => { fit(); keepDraft(); paintSend(); say_(""); });
+    // Unpaired with the protection on: the box is read-only (what's in it stays, as the draft) and the line says why.
+    viewBox.drawLock = () => {
+      const line = window.hubAccess ? hubAccess.need("message", lockBox) : null;
+      if (line) { if (line.parentNode !== lockBox) lockBox.replaceChildren(line); } else lockBox.replaceChildren();
+      input.readOnly = !!line;
+      paintSend();
+    };
+    viewBox.drawLock();
     // On a phone Return makes a new line, as in any messaging app; ⌘↩ sends. At a desk Return sends and ⇧↩ is a new line.
     input.addEventListener("keydown", (e) => {
       // A Return that ends a word being composed (Japanese, Chinese, Korean, or a dictation's suggestion) only commits
@@ -6096,6 +6121,7 @@ function pageSession(startLayout) {
     // The words leave the box the moment you send, so what you type next is never wiped when the send comes back. If it
     // fails they come back into an empty box, with the reason; a box you have typed in again keeps what you typed.
     const sendNow = async () => {
+      if (window.hubAccess && hubAccess.keyBlocked(dock)) return;  // unpaired: the Return answers nothing and the focus goes to the line
       if (attached.some((a) => a.state === "up")) { say_("Wait for the upload to finish."); return; }
       const files_ = ready();
       const words = input.value, typed = words.trim();
@@ -6120,7 +6146,7 @@ function pageSession(startLayout) {
         if (pending) pending.remove();
         pending = null;
         if (!input.value.trim()) { input.value = words; fit(); }
-        say_(error.known ? error.message : NO_ANSWER);
+        if (!error.unpaired) say_(error.known ? error.message : NO_ANSWER);  // unpaired: the line above the box says it, with its button
       } finally { sending = false; send.removeAttribute("aria-busy"); paintSend(); }
     };
     send.onclick = () => { if (stops()) { pressKey(id, "esc"); say("Stopping Claude"); } else sendNow(); };

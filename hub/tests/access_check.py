@@ -11,7 +11,7 @@ throwaway folder. No Claude, no network, no cost; a made-up git identity.
 
   /usr/bin/python3 tests/access_check.py [--port 8766]      (from hub/; everything it writes is in a temporary folder)
 """
-import http.client, http.server, importlib, json, os, re, shutil, signal, subprocess, sys, tempfile, threading, time
+import base64, http.client, http.server, importlib, json, os, re, shutil, signal, socket, struct, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -23,6 +23,7 @@ KIT = HUB.parent / "agent-memory-kit"
 PORT = int(ARGV[ARGV.index("--port") + 1]) if "--port" in ARGV else 8766
 PREVIEW = PORT + 1
 ORIGIN = f"http://127.0.0.1:{PORT}"
+TMUX_SOCKET = f"agent-hub-access-check-{PORT}"
 LOGIN = "you@example.com"
 for folder in (HOME / ".local" / "bin", STATE, JOBS):
     folder.mkdir(parents=True, exist_ok=True)
@@ -56,7 +57,7 @@ if mode == "wait":
 """)
 STANDIN.chmod(0o755)
 ENV = {"HOME": str(HOME), "PATH": f"{HOME}/.local/bin:/usr/bin:/bin:/usr/sbin:/sbin", "HUB_PORT": str(PORT), "HUB_PREVIEW_PORT": str(PREVIEW), "HUB_STATE": str(STATE),
-       "HUB_TMUX": "agent-hub-orch-p5-check", "HUB_CONFIG": str(CONFIG), "HUB_KIT": str(KIT), "HUB_JOBS": str(JOBS), "AGENT_KIT_NO_SCHEDULE": "1",
+       "HUB_TMUX": TMUX_SOCKET, "HUB_CONFIG": str(CONFIG), "HUB_KIT": str(KIT), "HUB_JOBS": str(JOBS), "AGENT_KIT_NO_SCHEDULE": "1",
        "AGENT_MEMORY_LAUNCHCTL": "none", "HUB_PAIR_SHOW": str(STANDIN), "LANG": "en_US.UTF-8", "TMPDIR": os.environ.get("TMPDIR", "/tmp")}
 
 fails = 0
@@ -115,6 +116,70 @@ def listener(method, path, cookie=""):
         return 0, str(error).encode(), []
     finally:
         c.close()
+
+
+class Term:
+    """The terminal's WebSocket, as the page opens it: /ws/term/<sid>, with the login, the hub's Origin and a cookie or none."""
+
+    def __init__(self, sid, cookie="", cols=50, rows=10):
+        self.s = socket.create_connection(("127.0.0.1", PORT), timeout=10)
+        key = base64.b64encode(os.urandom(16)).decode()
+        extra = f"Cookie: {cookie}\r\n" if cookie else ""
+        self.s.sendall((f"GET /ws/term/{sid}?cols={cols}&rows={rows} HTTP/1.1\r\nHost: 127.0.0.1:{PORT}\r\nTailscale-User-Login: {LOGIN}\r\nOrigin: {ORIGIN}\r\n"
+                        f"Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n{extra}\r\n").encode())
+        data = b""
+        while b"\r\n\r\n" not in data:
+            chunk = self.s.recv(4096)
+            if not chunk:
+                break
+            data += chunk
+        head, _, self.buf = data.partition(b"\r\n\r\n")
+        self.status = head.split(b"\r\n")[0].decode()
+        self.out, self.texts = b"", []
+
+    def _read(self, n):
+        while len(self.buf) < n:
+            chunk = self.s.recv(65536)
+            if not chunk:
+                raise ConnectionError
+            self.buf += chunk
+        got, self.buf = self.buf[:n], self.buf[n:]
+        return got
+
+    def pump(self, until, seconds=5):
+        """Reads frames until until(self) is true or the time is up."""
+        end = time.time() + seconds
+        while time.time() < end and not until(self):
+            self.s.settimeout(max(0.05, end - time.time()))
+            try:
+                a, b = self._read(2)
+                size = b & 0x7F
+                if size == 126:
+                    size = struct.unpack(">H", self._read(2))[0]
+                elif size == 127:
+                    size = struct.unpack(">Q", self._read(8))[0]
+                body = self._read(size)
+            except (socket.timeout, ConnectionError):
+                break
+            if a & 0x0F == 2:
+                self.out += body
+            elif a & 0x0F == 1:
+                self.texts.append(body.decode())
+        return until(self)
+
+    def send(self, message):
+        payload, mask = json.dumps(message).encode(), os.urandom(4)
+        self.s.sendall(bytes([0x81, 0x80 | len(payload)]) + mask + bytes(c ^ mask[i % 4] for i, c in enumerate(payload)))
+
+    def close(self):
+        try:
+            self.s.close()
+        except OSError:
+            pass
+
+
+def tmux(*args):
+    return subprocess.run([shutil.which("tmux") or "/opt/homebrew/bin/tmux", "-L", TMUX_SOCKET, *args], capture_output=True, text=True, env={**os.environ, "TMUX": ""})
 
 
 def cookie_of(headers):
@@ -453,6 +518,29 @@ print(json.dumps([src, why]))
         dev.shutdown()
         call("PUT", "/api/settings", {"feature_browser": False}, cookie=c1)
 
+    # ── 8c. the terminal's socket with the switch on: an unpaired one watches, its typing never reaches tmux ──
+    TERM_SID, TYPED = "acce5502", ROOT / "typed.txt"
+    made = tmux("-f", "/dev/null", "new-session", "-d", "-s", f"hub-{TERM_SID}", "-x", "80", "-y", "24", f"sh -c 'echo watch-me-1; stty -echo; cat > {TYPED}'")
+    check("a stand-in session in tmux (a shell that writes what is typed to a file)", made.returncode == 0, made.stderr)
+    width = lambda: tmux("display", "-p", "-t", f"hub-{TERM_SID}", "#{window_width}").stdout.strip()
+    t = Term(TERM_SID)
+    got = t.pump(lambda x: b"watch-me-1" in x.out and x.texts)
+    check("an unpaired socket attaches (101) and gets the session's output", t.status.startswith("HTTP/1.1 101") and got, (t.status, t.out[-200:], t.texts))
+    check("…and is told it only watches ({t: watch})", '{"t":"watch"}' in t.texts, t.texts)
+    t.send({"t": "i", "d": "typed-by-nobody\r"})
+    t.send({"t": "r", "c": 30, "r": 8})
+    t.pump(lambda x: False, 1.0)
+    check("…what it types never reaches tmux", not (TYPED.exists() and "typed-by-nobody" in TYPED.read_text()), TYPED.read_text() if TYPED.exists() else "")
+    check("…and it never sizes the session (attached at 50 columns, then asked for 30: still 80)", width() == "80", width())
+    t.close()
+    t = Term(TERM_SID, cookie=c1, cols=80, rows=24)
+    t.pump(lambda x: bool(x.out), 3)
+    check("a paired socket isn't told it only watches", '{"t":"watch"}' not in t.texts and t.status.startswith("HTTP/1.1 101"), (t.status, t.texts))
+    t.send({"t": "i", "d": "typed-by-paired\r"})
+    check("…and what it types reaches tmux", bool(wait(lambda: TYPED.exists() and "typed-by-paired" in TYPED.read_text(), 5)), TYPED.read_text() if TYPED.exists() else "")
+    t.close()
+    tmux("kill-server")
+
     # ── 9. a restart: a pending pairing is cancelled, the devices are kept ──
     s, a, _ = call("POST", "/api/access/pair/code", {}, cookie=c1)
     GIVEN.add(a.get("code", ""))
@@ -467,6 +555,7 @@ print(json.dumps([src, why]))
     check("the switch on after the restart: still refused without the cookie", unpaired(call("POST", "/api/groups", {})))
 finally:
     stop(server)
+    tmux("kill-server")
 
 # ── 10. a code from the Mac in no answer, log or file of the hub's; no secret in devices.json ──
 mac_codes = {w["code"].replace(" ", "") for w in shown()}
