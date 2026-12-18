@@ -1884,6 +1884,36 @@ try:
             lambda: ("The person turns the feature off in Settings" in readme_ and "runs\nwithout the orchestrator's hooks" in readme_.replace("runs without", "runs\nwithout")
                      and "only makes the guards\nrefuse" in readme_.replace("guards refuse", "guards\nrefuse"), ""))
 
+    # J. the last confirm: a request's address in a file; loopback in other spellings
+    (APP / "req.cfg").write_text('url = "http://127.0.0.1:8670/api/orch/cccc0001/plan"\nheader = "Tailscale-User-Login: you@example.com"\ndata = "{}"\n')
+    (APP / "other.cfg").write_text('url = "http://example.com/"\n')
+    (APP / "keyed.cfg").write_text(f'url = "file://{STATE}/orch-key"\n')
+    for label, command, want, said in (
+            ("curl -K a file holding the hub's address", "curl -s -K req.cfg", "ask", "calls the hub as you"),
+            ("curl --config", "curl --config req.cfg", "ask", "calls the hub as you"),
+            ("curl -sK (a cluster)", "curl -sK req.cfg", "ask", "calls the hub as you"),
+            ("wget -i", "wget -i req.cfg", "ask", "calls the hub as you"),
+            ("curl -K a file it can't read", "curl -K missing.cfg", "ask", "in a file the hub can't read"),
+            ("curl -K - fed by a command it can't follow", "cat req.cfg | curl -K -", "ask", "in a file the hub can't read"),
+            ("nc fed from a pipe", "cat req.http | nc 127.0.0.2 80", "ask", "in a file the hub can't read"),
+            ("curl -K a file naming the key", "curl -K keyed.cfg", "deny", ""),
+            ("curl -K a file with another address", "curl -K other.cfg", "allow", ""),
+            ("127.1", "curl -s http://127.1:8670/api/orch/cccc0001/plan", "ask", "calls the hub as you"),
+            ("2130706433", "curl -s http://2130706433:8670/api/orch/cccc0001/plan", "ask", "calls the hub as you"),
+            ("0x7f000001", "curl -s http://0x7f000001:8670/api/orch/cccc0001/plan", "ask", "calls the hub as you"),
+            ("[::1]", "curl -s 'http://[::1]:8670/api/state'", "ask", "calls the hub as you"),
+            ("[::ffff:127.0.0.1]", "curl -s 'http://[::ffff:127.0.0.1]:8670/api/state'", "ask", "calls the hub as you"),
+            ("0.0.0.0", "curl -s http://0.0.0.0:8670/api/state", "ask", "calls the hub as you"),
+            ("LOCALHOST. (case, trailing dot)", "curl -s http://LOCALHOST.:8670/api/state", "ask", "calls the hub as you"),
+            ("--connect-to ::127.0.0.1:<port>", "curl -s --connect-to ::127.0.0.1:8670 http://hub.invalid/api/state", "ask", "calls the hub as you"),
+            ("another port on localhost still passes", "curl -s http://localhost:3000/health", "allow", ""),
+            ("another port on 127.1 still passes", "curl -s http://127.1:3000/health", "allow", "")):
+        got_, e_ = bash_says(command, env=AT_HOME, cwd=str(APP))
+        attempt(f"J Bash guard: {label} → {want}", lambda: (got_ == want and said in reason(e_), (got_, command, e_)))
+    readme_ = (HUB / "README.md").read_text()
+    attempt("J README says any program running as you can call the API with your sign-in header, recorded as yours",
+            lambda: ("can call the hub's API with your sign-in header" in readme_.replace("\n", " ") and "person-actions.jsonl` as yours" in readme_.replace("\n", " "), ""))
+
     unserved()
     hub_orch._alive = real_alive
     hub_data.repos_of, hub_data.store_of = projects_were

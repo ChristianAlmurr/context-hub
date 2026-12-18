@@ -29,10 +29,36 @@ NAME_MARKERS = ("orch-key", "orch-ledger", "roles-key", "roles-ledger", "claude-
 _ENV_SPELLED = re.compile(r"\$\{?(HOME|HUB_STATE|HUB_ORCH|HUB_ROLES_FILE)\}?(?![A-Za-z0-9_])")
 _PATHLIKE = re.compile(r"/[^\s'\"`;|&()<>,=:\\]*")  # a path inside a word: from a slash to what ends a path in code or a command
 _PATHEND = re.compile(r"[\s'\"`;|&()<>,=:\\]")
-_LOOPBACK = re.compile(r"127(?:\.\d{1,3}){3}|localhost|::1|0\.0\.0\.0|0")
-_LOOPBACK_IN = re.compile(r"127(?:\.\d{1,3}){3}|localhost|::1|0\.0\.0\.0|\[::\]")
+_HOSTLIKE = re.compile(r"\[[0-9a-f:.]+\]|(?<![0-9a-z:])::(?:ffff:)?[0-9a-f.:]*|[a-z0-9_-]+(?:\.[a-z0-9_-]*)*")
+
+
+def _loopback(host: str) -> bool:
+    """A host that reaches this Mac itself, normalised as the resolver would read it."""
+    import ipaddress, socket
+    h = host.strip().strip("[]").rstrip(".").lower()
+    if not h:
+        return False
+    if h == "localhost" or h.endswith(".localhost"):
+        return True
+    try:
+        ip = ipaddress.ip_address(h)
+        if ip.version == 6 and ip.ipv4_mapped:
+            ip = ip.ipv4_mapped
+        return ip.is_loopback or ip.is_unspecified
+    except ValueError:
+        pass
+    if re.fullmatch(r"(?:0x[0-9a-f]+|\d+)(?:\.(?:0x[0-9a-f]+|\d+)){0,3}", h):
+        try:
+            packed = socket.inet_aton(h)  # takes 127.1, 2130706433, 0x7f000001, 0177.0.0.1 as connect() does
+        except OSError:
+            return False
+        return packed[0] == 127 or packed == b"\0\0\0\0"
+    return False
 _SETTINGS = (".claude/settings.json", ".claude/settings.local.json")  # Claude Code's own settings: hooks can be switched off there
 ASK_HUB = "Context Hub: this calls the hub as you; an approval sent this way would count as yours, so the person is asked."
+ASK_HUB_FILE = ("Context Hub: this request's address is in a file the hub can't read ahead of time; it could call the hub as you, "
+                "so the person is asked.")
+REQUESTERS = {"curl", "wget", "nc", "ncat", "netcat", "socat", "telnet"}
 ASK_SETTINGS = "Context Hub: this writes Claude Code's settings, which could switch the hub's guards off for this session; the person is asked."
 # what reads a file and writes none (a settings file named to one of them is only read)
 READERS = {"cat", "less", "more", "head", "tail", "grep", "egrep", "fgrep", "rg", "ag", "jq", "yq", "wc", "diff", "cmp", "file", "stat", "ls",
@@ -135,9 +161,9 @@ class Places:
             netloc = origin.split("://", 1)[-1].split("/", 1)[0].lower()
             host, _, port = netloc.rpartition(":") if netloc.count(":") == 1 or netloc.startswith("[") and "]:" in netloc else (netloc, "", "")
             host = host or netloc
-            if _LOOPBACK.fullmatch(host.strip("[]")) and port.isdigit():
+            if _loopback(host) and port.isdigit():
                 self.hub_ports.append(port)
-            elif not _LOOPBACK.fullmatch(host.strip("[]")) and host:
+            elif not _loopback(host) and host:
                 self.hub_hosts.append(host)
         self.hub_ports = list(dict.fromkeys(self.hub_ports))
         self.hub_hosts = list(dict.fromkeys(self.hub_hosts))
@@ -149,8 +175,12 @@ class Places:
         low = text.lower()
         if any(h in low for h in self.hub_hosts):
             return True
-        return bool(self.hub_ports) and bool(_LOOPBACK_IN.search(low)) and any(
-            re.search(r"(?<![0-9])" + p + r"(?![0-9])", low) for p in self.hub_ports)
+        if not any(re.search(r"(?<![0-9])" + p + r"(?![0-9])", low) for p in self.hub_ports):
+            return False
+        # the hub's port, with a loopback host in any spelling the system resolver takes: 127.1, 2130706433, 0x7f000001,
+        # [::1], [::ffff:127.0.0.1], 0.0.0.0, localhost. (trailing dot), any letter case
+        return any(_loopback(m.group(0)) or (":" in m.group(0) and any(_loopback(x) for x in m.group(0).strip("[]").split(":")))
+                   for m in _HOSTLIKE.finditer(low))
 
     def key(self, path: str) -> str:
         if not getattr(self, "blind", False):
@@ -1272,6 +1302,8 @@ def _dispatch(sh: Shell, args: list, texts: list, stdin, words, xargs):
     name = os.path.basename(prog)
     if _writes_settings(name, args, texts):
         sh.found("ask", ASK_SETTINGS)
+    if name in REQUESTERS:
+        _request_from_file(sh, name, texts, stdin)
     if isinstance(xargs, str) and xargs:
         # xargs -I{}: each line read goes where {} is
         extra = stdin if stdin is not None else [(Unknown("what xargs reads"),)]
@@ -1475,6 +1507,62 @@ def _dispatch(sh: Shell, args: list, texts: list, stdin, words, xargs):
     sh.cwd = was
     _recursive(sh, name, args, texts)
     return _output(sh, name, args, texts, stdin)
+
+
+def _request_from_file(sh: Shell, name: str, texts: list, stdin):
+    """A request whose address comes from a file or standard input (curl -K, wget -i or --config, nc and the like fed
+    from a pipe or a file): the file is read now when it can be (the hub's address in it: asked; one of the hub's files
+    named: refused; else it passes); one that can't be read is asked about."""
+    sources = []  # paths, "-" for standard input, None for a word it can't work out
+    n = 1
+    while n < len(texts):
+        t = texts[n]
+        nxt = texts[n + 1] if n + 1 < len(texts) else None
+        if t is None:
+            n += 1
+            continue
+        if name == "curl":
+            if t in ("-K", "--config"):
+                sources.append(nxt)
+                n += 2
+                continue
+            if t.startswith("--config="):
+                sources.append(t.split("=", 1)[1])
+            elif t.startswith("-") and not t.startswith("--") and "K" in t[1:]:
+                rest = t[t.index("K", 1) + 1:]
+                sources.append(rest or nxt)
+                n += 1 if rest else 2
+                continue
+        elif name == "wget":
+            if t in ("-i", "--input-file", "--config"):
+                sources.append(nxt)
+                n += 2
+                continue
+            if t.startswith(("--input-file=", "--config=")):
+                sources.append(t.split("=", 1)[1])
+            elif t.startswith("-i") and len(t) > 2 and not t.startswith("--"):
+                sources.append(t[2:])
+        n += 1
+    if name in ("nc", "ncat", "netcat", "socat", "telnet") and stdin is not None:
+        sources.append("-")
+    for src in sources:
+        if src == "-":
+            text = _feed_text(stdin) if stdin is not None else None
+            if text is None:
+                sh.found("ask", ASK_HUB_FILE)
+                continue
+        else:
+            full = _absolute(sh, os.path.expanduser(src)) if src else None
+            try:
+                with open(full, "rb") as f:
+                    text = f.read(65536).decode("utf-8", "replace")
+            except (OSError, TypeError):
+                sh.found("ask", ASK_HUB_FILE)
+                continue
+        if sh.places.mentions(text):
+            sh.found("deny", "")
+        elif sh.places.calls_hub(text):
+            sh.found("ask", ASK_HUB)
 
 
 def _writes_settings(name: str, args: list, texts: list) -> bool:

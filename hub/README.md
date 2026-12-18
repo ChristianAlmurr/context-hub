@@ -1965,7 +1965,14 @@ command that calls the hub's own address (its port on loopback, its socket, the 
 as you; an approval sent this way would count as yours"; whether a request only reads can't be told ahead of time, so
 every one is asked) and before a write to Claude Code's settings (`.claude/settings.json` or `settings.local.json` in
 any folder, `~/.claude/settings.json`: "this could switch the hub's guards off for this session"; reading them passes),
-but a script file or computed code does either unseen. A `claude -p` or another agent's CLI started from Bash runs
+but a script file or computed code does either unseen. A request whose address is in a file (`curl -K`, `wget -i` or
+`--config`, `nc` fed from a file or a pipe) is read at hook time: the hub's address in it is asked about, one that
+can't be read is asked about too ("this request's address is in a file the hub can't read ahead of time"). The hub's
+port on any loopback spelling counts (`127.1`, `2130706433`, `0x7f000001`, `[::1]`, `[::ffff:127.0.0.1]`, `0.0.0.0`,
+`localhost.`, any case). Any program on this Mac running as you can call the hub's API with your sign-in header, so
+the Bash guard can only ask about the spellings it can see; a decision made that way is recorded in
+`person-actions.jsonl` as yours and shown on the page as yours. Closing this needs the hub to tell a press in your
+browser from a local program's request, which this build does not do. A `claude -p` or another agent's CLI started from Bash runs
 without the orchestrator's hooks. Stopping the hub (or its launchd job, or killing its process) only makes the guards
 refuse. A role with Bash, the read-only Reviewer
 included, can change files with a command. Claude Code deletes transcripts after `cleanupPeriodDays` (30 by default): a
