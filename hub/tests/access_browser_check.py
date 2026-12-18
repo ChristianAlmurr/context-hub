@@ -8,12 +8,14 @@ checks of tests/browser_kit.py at every width and in both themes. Runs on a clea
 throwaway HOME with the stand-in claude and the stand-in dialog of browser_kit.Lab.pair_show: HUB_PAIR_SHOW is always
 set, so no test ever shows a real dialog), made-up data, never the network.
 
-    /usr/bin/python3 tests/access_browser_check.py [--lab <folder>] [--shots <folder>]   the suite; refuses an unclean lab
-    /usr/bin/python3 tests/access_browser_check.py --seed [none|paired] [--lab <folder>]  a gallery; prints the addresses
-    /usr/bin/python3 tests/access_browser_check.py --clear [--lab <folder>]  stop the lab hub and take its state away
+    /usr/bin/python3 tests/access_browser_check.py --lab <folder> [--port 8760] [--cdp 9376] [--socket <tmux>] [--shots <folder>]
+                                                                    the suite; refuses an unclean lab
+    ... --seed [none|paired] --lab <folder> [...]   a gallery; prints the addresses
+    ... --clear --lab <folder> [...]                stop the lab hub and take its state away
 
 The suite starts the lab hub when it isn't running, and at the end stops what it started (Chrome, the hub) and clears
-what it wrote. --seed leaves the lab hub running. Ports: 8760 (hub), 9376 (Chrome).
+what it wrote. --seed leaves the lab hub running. The lab's folder is always given (browser_kit.py lab <folder> setup
+makes one); the ports default to 8760 (hub; its preview listener the next) and 9376 (Chrome).
 """
 import http.client, json, os, re, subprocess, sys, time
 from pathlib import Path
@@ -26,11 +28,13 @@ ARGV = sys.argv[1:]
 def opt(name, default):
     return ARGV[ARGV.index(name) + 1] if name in ARGV and ARGV.index(name) + 1 < len(ARGV) else default
 
-LAB = kit.Lab(opt("--lab", "/private/tmp/claude-502/s/508013870554/scratchpad/p5"), int(opt("--port", "8760")), int(opt("--cdp", "9376")), opt("--socket", "agent-hub-orch-p5"))
+if not opt("--lab", ""):
+    raise SystemExit("Give the lab's folder: --lab <folder> (tests/browser_kit.py lab <folder> setup makes one).")
+LAB = kit.Lab(opt("--lab", ""), int(opt("--port", "8760")), int(opt("--cdp", "9376")), opt("--socket", f"agent-hub-access-{opt('--port', '8760')}"))
 SHOTS = Path(opt("--shots", str(LAB.dir / "suite-shots")))
 H = {"Host": f"127.0.0.1:{LAB.port}", "Tailscale-User-Login": kit.LOGIN}
 W = {**H, "Origin": LAB.origin, "Content-Type": "application/json"}
-LONG = "Michelle's old work laptop in the study, the one with the cracked hinge"  # 40 at most once the hub has it
+LONG = "Sam's old work laptop in the study, the one with the cracked hinge"  # 40 at most once the hub has it
 PLAN_SID = "a5e5c0d1"
 failures = 0
 
@@ -318,6 +322,9 @@ try:
     check("…the dialog's words: the browser named as a claim, If you didn't just ask to pair, Not me and Done", "asked for it at" in shown["sentence"] and shown["sentence"].startswith("\u201c") and "If you didn't just ask to pair" in shown["small"] and shown["buttons"] == ["Not me", "Done"], shown)
     check("…the code is never on the page, in an answer, the log or the state folder", code1 not in (c.js("document.documentElement.outerHTML") or "") and not nowhere(code1), nowhere(code1))
     check("…the focus is in the code field, a single field for 6 digits with one-time-code", focus_key(c) == "pd-code" and c.js("document.querySelector('[data-key=pd-code]').autocomplete") == "one-time-code" and c.js("document.querySelector('[data-key=pd-code]').inputMode") == "numeric")
+    got = kit.poll_keeps(c, "[data-key=pd-code]", "settingsData.values = { ...settingsData.values, sound: 'poll-' + Date.now() }; window.dispatchEvent(new Event('hub:settings'))", text="41")
+    check("…the code field keeps its digits and the focus while Settings refills on a poll (kit.poll_keeps)", got is None, got)
+    c.js("(() => { const f = document.querySelector('[data-key=pd-code]'); f.value = ''; f.dispatchEvent(new Event('input')); f.focus(); })()")
     check("…the field is named by the block's title", c.js("document.getElementById(document.querySelector('[data-key=pd-code]').getAttribute('aria-labelledby').split(' ')[0]).textContent") == "Type the code on your Mac's screen")
     c.type("418")
     check("…typed digits are grouped 3 and 3 as you type", c.js("document.querySelector('[data-key=pd-code]').value") == "418", c.js("document.querySelector('[data-key=pd-code]').value"))
@@ -339,17 +346,44 @@ try:
     check("…and the request left a line: cancelled, after a wrong try", kit.waited(lambda: any(x["how"] == "cancelled" and x.get("wrong") == 1 for x in access()["attempts"]), 4), access()["attempts"][:2])
     br.close(c)
 
-    # ── a code that ran out (the page's own poll answers that it ran out) ──
-    fake = "(() => { const real = window.fetch; window.fetch = (u, o) => String(u).includes('/api/access/pair/poll/') ? Promise.resolve(new Response(JSON.stringify({ state: 'ran-out', until: Date.now() / 1000 - 1 }), { status: 200, headers: { 'Content-Type': 'application/json' } })) : real(u, o); })();"
+    # ── a code that ran out (the page's own start and poll, faked: the hub's run of requests that went nowhere stays short) ──
+    fake = "(() => { const real = window.fetch; window.fetch = (u, o) => String(u).includes('/api/access/pair/start') ? Promise.resolve(new Response(JSON.stringify({ pairing: 'made-up-pairing', until: Date.now() / 1000 + 120, claim: 'Chrome on Mac' }), { status: 200, headers: { 'Content-Type': 'application/json' } })) : String(u).includes('/api/access/pair/poll/') ? Promise.resolve(new Response(JSON.stringify({ state: 'ran-out', until: Date.now() / 1000 - 1 }), { status: 200, headers: { 'Content-Type': 'application/json' } })) : real(u, o); })();"
     c = tab(init=fake)
     br.load(c, "#/settings/access", SECTION)
     time.sleep(0.5)
     c.click("[data-key=pd-this]")
     check("ran out: That code ran out at HH:MM. Nothing was paired., with Show a new code", c.wait("/That code ran out at \\d\\d:\\d\\d\\. Nothing was paired\\./.test(document.querySelector('.pd-err')?.innerText || '')", 8) and text(c, ".pd-err .btn") == "Show a new code", text(c, ".pd-pair"))
     check("…the focus is on Show a new code", c.wait("document.activeElement?.dataset?.key === 'pd-again'", 2), focus_key(c))
+    check("…a dead code: \"The Mac is showing 6 digits…\" and \"It works until\" are gone, only what happened stays", not re.search(r"The Mac is showing|It works until", text(c, ".pd-pair")), text(c, ".pd-pair"))
     shot(c, "ran-out-1440")
     shared(c, "a code that ran out at 1440")
     c.key("Escape")
+    br.close(c)
+
+    # ── three wrong codes, as the hub answers them (faked here, so the hub's wait stays out of the rest) ──
+    fake3 = "(() => { const real = window.fetch; window.fetch = (u, o) => String(u).includes('/api/access/pair/start') ? Promise.resolve(new Response(JSON.stringify({ pairing: 'made-up-pairing', until: Date.now() / 1000 + 120, claim: 'Chrome on Mac' }), { status: 200, headers: { 'Content-Type': 'application/json' } })) : String(u).includes('/api/access/pair/finish') ? Promise.resolve(new Response(JSON.stringify({ error: 'Three wrong codes, so that code is cancelled. You can ask for a new code at 23:59.', cancelled: true, again_at: Date.now() / 1000 + 60 }), { status: 409, headers: { 'Content-Type': 'application/json' } })) : real(u, o); })();"
+    c = tab(init=fake3)
+    br.load(c, "#/settings/access", SECTION)
+    time.sleep(0.5)
+    c.click("[data-key=pd-this]")
+    c.wait("(document.querySelector('.pd-pair')?.innerText || '').includes('The Mac is showing 6 digits')", 4)
+    type_code(c, "123456")
+    check("three wrong: that code is cancelled; the where and until lines are gone; Ask for a new code held back until then",
+          c.wait("(document.querySelector('.pd-err')?.innerText || '').includes('that code is cancelled')", 4) and not re.search(r"The Mac is showing|It works until", text(c, ".pd-pair"))
+          and c.js("document.querySelector('.pd-err .btn')?.getAttribute('aria-disabled')") == "true", text(c, ".pd-pair"))
+    c.key("Escape")
+    br.close(c)
+
+    # ── a reload withdraws the code the page asked for ──
+    c = look("#/settings/access")
+    old = mac_code()
+    closes = len((LAB.dir / "pair-closed.log").read_text().splitlines()) if (LAB.dir / "pair-closed.log").exists() else 0
+    c.click("[data-key=pd-this]")
+    mac_code(old)
+    c.wait("(document.querySelector('.pd-pair')?.innerText || '').includes('The Mac is showing 6 digits')", 4)
+    c.call("Page.reload")
+    check("a reload withdraws the code: the hub records it cancelled and closes the Mac's dialog",
+          kit.waited(lambda: access()["attempts"] and access()["attempts"][0]["how"] == "cancelled", 6) and kit.waited(lambda: len((LAB.dir / "pair-closed.log").read_text().splitlines()) > closes, 4), access()["attempts"][:2])
     br.close(c)
 
     # ── the first pairing ──
@@ -390,7 +424,7 @@ try:
                   and c.js("[...document.querySelectorAll('.pd-dev-t')].every(e => e.scrollWidth <= e.clientWidth + 1)"), text(c, ".pd-list"))
             check("…a name made of markup is text, and nothing in it ran", not kit.hostile_ok(c, ".pd-list", [hostile]), kit.hostile_ok(c, ".pd-list", [hostile]))
             check("#/settings/access/paired: the heading is in view and has the focus", c.js("document.activeElement?.id") == "paired" and c.js("(() => { const r = document.getElementById('paired').getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; })()"), c.js("[document.activeElement?.id, document.getElementById('paired').getBoundingClientRect().top]"))
-            check("…Rename and Remove are named for their device", c.js(f"document.querySelector('[data-key=\"pd-remove:{lid}\"]').getAttribute('aria-label')").startswith("Remove Michelle"))
+            check("…Rename and Remove are named for their device", c.js(f"document.querySelector('[data-key=\"pd-remove:{lid}\"]').getAttribute('aria-label')").startswith("Remove Sam's"))
         br.close(c)
     # The switch keeps its calm size and takes a 44 px touch through its ::before (app.css, as every switch in the hub):
     # measured by what a touch 15 px above and below its middle lands on.
@@ -435,6 +469,19 @@ try:
     shot(c, "remove-others-1440")
     c.click("[data-key=pd-others-keep]")
     check("…Keep them: nothing removed, the focus back on Remove all others", c.wait("!document.querySelector('[data-key=pd-confirm-others]') && document.activeElement?.dataset?.key === 'pd-others'", 3) and len(access(mine)["devices"]) == 3, focus_key(c))
+    c.click("[data-key=pd-others]")
+    c.wait("document.activeElement?.dataset?.key === 'pd-others-keep'", 3)
+    c.key("Escape")
+    check("…Esc in that confirm does what Keep them does: closed, the focus on Remove all others, still on Settings › Access",
+          c.wait("!document.querySelector('[data-key=pd-confirm-others]') && document.activeElement?.dataset?.key === 'pd-others'", 3) and c.js("location.hash").startswith("#/settings/access") and len(access(mine)["devices"]) == 3, [focus_key(c), c.js("location.hash")])
+    got = kit.press_survives(c, "[data-key=pd-others]", "hubAccess.refresh()", "!!document.querySelector('[data-key=pd-confirm-others]')")
+    check("…a press on Remove all others survives a poll that redraws the section (kit.press_survives)", got is None, got)
+    c.click("[data-key=pd-others-keep]")
+    c.click(f'[data-key="pd-rename:{tid}"]')
+    c.wait("document.activeElement?.dataset?.key === 'pd-rename-field'", 3)
+    got = kit.poll_keeps(c, "[data-key=pd-rename-field]", "settingsData.values = { ...settingsData.values, sound: 'poll-' + Date.now() }; window.dispatchEvent(new Event('hub:settings')); hubAccess.refresh()", text=" 2")
+    check("…the rename field keeps its words and the focus while the page and the section poll (kit.poll_keeps)", got is None, got)
+    c.key("Escape")
 
     # ── Pair another device ──
     c.click("[data-key=pd-this]")
@@ -446,6 +493,7 @@ try:
     shared(c, "Pair another device at 1440")
     s, done, phone = api("POST", "/api/access/pair/finish", {"code": given}, ua="Mozilla/5.0 (Linux; Android 16) Chrome/140.0 Mobile")
     check("…typed on the other device, it is paired; the block says so and the list has it", s == 200 and c.wait("(document.querySelector('.pd-give')?.innerText || '').startsWith('Paired: \u201c')", 5) and c.wait("document.querySelectorAll('.pd-dev').length === 4", 4), (s, done))
+    check("…the \"Paired: …\" line goes after a few seconds and the focus is back on Pair another device", c.wait("!document.querySelector('.pd-give') && document.activeElement?.dataset?.key === 'pd-this'", 9), focus_key(c))
     pid = next(d["id"] for d in access(phone)["devices"] if d["this"])
     api("DELETE", f"/api/access/devices/{pid}", {}, cookie=mine)
     br.close(c)
@@ -462,8 +510,12 @@ try:
     br.load(c, f"#/s/{PLAN_SID}/plan", "document.querySelector('[data-key=plan-approve]') && document.querySelector('.pd-need-box')")
     time.sleep(0.6)
     check("a plan sheet: the line above the answers, before any press", c.js("(() => { const n = document.querySelector('.pd-need-box'), a = document.querySelector('[data-key=plan-approve]'); return !!n && !!(n.compareDocumentPosition(a) & 4); })()")
-          and "so it can read this and not answer it" in text(c, ".pd-need"), text(c, "dialog")[:400])
+          and "so it can read this and not answer it" in text(c, "dialog .pd-need"), text(c, "dialog")[:400])
     check("…Approve and Work alone are held back (aria-disabled)", c.js("document.querySelector('[data-key=plan-approve]').getAttribute('aria-disabled')") == "true" and c.js("document.querySelector('[data-key=plan-alone]').getAttribute('aria-disabled')") == "true")
+    check("…the line is in the sticky foot, above the answers", c.js("!!document.querySelector('.or-acts-foot > .pd-need-box')"))
+    check("…the sheet opens with the focus on Pair this browser", c.wait("document.activeElement?.dataset?.key === 'pd-need-pair'", 3), focus_key(c))
+    check("…\"Or say what to change\" is dimmed and read-only, its send arrow held back", c.js("document.querySelector('[data-key=plan-words]').readOnly") and c.js("!!document.querySelector('.qa-words[data-locked]')")
+          and c.js("document.querySelector('[data-key=plan-say]').getAttribute('aria-disabled')") == "true")
     c.js("document.querySelector('[data-key=plan-approve]').focus()")
     time.sleep(0.5)
     c.key("1")
@@ -476,18 +528,67 @@ try:
     s, refused, _ = api("POST", f"/api/orch/{PLAN_SID}/plan", {"action": "approve", "version": 1})
     check("…and the server refuses a program's Approve: 403, unpaired", s == 403 and refused.get("unpaired") is True, (s, refused))
     br.close(c)
-    c = tab(390, mobile=True)
-    br.load(c, f"#/s/{PLAN_SID}/plan", "document.querySelector('.pd-need-box')")
-    time.sleep(0.5)
-    shot(c, "unpaired-plan-390")
-    shared(c, "unpaired, a plan sheet at 390", region=".pd-need-box")
+    UNCOVERED = """(() => { const out = []; for (const k of ['pd-code', 'pd-pair-go', 'pd-pair-cancel', 'pd-show-mac']) { const e = document.querySelector(`[data-key=${k}]`); if (!e) { out.push(k + ': missing'); continue; }
+      e.scrollIntoView({ block: 'nearest' }); const r = e.getBoundingClientRect(), x = r.left + Math.min(r.width / 2, 20), y = r.top + r.height / 2; const at = document.elementFromPoint(x, y);
+      if (!(at === e || e.contains(at) || (at && at.closest('.pd-pair') === e.closest('.pd-pair')))) out.push(k + ': under ' + (at ? at.className || at.tagName : 'nothing')); } return out; })()"""
+    FOOT = "(document.querySelector('.or-sheet .or-acts-foot') || document.querySelector('.or-acts-foot'))"  # the sheet's own (a phone also has the plan in the chat under it)
+    for width, height, mobile in ((1440, 900, False), (390, 844, True), (320, 640, True)):
+        c = br.tab(width, height, mobile=mobile)
+        br.load(c, f"#/s/{PLAN_SID}/plan", f"{FOOT}?.querySelector('.pd-need-box')")
+        time.sleep(0.6)
+        c.js(f"{FOOT}.querySelector('[data-key=pd-need-pair]').dataset.probe = 'sheet-pair'")
+        check(f"a plan sheet at {width}x{height}: the line and Pair this browser are in the sheet's foot, in view and on top when it opens",
+              c.js("(() => { const e = document.querySelector('[data-probe=sheet-pair]'), b = e.getBoundingClientRect(), at = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2); return b.top >= 0 && b.bottom <= innerHeight && (at === e || e.contains(at)); })()"))
+        check(f"…at {width}x{height} the focus starts on that Pair this browser", c.wait("document.activeElement?.dataset?.probe === 'sheet-pair'", 3), focus_key(c))
+        if width != 1440:
+            shot(c, f"unpaired-plan-{width}")
+            shared(c, f"unpaired, a plan sheet at {width}", region=".pd-need-box")
+        (c.tap if mobile else c.click)("[data-probe=sheet-pair]")  # a phone's is a touch
+        c.wait("!!document.querySelector('.pd-pair [data-key=pd-code]')", 4)
+        time.sleep(0.4)
+        check(f"…the block open at {width}x{height}: the foot lets go, and the field, Pair, Cancel and Show the code are not covered", c.js(f"getComputedStyle({FOOT}).position") == "static" and not c.js(UNCOVERED), [c.js(f"getComputedStyle({FOOT}).position"), c.js(UNCOVERED)])
+        shot(c, f"unpaired-plan-pair-open-{width}")
+        br.close(c)
+
+    # ── a session unpaired: the terminal only watches, the message box says so above it ──
+    c = tab()
+    br.load(c, f"#/s/{PLAN_SID}", "!!document.querySelector('.term')")
+    c.wait("!!document.querySelector('.term-need:not([hidden]) .pd-need')", 8)
+    check("a session's terminal, unpaired: the line over its foot says it can't write to a session, with Pair this browser",
+          "This browser isn't paired, so it can't write to a session." in text(c, ".term-need") and c.js("!!document.querySelector('.term-need [data-key=pd-need-pair]')"), text(c, ".term"))
+    c.js("document.querySelector('.term .xterm-helper-textarea')?.focus()")
+    c.type("zqzq")
+    time.sleep(0.8)
+    pane = subprocess.run(["tmux", "-L", LAB.socket, "capture-pane", "-p", "-t", f"hub-{PLAN_SID}"], capture_output=True, text=True).stdout
+    check("…what it types never reaches the session", "zqzq" not in pane, pane[-300:])
+    shot(c, "unpaired-terminal-1440")
+    if c.js(f"!!document.getElementById('view-{PLAN_SID}-chat')"):
+        c.js(f"document.getElementById('view-{PLAN_SID}-chat').click()")
+        if c.wait(f"!!document.querySelector('#chat-{PLAN_SID} .chat-need .pd-need')", 6):
+            check("…the chat's message box: the line directly above the box, the box read-only",
+                  c.js(f"(() => {{ const v = document.querySelector('#chat-{PLAN_SID}'), n = v.querySelector('.chat-need'), r = v.querySelector('.chat-row'); return n.nextElementSibling === r && v.querySelector('.chat-row textarea').readOnly; }})()")
+                  and "can't write to a session" in text(c, f"#chat-{PLAN_SID} .chat-need"))
+            c.js(f"(() => {{ const t = document.querySelector('#chat-{PLAN_SID} .chat-row textarea'); t.focus(); }})()")
+            c.key("Enter")
+            check("…Return in the box sends nothing: the focus goes to that line's Pair this browser, nothing at the top of the page",
+                  c.wait(f"document.activeElement?.closest('#chat-{PLAN_SID} .chat-need') && document.activeElement.dataset.key === 'pd-need-pair'", 3) and not c.js("!!document.querySelector('[data-key=pd-need-after]')"), focus_key(c))
+            shot(c, "unpaired-message-box-1440")
+            shared(c, "unpaired, a session's chat at 1440", region=".chat-need, .term-need")
+        else:
+            check("…the chat's message box shows the line", False, text(c, f"#chat-{PLAN_SID}")[:300])
     br.close(c)
+    bad = kit.settings_late(br, "#/settings/access", "document.querySelector('.pd-section [data-key=pd-switch]')?.getAttribute('aria-checked') === 'false' ? 'the switch drawn off' : ''",
+                            "document.querySelector('.pd-section [data-key=pd-switch]')?.getAttribute('aria-checked') === 'true'")
+    check("Settings › Access with /api/settings late (kit.settings_late): the switch is never drawn off while the protection is on", not bad, bad)
     c = look("#/settings/access")
     words = text(c, ".pd-section")
     check("Settings › Access unpaired: Not paired. It can read everything here and change nothing.; the switch says only a paired browser can change it",
           "Not paired. It can read everything here and change nothing." in words and "Only a paired browser can change this." in words and c.js("document.querySelector('[data-key=pd-switch]').getAttribute('aria-disabled')") == "true", words[:500])
     check("…the list is shown without Rename or Remove", c.js("document.querySelectorAll('.pd-dev').length") == 3 and not c.js("!!document.querySelector('[data-key^=pd-remove], [data-key^=pd-rename], [data-key=pd-others]')"))
-    check("…the settings line under the page's lead", "settings can be read here, not changed" in text(c, "[data-key=pd-need-settings]"))
+    check("…no settings line under Access's lead: the section says it, so Pair this browser shows once", not c.js("!!document.querySelector('[data-key=pd-need-settings]')") and c.js("[...document.querySelectorAll('#view button')].filter(b => b.textContent.trim() === 'Pair this browser').length") == 1)
+    br.close(c)
+    c = look("#/settings/sessions", "!!document.querySelector('[data-key=pd-need-settings]')")
+    check("…every other Settings page has it under its lead", "settings can be read here, not changed" in text(c, "[data-key=pd-need-settings]"))
     br.close(c)
     c = look("#/settings/sessions", "[...document.querySelectorAll('.set-row')].some(r => r.innerText.includes('Give each session its own worktree'))")
     c.js("[...document.querySelectorAll('.set-row')].find(r => r.innerText.includes('Give each session its own worktree')).querySelector('.switch, [role=switch]').setAttribute('data-test', 'press')")
@@ -497,6 +598,7 @@ try:
           and c.js("(() => { const n = document.querySelector('[data-key=pd-need-after]').closest('.pd-need-box'); return !!n.previousElementSibling && n.previousElementSibling.matches('.set-row'); })()"), [text(c, "#view")[:300], focus_key(c)])
     check("…its words: This browser isn't paired, so that wasn't done.", text(c, "[data-key=pd-need-after]").startswith("This browser isn't paired, so that wasn't done."), text(c, "[data-key=pd-need-after]"))
     check("…and no error toast beside it", "didn't work" not in text(c, "#toast"), text(c, "#toast"))
+    check("…nor a rose caption under the control saying it a third time", not c.js("[...document.querySelectorAll('.set-said.bad')].some(x => x.textContent.trim())"), c.js("[...document.querySelectorAll('.set-said')].map(x => x.textContent)"))
     shot(c, "unpaired-after-press-1440")
     shared(c, "unpaired, after a press at 1440", region=".pd-need-box", allow_bad=(r"/api/settings",))
     c.click("[data-key=pd-need-pair]")
@@ -523,16 +625,41 @@ try:
     br.load(c, "#/", "document.querySelector('[data-nav=\"access:attempt\"]')")
     row = text(c, "[data-nav='access:attempt']")
     check("Home: one row, Something asked to pair and didn't finish, with how many times since when", "Something asked to pair and didn't finish" in row and "nothing was paired" in row, row)
+    counted = c.js("(() => { const m = /^(\\d+) things? needs? you/.exec(document.querySelector('.rv-line')?.textContent || ''); return [m ? +m[1] : 0, document.querySelectorAll('#view .hm-wait, #view .hm-ask').length]; })()")
+    check("…Home counts it: the line's number is the number of rows that need him", counted and counted[0] == counted[1] and counted[0] >= 2, [counted, text(c, ".rv-line")])
+    titles = c.js("""(() => { const keep = S.access, now = Date.now() / 1000, t = (x) => { S.access = x; const r = hubAccess.needRows(); return r.length ? r[r.length - 1].title : ''; };
+      const out = [t({ unseen: 2, outside: 1, since: now - 60, last: { at: now, how: 'not-me', claim: 'x', what: '' } }), t({ unseen: 2, outside: 2, since: now - 60, last: { at: now, how: 'outside', claim: '', what: 'devices' } })];
+      S.access = keep; return out; })()""")
+    check("…its title never calls a change outside the hub a request to pair (several lines, mixed or all outside)", titles and "didn't finish" not in titles[0] and titles[1] == "The paired devices were changed outside the hub", titles)
     shot(c, "unfinished-home-1440")
     c.js("document.querySelector('[data-nav=\"access:attempt\"]').click()")
     check("…it opens Settings › Access at the paired devices, the heading focused", c.wait("location.hash === '#/settings/access/paired' && document.activeElement?.id === 'paired'", 6), c.js("[location.hash, document.activeElement?.id]"))
     check("…the section's line: refused at the Mac, with That was me", c.wait("(document.querySelector('[data-key=pd-odd]')?.innerText || '').includes('You refused it at the Mac.')", 4) and text(c, "[data-key=pd-was-me]") == "That was me", text(c, "[data-key=pd-odd]"))
+    check("…the earlier ones as one more sentence: It happened N more times since HH:MM.", bool(re.search(r"It happened \d+ more times? since (\d\d:\d\d|\d{1,2} \w{3})\.", text(c, "[data-key=pd-odd]"))), text(c, "[data-key=pd-odd]"))
     shot(c, "unfinished-section-1440")
     shared(c, "a pairing nobody finished at 1440")
     check("…opening the section was seeing it: Home's row is gone", kit.waited(lambda: not (api("GET", "/api/state")[1].get("access") or {}).get("unseen"), 5), api("GET", "/api/state")[1].get("access"))
     check("…while the section's line stays until That was me", c.js("!!document.querySelector('[data-key=pd-odd]')"))
     c.click("[data-key=pd-was-me]")
     check("That was me: the line goes, the focus goes to This browser's button", c.wait("!document.querySelector('[data-key=pd-odd]') && document.activeElement?.dataset?.key === 'pd-this'", 4), focus_key(c))
+    br.close(c)
+
+    # ── the hub didn't answer: the kept list, a fail line, nothing pressable ──
+    c = tab(init="(() => { const real = window.fetch; window.fetch = (u, o) => window.__fail && String(u).includes('/api/access') ? Promise.reject(new TypeError('offline')) : real(u, o); })();")
+    give_cookie(c, mine)
+    br.load(c, "#/settings/access", "!!document.querySelector('.pd-dev')")
+    time.sleep(0.4)
+    c.js("window.__fail = true; hubAccess.refresh()")
+    check("the hub didn't answer, a list kept: the fail line says so, with Try again", c.wait("(document.querySelector('[data-key=pd-offline]')?.innerText || '').includes(\"The hub didn't answer\")", 4), text(c, ".pd-section")[:300])
+    check("…the list is still shown, and every control in it is held back", c.js("document.querySelectorAll('.pd-dev').length") >= 1
+          and c.js("[...document.querySelectorAll('.pd-section button, .pd-section [role=switch]')].filter(b => b.dataset.key !== 'pd-retry').every(b => b.getAttribute('aria-disabled') === 'true')"),
+          c.js("[...document.querySelectorAll('.pd-section button')].map(b => [b.dataset.key, b.getAttribute('aria-disabled')])"))
+    c.js("document.querySelector('[data-key=pd-this]').click()")
+    time.sleep(0.4)
+    check("…pressing one does nothing", not c.js("!!document.querySelector('.pd-give')"))
+    c.js("window.__fail = false")
+    c.click("[data-key=pd-retry]")
+    check("…Try again once it answers: the line goes, the controls come back", c.wait("!document.querySelector('[data-key=pd-offline]') && document.querySelector('[data-key=pd-this]')?.getAttribute('aria-disabled') === null", 4))
     br.close(c)
 
     # ── keyboard, motion ──
@@ -563,10 +690,17 @@ try:
     check("the last device: asks first, says the switch goes off, the focus on Keep it", c.wait("!!document.querySelector('[data-key=pd-confirm-last]') && document.activeElement?.dataset?.key === 'pd-last-keep'", 3)
           and "Removing it turns \u201cChanges only from paired devices\u201d off" in text(c, "[data-key=pd-confirm-last]"), text(c, ".pd-section"))
     shot(c, "last-device-1440")
+    c.key("Escape")
+    check("…Esc in that confirm does what Keep it does: closed, the focus on its Remove, still on Settings › Access",
+          c.wait(f"!document.querySelector('[data-key=pd-confirm-last]') && document.activeElement?.dataset?.key === 'pd-remove:{did}'", 3) and c.js("location.hash").startswith("#/settings/access"), [focus_key(c), c.js("location.hash")])
+    c.click(f'[data-key="pd-remove:{did}"]')
+    c.wait("!!document.querySelector('[data-key=pd-confirm-last]')", 3)
     c.click("[data-key=pd-last-yes]")
     check("…removed: the switch is off, This browser is not paired, Undo offered", c.wait("document.querySelector('[data-key=pd-switch]')?.getAttribute('aria-checked') === 'false' && !!document.querySelector('[data-key=pd-undo]')", 4) and not access()["on"], text(c, ".pd-section")[:300])
+    check("…the toast says the switch is off now (not that this browser can't change anything)", "is off now" in text(c, "#toast") and "can't change anything" not in text(c, "#toast"), text(c, "#toast"))
     c.click("[data-key=pd-undo]")
     check("Undo: the device and the switch are both back", c.wait("document.querySelector('[data-key=pd-switch]')?.getAttribute('aria-checked') === 'true' && document.querySelectorAll('.pd-dev').length === 1", 5) and access(mine)["on"] and access(mine)["paired"], access(mine))
+    check("…the focus is on that row's Remove", c.wait(f"document.activeElement?.dataset?.key === 'pd-remove:{did}'", 3), focus_key(c))
     api("DELETE", f"/api/access/devices/{did}", {}, cookie=mine)
     br.close(c)
 
@@ -575,6 +709,21 @@ try:
     check("nothing paired again: no request to /api/access outside Settings › Access", not out["asked"], out["asked"])
     check("…no line anywhere, no Home row (That was me was said)", not out["seen"], out["seen"])
     check("…no error", not out["errors"], out["errors"])
+
+    # ── a damaged file at start: the protection off, said loudly on Home and in the section ──
+    LAB.stop()
+    (LAB.state / "access" / "devices.json").write_text("{ not JSON")
+    (LAB.state / "access" / "devices.json.hub").unlink(missing_ok=True)
+    LAB.start()
+    c = look("#/", "!!document.querySelector('[data-nav=\"access:damaged\"]')")
+    check("devices.json damaged at start (no marked copy): Home's row says the paired devices couldn't be read and the protection is off",
+          "couldn't be read, so the protection is off" in text(c, "[data-nav='access:damaged']"), text(c, "#view")[:300])
+    br.close(c)
+    c = look("#/settings/access", "!!document.querySelector('[data-key=pd-damaged]')")
+    check("…and the section: The paired devices couldn't be read, so the protection is off. Pair this browser again.", text(c, "[data-key=pd-damaged]").startswith("The paired devices couldn't be read, so the protection is off. Pair this browser again."), text(c, ".pd-section")[:300])
+    shot(c, "damaged-1440")
+    shared(c, "a damaged file at 1440")
+    br.close(c)
 finally:
     br.stop()
     LAB.stop()
