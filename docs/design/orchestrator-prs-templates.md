@@ -15,7 +15,7 @@ Updated at the end of each phase. A fresh session reads this section first.
 | Phase | What | Branch | State |
 |---|---|---|---|
 | 0 | Helpers in worktrees reach memory and start from the orchestrator's commit | `feat/orch-0-worktrees` | built, pull request open |
-| 1 | Orchestrator, roles, Settings › Roles, Brief, evidence | `feat/orch-1-roles` | built; see "As built" |
+| 1 | Orchestrator, roles, Settings › Roles, Brief, evidence | `feat/orch-1-roles` | built, pull request open (on phase 0's branch) |
 | 2 | Pull request tracker | `feat/orch-2-prs` | designed below |
 | 3 | Learning: evidence → proposals → did it help | `feat/orch-3-learning` | designed below |
 | 4 | Templates | `feat/orch-4-templates` | designed below |
@@ -25,6 +25,22 @@ Updated at the end of each phase. A fresh session reads this section first.
 (`~/projects/ctx-orch`), never in the checkouts the installed hub and the kit's jobs run from. A lab hub from that
 worktree runs on its own port, state folder, tmux socket and config (`hub/README.md`, "A second instance"). Nothing is
 merged to `main` by an agent.
+
+**What phase 2 must know** (from phase 1; details in `hub/README.md`, "Roles" and "Orchestrator").
+- To send words to a session, now or when it is next free or resumed: `hub_orch.tell` / `queue_tell`. To wake one role:
+  `POST /api/orch/<sid>/runs/<run>/resume` (refused while its question is open). To start one session as a role:
+  `POST /api/sessions {role}`. Evidence has one writer, `hub_orch.evidence()`, and takes `pr`.
+- A page never assumes a switch is on before `/api/settings` answered (`feature()` reads true until then), never draws
+  an orchestrator's thing as the plain thing meanwhile, redraws from a poll only when its data changed and never under
+  typed text or a press, and keys no object by a name from data. Phase 2 puts these in `hub/ui/kit.js` and checks them
+  in `hub/tests/browser_kit.py` for every new page.
+- Labs: a browser suite runs on a clean instance with a throwaway HOME and a stub `claude` in its `~/.local/bin`;
+  seeding under a running hub reads as "changed outside the hub". `orch_browser_check.py --seed/--clear/--outside`.
+- Not done, by decision: the designer's twelve notes after decision 119 (`orchestrator/decisions.md`), a server-side
+  draft of plan edits, an independent re-attack of the three guard fixes (the reviewer's second pass was stopped by a
+  model safety check). Unexplained: in a test, one tab reloaded twelve times never got `/api/settings` on its tenth load.
+- `orch_browser_check.py`'s wall-clock bound on the "team appears" moment (600 ms) failed once in three runs on a busy
+  Mac (630 ms; 460 ms on the page's own timeline).
 
 ## What Claude Code already does, and what the hub adds
 
