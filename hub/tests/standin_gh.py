@@ -24,18 +24,22 @@ A scenario (JSON):
     {"mode": "ok",                  ok | signed-out | offline | timeout | garbage   (how every call ends)
      "login": "mira",               the signed-in login (viewer)
      "delay": 0,                    seconds to wait before answering ("timeout" waits 120)
+     "log_delay": 0,                seconds `gh run view` waits before answering (a slow log)
+     "hosts": {"ghe.example.com": "signed-out"},   a mode for one host only (--hostname), the others answer by "mode"
+     "forbidden": ["github.com/o/r/5"],            answered null with a FORBIDDEN error (no access, SSO), not NOT_FOUND
      "prs": {"github.com/saltmarsh/tidepool/128": PR},
      "logs": {"9001": "the failed job's log, as gh prints it"}}
 
     PR: {"title", "state": OPEN|MERGED|CLOSED, "draft", "branch", "base", "author", "mergeable": MERGEABLE|CONFLICTING|UNKNOWN,
          "merged_by", "closed_by", "closed_at", "head", "pushed",
-         "checks":   [{"name", "status": COMPLETED|IN_PROGRESS|QUEUED, "conclusion": SUCCESS|FAILURE|…, "id", "url", "at"}],
+         "checks":   [{"name", "status": COMPLETED|IN_PROGRESS|QUEUED, "conclusion": SUCCESS|FAILURE|…, "id", "url", "at", "workflow", "app"}],
          "statuses": [{"context", "state": SUCCESS|FAILURE|PENDING, "url", "at"}],
          "reviews":  [{"id", "by", "association": OWNER|MEMBER|COLLABORATOR|CONTRIBUTOR|NONE…, "state": APPROVED|CHANGES_REQUESTED|COMMENTED, "at"}],
          "threads":  [{"resolved", "comments": [{"id", "by", "association", "body", "path", "line", "hunk", "at"}]}],
          "comments": [{"id", "by", "association", "body", "at"}]}
 
-A missing gh is not a scenario: don't install it (the hub then finds none).
+Owners and repositories are matched in any letter case, as GitHub does. A missing gh is not a scenario: don't install
+it (the hub then finds none).
 """
 import json, os, re, sys, time
 from pathlib import Path
@@ -143,7 +147,8 @@ def _shape(p: dict) -> dict:
     """A scenario's pull request in the shape GitHub's GraphQL answers with."""
     who = lambda login: {"login": login} if login else None
     contexts = [{"__typename": "CheckRun", "databaseId": c.get("id"), "name": c.get("name"), "status": c.get("status", "COMPLETED"),
-                 "conclusion": c.get("conclusion"), "detailsUrl": c.get("url", ""), "completedAt": c.get("at"), "startedAt": c.get("at")} for c in p.get("checks") or []]
+                 "conclusion": c.get("conclusion"), "detailsUrl": c.get("url", ""), "completedAt": c.get("at"), "startedAt": c.get("at"),
+                 "checkSuite": {"app": {"slug": c.get("app", "github-actions")}, "workflowRun": {"workflow": {"name": c.get("workflow", "CI")}}}} for c in p.get("checks") or []]
     contexts += [{"__typename": "StatusContext", "context": s.get("context"), "state": s.get("state"), "targetUrl": s.get("url", ""), "createdAt": s.get("at")} for s in p.get("statuses") or []]
     timeline = [{"__typename": "ClosedEvent", "actor": who(p.get("closed_by") or p.get("merged_by")), "createdAt": p.get("closed_at")}] if p.get("state") in ("CLOSED", "MERGED") else []
     return {"number": p.get("number"), "title": p.get("title"), "url": p.get("url", ""), "state": p.get("state"), "isDraft": p.get("draft", False),
@@ -191,6 +196,8 @@ def main(argv: list) -> int:
         print("gh version 2.99.0 (stand-in)")
         return 0
     mode = s.get("mode", "ok")
+    if "--hostname" in argv:
+        mode = (s.get("hosts") or {}).get(argv[argv.index("--hostname") + 1], mode)
     if mode == "timeout":
         time.sleep(120)
     time.sleep(float(s.get("delay") or 0))
@@ -210,11 +217,16 @@ def main(argv: list) -> int:
         values = _values(argv[2:])
         host = values.get("--hostname", "github.com")
         data, errors = {"viewer": {"login": s.get("login")}}, []
+        held_all = {k.lower(): v for k, v in (s.get("prs") or {}).items()}
+        forbidden = {k.lower() for k in s.get("forbidden") or []}
         n = 0
         while f"o{n}" in values:
-            key = f"{host}/{values[f'o{n}']}/{values[f'r{n}']}/{values[f'n{n}']}"
-            held = (s.get("prs") or {}).get(key)
-            if held is None:
+            key = f"{host}/{values[f'o{n}']}/{values[f'r{n}']}/{values[f'n{n}']}".lower()
+            held = held_all.get(key)
+            if key in forbidden:
+                data[f"p{n}"] = None
+                errors.append({"type": "FORBIDDEN", "path": [f"p{n}"], "message": "Resource protected by organization SAML enforcement."})
+            elif held is None:
                 data[f"p{n}"] = {"pullRequest": None}
                 errors.append({"type": "NOT_FOUND", "path": [f"p{n}", "pullRequest"], "message": f"Could not resolve to a PullRequest with the number of {values[f'n{n}']}."})
             else:
@@ -231,6 +243,7 @@ def main(argv: list) -> int:
         return 0
     if argv[:2] == ["run", "view"] and "--job" in argv:
         job = argv[argv.index("--job") + 1]
+        time.sleep(float(s.get("log_delay") or 0))
         text = (s.get("logs") or {}).get(str(job))
         if text is None:
             sys.stderr.write("failed to get run log: not found\n")

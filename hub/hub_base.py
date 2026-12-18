@@ -119,6 +119,17 @@ PROJECTS = Path(os.path.expanduser(SETTINGS["projects"])) if isinstance(SETTINGS
 ENV = {**os.environ, "LANG": "en_US.UTF-8", "LC_ALL": "en_US.UTF-8", "TERM": "xterm-256color", "PATH": search_path()}
 
 
+def gh_path():
+    """The gh the hub may run. A second instance (a lab, a test) runs only the one HUB_GH names, a stand-in
+    (tests/standin_gh.py), and none without it, so it never asks GitHub with the person's sign-in. The installed hub
+    runs the gh on its search path and never reads HUB_GH. One rule, for every caller (hub_prs, hub_overview)."""
+    if SECOND:
+        named = os.environ.get("HUB_GH") or ""
+        return named if named and os.access(named, os.X_OK) else None
+    import shutil
+    return shutil.which("gh", path=ENV.get("PATH"))
+
+
 def whole(value) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
 

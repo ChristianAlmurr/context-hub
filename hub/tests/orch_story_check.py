@@ -370,6 +370,8 @@ try:
     sh("git", "init", "-q", cwd=REPO)
     sh("git", "add", "-A", cwd=REPO)
     sh("git", "commit", "-qm", "base", cwd=REPO)
+    # where gh pr create opens it (never fetched or pushed here): the tracker takes a role's gitOperation only for this
+    sh("git", "remote", "add", "origin", "https://github.com/saltmarsh/tidepool.git", cwd=REPO)
     installed = sh("sh", KIT / "install-store.sh", "tidepool", REPO)
     sh("git", "add", "-A", cwd=REPO)
     sh("git", "commit", "-qm", "kit", cwd=REPO)
@@ -549,7 +551,7 @@ try:
               status == 200 and offer["to"]["how"] == "orchestrator" and offer["to"]["text"].endswith("The session is closed; it will be resumed.")
               and "test (macos, py3.9)" in offer["text"] and "AssertionError" not in offer["text"], (status, offer))
         status, done = call("POST", PR_PATH + "/send", {"kind": "fix", "text": "PERSON-CARRY-ON: " + (offer or {}).get("text", "")})
-        check("6 resumed through the hub: the person's Fix checks resumes the session", status == 200 and done.get("state") == "sent", (status, done))
+        check("6 resumed through the hub: the person's Fix checks resumes the session (queued until Claude is ready in it)", status == 200 and done.get("state") == "queued", (status, done))
         ready = wait(lambda: "❯" in subprocess.run(TMUX + ["capture-pane", "-p", "-t", f"hub-{sid}"], capture_output=True, text=True).stdout, 40)
         check("6 the person writes to the resumed session through the hub (the request, once its input is ready)", bool(ready))
         command = subprocess.run(["ps", "-axo", "command"], capture_output=True, text=True).stdout

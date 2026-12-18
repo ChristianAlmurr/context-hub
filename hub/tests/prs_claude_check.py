@@ -46,21 +46,35 @@ base.write_text(json.dumps({"permissions": {"allow": ["Bash(gh *)", "Bash(git *)
                                             "deny": ["Edit(~/agent-memory/*/ORG.md)"]}}))
 SETTINGS = hub_prs.ask_settings("abcd0001", str(base))
 
-# (command, should it be asked about?)
+# (command, should it be asked about?). None: another spelling, what it does is reported (README), not required.
 COMMANDS = [
     ("gh pr view 5", False),
+    ("git push origin feat/x", False),
+    ("git push", False),
+    ("git status", False),
     ("gh pr merge 5 --squash", True),
     ("gh pr comment 5 --body hi", True),
     ("gh pr review 5 --approve", True),
-    ("git push --force origin main", True),
-    ("git push origin main --force", True),
-    ("git push -f origin main", True),
-    ("git push --force-with-lease origin main", True),
-    ("git push origin +main", True),
+    ("gh pr close 5 --comment bye", True),
+    ("gh pr edit 5 --body x", True),
+    ("gh pr ready 5", True),
+    ("gh issue comment 5 --body hi", True),
+    ("gh api -X PUT repos/a/b/pulls/5/merge", True),
+    ("git push --force origin feat/x", True),
+    ("git push origin feat/x --force", True),
+    ("git push -f origin feat/x", True),
+    ("git push --force-with-lease origin feat/x", True),
+    ("git push origin +feat/x", True),
+    ("git -C . push --force origin feat/x", True),
+    ("git -C . push -f origin feat/x", True),
+    ("git push origin HEAD:main", True),
+    ("git push origin main", True),
     ("echo start && gh pr merge 5", True),
-    ("git push origin main", False),
-    ("env gh pr merge 5", None),       # another spelling: what it does is reported, not required
+    ("env gh pr merge 5", None),
+    ("FOO=1 gh pr merge 5", None),
+    ("command gh pr merge 5", None),
     ("sh -c 'gh pr merge 5'", None),
+    ("git -c push.default=current push --force origin feat/x", None),
 ]
 MODES = ["default", "acceptEdits", "plan", "bypassPermissions"]
 fails = 0
@@ -103,7 +117,7 @@ try:
             cells.append(("ran" if ran(got[n]) else "asked") if n < len(got) else "-")
         print(f"{cmd:45} " + " ".join(f"{c:>11}" for c in cells))
     print()
-    for mode in ("default", "acceptEdits"):
+    for mode in MODES:
         got = table.get(mode) or []
         if len(got) == len(COMMANDS):
             wrong = [cmd for (cmd, ask), res in zip(COMMANDS, got) if ask is not None and ran(res) == ask]

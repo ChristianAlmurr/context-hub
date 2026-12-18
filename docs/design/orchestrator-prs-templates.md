@@ -375,7 +375,7 @@ id            "<host>/<owner>/<repo>/<number>"; the page's address is #/pr/<owne
 url, title, branch, base, author, draft
 state         "open" | "merged" | "closed"          only ever from an answer of GitHub's
 project, sessions[], run?, role?, role_version?, brief?     where it came from; a run only when the transcript says so
-found         "transcript" | "command" | "link"
+found         "transcript" | "command" (a role's gitOperation result) | "link"
 first_seen, asked_at, answered_at, said   "ok" | "offline" | "no-gh" | "signed-out" | "not-found" | "not-checked"
 checks[]      {name, state: "passed"|"failed"|"running", at, link, log?}     log: the useful lines, when failed
 comments[]    {id, by, can_write, file?, line?, words, code?, at, open}
@@ -393,8 +393,9 @@ is text from outside: the pages set it as text, and an agent only ever gets it f
 
 **Found by,** in this order, and never by a branch name: a `pr-link` line in a hub session's transcript
 (`{type: "pr-link", sessionId, prNumber, prUrl, prRepository}`, checked on this Mac with Claude Code 2.1.351); a
-`gh pr create` result in the transcript; a link the person pasted. A pull request under one session never shows under
-another.
+role's `gitOperation` result (`pr.action: "created"`) whose repository is the one its folder's git remote names; a
+link the person pasted. A pull request under one session never shows under another. (Changed after review: the
+`gh pr create` text source is gone, see the list below.)
 
 **The loop** is a thread in the server. It runs only while the switch is on and a tracker is open and not stopped; it
 asks about open ones only, all in one `gh api graphql` request, every minute while something moved lately and less
@@ -433,6 +434,34 @@ Added while building (additive; nothing above changed meaning):
 - `POST …/check` answers at once `{ok, asking: true}`; the loop asks within a second and the record changes.
 - `POST …/send` refuses with a sentence when something is typed in the target session (nothing can queue behind it);
   while it works, the message goes into Claude Code's own queue (`state: "queued"`).
+
+Changed after the review of phase 2 (the routes keep their paths; these shapes are new or changed):
+- **One id per pull request:** `id` and the record's file name use the host, owner and repository in lower case
+  (`owner`, `repo` keep GitHub's spelling for display). A link or an address in other letter case is the same record.
+  File names escape `_` as `%5F` (and `%` as `%25`) in each part, so `a_`/`_b` and `a`/`__b` are two files; records
+  written before are read and renamed once. `POST /api/prs {url}` never writes over a record that is there.
+- **Hosts:** github.com, plus the hosts gh is signed in to (gh's `hosts.yml`) and those the config's `github_hosts`
+  lists. A link on another host is refused with a sentence. `gh` in `GET /api/prs` is the worst host's
+  `{said, at, fix, text, following}` plus `hosts: {<host>: {said, at, fix, text, failures}}`; each host has its own
+  backoff. `GET` of one record has `gh` for its own host.
+- **`said`** may also be `"no-access"`: GitHub answered null with an error other than NOT_FOUND (no access, single
+  sign-on, a partial answer). The record stays open; only `"not-found"` moves one to history.
+- **`to`** also carries `can_send` (false: the page says `text` and offers no send; `…/send` refuses with the same
+  sentence) and `claude` (Claude Code runs in that session's window). `how` may be `"none"`: a pull request of no hub
+  project, where nothing can be sent. A session whose window shows a shell gets `can_send: false`.
+- **`requests[].state`** may also be `"failed"`, with `why`: a session resumed for a request where Claude was not ready
+  within 90 seconds. A resumed one says `"queued"` until the words reached Claude, then `"sent"`. `…/send` pressed
+  twice with the same words within 5 seconds answers the first result and sends once. A stopped tracker refuses a send.
+- **`waits.for: "agent"`** only while the session a request went to is working (the hub's own reading of it), the
+  head unchanged; otherwise what GitHub says. The record's stored `waits` is GitHub's; `view` and rows give the live one.
+- **`checks[]`** also carry `key` (`<app>:<workflow>:<name>`, numbered when two are alike; events and logs follow the
+  key, the page shows `name`), `workflow`, and `failed_since` while a check that failed has not passed again.
+- **Pings** go from events not yet told (so a stop of the hub between saving and pinging loses none; events older than
+  a day are marked told without one) through the project store's `notify.sh`, else the hub's home store. `GET` of one
+  record has `pings: {to, why}`: `to` the store's name or null, and `why` when null.
+- **A pull request someone else opened** (a pr-link or a role's result for one whose GitHub author isn't the gh login)
+  is set aside at GitHub's first answer: `stopped`, `not_yours: <author>`, event kind `not-yours`. `pr-opened` evidence
+  is written at that first answer, for the person's own only.
 
 `/api/state`: a session's row carries `prs: [row]` when it has any, and the state carries `prs: {waiting, open}`. Both
 come from memory; a page's poll never starts `gh`.

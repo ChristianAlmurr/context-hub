@@ -1488,9 +1488,10 @@ HUB_HOME = HOME  # where a hub session starts. Not in ~/agent-memory: the kit's 
                  # a path, and from inside that folder a path like my-app/ORG.md wouldn't say so.
 
 
-def start_sessions(body: dict, ask: bool = False) -> dict:
-    """`ask` (never from a request's body: only the pull request tracker passes it) gives the session the tracker's ask
-    rules (hub_prs.ask_settings): it asks before it merges, force-pushes or speaks on GitHub, now and on every resume."""
+def start_sessions(body: dict, ask=False) -> dict:
+    """`ask` (never from a request's body: only the pull request tracker passes it, as the pull request's id) gives the
+    session the tracker's ask rules (hub_prs.ask_settings): it asks before it merges, force-pushes or speaks on GitHub,
+    now and on every resume, and may read what requests for that pull request attached."""
     project = str(body.get("project", ""))
     hubwide = project == HUB_PROJECT
     if hubwide:
@@ -1566,7 +1567,7 @@ def start_sessions(body: dict, ask: bool = False) -> dict:
             chosen = started.get("settings") or str(HUB_SETTINGS if hubwide else HOOKS)
             if ask:
                 import hub_prs
-                chosen = hub_prs.ask_settings(sid, chosen)
+                chosen = hub_prs.ask_settings(sid, chosen, ask if isinstance(ask, str) else None)
             cmd += ["--settings", chosen, "--name", name, *remote_control(name, code)]
             cmd += hub_flags() if hubwide else [ALLOW_BYPASS]
             cmd += ["--permission-mode", mode] if mode else []
@@ -1584,7 +1585,7 @@ def start_sessions(body: dict, ask: bool = False) -> dict:
         (META / f"{sid}.json").write_text(json.dumps({"id": sid, "project": project, "repo": repo, "title": title, "kind": kind,
                                                        "isolate": isolate, "created": time.time(), "task": task[:400], "folder": folder,
                                                        "mode": mode, "model": model, "effort": effort, "agent": agent, "code": code, "named": index < len(titles),
-                                                       **({"orch": True} if orch else {}), **({"role": started["role"]} if run_as else {}), **({"prs_ask": True} if ask and kind == "claude" else {}),
+                                                       **({"orch": True} if orch else {}), **({"role": started["role"]} if run_as else {}), **({"prs_ask": ask if isinstance(ask, str) else True} if ask and kind == "claude" else {}),
                                                        **({"tree": {**origin, "branch": f"hub/{Path(folder).name}", **({"placed": True} if Path(folder).parent != Path(repo) / ".claude" / "worktrees" else {})}} if isolate else {})}))
         made.append(sid)
     return {"ids": made, **({"missing": missing, "outside": outside, "dropped": started.get("dropped") or []} if orch else {}), **({"missing": missing, "role": started["role"]} if run_as else {})}
@@ -2260,8 +2261,9 @@ def recover_closing(meta: dict):
     threading.Thread(target=finish, daemon=True).start()
 
 
-def resume_session(sid: str, ask: bool = False):
-    """`ask`: resumed by a request of the pull request tracker, which gives it the ask rules from now on (start_sessions)."""
+def resume_session(sid: str, ask=False):
+    """`ask`: resumed by a request of the pull request tracker (the pull request's id), which gives it the ask rules from
+    now on (start_sessions)."""
     meta = session_meta(sid)
     target = f"hub-{sid}"
     if meta.get("kind") != "claude":
@@ -2291,7 +2293,8 @@ def resume_session(sid: str, ask: bool = False):
     chosen = again.get("settings") or str(HUB_SETTINGS if hubwide or catching else HOOKS)
     if (ask or meta.get("prs_ask")) and not hubwide and not catching:
         import hub_prs
-        chosen = hub_prs.ask_settings(sid, chosen)
+        scope = ask if isinstance(ask, str) else meta.get("prs_ask") if isinstance(meta.get("prs_ask"), str) else None
+        chosen = hub_prs.ask_settings(sid, chosen, scope)
     cmd = [CLAUDE, "--resume", claude_id, "--settings", chosen, "--name", name, *remote_control(name, code)]
     cmd += catcher_flags() if catching else hub_flags() if hubwide else [ALLOW_BYPASS]
     cmd += ["--permission-mode", meta["mode"]] if meta.get("mode") in MODES else []
@@ -2301,7 +2304,7 @@ def resume_session(sid: str, ask: bool = False):
     result = tmux("new-session", "-d", "-s", target, "-x", "120", "-y", "36", "-c", folder, *session_env(sid, code), *again.get("env", []), f"{shlex.join(cmd)}{again.get('tail', '')}; exec /bin/zsh -l")
     if result.returncode != 0:
         raise Refused("The session didn't start: " + result.stderr.strip()[:200])
-    update_meta(sid, lambda m: (m.pop("closed", None), m.pop("closing", None), m.update(resumed=time.time(), **({"prs_ask": True} if ask and not hubwide and not catching else {}))))
+    update_meta(sid, lambda m: (m.pop("closed", None), m.pop("closing", None), m.update(resumed=time.time(), **({"prs_ask": ask if isinstance(ask, str) else True} if ask and not hubwide and not catching else {}))))
     return {"ok": True}
 
 

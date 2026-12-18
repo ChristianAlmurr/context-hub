@@ -19,7 +19,7 @@ the session that made it.
 Everything GitHub or a transcript supplied is text from outside: the pages set it as text, and an agent only gets it in
 a fenced file (attach/), never in the message.
 """
-import contextlib, json, os, re, secrets, shlex, shutil, subprocess, threading, time
+import contextlib, json, os, re, secrets, subprocess, threading, time
 from pathlib import Path
 
 import hub_base
@@ -49,17 +49,21 @@ EVENTS_KEPT = 300
 FENCE_MOST = 64_000       # characters of the outside text sent with one request
 MESSAGE_MOST = 8000       # characters of the person's message
 CAN_WRITE = ("OWNER", "MEMBER", "COLLABORATOR")
-SAID = ("ok", "offline", "no-gh", "signed-out", "not-found", "not-checked")
+SAID = ("ok", "offline", "no-gh", "signed-out", "not-found", "no-access", "not-checked")
 KINDS = ("fix", "comments", "conflicts", "review")
 WHY = ("wrong-approach", "not-needed", "done-another-way", "too-big", "skip")
 PINGED = ("check-failed", "check-passed", "comment", "review", "approved", "changes", "conflict", "merged", "closed")
 URL = re.compile(r"^https://([a-z0-9][a-z0-9.-]{0,100})/([A-Za-z0-9_.-]{1,100})/([A-Za-z0-9_.-]{1,100})/pull/([0-9]{1,9})(?:[/?#][^\s]*)?$")
 URL_IN = re.compile(r"https://[a-z0-9][a-z0-9.-]{0,100}/[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}/pull/[0-9]{1,9}")
-PLAIN_NAME = re.compile(r"^[A-Za-z0-9_.:/()\[\], +-]{1,60}$")   # a check's name the message may say; anything else stays in the file
-REF = re.compile(r"^[A-Za-z0-9._/-]{1,100}$")                     # a branch name the message may say
+PLAIN_NAME = re.compile(r"^[A-Za-z0-9(\[][A-Za-z0-9_.:/()\[\], +-]{0,59}$")   # a check's name the message may say; anything else stays in the file
+REF = re.compile(r"^(?!.*\.\.)[A-Za-z0-9_][A-Za-z0-9._/-]{0,99}$")            # a branch name the message may say (never a leading - or ..)
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07")
 FIX = {"no-gh": "Install the GitHub command line (brew install gh), then sign in: gh auth login",
-       "signed-out": "In a terminal: gh auth login", "offline": "", "ok": "", "not-checked": "", "not-found": ""}
+       "signed-out": "In a terminal: gh auth login", "offline": "", "ok": "", "not-checked": "", "not-found": "",
+       "no-access": "gh can't read it: check gh auth status, and for an organization with single sign-on, gh auth refresh"}
+READY_WAIT = 90           # seconds a resumed session has to show Claude's input before a request gives up on it
+AGAIN = 5                 # seconds within which the same request pressed twice answers the first one
+PING_AGE = 24 * 3600      # an event not yet pinged (the hub stopped mid-pass) is pinged after a restart, up to this old
 
 # Seams for the tests: a setting's value, and how words reach a session (sid, text) -> None.
 SETTING = None
@@ -69,7 +73,10 @@ _cache = {}           # path -> (mtime_ns, record)
 _thread = {"t": None}
 _wake = threading.Event()
 _stop = threading.Event()
-_force = set()        # ids asked about now by the person (…/check), or "*"
+_force = set()        # ids asked about now by the person (…/check)
+_recent = {}          # (id, kind, text) -> (at, answer): a second press of the same request
+_states = {}          # session id -> (state, at), from the last /api/state (hub_data.sessions_state's own reading)
+_origins = {}         # folder -> (at, "https://host/owner/repo" lowercased, or "")
 
 
 # ── the switch ──
@@ -114,12 +121,47 @@ def parse_url(url):
 
 
 def id_of(host, owner, repo, number) -> str:
-    return f"{host}/{owner}/{repo}/{number}"
+    """One id per pull request: GitHub's hosts, owners and repositories are the same in any letter case. The record keeps
+    the spelling first seen (owner, repo) for showing."""
+    return f"{host.lower()}/{owner.lower()}/{repo.lower()}/{int(number)}"
+
+
+def _part(name: str) -> str:
+    return name.replace("%", "%25").replace("_", "%5F")  # "__" then only ever separates: a_/_b and a/__b differ
 
 
 def path_of(rid: str) -> Path:
     host, owner, repo, number = rid.split("/")
-    return ROOT / f"{host}__{owner}__{repo}__{number}.json"
+    return ROOT / f"{_part(host)}__{_part(owner)}__{_part(repo)}__{number}.json"
+
+
+def _canonical(rec: dict, path: Path) -> dict:
+    """A record from before ids were one spelling or file names unambiguous: its id made canonical and its file moved to
+    its name (a second file for the same pull request is set aside, never merged)."""
+    try:
+        host, owner, repo, number = rec["id"].split("/")
+        rid = id_of(host, owner, repo, int(number))
+    except (ValueError, AttributeError):
+        return None
+    target = path_of(rid)
+    if rid == rec["id"] and target.name == path.name:
+        return rec
+    rec = {**rec, "id": rid}
+    try:
+        same = target.exists() and os.path.samefile(target, path)
+        if target.exists() and not same:
+            aside = ROOT / ".superseded"
+            aside.mkdir(exist_ok=True)
+            os.replace(path, aside / path.name)
+            return None
+        if same:
+            os.rename(path, target)  # only the letter case of its name changes
+        write_json(target, rec)
+        if not same and path.exists():
+            path.unlink()
+    except OSError:
+        pass
+    return rec
 
 
 def records() -> list:
@@ -140,7 +182,15 @@ def records() -> list:
                 rec = read_json(path)
                 if not isinstance(rec, dict) or not isinstance(rec.get("id"), str) or rec["id"].count("/") != 3:
                     continue
-                kept = _cache[path] = (stamp, rec)
+                fixed = _canonical(rec, path)
+                if fixed is None:
+                    continue
+                if fixed is not rec:
+                    path = path_of(fixed["id"])
+                    with contextlib.suppress(OSError):
+                        stamp = path.stat().st_mtime_ns
+                    seen.add(path)
+                kept = _cache[path] = (stamp, fixed)
             out.append(kept[1])
         for gone in [p for p in _cache if p not in seen]:
             _cache.pop(gone, None)
@@ -148,6 +198,9 @@ def records() -> list:
 
 
 def record(rid: str):
+    with contextlib.suppress(ValueError, AttributeError):
+        host, owner, repo, number = rid.split("/")
+        rid = id_of(host, owner, repo, int(number))
     for rec in records():
         if rec.get("id") == rid:
             return rec
@@ -240,24 +293,62 @@ def run_of(sid: str, agent: str):
     return {"run": agent, "role": str(run["role"]), "role_version": run.get("version")}
 
 
+def allowed_hosts() -> set:
+    """github.com, the hosts gh is signed in to (its hosts.yml, read as a file: no gh call), and those the config names
+    (github_hosts). A pull request on any other host isn't followed."""
+    hosts = {"github.com"} | {h.lower() for h in hub_base.listed("github_hosts")}
+    folder = Path(os.environ.get("GH_CONFIG_DIR") or hub_base.HOME / ".config" / "gh")
+    with contextlib.suppress(OSError):
+        for line in (folder / "hosts.yml").read_text().splitlines():
+            m = re.match(r"^([a-z0-9][a-z0-9.-]{0,100}):\s*$", line.strip("\r").lower())
+            if m and not line.startswith((" ", "\t")):
+                hosts.add(m.group(1))
+    return hosts
+
+
+def origin_of(folder: str) -> str:
+    """The repository a folder's origin points at, as https://host/owner/repo in lower case, or "". Read with git, never
+    in a no_vcs repo, kept five minutes; never called under the lock."""
+    if not folder or off_limits(folder):
+        return ""
+    held = _origins.get(folder)
+    if held and time.time() - held[0] < 300:
+        return held[1]
+    url = ""
+    with contextlib.suppress(Exception):
+        import hub_overview
+        url = (hub_overview.web_url(hub_overview._git(folder, "remote", "get-url", "origin")) or "").lower().rstrip("/")
+    _origins[folder] = (time.time(), url)
+    return url
+
+
 def found(source: str, sid: str, meta: dict, url: str, agent: str = None):
-    """A pull request seen in a hub session's own transcript: a new tracker, or this session added to the one there is."""
+    """A pull request seen in a hub session's own transcript: a new tracker, or this session added to the one there is.
+    `pr-link` (Claude Code's own line) is taken as it is. A role's `gitOperation` (created) only when the pull request is
+    in the repository the session's folder points at. Whether the person opened it is told by GitHub's first answer (its
+    author against the gh login, in asked_now): one someone else opened is set aside then."""
     parts = parse_url(url)
-    if not parts:
+    if not parts or parts[0].lower() not in allowed_hosts():
         return None
+    if source == "command":
+        want = f"https://{parts[0]}/{parts[1]}/{parts[2]}".lower()
+        if origin_of(meta.get("folder") or meta.get("repo") or "") != want:
+            return None
     rid = id_of(*parts)
+    ran = run_of(sid, agent) if agent and meta.get("orch") else None
+    brief = brief_of(sid, meta)
     with _lock:
         rec = record(rid)
-        ran = run_of(sid, agent) if agent and meta.get("orch") else None
         if rec is None:
+            if path_of(rid).exists():
+                return None  # its file is there but can't be read: never written over
             rec = blank(*parts, project_of_meta(meta), source)
             rec["sessions"] = [sid]
-            rec["brief"] = brief_of(sid, meta)
+            rec["brief"] = brief
             if ran:
                 rec.update(ran)
             event(rec, "seen", "seen", "The hub follows it from now on", "hub", told=False)
             save(rec)
-            evidence(rec, "pr-opened", "hub", more={"found": source})
             link_brief(rec)
             _wake.set()
             return rec
@@ -301,19 +392,28 @@ def scan(path: Path, sid: str, meta: dict, kept: dict, agent: str = None):
     offset = known.get("offset", 0) if known.get("ino") == st.st_ino and known.get("offset", 0) <= st.st_size else 0
     if offset == st.st_size and known:
         return
-    pending = dict(known.get("pending") or {}) if offset else {}
+    skipping = bool(known.get("skip")) and offset > 0
     try:
         with open(path, "rb") as f:
             f.seek(offset)
             chunk = f.read(min(st.st_size - offset, READ_MOST))
     except OSError:
         return
+    if skipping:  # inside a line longer than READ_MOST: nothing on it is read; go on after its end
+        cut = chunk.find(b"\n")
+        if cut < 0:
+            kept[key] = {"ino": st.st_ino, "offset": offset + len(chunk), "skip": True}
+            return
+        offset, chunk = offset + cut + 1, chunk[cut + 1:]
     end = chunk.rfind(b"\n")
     if end < 0:
-        kept[key] = {"ino": st.st_ino, "offset": offset, "pending": pending}
+        if len(chunk) >= READ_MOST:  # one line longer than a whole read: skipped, or this transcript would stop here for good
+            kept[key] = {"ino": st.st_ino, "offset": offset + len(chunk), "skip": True}
+        else:
+            kept[key] = {"ino": st.st_ino, "offset": offset}
         return
     for raw in chunk[:end].split(b"\n"):
-        if not (b'"pr-link"' in raw or b"gitOperation" in raw or b"gh pr create" in raw or (pending and b"tool_result" in raw)):
+        if not (b'"pr-link"' in raw or (agent and b"gitOperation" in raw)):
             continue
         try:
             row = json.loads(raw)
@@ -324,23 +424,15 @@ def scan(path: Path, sid: str, meta: dict, kept: dict, agent: str = None):
         if row.get("type") == "pr-link" and isinstance(row.get("prUrl"), str):
             found("transcript", sid, meta, row["prUrl"], agent)
             continue
+        # A role's own transcript: Claude Code's record that the role's command created one (it also writes a pr-link
+        # into the main transcript; this says which run). No command line is read for words: a grep or a prompt that
+        # mentions "gh pr create" creates nothing.
         result = row.get("toolUseResult")
         operation = result.get("gitOperation") if isinstance(result, dict) else None
         pr = operation.get("pr") if isinstance(operation, dict) else None
         if isinstance(pr, dict) and pr.get("action") == "created" and isinstance(pr.get("url"), str):
             found("command", sid, meta, pr["url"], agent)
-        content = (row.get("message") or {}).get("content") if isinstance(row.get("message"), dict) else None
-        for block in content if isinstance(content, list) else []:
-            if not isinstance(block, dict):
-                continue
-            if block.get("type") == "tool_use" and "gh pr create" in json.dumps(block.get("input") or {}):
-                pending[str(block.get("id"))] = 1
-            elif block.get("type") == "tool_result" and str(block.get("tool_use_id")) in pending:
-                pending.pop(str(block.get("tool_use_id")), None)
-                hit = URL_IN.search(_text_of(block.get("content")))
-                if hit:
-                    found("command", sid, meta, hit.group(0), agent)
-    kept[key] = {"ino": st.st_ino, "offset": offset + end + 1, "pending": dict(list(pending.items())[-50:])}
+    kept[key] = {"ino": st.st_ino, "offset": offset + end + 1}
 
 
 def discover():
@@ -374,7 +466,7 @@ FIELDS = """fragment F on PullRequest {
   author { login } mergedBy { login }
   timelineItems(last: 5, itemTypes: [CLOSED_EVENT, REOPENED_EVENT]) { nodes { __typename ... on ClosedEvent { actor { login } createdAt } ... on ReopenedEvent { actor { login } createdAt } } }
   commits(last: 1) { nodes { commit { oid committedDate statusCheckRollup { state contexts(first: 60) { nodes { __typename
-    ... on CheckRun { databaseId name status conclusion detailsUrl completedAt startedAt }
+    ... on CheckRun { databaseId name status conclusion detailsUrl completedAt startedAt checkSuite { app { slug } workflowRun { workflow { name } } } }
     ... on StatusContext { context state targetUrl createdAt } } } } } } }
   reviews(last: 30) { nodes { databaseId author { login } authorAssociation state submittedAt } }
   reviewThreads(last: 40) { nodes { isResolved comments(first: 10) { nodes { databaseId author { login } authorAssociation body path line originalLine diffHunk createdAt } } } }
@@ -394,13 +486,8 @@ def query_for(recs: list) -> tuple:
 
 
 def gh_bin():
-    """gh on the hub's search path. A second instance (a lab, a test) runs only the gh HUB_GH names, a stand-in
-    (tests/standin_gh.py), and none without it: it never asks GitHub with the person's sign-in. The installed hub never
-    reads HUB_GH."""
-    if hub_base.SECOND:
-        named = os.environ.get("HUB_GH") or ""
-        return named if named and os.access(named, os.X_OK) else None
-    return shutil.which("gh", path=ENV.get("PATH"))
+    """hub_base.gh_path: a second instance runs only the gh HUB_GH names, and none without it."""
+    return hub_base.gh_path()
 
 
 def gh_env() -> dict:
@@ -453,11 +540,13 @@ def read_pr(pr: dict) -> dict:
     commit = (_nodes(pr.get("commits")) or [{}])[-1].get("commit") or {}
     commit = commit if isinstance(commit, dict) else {}
     rollup = commit.get("statusCheckRollup") if isinstance(commit.get("statusCheckRollup"), dict) else {}
-    checks = []
+    checks, keys = [], {}
     for node in _nodes(rollup.get("contexts")):
+        workflow = ""
         if node.get("__typename") == "StatusContext":
             word = {"SUCCESS": "passed", "FAILURE": "failed", "ERROR": "failed", "PENDING": "running", "EXPECTED": "running"}.get(node.get("state"))
             name, link, at, job = _s(node.get("context")), _s(node.get("targetUrl"), 500), _s(node.get("createdAt"), 40), None
+            key = f"status:{name}"
         else:
             status, conclusion = node.get("status"), node.get("conclusion")
             if status != "COMPLETED":
@@ -466,8 +555,17 @@ def read_pr(pr: dict) -> dict:
                 word = {"SUCCESS": "passed", "NEUTRAL": "passed", "SKIPPED": "passed", "FAILURE": "failed", "TIMED_OUT": "failed",
                         "CANCELLED": "failed", "ACTION_REQUIRED": "failed", "STARTUP_FAILURE": "failed", "STALE": "failed"}.get(conclusion)
             name, link, at, job = _s(node.get("name")), _s(node.get("detailsUrl"), 500), _s(node.get("completedAt") or node.get("startedAt"), 40), _num(node.get("databaseId"))
+            suite = node.get("checkSuite") if isinstance(node.get("checkSuite"), dict) else {}
+            app = _s((suite.get("app") or {}).get("slug") if isinstance(suite.get("app"), dict) else "", 100)
+            run = suite.get("workflowRun") if isinstance(suite.get("workflowRun"), dict) else {}
+            workflow = _s((run.get("workflow") or {}).get("name") if isinstance(run.get("workflow"), dict) else "", 100)
+            key = f"{app}:{workflow}:{name}"  # the same check across pushes and re-runs; two of one name in two workflows differ
         if name and word:
-            checks.append({"name": name, "state": word, "at": at, "link": link if link.startswith("https://") else "", **({"job": job} if job else {})})
+            keys[key] = keys.get(key, 0) + 1
+            if keys[key] > 1:
+                key = f"{key}#{keys[key]}"
+            checks.append({"name": name, "key": key, "state": word, "at": at, "link": link if link.startswith("https://") else "",
+                           **({"workflow": workflow} if workflow else {}), **({"job": job} if job else {})})
     comments = []
     for thread in _nodes(pr.get("reviewThreads")):
         for c in _nodes(thread.get("comments")):
@@ -519,18 +617,32 @@ def apply(rec: dict, got: dict, login: str) -> list:
             return True
         return False
 
-    old_checks = {c["name"]: c for c in rec.get("checks") or [] if isinstance(c, dict) and c.get("name")}
+    olds = [c for c in rec.get("checks") or [] if isinstance(c, dict) and c.get("name")]
+    old_checks = {c["key"]: c for c in olds if c.get("key")}
+    by_name = {}
+    for c in olds:
+        if not c.get("key"):  # a record from before checks had keys: matched by name while that name is unique
+            by_name.setdefault(c["name"], []).append(c)
     checks = []
     for c in got["checks"]:
-        before = old_checks.get(c["name"]) or {}
+        before = old_checks.get(c["key"])
+        if before is None:
+            same = by_name.get(c["name"]) or []
+            before = same[0] if len(same) == 1 else {}
         mark = c.get("job") or c["at"] or got["head"][:12]
+        failed_before = before.get("state") == "failed" or bool(before.get("failed_since"))  # failed since it last passed, through running
         if c["state"] == "failed":
-            if before.get("state") == "failed" and before.get("log"):
+            c["failed_since"] = before.get("failed_since") or now_iso()
+            if before.get("state") == "failed" and before.get("log") and before.get("job") == c.get("job"):
                 c["log"] = before["log"]
-            if before.get("state") != "failed":
-                add(f"check-failed:{c['name']}:{mark}", "check-failed", f"A check failed: {c['name']}", "hub")
-        elif c["state"] == "passed" and before.get("state") == "failed":
-            add(f"check-passed:{c['name']}:{mark}", "check-passed", f"A check passed after failing: {c['name']}", "hub")
+            if before.get("state") != "failed" or before.get("job") != c.get("job"):
+                c["_new_failure"] = True
+                add(f"check-failed:{c['key']}:{mark}", "check-failed", f"A check failed: {c['name']}", "hub")
+        elif c["state"] == "running":
+            if failed_before:
+                c["failed_since"] = before.get("failed_since") or now_iso()
+        elif c["state"] == "passed" and failed_before:
+            add(f"check-passed:{c['key']}:{mark}", "check-passed", f"A check passed after failing: {c['name']}", "hub")
         checks.append(c)
     known = {c.get("id") for c in rec.get("comments") or [] if isinstance(c, dict)}
     for c in got["comments"]:
@@ -580,13 +692,10 @@ def waits_of(rec: dict, login: str = "") -> dict:
             latest[str(r.get("by")).lower()] = r["state"]
     open_comments = [c for c in rec.get("comments") or [] if c.get("open") and _mine(c.get("by", ""), login) != "you"
                      and (c.get("file") or (c.get("at") or "") > (rec.get("pushed") or ""))]
-    last = (rec.get("requests") or [None])[-1]
     if state == "merged":
         now = ("merged", "Merged")
     elif state == "closed":
         now = ("closed", "Closed without merging")
-    elif last and last.get("head") == rec.get("head") and time.time() - (last.get("at") or 0) < 6 * 3600 and last.get("kind") != "review":
-        now = ("agent", {"fix": "an agent fixes a check", "comments": "an agent addresses the comments", "conflicts": "an agent resolves the conflict"}.get(last.get("kind"), "an agent works on it"))
     elif rec.get("draft"):
         now = ("draft", "Draft")
     elif failed:
@@ -607,6 +716,34 @@ def waits_of(rec: dict, login: str = "") -> dict:
     return {"for": now[0], "why": now[1], "since": since}
 
 
+AGENT_WORDS = {"fix": "an agent fixes a check", "comments": "an agent addresses the comments", "conflicts": "an agent resolves the conflict"}
+
+
+def waits_now(rec: dict) -> dict:
+    """What it waits for, as the pages show it: an agent while the session a request went to really works on it (the
+    hub's own reading of that session), else what GitHub's answer says (waits_of)."""
+    base = rec.get("waits") or {}
+    last = (rec.get("requests") or [None])[-1]
+    if (rec.get("state") == "open" and isinstance(last, dict) and last.get("kind") in AGENT_WORDS and last.get("session")
+            and last.get("state") in ("sent", "queued", "started-new") and last.get("head") == rec.get("head")
+            and _session_state(last["session"]) in ("working", "needs")):
+        return {"for": "agent", "why": AGENT_WORDS[last["kind"]], "since": last.get("at") or time.time()}
+    return base
+
+
+def _session_state(sid: str) -> str:
+    """The session's state as the hub last read it for /api/state (fresh within 30 s), else the hooks' last word."""
+    held = _states.get(sid)
+    if held and time.time() - held[1] < 30:
+        return held[0]
+    with contextlib.suppress(Exception):
+        import hub_status
+        event = hub_status.read_event(sid)
+        if time.time() - float(event.get("at") or 0) < 15 * 60 and f"hub-{sid}" in hub.tmux_sessions():
+            return str(event.get("state") or "")
+    return ""
+
+
 def useful_lines(text: str) -> str:
     """The part of a failed check's log worth reading: around its last error, at most LOG_LINES lines."""
     lines = []
@@ -623,82 +760,126 @@ def useful_lines(text: str) -> str:
     return "\n".join(lines[max(0, end - LOG_LINES):end])
 
 
-def fetch_logs(rec: dict, names: list):
-    """Only for a check that has just failed: its useful lines, bounded in size and time. A log that can't be had is
-    left out; the check still says failed."""
-    for c in rec.get("checks") or []:
-        if c.get("name") in names and c.get("state") == "failed" and c.get("job") and not c.get("log"):
-            said, out, _ = run_gh(["run", "view", "--job", str(int(c["job"])), "--log-failed", "-R", f"{rec['owner']}/{rec['repo']}"]
-                                  + (["--hostname", rec["host"]] if rec.get("host") != "github.com" else []), LOG_TIMEOUT)
-            if said == "ok" and out.strip():
-                c["log"] = useful_lines(out)
+def fetch_log(host: str, owner: str, repo: str, job: int) -> str:
+    """A check that has just failed: its useful lines, bounded in size and time; "" when it can't be had (the check still
+    says failed). A gh call: never under the lock."""
+    said, out, _ = run_gh(["run", "view", "--job", str(int(job)), "--log-failed", "-R", f"{owner}/{repo}"]
+                          + (["--hostname", host] if host != "github.com" else []), LOG_TIMEOUT)
+    return useful_lines(out) if said == "ok" and out.strip() else ""
 
 
-def _status(said: str, text: str = "") -> dict:
+def _hosts() -> dict:
     held = read_json(LOOP, {}) or {}
-    held.update(said=said, at=time.time(), fix=FIX.get(said, ""), text=text)
-    if said == "ok":
-        held["failures"] = 0
-    else:
-        held["failures"] = int(held.get("failures") or 0) + 1
-    write_json(LOOP, held)
-    return held
+    hosts = held.get("hosts") if isinstance(held.get("hosts"), dict) else {}
+    if not hosts and held.get("said"):  # the loop's file from before hosts were apart: it was github.com's
+        hosts = {"github.com": {k: held.get(k) for k in ("said", "at", "fix", "text", "failures", "asked")}}
+    return {h: v for h, v in hosts.items() if isinstance(v, dict)}
 
 
-def asked_now(recs: list) -> dict:
-    """One pass: every open tracker asked about in as few requests as there are hosts (PER_REQUEST each). Returns the
-    pings to make, per project."""
-    by_host, news = {}, {}
-    for rec in recs:
-        by_host.setdefault(rec["host"], []).append(rec)
-    said_all = "ok"
-    for host, group in by_host.items():
-        for start in range(0, len(group), PER_REQUEST):
-            part = group[start:start + PER_REQUEST]
-            query, args = query_for(part)
-            said, out, err = run_gh(["api", "graphql", *(["--hostname", host] if host != "github.com" else []), "-f", f"query={query}", *args], GH_TIMEOUT)
-            asked = time.time()
-            data = None
-            if said == "ok":
-                try:
-                    data = json.loads(out)
-                except ValueError:
-                    data = None
-                if not isinstance(data, dict) or not isinstance(data.get("data"), dict):
-                    said, data = "offline", None  # an answer that can't be read changes `said`, never `state`
-            login = _login((data or {}).get("data", {}).get("viewer")) if data else ""
-            with _lock:
-                for n, rec in enumerate(part):
-                    fresh = record(rec["id"]) or rec
-                    fresh["asked_at"] = asked
-                    if data is None:
-                        fresh["said"] = said
-                        save(fresh)
-                        continue
-                    node = data["data"].get(f"p{n}")
-                    pr = node.get("pullRequest") if isinstance(node, dict) else None
-                    if not isinstance(pr, dict):
-                        fresh["said"] = "not-found"
-                        save(fresh)
-                        continue
-                    before = {c["name"] for c in fresh.get("checks") or [] if c.get("state") == "failed"}
-                    added = apply(fresh, read_pr(pr), login)
-                    newly = [c["name"] for c in fresh["checks"] if c["state"] == "failed" and c["name"] not in before]
-                    if newly:
-                        fetch_logs(fresh, newly[:3])
-                    if login:
-                        fresh["login"] = login
+def host_status(host: str) -> dict:
+    return _hosts().get(host) or {}
+
+
+def _status(host: str, said: str, text: str = "") -> dict:
+    """What gh said for one host, and its own backoff: one host signed out or unreachable slows and marks only its own."""
+    with _lock:
+        hosts = _hosts()
+        mine = dict(hosts.get(host) or {})
+        mine.update(said=said, at=time.time(), fix=FIX.get(said, ""), text=text)
+        mine["failures"] = 0 if said == "ok" else int(mine.get("failures") or 0) + 1
+        hosts[host] = mine
+        write_json(LOOP, {"hosts": hosts})
+    return mine
+
+
+def _asked(host: str):
+    with _lock:
+        hosts = _hosts()
+        hosts.setdefault(host, {})["asked"] = time.time()
+        write_json(LOOP, {"hosts": hosts})
+
+
+def _errors_of(data: dict) -> dict:
+    """GraphQL errors by alias: {"p3": "NOT_FOUND"}."""
+    out = {}
+    for e in data.get("errors") or [] if isinstance(data.get("errors"), list) else []:
+        path = e.get("path") if isinstance(e, dict) else None
+        if isinstance(path, list) and path and isinstance(path[0], str):
+            out.setdefault(path[0], str(e.get("type") or "ERROR")[:40])
+    return out
+
+
+def asked_now(host: str, recs: list):
+    """One host's open trackers asked about, PER_REQUEST to a request. No lock is held while gh runs: a request
+    thread reading the records never waits on GitHub. The pings are made after, from the events not yet told."""
+    for start in range(0, len(recs), PER_REQUEST):
+        part = recs[start:start + PER_REQUEST]
+        query, args = query_for(part)
+        said, out, err = run_gh(["api", "graphql", *(["--hostname", host] if host != "github.com" else []), "-f", f"query={query}", *args], GH_TIMEOUT)
+        asked = time.time()
+        data = None
+        if said == "ok":
+            try:
+                data = json.loads(out)
+            except ValueError:
+                data = None
+            if not isinstance(data, dict) or not isinstance(data.get("data"), dict):
+                said, data = "offline", None  # an answer that can't be read changes `said`, never `state`
+        login = _login((data or {}).get("data", {}).get("viewer")) if data else ""
+        errors = _errors_of(data) if data else {}
+        logs = []
+        with _lock:
+            for n, rec in enumerate(part):
+                fresh = record(rec["id"]) or rec
+                fresh["asked_at"] = asked
+                if data is None:
+                    fresh["said"] = said
                     save(fresh)
-                    for e in added:
-                        if e["_ping"]:
-                            news.setdefault(fresh.get("project") or "", []).append((fresh, e))
-                    record_events(fresh, added)
-            said_all = said if said != "ok" else said_all
-            if data is None:
-                _status(said, err[:300])
-    if said_all == "ok" and by_host:
-        _status("ok")
-    return news
+                    continue
+                node = data["data"].get(f"p{n}")
+                pr = node.get("pullRequest") if isinstance(node, dict) else None
+                if not isinstance(pr, dict):
+                    # Not found only when GitHub says so; no access (SSO, a private repository) or a partial answer keeps it open
+                    fresh["said"] = "not-found" if errors.get(f"p{n}") == "NOT_FOUND" or (isinstance(node, dict) and f"p{n}" not in errors) else "no-access"
+                    save(fresh)
+                    continue
+                first = not fresh.get("answered_at")
+                got = read_pr(pr)
+                added = apply(fresh, got, login)
+                if login:
+                    fresh["login"] = login
+                if first:
+                    _first_answer(fresh, got, login)
+                fresh_logs = [(c["key"], c["job"]) for c in fresh["checks"] if c.pop("_new_failure", None) and c.get("job") and not c.get("log")]
+                save(fresh)
+                record_events(fresh, added)
+                if fresh_logs and not fresh.get("stopped"):
+                    logs.append((fresh["id"], fresh["host"], fresh["owner"], fresh["repo"], fresh_logs[:3]))
+        for rid, h, owner, repo, jobs in logs:  # gh again: outside the lock
+            got_logs = {key: fetch_log(h, owner, repo, job) for key, job in jobs}
+            with _lock:
+                fresh = record(rid)
+                if not fresh:
+                    continue
+                for c in fresh.get("checks") or []:
+                    if got_logs.get(c.get("key")) and c.get("state") == "failed" and not c.get("log") and any(c.get("job") == j for k, j in jobs if k == c.get("key")):
+                        c["log"] = got_logs[c["key"]]
+                save(fresh)
+        _status(host, said, "" if said == "ok" else err[:300])
+        if said != "ok":
+            return
+
+
+def _first_answer(rec: dict, got: dict, login: str):
+    """The first answer for a tracker a transcript started: one someone else opened (the session only looked at it, and
+    Claude Code linked it) is set aside; one the person opened is evidence that it was opened."""
+    if rec.get("found") in ("transcript", "command") and login and got.get("author") and got["author"].lower() != login.lower():
+        rec["stopped"] = time.time()
+        rec["not_yours"] = got["author"]
+        event(rec, "not-yours", "not-yours", f"Opened by {got['author']}, not by you: the session only looked at it, so the hub doesn't follow it", "hub", told=False)
+        return
+    if rec.get("found") in ("transcript", "command"):
+        evidence(rec, "pr-opened", "hub", more={"found": rec.get("found")})
 
 
 def record_events(rec: dict, added: list):
@@ -733,18 +914,40 @@ def ping_words(items: list) -> str:
     return "; ".join(parts)
 
 
+def untold() -> dict:
+    """Every event that should ping and hasn't yet, by project: also those a pass saved before the hub stopped. Older
+    than PING_AGE: marked untold without a ping."""
+    news = {}
+    for rec in records():
+        for e in rec.get("events") or []:
+            if "told" not in e and e.get("kind") in PINGED and e.get("by") != "you":
+                news.setdefault(rec.get("project") or "", []).append((rec, e))
+    return news
+
+
+def notify_script(project: str):
+    """(store, notify.sh) a ping goes through: the project's store, else for a pull request of no project the hub's own
+    home store; (None, None) when there is none."""
+    name = project or (hub.home_store() if hasattr(hub, "home_store") else None)
+    store = STORES / name if name and hub.NAME.match(name) else None
+    script = store / "notify.sh" if store else None
+    if script and script.is_file() and os.access(script, os.X_OK):
+        return store, script
+    return None, None
+
+
 def ping(news: dict):
-    """One call per project store for everything that arrived in this pass, as the Dream Catcher calls its own."""
+    """One call per store for everything that arrived together, as the Dream Catcher calls its own. An event is marked
+    told whether or not a store could take it, so nothing pings twice."""
     for project, items in news.items():
-        if not items:
-            continue
-        store = STORES / project if project and hub.NAME.match(project) else None
-        script = store / "notify.sh" if store else None
+        recent = [(r, e) for r, e in items if time.time() - float(e.get("at") or 0) < PING_AGE]
+        store, script = notify_script(project)
         told = False
-        if script and script.is_file() and os.access(script, os.X_OK):
+        if recent and script:
             try:
                 import hub_kit
-                subprocess.run([str(script), f"Pull request · {project}", ping_words(items)], env=hub_kit.kit_env(store), capture_output=True, timeout=20)
+                subprocess.run([str(script), f"Pull request · {project}" if project else "Pull request", ping_words(recent)],
+                               env=hub_kit.kit_env(store), capture_output=True, timeout=20)
                 told = True
             except (OSError, subprocess.TimeoutExpired):
                 pass
@@ -755,7 +958,7 @@ def ping(news: dict):
                     continue
                 for row in fresh.get("events") or []:
                     if row.get("id") == e["id"] and "told" not in row:
-                        row["told"] = told
+                        row["told"] = told and (rec, e) in recent
                 save(fresh)
 
 
@@ -765,46 +968,50 @@ def open_ones() -> list:
     return [r for r in records() if r.get("state") == "open" and not r.get("stopped")]
 
 
-def due(now: float = None) -> bool:
+def due(host: str = "github.com", now: float = None) -> bool:
+    """Whether one host is asked now: every minute while something moved lately, every five when quiet, and after
+    errors on that host 2, 4, 8 ... minutes, MOST_BACKOFF at most."""
     now = now or time.time()
-    held = read_json(LOOP, {}) or {}
+    held = host_status(host)
     last = held.get("asked") or 0
     failures = int(held.get("failures") or 0)
     if failures:
         every = min(MOST_BACKOFF, BUSY_EVERY * (2 ** min(failures, 6)))
     else:
-        moved = max([0] + [e.get("at") or 0 for r in open_ones() for e in r.get("events") or []] + [r.get("first_seen") or 0 for r in open_ones()])
+        mine = [r for r in open_ones() if r.get("host") == host]
+        moved = max([0] + [e.get("at") or 0 for r in mine for e in r.get("events") or []] + [r.get("first_seen") or 0 for r in mine])
         every = BUSY_EVERY if now - moved < LATELY else QUIET_EVERY
     return now - last >= every
 
 
 def tick(now: float = None):
-    """One pass of the loop: the transcripts, then GitHub when due or asked, then the pings."""
+    """One pass of the loop: the transcripts, then GitHub for each host that is due or asked, then the pings."""
     if not on():
         return
     discover()
     with _lock:
         forced = set(_force)
         _force.clear()
-    asking = [r for r in open_ones()]
+    asking = open_ones()
     if forced:
         asking += [r for r in records() if r["id"] in forced and r not in asking and not r.get("stopped")]
-    if not asking:
-        return
-    if not forced and not due(now):
-        return
-    held = read_json(LOOP, {}) or {}
-    held["asked"] = time.time()
-    write_json(LOOP, held)
-    if not gh_bin():
-        with _lock:
-            for rec in asking:
-                fresh = record(rec["id"]) or rec
-                fresh.update(said="no-gh", asked_at=time.time())
-                save(fresh)
-        _status("no-gh")
-        return
-    ping(asked_now(asking))
+    by_host = {}
+    for rec in asking:
+        by_host.setdefault(rec["host"], []).append(rec)
+    for host, recs in by_host.items():
+        if not any(r["id"] in forced for r in recs) and not due(host, now):
+            continue
+        _asked(host)
+        if not gh_bin():
+            with _lock:
+                for rec in recs:
+                    fresh = record(rec["id"]) or rec
+                    fresh.update(said="no-gh", asked_at=time.time())
+                    save(fresh)
+            _status(host, "no-gh")
+            continue
+        asked_now(host, recs)
+    ping(untold())
 
 
 def _loop():
@@ -848,30 +1055,43 @@ def running() -> bool:
 
 def row_of(rec: dict) -> dict:
     return {"id": rec["id"], "number": rec["number"], "title": rec.get("title") or "", "project": rec.get("project"), "role": rec.get("role"),
-            "state": rec.get("state"), "draft": bool(rec.get("draft")), "waits": rec.get("waits") or {}, "said": rec.get("said") or "not-checked",
+            "state": rec.get("state"), "draft": bool(rec.get("draft")), "waits": waits_now(rec), "said": rec.get("said") or "not-checked",
             "answered_at": rec.get("answered_at"), "sessions": list(rec.get("sessions") or []), "stopped": rec.get("stopped"),
             "owner": rec.get("owner"), "repo": rec.get("repo"), "host": rec.get("host")}
+
+
+def gh_of(host: str, following: int = 0) -> dict:
+    """What gh said for one host: {said, at, fix, text}."""
+    held = host_status(host)
+    said = "no-gh" if not gh_bin() else held.get("said") or ("not-checked" if following else "ok")
+    return {"said": said, "at": held.get("at"), "fix": FIX.get(said, ""), "text": held.get("text") or ""}
 
 
 def listed(project: str = "") -> dict:
     rows = [r for r in records() if not project or r.get("project") == project]
     live = [r for r in rows if r.get("state") == "open" and not r.get("stopped") and r.get("said") != "not-found"]
     rest = [r for r in rows if r not in live]
-    live.sort(key=lambda r: (0 if (r.get("waits") or {}).get("for") == "you" else 1, (r.get("waits") or {}).get("since") or r.get("first_seen") or 0))
+    shown = {r["id"]: waits_now(r) for r in live}
+    live.sort(key=lambda r: (0 if shown[r["id"]].get("for") == "you" else 1, shown[r["id"]].get("since") or r.get("first_seen") or 0))
     rest.sort(key=lambda r: r.get("ended_at") or r.get("stopped") or r.get("answered_at") or r.get("first_seen") or 0, reverse=True)
-    held = read_json(LOOP, {}) or {}
-    said = held.get("said") or ("not-checked" if live else "ok")
-    if not gh_bin():
-        said = "no-gh"
+    counts = {}
+    for r in live:
+        counts[r["host"]] = counts.get(r["host"], 0) + 1
+    hosts = {h: {**gh_of(h, n), "following": n} for h, n in counts.items()}
+    order = ["no-gh", "signed-out", "no-access", "offline", "not-checked", "ok"]
+    top = min(hosts.values(), key=lambda g: order.index(g["said"]) if g["said"] in order else 0) if hosts else gh_of("github.com")
     return {"open": [row_of(r) for r in live], "history": [row_of(r) for r in rest[:500]],
-            "waiting": sum(1 for r in live if (r.get("waits") or {}).get("for") == "you"),
-            "gh": {"said": said, "at": held.get("at"), "fix": FIX.get(said, ""), "text": held.get("text") or "", "following": len(live)}}
+            "waiting": sum(1 for r in live if shown[r["id"]].get("for") == "you"),
+            "gh": {**{k: top[k] for k in ("said", "at", "fix", "text")}, "following": len(live), "hosts": hosts}}
 
 
 def state_part(sessions: list) -> dict:
     """For /api/state, from memory only (a poll never starts gh): each session row's `prs`, and the counts."""
     if not on():
         return {}
+    for row in sessions:  # the hub's own reading of each session, for waits_now: an agent works only while its session does
+        if row.get("id"):
+            _states[row["id"]] = (str(row.get("state") or ""), time.time())
     recs = [r for r in records() if r.get("state") == "open" and not r.get("stopped")]
     by_session = {}
     for rec in records():
@@ -882,7 +1102,7 @@ def state_part(sessions: list) -> dict:
     for row in sessions:
         if row.get("id") in by_session:
             row["prs"] = by_session[row["id"]]
-    return {"prs": {"waiting": sum(1 for r in recs if (r.get("waits") or {}).get("for") == "you" and r.get("said") != "not-found"), "open": len(recs)}}
+    return {"prs": {"waiting": sum(1 for r in recs if waits_now(r).get("for") == "you" and r.get("said") != "not-found"), "open": len(recs)}}
 
 
 def health_row():
@@ -890,8 +1110,12 @@ def health_row():
     something is and gh is missing or signed out. Nothing while the switch is off."""
     if not on():
         return None
-    following = bool(open_ones())
-    held = read_json(LOOP, {}) or {}
+    ones = open_ones()
+    following = bool(ones)
+    hosts = sorted({r["host"] for r in ones}) or ["github.com"]
+    order = ["signed-out", "offline", "no-access", "ok"]
+    worst = min(hosts, key=lambda h: order.index(host_status(h).get("said")) if host_status(h).get("said") in order else len(order))
+    held = {**host_status(worst), "host": worst}
     if not gh_bin():
         if not following:
             return {"name": "GitHub command line", "ok": None, "text": "Not found. Needed only to follow pull requests, and none is followed.", "fix": ""}
@@ -899,7 +1123,9 @@ def health_row():
     if held.get("said") == "signed-out":
         if not following:
             return {"name": "GitHub command line", "ok": None, "text": "Not signed in. Needed only to follow pull requests, and none is followed.", "fix": ""}
-        return {"name": "GitHub command line", "ok": False, "text": "Not signed in, so the pull requests you follow can't be checked.", "fix": FIX["signed-out"]}
+        where = "" if held["host"] == "github.com" else f" to {held['host']}"
+        return {"name": "GitHub command line", "ok": False, "text": f"Not signed in{where}, so the pull requests you follow there can't be checked.",
+                "fix": FIX["signed-out"] + ("" if held["host"] == "github.com" else f" --hostname {held['host']}")}
     if held.get("said") == "offline" and following:
         return {"name": "GitHub command line", "ok": None, "text": f"GitHub couldn't be reached at {time.strftime('%H:%M', time.localtime(held.get('at') or time.time()))}. The last known status shows meanwhile.", "fix": ""}
     return {"name": "GitHub command line", "ok": True if following and held.get("said") == "ok" else None,
@@ -922,6 +1148,28 @@ def _busy(sid: str) -> str:
         return "typed" if hub.typed_now(target) else ""
     except Exception:
         return ""
+
+
+def _claude_here(sid: str) -> bool:
+    """Claude Code is what runs in the session's pane, as the hub tells it for /api/state: Claude's own status file for
+    a process under the pane (hub_data.claude_info). A pane Claude left for its shell is not a place to paste."""
+    try:
+        out = hub.tmux("list-panes", "-t", f"=hub-{sid}", "-F", "#{pane_pid}").stdout.split()
+        pane = int(out[0]) if out and out[0].isdigit() else 0
+        if not pane:
+            return False
+        import hub_status
+        return hub.claude_info(pane, hub_status.processes()) is not None
+    except Exception:
+        return False
+
+
+def _ready_now(sid: str) -> bool:
+    """Claude runs there, its input shows, and nothing works or sits typed in it."""
+    if not _alive(sid) or not _claude_here(sid):
+        return False
+    screen = hub.pane_of(f"hub-{sid}") if PASTE is None else "❯"
+    return "❯" in screen and not _busy(sid)
 
 
 def _meta(sid: str):
@@ -968,7 +1216,21 @@ def _can_wake(rec: dict, meta: dict) -> str:
 
 
 def target(rec: dict, kind: str) -> dict:
-    """Who a request would reach, and how, worked out before the person sends: {how, session, role, name, open, busy, text}."""
+    """Who a request would reach, and how, worked out before the person sends: {how, session, role, name, open, busy,
+    can_send, text}. can_send false: nothing can be sent now, and text says why (the page shows it before any press)."""
+    out = _target(rec, kind)
+    out.setdefault("can_send", True)
+    if out["can_send"] and out["how"] in ("new-role", "new-session", "reviewer") and not rec.get("project"):
+        out = {"how": "none", "session": None, "open": False, "busy": "", "can_send": False,
+               "text": "Nothing can be sent for it: it belongs to no project here, so there's no folder to start a session in."}
+    if out["can_send"] and rec.get("stopped"):
+        out = {**out, "can_send": False, "text": "You stopped tracking it. Follow it again to send a request."}
+    if out["can_send"] and rec.get("state") != "open":
+        out = {**out, "can_send": False, "text": "It is " + ("merged" if rec.get("state") == "merged" else "closed") + ": nothing more goes to an agent for it."}
+    return out
+
+
+def _target(rec: dict, kind: str) -> dict:
     if kind == "review":
         return {"how": "reviewer", "session": None, "role": "reviewer", "name": "Reviewer", "open": False, "busy": "",
                 "text": "To a new Reviewer, on the branch. It reports to you and posts nothing on GitHub."}
@@ -979,21 +1241,31 @@ def target(rec: dict, kind: str) -> dict:
                 "text": "To a new session on the branch. The session that made it is gone from the hub. The new one gets the brief, the diff and this pull request's history."}
     title = str(meta.get("title") or sid)
     alive = _alive(sid)
-    busy = _busy(sid) if alive else ""
+    claude = alive and _claude_here(sid)
+    busy = _busy(sid) if claude else ""
     closed_why = "" if alive else _resumable(meta)
-    wait = " The session is busy: your request waits its turn, next in line." if busy else ""
+    wait = " The session is busy: your request waits its turn, next in line." if busy == "working" else ""
     if rec.get("run") and meta.get("orch"):
         name = _role_name(rec.get("role") or "", sid)
         why = _can_wake(rec, meta) or closed_why
         if not why:
-            return {"how": "orchestrator", "session": sid, "role": rec.get("role"), "name": name, "open": alive, "busy": busy,
+            if alive and not claude:
+                return {"how": "orchestrator", "session": sid, "role": rec.get("role"), "name": name, "open": True, "busy": "", "claude": False,
+                        "text": f"To the {name} that built this, through the orchestrator of '{title}'. Claude isn't running in that session now: "
+                                "your request is kept for the orchestrator and handed to it when the session starts again."}
+            return {"how": "orchestrator", "session": sid, "role": rec.get("role"), "name": name, "open": alive, "busy": busy, "claude": claude,
                     "text": f"To the {name} that built this, through the orchestrator of '{title}'." + (wait if alive else " The session is closed; it will be resumed.")}
         return {"how": "new-role", "session": None, "role": rec.get("role"), "name": name, "open": False, "busy": "",
                 "text": f"To a new {name}, on the branch. The {name} that built this can't be woken: {why}. The new one gets the brief, the diff and this pull request's history."}
+    if alive and not claude:
+        return {"how": "session", "session": sid, "open": True, "busy": "", "claude": False, "can_send": False,
+                "text": f"Claude isn't running in '{title}' now: its window shows a shell. Close the session in the hub, then send again: it will be resumed."}
     if alive:
-        return {"how": "session", "session": sid, "open": True, "busy": busy, "text": f"To the session that made it, '{title}'." + wait}
+        typed = " Something is typed in it: send or clear it there first." if busy == "typed" else ""
+        return {"how": "session", "session": sid, "open": True, "busy": busy, "claude": True, "can_send": busy != "typed",
+                "text": f"To the session that made it, '{title}'." + wait + typed}
     if not closed_why:
-        return {"how": "session", "session": sid, "open": False, "busy": "", "text": f"To the session that made it, '{title}'. It is closed; it will be resumed."}
+        return {"how": "session", "session": sid, "open": False, "busy": "", "text": f"To the session that made it, '{title}'. It is closed; it will be resumed, and your request goes once Claude is ready."}
     return {"how": "new-session", "session": None, "open": False, "busy": "",
             "text": f"To a new session on the branch. The session that made it can't be resumed: {closed_why}. The new one gets the brief, the diff and this pull request's history."}
 
@@ -1118,9 +1390,10 @@ def _kind_and_ticks(rec: dict, body, for_send: bool):
     return kind, ticked
 
 
-def ask_settings(sid: str, base_path: str) -> str:
+def ask_settings(sid: str, base_path: str, rid: str = None) -> str:
     """The --settings of a session a request started or resumed: its own settings, plus ask rules before it merges,
-    force-pushes or speaks on GitHub, leave to read what a request attached, and no writes to the tracker's files."""
+    force-pushes or speaks on GitHub, leave to read what requests for that one pull request attached (`rid`; none
+    without it), and no writes to the tracker's files."""
     base = read_json(base_path, {}) or {}
     perms = dict(base.get("permissions") or {})
     ask = list(perms.get("ask") or [])
@@ -1130,7 +1403,8 @@ def ask_settings(sid: str, base_path: str) -> str:
     allow = list(perms.get("allow") or [])
     deny = list(perms.get("deny") or [])
     for folder in dict.fromkeys((str(STATE), os.path.realpath(STATE))):
-        allow.append(f"Read(/{folder}/prs/attach/**)")
+        if rid and rid.count("/") == 3:
+            allow.append(f"Read(/{folder}/prs/attach/{path_of(rid).stem}/**)")
         deny += [f"Edit(/{folder}/prs/*.json)", f"Edit(/{folder}/prs/settings/**)", f"Edit(/{folder}/prs/attach/**)"]
     held = {**base, "permissions": {**perms, "ask": ask, "allow": list(dict.fromkeys(allow)), "deny": list(dict.fromkeys(deny))}}
     path = SETTINGS / f"{sid}.json"
@@ -1140,11 +1414,18 @@ def ask_settings(sid: str, base_path: str) -> str:
 
 # Asked before it runs, in a session a request started or resumed. Claude Code matches a Bash rule against each command
 # of a chain; what these can't catch (another spelling, a script, a mode that skips permissions) is in the README.
-ASK_RULES = ["Bash(gh pr merge)", "Bash(gh pr merge *)", "Bash(gh pr comment)", "Bash(gh pr comment *)", "Bash(gh pr review)", "Bash(gh pr review *)",
+ASK_RULES = [*(f"Bash(gh pr {verb}{tail})" for verb in ("merge", "comment", "review", "close", "edit", "ready", "reopen") for tail in ("", " *")),
+             *(f"Bash(gh issue {verb}{tail})" for verb in ("comment", "close", "edit", "create") for tail in ("", " *")),
+             "Bash(gh api *)",
+             # a forced push, wherever its flag stands, also after git's own options (git -C <dir> push …)
              "Bash(git push --force)", "Bash(git push --force *)", "Bash(git push -f)", "Bash(git push -f *)",
-             "Bash(git push --force-with-lease)", "Bash(git push --force-with-lease *)", "Bash(git push * --force)", "Bash(git push * --force *)",
-             "Bash(git push * -f)", "Bash(git push * -f *)", "Bash(git push * --force-with-lease*)", "Bash(git push --force-with-lease=*)",
-             "Bash(git push *+*)", "Bash(gh api *)"]
+             "Bash(git push --force-with-lease)", "Bash(git push --force-with-lease *)", "Bash(git push --force-with-lease=*)",
+             "Bash(git push * --force)", "Bash(git push * --force *)", "Bash(git push * -f)", "Bash(git push * -f *)", "Bash(git push * --force-with-lease*)",
+             "Bash(git * push *--force*)", "Bash(git * push * -f)", "Bash(git * push * -f *)", "Bash(git * push -f *)",
+             # a + refspec (forced), a refspec naming where it goes (src:dst, another branch than its own), main or master.
+             # ":**", not ":*": Claude Code reads a rule ending in ":*" as its older prefix form, which matched nothing here.
+             "Bash(git push *+*)", "Bash(git push *:**)", "Bash(git * push *+*)", "Bash(git * push *:**)",
+             "Bash(git push * main)", "Bash(git push * master)", "Bash(git * push * main)", "Bash(git * push * master)"]
 
 
 def history_lines(rec: dict) -> str:
@@ -1158,7 +1439,7 @@ def _attach(rec: dict, kind: str, ticked: list):
     items = outside_items(rec, kind, ticked)
     if not items:
         return None
-    folder = ATTACH / rec["id"].replace("/", "__")
+    folder = ATTACH / path_of(rec["id"]).stem
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / f"{time.strftime('%Y%m%d-%H%M%S')}-{kind}-{secrets.token_hex(3)}.md"
     path.write_text(fence(items))
@@ -1173,7 +1454,7 @@ def _whole(rec: dict, text: str, attached, kind: str, to: dict) -> str:
         branch = rec.get("branch") if REF.match(rec.get("branch") or "") else ""
         more = [f"This is about pull request #{rec['number']} ({rec['url']})" + (f", branch {branch}" if branch else "") + "."]
         if branch and kind != "review":
-            more.append(f"Work on that branch: git fetch origin {branch}, then git switch {branch} here (or work detached and push with git push origin HEAD:{branch}).")
+            more.append(f"Work on that branch: git fetch origin {branch}, then git switch {branch} here, and push with a plain git push.")
         if rec.get("brief"):
             with contextlib.suppress(Exception):
                 import hub_brief
@@ -1199,58 +1480,95 @@ def _paste(sid: str, text: str):
     hub.paste_prompt(f"hub-{sid}", text, f"hub-pr-{sid}")
 
 
-def _when_ready(sid: str, then, seconds: float = 90):
-    """After a resume: once Claude's input is there and empty, do `then`. In a thread: a request never waits for it."""
-    def wait():
-        end = time.time() + seconds
-        while time.time() < end:
-            screen = hub.pane_of(f"hub-{sid}") if PASTE is None else "❯"
-            if "❯" in screen and not _busy(sid):
+def _set_request(rid: str, at: float, state: str, why: str = ""):
+    """A request's state once it is known: sent when it reached Claude, failed or queued with a true sentence."""
+    with _lock:
+        fresh = record(rid)
+        if not fresh:
+            return
+        for req in fresh.get("requests") or []:
+            if req.get("at") == at:
+                req["state"] = state
+                if why:
+                    req["why"] = why
+        save(fresh)
+
+
+def _deliver(rid: str, at: float, sid: str, give, fallback=None, wait: float = None):
+    """Give the words once Claude runs in the session and is ready for them, never into a shell. Within `wait` seconds
+    (a resume) it waits for that; past it, `fallback` (the orchestrator's queue) or the request fails, saying why."""
+    def run():
+        end = time.time() + (READY_WAIT if wait is None else wait)
+        while True:
+            if _ready_now(sid):
+                give()
+                _set_request(rid, at, "sent")
+                return
+            if time.time() >= end:
                 break
             time.sleep(0.5)
-        time.sleep(0.5 if PASTE is None else 0)
-        then()
-    threading.Thread(target=wait, daemon=True).start()
+        if fallback is not None:
+            fallback()
+            _set_request(rid, at, "queued", "Claude wasn't ready in the session, so it is kept for the orchestrator and handed to it when the session next starts.")
+        else:
+            _set_request(rid, at, "failed", "Claude wasn't running and ready in the session, so nothing was sent. Send it again once the session is open.")
+    if PASTE is not None:
+        run()
+    else:
+        threading.Thread(target=run, daemon=True).start()
 
 
 def send(rid: str, body: dict) -> dict:
-    """POST …/send: the person's press. The message goes to whom target() says; a busy session gets it next in line."""
+    """POST …/send: the person's press. The message goes to whom target() says. Words are pasted only where Claude Code
+    runs and is ready; a session being resumed gets them once it is, and the request says queued until then."""
     hub.the_person("pull request: send a request")
     rec = _rec(rid)
+    rid = rec["id"]
     kind, ticked = _kind_and_ticks(rec, body, for_send=True)
     text = body.get("text")
     if not isinstance(text, str) or not text.strip():
         raise Malformed("Write the message first.")
     if len(text) > MESSAGE_MOST:
         raise Refused(f"That message is over {MESSAGE_MOST} characters. Make it shorter.")
+    again = (rid, kind, text.strip(), tuple(ticked))
+    with _lock:
+        held = _recent.get(again)
+        if held and time.time() - held[0] < AGAIN:
+            return held[1]  # the same press twice: the first one's answer, nothing sent again
     to = target(rec, kind)
-    if to["how"] == "session" and to["open"] and to["busy"] == "typed":
-        raise Refused("Something is typed in that session. Send or clear it there first, then send this.")
+    if not to["can_send"]:
+        raise Refused(to["text"])
     attached = _attach(rec, kind, ticked)
     whole = _whole(rec, text, attached, kind, to)
-    state, session = "sent", to.get("session")
+    at = time.time()
+    state, session, later = "sent", to.get("session"), None
     if to["how"] == "orchestrator":
         import hub_orch
         o = hub_orch.find(STATE, session)
         wrapped = _wrapped(rec, whole)
-        if to["open"]:
-            hub_orch.tell(o, wrapped, kind="pr")
+        if to["open"] and to.get("claude"):
+            hub_orch.tell(o, wrapped, kind="pr")  # pasted when nothing is typed, else queued for its next hook
             state = "queued" if to["busy"] else "sent"
+        elif to["open"]:
+            hub_orch.queue_tell(o, wrapped, "pr")  # Claude left its pane: handed over when the session starts again
+            state = "queued"
         else:
-            hub.resume_session(session, ask=True)
-            _when_ready(session, lambda: hub_orch.tell(o, wrapped, kind="pr"))
+            hub.resume_session(session, ask=rid)
+            state = "queued"
+            later = lambda: _deliver(rid, at, session, lambda: hub_orch.tell(o, wrapped, kind="pr"), fallback=lambda: hub_orch.queue_tell(o, wrapped, "pr"))
     elif to["how"] == "session":
         if to["open"]:
-            threading.Thread(target=_paste, args=(session, whole), daemon=True).start() if PASTE is None else _paste(session, whole)
-            state = "queued" if to["busy"] else "sent"
+            state = "queued" if to["busy"] == "working" else "sent"
+            later = lambda: _deliver(rid, at, session, lambda: _paste(session, whole), wait=0) if to["busy"] != "working" else \
+                (_paste(session, whole) if PASTE is not None else threading.Thread(target=_paste, args=(session, whole), daemon=True).start())
         else:
-            hub.resume_session(session, ask=True)
-            _when_ready(session, lambda: _paste(session, whole))
+            hub.resume_session(session, ask=rid)
+            state = "queued"
+            later = lambda: _deliver(rid, at, session, lambda: _paste(session, whole))
     else:
         session, state = _start_new(rec, to, whole), "started-new"
         if session and session not in rec.get("sessions", []):
             rec.setdefault("sessions", []).append(session)
-    at = time.time()
     with _lock:
         fresh = record(rid) or rec
         fresh["sessions"] = list(dict.fromkeys((fresh.get("sessions") or []) + (rec.get("sessions") or [])))
@@ -1259,12 +1577,20 @@ def send(rid: str, body: dict) -> dict:
         words = {"fix": "You asked for the failing check to be fixed", "comments": f"You sent {len(ticked)} comment{'s' if len(ticked) != 1 else ''} to an agent",
                  "conflicts": "You asked for the conflict to be resolved", "review": "You asked a fresh Reviewer for a review"}[kind]
         event(fresh, f"request:{at:.3f}", "request", words + (" (next in line)" if state == "queued" else " (a new session)" if state == "started-new" else ""), "you", at=at, told=False)
-        fresh["waits"] = waits_of(fresh, fresh.get("login") or "")
         save(fresh)
+    if later:
+        later()
+    fresh = record(rid) or fresh
+    state = next((r["state"] for r in fresh.get("requests") or [] if r.get("at") == at), state)
     evidence(fresh, "pr-request", "person", text=text.strip(), more={"kind": kind, "how": to["how"], "state": state, "session": session})
     with contextlib.suppress(Exception):
         hub.record_action(fresh.get("project") or "", f"pull request: {kind}", f"{rid} → {session or 'new'} ({state})")
-    return {"ok": True, "state": state, "session": session, "to": to}
+    answer = {"ok": True, "state": state, "session": session, "to": to}
+    with _lock:
+        _recent[again] = (time.time(), answer)
+        for key in [k for k, v in _recent.items() if time.time() - v[0] > AGAIN]:
+            _recent.pop(key, None)
+    return answer
 
 
 def _start_new(rec: dict, to: dict, whole: str):
@@ -1284,11 +1610,11 @@ def _start_new(rec: dict, to: dict, whole: str):
         if role and hub_orch.available():
             start["role"] = role
     try:
-        made = hub.start_sessions(start, ask=True)
+        made = hub.start_sessions(start, ask=rec["id"])
     except Refused as refused:
         if "role" in start and ("role" in str(refused).lower()):
             start.pop("role")
-            made = hub.start_sessions(start, ask=True)
+            made = hub.start_sessions(start, ask=rec["id"])
         else:
             raise
     return (made.get("ids") or [None])[0]
@@ -1297,26 +1623,37 @@ def _start_new(rec: dict, to: dict, whole: str):
 # ── the person's other presses ──
 
 def follow_link(body: dict) -> dict:
-    """POST /api/prs {url}: follow one no agent opened."""
+    """POST /api/prs {url}: follow one no agent opened. A link in other letter case is the same pull request; one
+    followed already is never written over."""
     hub.the_person("pull request: follow one by its link")
     if not isinstance(body, dict) or not isinstance(body.get("url"), str):
         raise Malformed("Say the pull request's link.")
     parts = parse_url(body["url"])
     if not parts:
         raise Refused("That isn't a pull request's link.")
+    host = parts[0].lower()
+    if host not in allowed_hosts():
+        raise Refused(f"The hub follows pull requests on github.com and on the hosts gh is signed in to, and {host} is neither. "
+                      f"Sign gh in to it first: gh auth login --hostname {host}")
     rid = id_of(*parts)
+    known = record(rid)
+    project = None
+    if known is None:  # git, read only, before the lock: never while a request could wait on it
+        named = body.get("project")
+        project = named if isinstance(named, str) and hub.NAME.match(named) and (STORES / named / "ORG.md").exists() else project_of_url(*parts)
     with _lock:
         rec = record(rid)
         if rec is not None:
             if rec.get("stopped"):
                 rec["stopped"] = None
+                rec.pop("not_yours", None)
                 event(rec, f"follow:{time.time():.3f}", "follow", "You follow it again", "you", told=False)
                 save(rec)
-            with _lock:
-                _force.add(rid)
+            _force.add(rid)
             _wake.set()
             return {"ok": True, "id": rid, "known": True}
-        project = body.get("project") if isinstance(body.get("project"), str) and hub.NAME.match(body.get("project") or "") and (STORES / body["project"] / "ORG.md").exists() else project_of_url(*parts)
+        if path_of(rid).exists():
+            raise Refused("A record for that pull request is there but can't be read, so it was left as it is.")
         rec = blank(*parts, project, "link")
         event(rec, "seen", "seen", "You added it by its link; the hub follows it from now on", "you", told=False)
         save(rec)
@@ -1370,9 +1707,10 @@ def follow_again(rid: str) -> dict:
         rec = _rec(rid)
         if rec.get("stopped"):
             rec["stopped"] = None
+            rec.pop("not_yours", None)
             event(rec, f"follow:{time.time():.3f}", "follow", "You follow it again", "you", told=False)
             save(rec)
-            _force.add(rid)
+            _force.add(rec["id"])
     _wake.set()
     with contextlib.suppress(Exception):
         hub.record_action(rec.get("project") or "", "pull request: follow again", rid)
@@ -1426,8 +1764,12 @@ def view(rid: str) -> dict:
                           "closed": bool(meta.get("closed")), "folder": meta.get("folder") or meta.get("repo") or "", "worktree": bool(meta.get("isolate"))}
     elif sid:
         out["made_by"] = {"session": sid, "gone": True}
-    held = read_json(LOOP, {}) or {}
-    out["gh"] = {"said": held.get("said") or "not-checked", "at": held.get("at"), "fix": FIX.get(held.get("said") or "", "")}
+    out["gh"] = gh_of(rec["host"], 1)
+    out["waits"] = waits_now(rec)
+    store, _ = notify_script(rec.get("project") or "")
+    out["pings"] = {"to": store.name if store else None,
+                    "why": "" if store else ("Pings need a project: this pull request belongs to no project here, and the hub has no home project with a notify.sh."
+                                              if not rec.get("project") else "Its project's store has no notify.sh that can run, so nothing pings.")}
     return out
 
 
@@ -1445,6 +1787,7 @@ def route(method, parts, query, body):
     if len(parts) < 4:
         return None
     host, owner, repo, number = parts[:4]
+    host = host.lower()
     if not re.match(r"^[a-z0-9][a-z0-9.-]{0,100}$", host) or not re.match(r"^[A-Za-z0-9_.-]{1,100}$", owner) or not re.match(r"^[A-Za-z0-9_.-]{1,100}$", repo) or not re.match(r"^[0-9]{1,9}$", number):
         return None
     rid = id_of(host, owner, repo, int(number))
