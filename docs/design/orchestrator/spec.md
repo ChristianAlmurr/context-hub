@@ -250,6 +250,8 @@ One body (`.or-plan`), in three places [14]: Home's sheet, under the orchestrato
    - `.or-who`: mark 15 + name, 14/20 600. The name links to the role.
    - `.or-does`: one sentence in `--ink`; under it `dl.or-facts` (13/18, wraps, gap 2 16): "May touch" + folders ·
      "Done means" + words · in `--trouble` "Waits for you after 'Offer directions'" · "Its own worktree".
+     A step that stops only on a condition reads, in the same colour, "May wait for you after 'Try to break it', if
+     a finding is serious": the role's own condition, lower case after "if", no full stop [117].
      `dt` is `--faint`, `dd` `--soft`.
    - `.or-grip` 28×28: the handle. Hidden until the row is hovered or the handle has focus (always visible on touch,
      where it is a 44 px "more" button).
@@ -265,8 +267,11 @@ One body (`.or-plan`), in three places [14]: Home's sheet, under the orchestrato
 **Editing a row.** Enter or a click on the handle opens `.or-edit` under the row (grid `116px 1fr`, gap 8 12): Role
 (`select.inp`), What it does (`textarea`, 2 rows), May touch (`input`, mono), Done means (`input`); then Move up, Move
 down, Remove and, pushed right, a primary Done. One row open at a time. Esc or Done closes and returns focus to the
-handle. An edit is saved when the row closes, and "Approve" always sends what is on screen. Remove says "Coder taken
-out of the plan. Add a role brings it back." (a toast with Undo in the hub).
+handle. An edit is kept in this tab and goes with Approve, which always sends what is on screen [116]. While the
+plan differs from the one proposed, one quiet line (`p.or-note`, `role="status"`) sits above the rows: "Not saved
+yet: it goes with Approve." The edit stays through a poll, a trip to another page and a reload of this tab; another
+tab or device shows the plan as proposed. A poll never redraws a row or a question you are typing in or pressing.
+Remove says "Coder taken out of the plan. Add a role brings it back." (a toast with Undo in the hub).
 
 **Moving a row.** Drag the handle; or focus the handle, Space to lift (`.lift`: `--accent-wash`, 1 px `--accent-ink`
 edge), ↑ ↓ to move, Space to drop, Esc to put back; or ⌥↑ / ⌥↓ without lifting; or the two buttons in the edit [15].
@@ -297,7 +302,7 @@ numbers aren't drawn.
 | Very many, long names | rows wrap inside their columns; the sheet scrolls; shared numbers and the bracket; on a phone the action row stays stuck to the bottom |
 | A skill is missing | `.or-warn` under the row: "The Designer names the skill `access-check`, which isn't installed on this Mac. It would start without it and say nothing. Open the role". Approve stays possible |
 | Two roles overlap | `.or-warn` under the later row: "The Designer and the Coder may both touch `hub/settings/`. Two roles never edit the same files at once: change one of them, or let them run one after another." [17] |
-| Failed to save an edit | `.fail-line` above the rows: "Your change to the Coder's row wasn't saved: the session didn't answer. The row shows what you typed." + Save again |
+| Edited, not approved yet | `p.or-note` above the rows: "Not saved yet: it goes with Approve." There is no save of its own, so no "failed to save" state: an Approve that fails says so in the Offline and refused rows, and the rows keep what you typed [116] |
 | Offline | `.fail-line`: "You're offline. The plan is as it was at 14:01; approving waits until the hub can be reached." + Try again. Approve is `aria-disabled` |
 | Approved | rows stay, without handles or Add; `.or-said` with the open gate marker: "You approved the plan at 14:02. The Designer started." In the conversation the rows fold away and the same `.or-said` line stays, with "Open the plan", for as long as the page is open: that line is where moment 3 plays, and focus moves to it (`tabindex="-1"`). A page opened later shows the one-line note. Crew becomes the team's Crew in the same moment, without a reload |
 | Didn't load | `.fail-line` in the plan's place: "The plan didn't load: the hub didn't answer." + Try again. Never an empty box under a head that says "Needs you" |
@@ -366,8 +371,16 @@ running text, min-height 32, padding 7 0 7 16, a 2 px left line, 12/18; file nam
 
 **The session's head when it is narrow.** With the side panel open at 900 px the session's pane is about 300 px
 wide. Under 460 px of pane (`@container pane`) the "1 working" strip keeps its mark and count and drops its word, and
-the project's mark stays without its name, so Chat, Terminal and Crew always fit. On a phone the strip is not shown:
-the line under the title says it.
+the project's mark stays without its name, so Chat, Terminal and Crew fit down to 360 px of pane; under that the
+hub's own rule moves the three into the ⋯ menu, for every session. On a phone the strip is not shown: the line under
+the title says it.
+
+**The head's button [118].** When the session needs you its head carries one button after the status word, in
+every view (Chat, Terminal, Crew): "Open the plan" while a plan waits, "Answer the Designer" while a role waits
+(the oldest question's role; the count beside it says how many). It opens the plan's sheet, or shows the
+conversation with focus on the question's first answer; Esc from the sheet returns focus to the button. In a narrow
+pane the button stays and the line beside it gives way. Not on a phone yet (polish list): there the rose "Needs
+you" under the title and the conversation icon do it.
 
 **Notes in the conversation.** A note that holds running text with a file name or a link in it ("The Designer handed
 `mock-up.html` and `decisions.md` to the Coder.") is a block of text with its 14 px mark inline at the start, not a

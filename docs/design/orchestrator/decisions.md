@@ -382,6 +382,25 @@ Each of these was wrong in a PNG and is fixed in the mock-up and the spec.
      wall clock overshoots by a frame or two without anything being longer; timed by the designer on the three
      paths of "the team appears": 378, 415 and 390 ms, first start to last end.
 
+### After the final confirm pass of phase 1, 18 Dec
+
+115. **One of many is a ring with a dot only where a pick-one list sits as rows beside a pick-many list; the
+     Brief's "How to start" keeps it** (14 px at a desk, 18 on a phone). The hub's rule: a pick-one marks the chosen
+     option itself (a tile, a segment, a numbered answer); a square box means on or off, or many of. Why not a
+     square here: the hub's ticked box is a square filled with a square, so a square "radio" would be the same
+     glyph as the roles' boxes right under it. Seen on the running page in both themes at 1440 and 390. It is the
+     only round control; it stays the exception, not a new habit.
+116. **Edits to a waiting plan are kept in the tab and go with Approve; no draft is saved on the server**
+     (replaces "saved when the row closes" in 1.2). The page says "Not saved yet: it goes with Approve." Why: the
+     plan is the orchestrator's proposal and your edit is part of your answer, sent once; a saved draft would be a
+     second copy for the orchestrator's next version to argue with. Accepted loss: another tab or device shows the
+     plan as proposed. Checked: typed through three polls, left the page and came back, the words stayed.
+117. **A conditional wait reads "May wait for you after “…”, if …"**, in the rose of a sure wait.
+118. **A session that needs you has one button in its head, in every view**: "Open the plan" or "Answer the
+     Designer". Phone: later. Under 360 px of pane the hub's own rule puts Chat, Terminal and Crew in the ⋯ menu.
+119. **With the switch off the Roles address shows what any unknown Settings address shows (Appearance).** Agreed
+     with the lead's wording of "Off means no trace": a page saying "Roles is off" would be a trace.
+
 ### Open, with the default taken
 
 - Does the merge (moment 4) read at 460 ms? Three beats, timed but never watched at speed; if not, drop a beat or allow it 600 ms. Default: 460 ms.
