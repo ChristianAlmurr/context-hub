@@ -94,7 +94,7 @@ const api = async (path, body) => {
   const options = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
   const response = await fetch(path, options).catch(() => { throw known(NO_ANSWER); });
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw Object.assign(known(data.error || NO_ANSWER), { status: response.status, held: !!data.held, reason: data.reason || "", devices: data.devices, folder: data.folder || "", git: !!data.git, plain: data.plain || "", detail: data.detail || "" });
+  if (!response.ok) throw Object.assign(known(data.error || NO_ANSWER), { status: response.status, unpaired: !!data.unpaired, held: !!data.held, reason: data.reason || "", devices: data.devices, folder: data.folder || "", git: !!data.git, plain: data.plain || "", detail: data.detail || "" });
   return data;
 };
 const upload = async (path, file) => {
@@ -128,7 +128,7 @@ function toast(text, sticky, link) {
   clearTimeout(toast.timer);
   if (!sticky) toast.timer = setTimeout(hideToast, noticeLeft("toast", 5000));
 }
-const explain = (error) => toast(error.known ? error.message : "That didn't work. Reload the page and try again.", true);
+const explain = (error) => error.unpaired ? null : toast(error.known ? error.message : "That didn't work. Reload the page and try again.", true);
 const guard = (fn) => async (...args) => { try { return await fn(...args); } catch (error) { explain(error); } };
 // One press, one action: the button says what it's doing and can't fire twice.
 const once = (word, fn, button) => {
@@ -3149,7 +3149,8 @@ function pageNow() {
   const prsPart = window.hubPrs ? hubPrs.homePart() : null;  // "Pull requests", after Finished (ui/prs.js)
   // Each list on its own: a session that goes from Working to Needs you fades in there, it doesn't fly across the page.
   const motions = [queueMotion(() => needs.el, { ...QUEUE_ROWS, rows: "[data-nav]" }), queueMotion(() => work.body), queueMotion(() => done.body)];
-  main.append(needs.el, lostBox, work.el, done.el, prsPart && prsPart.el, told.el);
+  const accessBox = h("div", { class: "hm-access" });  // "This browser isn't paired", above what needs you (ui/access.js)
+  main.append(accessBox, needs.el, lostBox, work.el, done.el, prsPart && prsPart.el, told.el);
   aside.append(startBox, offers, boardBox, places.el, foot);
   root.append(line, firstRun, h("div", { class: "rv-two" }, main, aside));
   view.append(root);
@@ -3188,7 +3189,7 @@ function pageNow() {
   ["focusin", "focusout"].forEach((name) => root.addEventListener(name, () => setTimeout(drawStatus)));
 
   const gather = () => {
-    rows.needs = [...needRowsOf(S.sessions), ...S.projects.flatMap((p) => dreamRows(p, false)).map((row) => ({ ...row, state: "needs" })), ...(window.hubPrs ? hubPrs.needRows() : []), ...(window.hubLearn ? hubLearn.needRows() : []), ...(window.hubTemplates ? hubTemplates.needRows() : [])];
+    rows.needs = [...needRowsOf(S.sessions), ...S.projects.flatMap((p) => dreamRows(p, false)).map((row) => ({ ...row, state: "needs" })), ...(window.hubPrs ? hubPrs.needRows() : []), ...(window.hubLearn ? hubLearn.needRows() : []), ...(window.hubTemplates ? hubTemplates.needRows() : []), ...(window.hubAccess ? hubAccess.needRows() : [])];  // a pairing nobody finished (ui/access.js)
     rows.working = [...S.sessions.filter((s) => s.state === "working" || s.state === "closing").sort((a, b) => b.created - a.created).map((s) => ({ ...rowOf(s), p: ownerOf(s) })),
       ...S.projects.filter((p) => p.dreaming).map((p) => ({ nav: `d:${p.name}`, href: `#/p/${P(p.name)}/dreams`, state: "dreaming", title: "Dreaming", line: p.batch ? `Reading ${countOf(p.batch, "session")}` : "Reading the latest sessions", p }))];
     rows.done = S.sessions.filter((s) => isDone(s) && attentionKind(s) !== "needs").map((s) => { const row = { ...rowOf(s), p: ownerOf(s), read: isRead(s) }; row.onRead = () => toggleRead(row); return row; }).sort((a, b) => (b.at || 0) - (a.at || 0));
@@ -3271,6 +3272,7 @@ function pageNow() {
     if (!any) { line.textContent = "Nothing here yet"; compose = null; at = ""; fill(startBox); }
     else if (!compose || (at && !project(at)) || (!at && S.projects.length === 1)) { const want = saved.get("home.project", ""); startIn(project(want) ? want : S.projects.length === 1 ? S.projects[0].name : ""); }
     gather();
+    if (differs(accessBox, window.hubAccess ? hubAccess.locked() : false) && !accessBox.contains(document.activeElement)) fill(accessBox, window.hubAccess ? hubAccess.homeLine() : null);
     if (any) { const text = lineOf(); if (line.textContent !== text) line.textContent = text; }
     // The last one is dealt with: the line says so with a tick, and the marks settle into place, once.
     const asked = any ? homeNeeds() : 0, over = wasAsked > 0 && !asked;
@@ -8897,7 +8899,7 @@ const BUILT_IN_MODELS = MODELS.slice();  // the picker's own list, for when Sett
 const putSettings = async (body) => {
   const response = await fetch("/api/settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).catch(() => { throw known(NO_ANSWER); });
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw Object.assign(known(data.error || NO_ANSWER), { status: response.status });
+  if (!response.ok) throw Object.assign(known(data.error || NO_ANSWER), { status: response.status, unpaired: !!data.unpaired });
   return data;
 };
 const announceSettings = () => window.dispatchEvent(new Event("hub:settings"));
@@ -8970,7 +8972,7 @@ const SETTING_LEADS = {
   keyboard: "Every key the hub knows, the same as the ? sheet. The key that leaves a terminal is yours to choose.",
   sync: "Your agents' memory on each of your devices. What they learn on one reaches the others.",
   health: "What's wrong with the config, and whether the parts the hub needs are in place.",
-  access: "Who can reach this hub, and where. These are set by install.sh, so they're only shown here.",
+  access: "Who can reach this hub, where, and which browsers may change things.",
   about: "The version you run, what changed, and how to support the project.",
 };
 const ACCENTS = [["", "Cobalt"], ["#7c5cff", "Violet"], ["#0891b2", "Ocean"], ["#d97706", "Amber"], ["#64748b", "Slate"]];
@@ -9967,7 +9969,8 @@ function pageSettings() {
       const a = settingsData.access;
       const fact = (label, text) => h("div", { class: "set-row" }, h("div", { class: "set-label" }, h("span", { class: "set-name", textContent: label })), h("div", { class: "set-control" }, h("code", { class: "set-fact", textContent: text || "—" })));
       return [fact("Way in", a.way === "tailscale" ? "Tailscale, as one login" : "This Mac only, with a key"), a.way === "tailscale" ? fact("Login", a.login) : null, fact("Address", a.origin), fact("Port", String(a.port)), fact("Kept in", a.config),
-        h("p", { class: "set-note", textContent: a.way === "tailscale" ? "Change them by running install.sh again." : "Change them by running install.sh again. The key is never shown here; install.sh --new-key makes a new one." })];
+        h("p", { class: "set-note", textContent: a.way === "tailscale" ? "Those five are set by install.sh; run it again to change them." : "Those four are set by install.sh; run it again to change them. The key is never shown here; install.sh --new-key makes a new one." }),
+        window.hubAccess ? hubAccess.section() : null];  // Paired devices (ui/access.js)
     },
     about: () => {
       if (!about) return h("div", { class: "empty-line", role: "status", textContent: "Loading…" });
@@ -9994,7 +9997,7 @@ function pageSettings() {
     if (!settingsData) { fill(body, h("div", { class: "empty-line", role: "status", textContent: "Loading settings…" })); return; }
     const tab = tabNow();
     const problems = (health ? health.config.filter((p) => p.level !== "info").length + health.parts.filter((p) => p.ok === false).length : settingsData.problems.filter((p) => p.level !== "info").length);
-    const now = JSON.stringify([tab, listOnly(), syncTrouble(syncs.data), settingsData.values, S.projects.map((p) => [p.name, p.display, !!p.start]), notifyState(), problems, !!health, !!about, editingModels && editingModels.length, typeof window.hubPlaySound, tab === "roles" ? location.hash : "", window.hubLearn ? hubLearn.waiting() : 0]);
+    const now = JSON.stringify([tab, listOnly(), syncTrouble(syncs.data), settingsData.values, S.projects.map((p) => [p.name, p.display, !!p.start]), notifyState(), problems, !!health, !!about, editingModels && editingModels.length, typeof window.hubPlaySound, tab === "roles" ? location.hash : "", window.hubLearn ? hubLearn.waiting() : 0, window.hubAccess ? hubAccess.locked() : false]);
     if (!force && now === sig) return;
     sig = now;
     if (tab !== shownTab) {
@@ -10017,7 +10020,7 @@ function pageSettings() {
     if (window.hubRoles && hubRoles.hide()) { body.classList.remove("wide"); setKeys(); }
     if (list) { fill(body); return; }
     const current = SETTING_PAGES().find((s) => s.id === tab);
-    fill(body, h("h2", { class: "set-title", textContent: current.title }), h("p", { class: "set-lead", textContent: SETTING_LEADS[tab] || "" }), h("div", { class: `set-rows set-${tab}` }, (sections[tab] || (() => schemaRows(tab)))()));
+    fill(body, h("h2", { class: "set-title", textContent: current.title }), h("p", { class: "set-lead", textContent: SETTING_LEADS[tab] || "" }), window.hubAccess ? hubAccess.need("settings") : null, h("div", { class: `set-rows set-${tab}` }, (sections[tab] || (() => schemaRows(tab)))()));
   };
   const follow = () => draw(false);
   window.addEventListener("hub:settings", follow);

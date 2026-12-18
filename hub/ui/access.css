@@ -1,0 +1,75 @@
+/* Paired devices (spec, Phase 5; ui/access.js): the section on Settings › Access, the pairing block .pd-pair, the
+   line .pd-need, the list .pd-list. Shared pieces (.set-row, .set-help, .set-sub, .btn, .switch, .tag, .fail-line,
+   .inp) are used as they are. Tokens only, square corners, spacing 4 8 12 16 24 32, sizes as calc(N * var(--tp)).
+   No font: shorthand (it turns code ligatures back on). Motion 160 ms (a switch put back 120 ms); reduced motion
+   gets the end state. */
+.pd-section { margin-top: 8px; }
+.pd-head { scroll-margin-top: 16px; }
+.pd-head:focus { outline: none; }  /* a heading the page moves to (#/settings/access/paired), not a control */
+.pd-lead { display: block; margin: 0 0 8px; max-width: 64ch; }
+
+/* the pairing block, and Pair another device */
+.pd-pair { display: grid; gap: 12px; max-width: 420px; padding: 16px; margin: 8px 0 12px; box-shadow: inset 0 0 0 1px var(--line2); overflow: hidden; max-height: 960px;
+  transition: opacity .16s var(--out), max-height .16s var(--out), padding .16s var(--out), margin .16s var(--out); }
+.pd-pair.pd-opening, .pd-pair.pd-closing { opacity: 0; max-height: 0; padding-block: 0; margin-block: 0; }
+.pd-title { font-size: calc(15 * var(--tp)); line-height: calc(20 * var(--tp)); font-weight: 600; color: var(--ink); }
+.pd-where, .pd-until, .pd-foot, .pd-done { margin: 0; font-size: calc(13 * var(--tp)); line-height: calc(18 * var(--tp)); color: var(--soft); text-wrap: pretty; }
+.pd-done { color: var(--ink); }
+.pd-code.inp { width: calc(9ch + 24px); font-family: var(--mono); font-size: calc(20 * var(--tp)); line-height: calc(26 * var(--tp)); letter-spacing: .12em; min-height: 40px; font-variant-numeric: tabular-nums; }
+.pd-code[readonly] { color: var(--soft); }
+.pd-code[aria-invalid=true] { box-shadow: inset 0 0 0 1px var(--trouble); }
+.pd-err:empty { display: none; }
+.pd-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+.pd-acts .btn.quiet, .pd-atmac .btn.quiet, .pd-dev .btn.quiet, .pd-odd .btn.quiet, .pd-others { box-shadow: none; color: var(--soft); }
+@media (hover: hover) { .pd-acts .btn.quiet:hover, .pd-atmac .btn.quiet:hover, .pd-dev .btn.quiet:hover, .pd-odd .btn.quiet:hover { color: var(--ink); } }
+.pd-atmac { display: flex; flex-wrap: wrap; align-items: center; color: var(--soft); font-size: calc(13 * var(--tp)); line-height: calc(18 * var(--tp)); }
+.pd-atmac:empty { display: none; }
+.pd-foot:empty, .pd-until:empty, .pd-where:empty { display: none; }
+.pd-shown { font-family: var(--mono); font-size: calc(28 * var(--tp)); line-height: calc(32 * var(--tp)); letter-spacing: .08em; color: var(--ink); font-variant-numeric: tabular-nums;
+  user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+
+/* the line that says this browser isn't paired */
+.pd-need { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px 12px; margin: 8px 0; box-shadow: inset 2px 0 0 var(--trouble);
+  color: var(--ink); font-size: calc(13 * var(--tp)); line-height: calc(18 * var(--tp)); }
+.pd-need-t { flex: 1 1 200px; min-width: 0; }
+.pd-need-box { display: grid; }
+.pd-float { margin: 8px 16px 0; }
+.pd-need + .pd-pair { margin-top: 0; }
+
+/* the section's rows and the list */
+.pd-odd { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 12px 0; color: var(--soft); font-size: calc(13 * var(--tp)); line-height: calc(18 * var(--tp)); box-shadow: inset 0 -1px 0 var(--line); }
+.pd-odd-t { flex: 1 1 260px; min-width: 0; }
+.pd-odd b { color: var(--ink); font-weight: 400; }
+.pd-list { display: grid; margin-top: 8px; }
+.pd-dev { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 16px; align-items: center; padding: 12px 8px; box-shadow: inset 0 -1px 0 var(--line2);
+  max-height: 480px; transition: opacity .16s var(--out), max-height .16s var(--out), padding .16s var(--out); }
+.pd-dev:last-child { box-shadow: none; }
+.pd-dev.pd-leaving { opacity: 0; max-height: 0; padding-block: 0; overflow: hidden; }
+.pd-dev-main { display: grid; gap: 2px; min-width: 0; }
+.pd-dev-name { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
+.pd-dev-t { font-size: calc(14 * var(--tp)); line-height: calc(20 * var(--tp)); font-weight: 600; color: var(--ink); overflow-wrap: break-word; min-width: 0; max-width: 100%; }
+.pd-dev-acts { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+.pd-name-field.inp { max-width: 320px; }
+.pd-stale .pd-dev-t, .pd-stale .pd-facts { color: var(--soft); }
+.pd-confirm { grid-column: 1 / -1; display: grid; gap: 8px; padding: 12px; box-shadow: inset 2px 0 0 var(--trouble); font-size: calc(13 * var(--tp)); line-height: calc(18 * var(--tp)); color: var(--ink); }
+.pd-confirm p { margin: 0; max-width: 64ch; }
+.pd-others { margin-top: 8px; }
+
+/* the Undo in the hub's toast */
+#toast.pd-has-undo { pointer-events: auto; }
+.pd-undo { color: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; padding: 0 4px; min-height: 24px; }
+
+@media (max-width: 760px) {
+  .pd-row.set-row { grid-template-columns: minmax(0, 1fr); grid-template-areas: "label" "control" "said"; gap: 8px; }
+  .pd-row .set-control { justify-content: flex-start; }
+  .pd-section .btn, .pd-pair .btn, .pd-need .btn, .pd-confirm .btn, .pd-undo { min-height: 44px; }
+  .pd-acts .btn, .pd-dev-acts .btn { flex: 1 1 0; justify-content: center; }
+  .pd-code.inp { font-size: 20px; min-height: 44px; }
+  .pd-name-field.inp { max-width: none; }
+  .pd-dev { grid-template-columns: minmax(0, 1fr); }
+  .pd-dev-acts { justify-content: stretch; }
+  .pd-acts { flex-direction: row; }
+}
+@media (max-width: 360px) { .pd-shown { font-size: calc(24 * var(--tp)); line-height: calc(28 * var(--tp)); } }
+@media (prefers-reduced-motion: reduce) { .pd-pair, .pd-dev { transition: none; } }
+:root[data-motion-set=on] .pd-pair, :root[data-motion-set=on] .pd-dev { transition: none; }

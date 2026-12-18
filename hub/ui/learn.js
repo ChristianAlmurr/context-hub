@@ -100,7 +100,7 @@
     const d = roleData(id);
     const said = Object.keys(L.said).map((k) => L.said[k]).filter((s) => s.role === id);
     const shownP = d ? (d.proposals || []).filter((p) => !p.said && !answeredHere(p)) : [];
-    K.redrawIfChanged(`lp-sheet:${id}`, [on(), shownP, said, K.own(els.err, "x") || ""], () => drawSheet(id, els, shownP, said), els.sheet);
+    K.redrawIfChanged(`lp-sheet:${id}`, [on(), shownP, said, K.own(els.err, "x") || "", window.hubAccess ? hubAccess.locked() : false], () => drawSheet(id, els, shownP, said), els.sheet);
     K.redrawIfChanged(`lp-doing:${id}`, [on(), d && d.doing, d && d.lessons, K.own(L.older, id) || false, K.own(els.err, "back") || "", (K.own(L.role, id) || {}).err || ""], () => drawDoing(id, els, d), els.doing);
     if (d && typeof drawStatus === "function" && document.contains(els.sheet)) drawStatus();  // y and n join the key hints once a proposal is known
     if (d && location.hash.endsWith("/doing") && L.scrolled !== id && els.doing.isConnected) { L.scrolled = id; requestAnimationFrame(() => els.doing.scrollIntoView({ block: "start" })); }
@@ -147,10 +147,11 @@
         hk("p", { class: "dr-from", textContent: `From the dream in ${here}${p.written ? `, ${day(p.written)}` : ""}.${sizeWords} ${scopeWords}` }),
         !p.stale && !every && p.can && p.can.why_not ? hk("p", { class: "dr-from", textContent: p.can.why_not }) : null),
       err ? hk("div", { class: "or-warn", role: "alert", "data-key": "lp-err" }, glyph("warn"), hk("span", { textContent: err })) : null,
+      window.hubAccess ? hubAccess.need("answer", K.own(L.els, id)) : null,  // not paired: said before the press (ui/access.js)
       hk("div", { class: "lp-acts" },
         // A change that takes a check away leads with No: Yes is still there, never the one that stands out.
-        hk("button", { type: "button", class: p.weaker ? "btn" : "btn primary", "data-key": "lp-yes", disabled: !!p.stale, title: p.stale ? "It no longer fits the role" : undefined, onclick: (e) => yes(id, p, "project", e.currentTarget) }, `Yes, change it in ${here}`, hk("kbd", { textContent: "y" })),
-        hk("button", { type: "button", class: p.weaker ? "btn primary" : "btn", "data-key": "lp-no", onclick: (e) => no(id, p, e.currentTarget) }, "No", hk("kbd", { textContent: "n" })),
+        hk("button", { type: "button", class: p.weaker ? "btn" : "btn primary", "data-key": "lp-yes", disabled: !!p.stale, "aria-disabled": (window.hubAccess && hubAccess.locked()) ? "true" : undefined, title: p.stale ? "It no longer fits the role" : undefined, onclick: (e) => yes(id, p, "project", e.currentTarget) }, `Yes, change it in ${here}`, hk("kbd", { textContent: "y" })),
+        hk("button", { type: "button", class: p.weaker ? "btn primary" : "btn", "data-key": "lp-no", "aria-disabled": (window.hubAccess && hubAccess.locked()) ? "true" : undefined, onclick: (e) => no(id, p, e.currentTarget) }, "No", hk("kbd", { textContent: "n" })),
         every && !p.stale ? hk("button", { type: "button", class: "btn quiet", "data-key": "lp-every", "aria-label": "Yes, change it everywhere", onclick: (e) => yes(id, p, "everywhere", e.currentTarget) }, "Everywhere") : null));
   };
   const cap = (t) => (t ? t[0].toUpperCase() + t.slice(1) : "");
@@ -170,6 +171,7 @@
     if (tries > 0) setTimeout(() => focusYes(id, tries - 1), 150);
   };
   const yes = async (id, p, scope, btn) => {
+    if (window.hubAccess && hubAccess.keyBlocked(btn && btn.closest(".lp-sheet, section, div"))) return;
     const els = elsOf(id), done = busyButton(btn, "Changing…");
     try {
       const a = await api.post(`/api/learn/${encodeURIComponent(p.project)}/${encodeURIComponent(p.id)}/yes`, { scope, stamp: p.stamp });
@@ -186,6 +188,7 @@
     }
   };
   const no = async (id, p, btn) => {
+    if (window.hubAccess && hubAccess.keyBlocked(btn && btn.closest(".lp-sheet, section, div"))) return;
     const els = elsOf(id), done = busyButton(btn, "…");
     try {
       const a = await api.post(`/api/learn/${encodeURIComponent(p.project)}/${encodeURIComponent(p.id)}/no`, {});

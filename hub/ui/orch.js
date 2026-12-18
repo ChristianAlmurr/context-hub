@@ -114,6 +114,9 @@
     feeds.set(sid, f);
     return f;
   };
+  // Paired or not changed (ui/access.js): every plan and question on screen draws again, so its answers come alive or
+  // its line says why not.
+  window.addEventListener("hub:access", () => { feeds.forEach((f) => f.fns.forEach((fn) => fn(f, true))); editors.forEach((ed) => ed.fns.forEach((fn) => fn(true))); });
   const watch = (sid, fn) => {
     const f = feed(sid);
     f.fns.add(fn);
@@ -556,9 +559,11 @@
 
   // The person's answers to the plan. Each sends what is on screen, with the version it was read at.
   const post = (sid, path, body) => api(`/api/orch/${sid}/${path}`, body);
+  // Not paired, with the protection on (ui/access.js): an answer does nothing, and the focus goes to the line that says why.
+  const unpairedHere = (within) => !!(window.hubAccess && hubAccess.keyBlocked(within));
   const approve = async (sid) => {
     const ed = editorOf(sid), f = feed(sid);
-    if (ed.sending) return;
+    if (ed.sending || unpairedHere(document.activeElement && document.activeElement.closest(".or-plan, .hm-sheet, dialog, .or-ask"))) return;
     if (offline()) { ed.note = "offline"; ed.fns.forEach((fn) => fn(true)); return; }
     if (!ed.rows.length) { ed.note = "The plan has no roles. Add one, or choose Work alone instead."; ed.fns.forEach((fn) => fn(true)); say(ed.note); return; }
     const blank = ed.rows.findIndex((r) => !(r.does || "").trim());
@@ -577,7 +582,7 @@
   };
   const alone = async (sid) => {
     const ed = editorOf(sid), f = feed(sid);
-    if (ed.sending) return;
+    if (ed.sending || unpairedHere(document.activeElement && document.activeElement.closest(".or-plan, .hm-sheet, dialog, .or-ask"))) return;
     if (offline()) { ed.note = "offline"; ed.fns.forEach((fn) => fn(true)); return; }
     const from = document.activeElement && document.activeElement.closest && document.activeElement.closest(".or-plan");
     ed.sending = "alone"; ed.note = ""; ed.fns.forEach((fn) => fn(true));
@@ -686,9 +691,10 @@
         plan.why || droppedLines(v).length ? h("div", { class: "or-why-box" }, h("p", { class: "or-why", dir: "auto" }, h("b", { textContent: "Why this team" }), plan.why || ""), droppedLines(v)) : null,
         can ? [
           h("p", { class: "or-gate" }, h("span", { class: "or-gatebar", "aria-hidden": "true" }), "Nothing starts until you approve."),
+          window.hubAccess ? hubAccess.need("answer", el) : null,  // not paired: said before the press (ui/access.js)
           h("div", { class: "hm-acts or-acts-foot" },
-            h("button", { type: "button", class: "btn primary big", "data-key": "plan-approve", "aria-disabled": off || ed.sending ? "true" : undefined, "aria-busy": ed.sending === "approve" ? "true" : undefined, onclick: () => approve(sid) }, ed.sending === "approve" ? "Approving…" : "Approve and start", keys ? h("kbd", { textContent: "1" }) : null),
-            h("button", { type: "button", class: "btn big", "data-key": "plan-alone", "aria-disabled": off || ed.sending ? "true" : undefined, onclick: () => alone(sid) }, ed.sending === "alone" ? "Sending…" : "Work alone instead", keys ? h("kbd", { textContent: "2" }) : null)),
+            h("button", { type: "button", class: "btn primary big", "data-key": "plan-approve", "aria-disabled": off || ed.sending || (window.hubAccess && hubAccess.locked()) ? "true" : undefined, "aria-busy": ed.sending === "approve" ? "true" : undefined, onclick: () => approve(sid) }, ed.sending === "approve" ? "Approving…" : "Approve and start", keys ? h("kbd", { textContent: "1" }) : null),
+            h("button", { type: "button", class: "btn big", "data-key": "plan-alone", "aria-disabled": off || ed.sending || (window.hubAccess && hubAccess.locked()) ? "true" : undefined, onclick: () => alone(sid) }, ed.sending === "alone" ? "Sending…" : "Work alone instead", keys ? h("kbd", { textContent: "2" }) : null)),
           where === "chat" ? null : h("div", { class: "qa-list" }, (words = words || wordsField(sid, keys)).el),
           ed.said ? h("p", { class: "or-said", role: "status" }, icon("check"), h("span", { textContent: ed.said })) : null,
         ] : answered);
@@ -763,7 +769,7 @@
       const run = ((v.runs || []).find((r) => r.id === g.run)) || null;
       const ended = run && run.end ? run.end : "";
       // Drawn again only when the question's own data changed: a poll that brings the same question leaves it alone.
-      const key = JSON.stringify([live ? "open" : done && done.answer ? "done" : "", g.question, g.options, g.proposal, name, where_, done && done.answer, ended, el.dataset.sending || "", el.dataset.fail || "", phone.matches]);
+      const key = JSON.stringify([live ? "open" : done && done.answer ? "done" : "", g.question, g.options, g.proposal, name, where_, done && done.answer, ended, el.dataset.sending || "", el.dataset.fail || "", phone.matches, window.hubAccess ? hubAccess.locked() : false]);
       if (!force && key === sig) return;
       if (!force && busyIn(el)) { owed = true; owe(el, redo); return; }
       sig = key; owed = false;
@@ -786,8 +792,9 @@
         h("p", { class: "qa-q", dir: "auto", textContent: g.question || `${The(name)} waits for your answer` }),
         h("p", { class: "hm-said", dir: "auto" }, where_, file ? [" Its proposal is ", file] : null),
         el.dataset.fail ? h("div", { class: "fail-line", role: "alert" }, h("span", { textContent: el.dataset.fail })) : null,
+        window.hubAccess ? hubAccess.need("answer", el) : null,  // not paired: said before the press (ui/access.js)
         h("div", { class: "qa-list", "data-cols": opts.length > 1 && opts.every((o) => o.length <= 44) ? "2" : "1", role: "radiogroup", "aria-label": "Your answer" },
-          opts.map((o, i) => h("button", { type: "button", class: "qa-opt", role: "radio", "aria-checked": "false", "data-key": `gate-opt:${g.id}:${i + 1}`, "aria-disabled": sending ? "true" : undefined,
+          opts.map((o, i) => h("button", { type: "button", class: "qa-opt", role: "radio", "aria-checked": "false", "data-key": `gate-opt:${g.id}:${i + 1}`, "aria-disabled": sending || (window.hubAccess && hubAccess.locked()) ? "true" : undefined,
             onclick: () => answer(sid, g, { choice: i + 1 }, el, draw), onkeydown: (e) => radioKeys(e) },
             keys ? h("span", { class: "qa-n", "aria-hidden": "true", textContent: i + 1 }) : null, h("span", { class: "qa-text" }, h("span", { class: "qa-label", dir: "auto", textContent: o })))),
           h("div", { class: "qa-opt qa-words" }, keys ? h("span", { class: "qa-n", "aria-hidden": "true", textContent: opts.length + 1 }) : null, input,
@@ -818,7 +825,7 @@
     to.focus();
   };
   const answer = async (sid, g, body, el, draw) => {
-    if (el.dataset.sending === "1") return;
+    if (el.dataset.sending === "1" || unpairedHere(el)) return;
     if (body.words !== undefined && !String(body.words).trim()) { const w = el.querySelector(".qa-input"); if (w) w.focus(); return; }
     if (offline()) { el.dataset.fail = "You're offline. Your answer waits until the hub can be reached."; draw(true); return; }
     el.dataset.sending = "1"; delete el.dataset.fail;
