@@ -121,6 +121,11 @@ SCHEMA = [
     # ── pull requests (hub_prs.py): followed until merged or closed, with a loop of its own while this is on ──
     _s("feature_prs", "features", "Pull requests", "switch", True, group="team",
        help="Follow each pull request a session opens until it is merged or closed, and tell you when it needs you. Off: nothing is asked of GitHub, and the pull request pages are hidden. What was followed is kept."),
+    # ── templates (hub_templates.py): a request you make often, kept with its blanks, in Brief ──
+    _s("feature_templates", "features", "Templates", "switch", True, group="team",
+       help="Keep a request you make often, with blanks for what changes, and find the ones you repeat when you press Find patterns. Off: Brief has two tabs, nothing is read, and your templates are kept."),
+    _s("templates_weekly", "features", "Look for patterns every week", "switch", False, group="team", parent="feature_templates",
+       help="Once a week the hub runs Find patterns by itself, on the projects you ticked. Each run is one request on your Claude plan."),
     # ── tabs ──
     _s("feature_tabs", "features", "Session tabs", "switch", True, help="Open sessions as tabs along the top, like a browser."),
     _s("tabs_hide_single", "features", "Hide the tab bar with one tab", "switch", True, help="It comes back when you open a second session."),

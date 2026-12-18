@@ -21,6 +21,7 @@ import hub_diff
 import hub_orch
 import hub_overview
 import hub_prs
+import hub_templates
 import hub_preview as preview
 import hub_roles
 import hub_settings
@@ -198,6 +199,8 @@ def route(method, parts, query, body):
         return hub_orch.route(method, parts[2:], query, body)
     if parts[:2] == ["api", "prs"]:  # the pull requests followed (hub_prs.py); a 404 while the feature is off
         return hub_prs.route(method, parts[2:], query, body)
+    if parts[:2] == ["api", "templates"]:  # templates and the pattern finder (hub_templates.py); a 404 while the feature is off
+        return hub_templates.route(method, parts[2:], query, body)
     if parts[:2] == ["api", "browser"]:  # the built-in browser and device preview (hub_browser.py); a 404 while both are off
         return browser.route(method, parts[2:], query)
     if method == "GET":
@@ -638,6 +641,7 @@ async def handle(reader, writer):
             if method == "PUT" and parts == ["api", "settings"]:
                 await browser.sync()  # the preview listener follows its switches at once
                 hub_prs.start()  # the pull request loop runs only while its switch is on: started, or told to end
+                hub_templates.start()  # the weekly look for patterns: a timer only while its switch is on
         except hub.Refused as refused:
             return await respond(writer, refused.status, {"error": str(refused), **refused.more})
         if result is None:
@@ -706,6 +710,8 @@ async def main():
     SYNC.start()  # syncs memory stores in the background while sync is on
     hub_prs.start()  # follows pull requests with a loop of its own, with no page open, while its switch is on
     atexit.register(hub_prs.stop)  # and ends it between passes when the server stops
+    hub_templates.start()  # looks for patterns once a week, only while "Look for patterns every week" is on
+    atexit.register(hub_templates.stop)
     where = unix_listen(CONFIG.get("listen"))
     if where is None:
         server = await asyncio.start_server(handle, HOST, PORT, limit=65536)
