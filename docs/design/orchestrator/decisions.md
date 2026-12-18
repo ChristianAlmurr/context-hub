@@ -381,6 +381,9 @@ Each of these was wrong in a PNG and is fixed in the mock-up and the spec.
      timings stay (they add to 460). Why: on a loaded machine headless Chrome draws 7 to 16 frames a second and a
      wall clock overshoots by a frame or two without anything being longer; timed by the designer on the three
      paths of "the team appears": 378, 415 and 390 ms, first start to last end.
+     The wall-clock look allows two more frames, to 900 ms at most, when Chrome drew the moment at under 40
+     frames a second (added by the lead on 18 Dec after it failed about one run in three on a busy Mac; the
+     timeline rule of 500 is unchanged).
 
 ### After the final confirm pass of phase 1, 18 Dec
 

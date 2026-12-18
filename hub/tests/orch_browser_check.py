@@ -532,7 +532,7 @@ document.addEventListener('animationend', (e) => { if (inTeam(e)) { _mt.ends++; 
     const has = !!team.closest('.m-team');
     if (_mt.firstHas === null) { _mt.firstHas = has; _mt.t0 = performance.now(); }
     _mt.frames++;
-    if (has !== _mt.was) { _mt.flips++; if (!has) _mt.offAt = Math.round(performance.now() - _mt.t0); }
+    if (has !== _mt.was) { _mt.flips++; if (!has) { _mt.offAt = Math.round(performance.now() - _mt.t0); _mt.offFrames = _mt.frames; } }
     _mt.was = has;
   }
   requestAnimationFrame(frame);
@@ -542,7 +542,14 @@ document.addEventListener('animationend', (e) => { if (inTeam(e)) { _mt.ends++; 
 def team_played(page):
     """The sampler's verdict: (it played as it should, what it saw)."""
     m = page.wait("_mt.firstHas !== null && !_mt.was && _mt.ends > 0 && _mt.ends === _mt.starts ? _mt : null", 4) or page.js("_mt")
-    return bool(m) and m["firstHas"] is True and m["flips"] == 2 and m["starts"] > 0 and m["ends"] == m["starts"] and m["played"] <= 500 and m["lastEnd"] <= 600, m
+    if not m:
+        return False, m
+    # The rule is the page's own timeline (played <= 500, decision 114). The wall clock is a second look and allows 600;
+    # when this Chrome drew the moment at under 40 frames a second (a busy Mac), an end event is late by whole frames
+    # without anything being longer, so two of its frames are added, to 900 at most.
+    fps = m.get("offFrames", 0) * 1000 / m["offAt"] if m.get("offAt") else 60
+    m["fps"], m["allowed"] = round(fps), 600 if fps >= 40 else min(900, round(600 + 2 * 1000 / max(fps, 1)))
+    return m["firstHas"] is True and m["flips"] == 2 and m["starts"] > 0 and m["ends"] == m["starts"] and m["played"] <= 500 and m["lastEnd"] <= m["allowed"], m
 
 
 NO_FILES = """const realFetch2 = window.fetch; window.fetch = async (u, o) => { const r = await realFetch2(u, o); if (/\\/api\\/p\\/[^/]+\\/(home|agents)$/.test(String(u))) { const d = await r.clone().json().catch(() => null); if (d) return new Response(JSON.stringify(Array.isArray(d) ? [] : { ...d, agents: [] }), { status: r.status, headers: { 'Content-Type': 'application/json' } }); } return r; };"""
