@@ -556,6 +556,9 @@ try:
     check("a pull request of no project: the message step says why nothing can be sent, and offers no Send",
           c.wait("document.querySelector('[data-said=cant-send]')?.textContent.includes('belongs to no project here')", 5) and not c.js("!!document.querySelector('[data-key=send]')"), c.js("document.querySelector('.pr-sheet')?.innerText"))
     shot(c, "cant-send-1440")
+    check("pass 2 must 3: a step that can't send takes the focus on its warning", c.js("document.activeElement?.dataset.said === 'cant-send'"), c.js("document.activeElement?.outerHTML.slice(0, 80)"))
+    c.key("Escape")
+    check("pass 2 must 3: …and Esc gives it back to the button that opened it", c.wait("document.activeElement?.dataset.key === 'review'", 3), c.js("document.activeElement?.outerHTML.slice(0, 80)"))
     br.close(c)
     # A request that failed says why, with the way to try again; one that waits follows the record when it goes.
     c = look("#/pr/saltmarsh/tidepool/145", "document.querySelector('[data-said=failed]')")
@@ -627,6 +630,7 @@ try:
     ids = c.js(shown) or []
     c.click("[data-key=send]")
     c.wait("!!document.querySelector('.or-said')", 8)
+    check("pass 2 must 3: after Send is clicked the focus is on the Sent line", c.wait("document.activeElement?.classList.contains('or-said')", 3), c.js("document.activeElement?.tagName"))
     body = (c.js("window.__sends") or [{}])[-1]
     check("M1 …and Send carries the ticks shown and the stamp of the message shown, not the first ones", sorted(body.get("comments") or []) == sorted(ids) and bool(body.get("stamp")) and body.get("stamp") == (c.js("window.__stamps") or [None])[-1] and len(c.js("window.__stamps") or []) >= 2, [body, ids, c.js("window.__stamps")])
     br.close(c)
@@ -648,34 +652,63 @@ try:
     check("M3 …pressed again, it goes, with the new stamp", c.wait("!!document.querySelector('.or-said')", 8) and (c.js("window.__sends") or [{}])[-1].get("stamp") == (c.js("window.__stamps") or [None])[-1], [c.js("window.__sends"), c.js("window.__stamps")])
     br.close(c)
     # M3: refused as merged: its sentence, the words not lost, also once the page turns merged.
-    c = look("#/pr/saltmarsh/harbor-api/211", "document.querySelector('[data-key=review]')")
-    c.js(RECORD)
-    c.click("[data-key=review]")
-    c.wait("document.querySelector('.pr-msg textarea')?.value.length > 10", 5)
-    c.js("window.__refuse = { status: 400, body: { error: 'It is merged: nothing more goes to an agent for it.' } }")
-    c.js("(() => { const t = document.querySelector('.pr-msg textarea'); t.focus(); t.setSelectionRange(t.value.length, t.value.length); })()")
-    c.type(" Keep these words.")
-    c.click("[data-key=send]")
-    check("M3 refused as merged: the refusal's sentence shows, the words stay", c.wait("(document.querySelector('[data-said=msg-note]')?.textContent || '').includes('It is merged')", 5) and "Keep these words." in (c.js("document.querySelector('.pr-msg textarea').value") or ""))
-    path = LAB.state / "prs" / "github.com__saltmarsh__harbor-api__211.json"
-    r = json.loads(path.read_text())
-    r.update(state="merged", ended_at=time.time())
-    path.write_text(json.dumps(r, indent=1))
-    c.js("document.activeElement.blur()")
-    check("M3 …and once the page turns merged, the words are still there, said as not sent", c.wait("(document.querySelector('[data-said=unsent]')?.innerText || '').includes('Keep these words.')", 12), c.js("document.querySelector('.pr-sheet')?.innerText"))
-    br.close(c)
+    for n_, width, light in ((211, 1440, False), (212, 390, True)):
+      c = tab(width, mobile=width < 500, light=light)
+      br.load(c, f"#/pr/saltmarsh/harbor-api/{n_}", "document.querySelector('[data-key=review]')")
+      c.js(RECORD)
+      c.click("[data-key=review]")
+      c.wait("document.querySelector('.pr-msg textarea')?.value.length > 10", 5)
+      c.js("window.__refuse = { status: 400, body: { error: 'It is merged: nothing more goes to an agent for it.' } }")
+      c.js("(() => { const t = document.querySelector('.pr-msg textarea'); t.focus(); t.setSelectionRange(t.value.length, t.value.length); })()")
+      c.type(" Keep these words.")
+      c.click("[data-key=send]")
+      check("M3 refused as merged: the refusal's sentence shows, the words stay", c.wait("(document.querySelector('[data-said=msg-note]')?.textContent || '').includes('It is merged')", 5) and "Keep these words." in (c.js("document.querySelector('.pr-msg textarea').value") or ""))
+      path = LAB.state / "prs" / f"github.com__saltmarsh__harbor-api__{n_}.json"
+      r = json.loads(path.read_text())
+      r.update(state="merged", ended_at=time.time())
+      path.write_text(json.dumps(r, indent=1))
+      c.js("document.activeElement.blur()")
+      check("M3 …and once the page turns merged, the words are still there, said as not sent", c.wait("(document.querySelector('[data-said=unsent]')?.innerText || '').includes('Keep these words.')", 12), c.js("document.querySelector('.pr-sheet')?.innerText"))
+      geo = c.js("(() => { const s = document.querySelector('.pr-unsent > span').getBoundingClientRect(), p = document.querySelector('.pr-unsent pre').getBoundingClientRect(); return { sw: s.width, sb: s.bottom, pt: p.top, pr: p.right, box: document.querySelector('.pr-unsent').getBoundingClientRect().right }; })()") or {}
+      check(f"pass 2 must 1 ({width}): 'Your words, not sent' reads as a sentence, its words below it, inside the notice", geo.get("sw", 0) > 200 and geo.get("pt", 0) >= geo.get("sb", 1e9) - 1 and geo.get("pr", 1e9) <= geo.get("box", 0) + 1, geo)
+      c.js("document.querySelector('.pr-unsent').scrollIntoView({block: 'center'})")
+      kit.set_theme(c, light)
+      time.sleep(0.3)
+      shot(c, f"words-not-sent-{width}-{'light' if light else 'dark'}")
+      br.close(c)
     # M2: never a page with no buttons.
     for path_, label, req in (("tidepool/148", "a request queued 26 hours ago", "{ state: 'queued', ago: 93600 }"), ("tidepool/145", "a request that failed", "null")):
         c = tab(init=REQ_INIT(req))
         br.load(c, f"#/pr/saltmarsh/{path_}", "document.querySelector('.pr-sheet')")
         check(f"M2 {label}: the buttons are there, under its line", c.wait("!!document.querySelector('.pr-sheet [data-key=fix]') && !!document.querySelector('.pr-sheet [data-said]')", 5), c.js("document.querySelector('.pr-sheet')?.innerText"))
         br.close(c)
+    # Pass 2 must 4: a request the hub lost track of is said as unknown, not as not sent.
+    for path_, label, req in (("tidepool/148", "queued 26 hours ago", "{ state: 'queued', ago: 93600 }"), ("tidepool/146", "lost track of (the tracker's own words)", "null")):
+        c = tab(init=REQ_INIT(req))
+        br.load(c, f"#/pr/saltmarsh/{path_}", "document.querySelector('.pr-sheet [data-said]')")
+        check(f"pass 2 must 4: a request {label}: 'may not have reached', 'Not confirmed, HH:MM' and Try again",
+              c.wait("(document.querySelector('.pr-page .rv-line')?.textContent || '').includes('Your request may not have reached the session.') && (document.querySelector('[data-said=unsure]')?.textContent || '').startsWith('Not confirmed, ') && !!document.querySelector('[data-said=unsure] [data-key=try-again]')", 15),
+              [c.js("document.querySelector('.pr-page .rv-line')?.textContent"), c.js("document.querySelector('.pr-sheet [data-said]')?.textContent")])
+        br.close(c)
+    c = look("#/pr/saltmarsh/tidepool/145", "document.querySelector('[data-said=failed]')")
+    check("pass 2 must 4: …but a request that wasn't sent still says Not sent", (c.js("document.querySelector('[data-said=failed]').textContent") or "").startswith("Not sent") and "may not have" not in (c.js("document.querySelector('.pr-page .rv-line')?.textContent") or ""))
+    br.close(c)
     # S7: under the leading sheet, a quiet line for each other thing that waits.
     c = look("#/pr/saltmarsh/harbor-api/149", "document.querySelector('[data-key=fix]')")
     check("S7 a failed check with a conflict, comments and changes asked for: a line and a button for each",
           c.js("['also-conflicts', 'also-comments', 'also-review'].every(k => !!document.querySelector(`[data-key=${k}]`))") and "11 comments are open" in (c.js("document.querySelector('.pr-also').innerText") or ""), c.js("document.querySelector('.pr-sheet')?.innerText"))
     c.click("[data-key=also-conflicts]")
     check("S7 …each opens its own message step", c.wait("!!document.querySelector('#pr-msg-conflicts')", 5))
+    c.key("Escape")
+    check("pass 2 must 3: Esc from a step an Also link opened gives the focus back to that link", c.wait("document.activeElement?.dataset.key === 'also-conflicts'", 3), c.js("document.activeElement?.outerHTML.slice(0, 80)"))
+    n_msg = len([u for u in c.requests if u.endswith("/message")])
+    check("pass 2 must 2: the comments line says 'Show them'", c.js("document.querySelector('[data-key=also-comments]')?.textContent") == "Show them", c.js("document.querySelector('[data-key=also-comments]')?.textContent"))
+    c.click("[data-key=also-comments]")
+    check("pass 2 must 2: Show them makes the comments sheet lead, to tick, its h2 focused, and asks for no message",
+          c.wait("document.activeElement?.id === 'pr-sheet-h' && document.activeElement.textContent === 'Address the comments you tick' && document.querySelectorAll('.pr-cm input').length === 11 && !!document.querySelector('[data-key=address]')", 4)
+          and not c.js("!!document.querySelector('.pr-msg')") and len([u for u in c.requests if u.endswith("/message")]) == n_msg, c.js("document.querySelector('.pr-sheet')?.innerText.slice(0, 300)"))
+    check("pass 2 must 2: …and the failed check is now 'Also: a check failed · Fix checks' under it", "Also: a check failed" in (c.js("document.querySelector('.pr-also')?.innerText") or "") and c.js("!!document.querySelector('[data-key=also-fix]')"), c.js("document.querySelector('.pr-also')?.innerText"))
+    shot(c, "show-them-1440")
     br.close(c)
     # A failed check whose log hasn't come: no empty log box, and an open message follows the backend's words.
     c = look("#/pr/saltmarsh/harbor-api/150", "document.querySelector('[data-key=fix]')")
@@ -714,6 +747,7 @@ try:
     c.js("document.querySelector('.pr-msg textarea').focus()")
     c.key("Enter", 4)  # ⌘↵
     check("⌘↵ sends", c.wait("!!document.querySelector('.or-said[data-said=sent]')", 5))
+    check("pass 2 must 3: after ⌘↵ the focus is on the Sent line, not the page", c.wait("document.activeElement?.classList.contains('or-said')", 3), c.js("document.activeElement?.tagName"))
     rec = api("GET", "/api/prs/github.com/saltmarsh/tidepool/131")[1]
     check("…with the two ticked comments", (rec.get("requests") or [{}])[-1].get("comments") == ["r501", "r502"], rec.get("requests"))
     br.close(c)
