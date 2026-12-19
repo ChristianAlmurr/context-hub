@@ -8,8 +8,10 @@ git. The other half is whether the hub itself is behind its own clone: a `git pu
 on with the code it started with, so status() says `restart` until it is. Nothing is installed by itself: the person presses Update, or runs update.sh, which refuse an unsafe clone.
 
 Off, and quiet, when the config says "updates": false, when the hub doesn't run from a git clone, when the clone has no
-origin, or when the remote can't be reached. A clone with local changes, on another branch, detached, or with commits
-of its own that the remote lacks is told to update by hand.
+origin, or when the remote can't be reached. A clone with local changes, or with commits of its own that the remote
+lacks, is told to update by hand. One on another branch or a detached HEAD, with nothing of its own, can be updated
+with one press: update.sh moves it to the default branch and leaves the branch it was on as it was. Unless the clone's
+own default branch has commits the remote lacks: that is by hand too.
 """
 import json, os, re, shlex, subprocess, threading, time
 from pathlib import Path
@@ -129,22 +131,33 @@ def look() -> dict:
         return {**base, "state": "offline", "why": f"git said: {first_line(fetched.stderr) or 'nothing'}"}
     if git("merge-base", "--is-ancestor", remote, "HEAD").returncode == 0:
         return {**base, "state": "current"}  # this copy is ahead of the remote: nothing to take
+    at, script = shlex.quote(str(ROOT)), shlex.quote(str(ROOT / "update.sh"))
+    current = out("symbolic-ref", "--short", "-q", "HEAD")
+    where = f"This copy is on {current}, not {branch}" if current and current != branch else "This copy isn't on a branch (a detached HEAD)" if not current else ""
     if git("merge-base", "--is-ancestor", "HEAD", remote).returncode != 0:
         mine = out("log", "-3", "--format=%h %s", f"{remote}..HEAD").splitlines()
+        if where:  # its own branch, with work on it: that is left alone, and the person moves to the default branch
+            return {**base, "state": "by hand", "why": f"{where}, and it has commits of its own that the repository doesn't have ({'; '.join(mine)}). Switch to {branch}, then update: {current or 'that commit'} stays as it is.",
+                    "fix": f"git -C {at} checkout {branch} && sh {script}"}
         return {**base, "state": "by hand", "why": f"This copy has commits of its own that the repository doesn't have ({'; '.join(mine)}), so it can't simply move forward.",
-                "fix": f"git -C {shlex.quote(str(ROOT))} pull --rebase origin {branch} && sh {shlex.quote(str(ROOT / 'update.sh'))}"}
+                "fix": f"git -C {at} pull --rebase origin {branch} && sh {script}"}
     count = int(out("rev-list", "--count", f"HEAD..{remote}") or 0)
     rows = out("log", f"-{SHOWN}", "--format=%h%x09%cs%x09%s", f"HEAD..{remote}").splitlines()
     record = {**base, "state": "available", "behind": count, "newest": out("log", "-1", "--format=%cs", remote),
               "commits": [dict(zip(("commit", "date", "subject"), row.split("\t", 2))) for row in rows if row.count("\t") >= 2]}
-    current = out("symbolic-ref", "--short", "-q", "HEAD")
-    if not current:
-        record["why"] = f"This copy isn't on a branch (a detached HEAD). Check out {branch}, then update."
-    elif current != branch:
-        record["why"] = f"This copy is on {current}, not {branch}. Switch to {branch} to update, or update by hand."
-    elif git("diff", "--quiet", "HEAD").returncode != 0:
+    if git("diff", "--quiet", "HEAD").returncode != 0:
         files = out("diff", "--name-only", "HEAD").splitlines()
-        record["why"] = f"This copy has changes of its own that aren't committed, in {', '.join(files[:3])}{f' and {len(files) - 3} more' if len(files) > 3 else ''}. Commit or stash them, or update by hand."
+        return {**record, "state": "by hand", "why": f"This copy has changes of its own that aren't committed, in {', '.join(files[:3])}{f' and {len(files) - 3} more' if len(files) > 3 else ''}. Commit or stash them (git stash keeps them), then update.",
+                "fix": f"git -C {at} stash && sh {script}"}
+    if where:
+        # Off the default branch, with nothing of its own: one press moves it there (update.sh), and the branch it was on
+        # stays as it is. Unless the copy's own default branch has commits the repository lacks: that one is the person's.
+        local = out("rev-parse", "--verify", "-q", f"refs/heads/{branch}")
+        if local and git("merge-base", "--is-ancestor", local, remote).returncode != 0:
+            mine = out("log", "-3", "--format=%h %s", f"{remote}..{local}").splitlines()
+            return {**record, "state": "by hand", "why": f"{where}, and its own {branch} has commits the repository doesn't have ({'; '.join(mine)}), so it can't simply move there.",
+                    "fix": f"git -C {at} checkout {branch} && git -C {at} pull --rebase origin {branch} && sh {script}"}
+        record["move"] = {"from": current, "to": branch, "made": not local, "at": out("rev-parse", "--short", "HEAD")}
     return record
 
 
