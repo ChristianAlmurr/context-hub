@@ -47,6 +47,7 @@ its arguments, which `ps` shows to every account). HUB_PAIR_SHOW replaces it onl
 config line, variable or link pairs a device or turns the protection off.
 """
 import hashlib, hmac, json, os, re, secrets, shlex, subprocess, tempfile, threading, time
+from pathlib import Path
 
 import hub_base as base
 
@@ -792,8 +793,24 @@ def finish(body, ua, device, app=False):
     return {"ok": True, "device": _public(_rec["devices"][-1], did), "on": _rec["on"], "first": first}, _cookie_header(f"{did}.{secret}")
 
 
-def give(device, ua):
-    """POST /api/access/pair/code: a code for another device, shown in this paired browser. One at a time."""
+def _origin() -> str:
+    try:
+        return str(json.loads(Path(base.CONFIG).read_text()).get("origin") or "")
+    except (OSError, ValueError, AttributeError):
+        return ""
+
+
+def qr() -> dict:
+    """GET /api/access/qr: the hub's address as a QR, for an iPhone's camera when this browser isn't paired (the code
+    then comes from the Mac's own dialog). The address only: nothing in it pairs anything."""
+    import hub_qr
+    url = hub_qr.pair_url(_origin())
+    return {"url": url, "qr": hub_qr.svg(url)}
+
+
+def give(device, ua, qr_code=False):
+    """POST /api/access/pair/code: a code for another device, shown in this paired browser. One at a time.
+    `qr_code` ({"qr": true}, "Pair an iPhone"): the same code, with the address, also as a QR the app opens."""
     _sweep()
     if not device:
         raise _Refusal(REFUSAL["error"], "403 Forbidden", unpaired=True)
@@ -803,7 +820,12 @@ def give(device, ua):
     entry = {"id": gid, "ref": secrets.token_hex(6), "kind": "code", "code": _code(), "at": now, "until": now + CODE_LIFE, "wrong": 0, "by": device["id"], "claim": device["name"]}
     _gives[gid] = entry
     _append({"ref": entry["ref"], "start": True, "at": now, "kind": "code", "claim": short_ua(ua)})
-    return {"give": gid, "code": entry["code"], "until": entry["until"]}
+    out = {"give": gid, "code": entry["code"], "until": entry["until"]}
+    if qr_code:
+        import hub_qr
+        url = hub_qr.pair_url(_origin(), entry["code"], entry["until"])
+        out.update(url=url, qr=hub_qr.svg(url))
+    return out
 
 
 def cancel(body):
@@ -975,6 +997,8 @@ def route(method, parts, query, body, headers, device, app=False):
                 return view(device), ""
             if len(parts) == 3 and parts[0] in ("pair", "give") and parts[1] == "poll":
                 return poll(parts[2]), ""
+            if parts == ["qr"]:
+                return qr(), ""
             return None, ""
         if method == "POST" and parts == ["pair", "start"]:
             return start(body, ua, app=app), ""
@@ -989,7 +1013,7 @@ def route(method, parts, query, body, headers, device, app=False):
         if not device:  # everything else here is a paired browser's (server.py already refused the rest)
             raise _Refusal(REFUSAL["error"], "403 Forbidden", unpaired=True)
         if method == "POST" and parts == ["pair", "code"]:
-            return give(device, ua), ""
+            return give(device, ua, qr_code=(body or {}).get("qr") is True), ""
         if method == "POST" and parts == ["attempts", "seen"]:
             return seen(device, body), ""
         if method == "POST" and parts == ["devices", "others", "remove"]:
