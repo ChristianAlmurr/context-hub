@@ -16,7 +16,7 @@ Everything is in a temporary folder: a lab HOME with made-up projects (tests/bro
 worktree of this repo), a stand-in `claude` that never runs Claude, the Mac's pairing dialog replaced by HUB_PAIR_SHOW.
 No network, no cost.
 
-  /usr/bin/python3 tests/app_check.py [--port 8880] [--serve 8882] [--socket agent-hub-ios1] [--main <a tree of main>]
+  /usr/bin/python3 tests/app_check.py [--port 8880] [--serve 8882] [--socket agent-hub-ios1] [--cdp 9395] [--main <a tree of main>]
                                       [--repo <the hub's git repo, to take main from>] [--keep]
 """
 import http.client, json, os, re, shutil, signal, socket, subprocess, sys, tempfile, time
@@ -31,13 +31,13 @@ def arg(name, default):
     return ARGV[ARGV.index(name) + 1] if name in ARGV else default
 
 
-PORT, SERVE, SOCKET = int(arg("--port", "8880")), int(arg("--serve", "8882")), arg("--socket", "agent-hub-ios1")
+PORT, SERVE, SOCKET, CDP = int(arg("--port", "8880")), int(arg("--serve", "8882")), arg("--socket", "agent-hub-ios1"), int(arg("--cdp", "9395"))
 MAIN_COMMIT = "3d1da8c"
 ROOT = Path(os.path.realpath(tempfile.mkdtemp(prefix="app-check-")))
 sys.path.insert(0, str(HERE))
 import browser_kit
 
-LAB = browser_kit.Lab(ROOT / "lab", port=PORT, cdp=9395, socket_name=SOCKET)
+LAB = browser_kit.Lab(ROOT / "lab", port=PORT, cdp=CDP, socket_name=SOCKET)
 ORIGIN, LOGIN = LAB.origin, browser_kit.LOGIN
 SAFARI = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"
 APP_UA = "ContextHub-iOS/1.0 (iPhone; iOS 26.2)"

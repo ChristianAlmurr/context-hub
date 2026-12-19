@@ -8,7 +8,7 @@ A lab of its own in a temporary folder (tests/browser_kit.Lab: made-up projects 
 made-up sessions: one waiting on a question (a tmux pane showing a screen captured from Claude Code, tests/screens),
 one idle, one ended; a transcript with your words, Claude's, steps, a picture and an AskUserQuestion.
 
-  /usr/bin/python3 tests/app_contract_check.py [--port 8880] [--serve 8882] [--socket agent-hub-ios1]
+  /usr/bin/python3 tests/app_contract_check.py [--port 8880] [--serve 8882] [--socket agent-hub-ios1] [--cdp 9395]
                                                [--write [<dir>]] [--keep]
 
 --write saves each answer as the app's fixtures, plus the stream as scripted SSE (full, a diff, a ping, bye), with
@@ -29,14 +29,14 @@ def arg(name, default):
     return ARGV[ARGV.index(name) + 1] if name in ARGV and ARGV.index(name) + 1 < len(ARGV) and not ARGV[ARGV.index(name) + 1].startswith("--") else default
 
 
-PORT, SERVE, SOCKET = int(arg("--port", "8880")), int(arg("--serve", "8882")), arg("--socket", "agent-hub-ios1")
+PORT, SERVE, SOCKET, CDP = int(arg("--port", "8880")), int(arg("--serve", "8882")), arg("--socket", "agent-hub-ios1"), int(arg("--cdp", "9395"))
 DEFAULT_OUT = "/Users/mrbeams/projects/context-hub-ios/Fixtures/hub"
 OUT = Path(arg("--write", DEFAULT_OUT)) if "--write" in ARGV else None
 ROOT = Path(os.path.realpath(tempfile.mkdtemp(prefix="app-contract-")))
 sys.path.insert(0, str(HERE))
 import browser_kit
 
-LAB = browser_kit.Lab(ROOT / "lab", port=PORT, cdp=9395, socket_name=SOCKET)
+LAB = browser_kit.Lab(ROOT / "lab", port=PORT, cdp=CDP, socket_name=SOCKET)
 ORIGIN, LOGIN = LAB.origin, browser_kit.LOGIN
 APP_UA = "ContextHub-iOS/1.0 (iPhone; iOS 26.2)"
 SAFARI = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"
@@ -89,9 +89,13 @@ ROW = {"id": S, "project": S, "title": S, "kind": S, "created": NUM, "mode": (S,
        "alive": B, "state": S, "orb": (S, N), "activity": ANY, "asking?": (S, N), "asks": B, "turn": ANY,
        "branch?": (S, N), "error?": (S, N), "decisive?": ANY, "tree?": (D, N), "orch?": (D, B, N), "role?": (D, S, N), "resumable?": (B, N)}
 STATE = {"sessions": [ROW], "projects": L, "groups": (D, L), "catcher": (D, N), "reads": (D, L), "access": (D, N), "version": S, "at": NUM, "prs?": (D, L, N)}
-STEP = {"k": S, "what": S}
-ITEM = {"kind": S, "text?": (S, N), "at?": (S, NUM, N), "media?": [{"kind": S, "path?": S, "blob?": S, "url?": S, "name?": S, "w?": (int, N), "h?": (int, N)}],
-        "steps?": [STEP], "count?": int, "errors?": int}
+STEP = {"n": int, "k": S, "what": S, "path?": S}  # n and path: H3
+ITEM = {"kind": S, "id": S, "text?": (S, N), "at?": (S, NUM, N), "media?": [{"kind": S, "path?": S, "blob?": S, "url?": S, "name?": S, "w?": (int, N), "h?": (int, N), "size?": int}],
+        "steps?": [STEP], "count?": int, "errors?": int}  # id and size: H3
+PLAN_LINE = {"key": S, "text": S}
+LAST = {"name": S, "display": S, "at": NUM, "plan": [PLAN_LINE], "done": [S], "ok": B, "error?": S, "plain?": S, "detail?": S, "folder?": S, "git?": B, "fresh?": (S, N)}
+PROGRESS = {"name": S, "step": S, "plan": [PLAN_LINE], "done": [S], "last": (dict, N)}
+INFO = {"name": S, "path": S, "folder?": S, "kind": S, "size": int, "modified": NUM, "width?": int, "height?": int, "duration?": NUM, "pages?": int, "poster?": B}
 RECORD = {"title": S, "note?": (S, N), "closedAt?": ANY, "closeResult?": ANY, "created": (NUM, N), "folder": (S, N), "kept?": ANY, "running": L, "items": [ITEM],
           "earlier": int, "sign": S}
 OPTION = {"n": int, "label": S, "description?": S, "checked?": B, "text?": ANY, "value?": ANY, "row?": int, "apart?": B}
@@ -172,7 +176,8 @@ def transcript(sid):
              claude(570, [use("q1", "AskUserQuestion", {"questions": [{"question": "Which layout should the page use?", "header": "Layout", "multiSelect": False,
                                                                        "options": [{"label": "Sidebar", "description": "A list at the left"}, {"label": "Top bar", "description": "Tabs along the top"}]}]})]),
              back(560, [res("q1", "User has answered your questions: \"Which layout should the page use?\"=\"Sidebar\".")]),
-             claude(555, [{"type": "text", "text": "Sidebar it is. The page is drawn in `shot.png`; next I wire the tabs."}])]
+             claude(555, [{"type": "text", "text": "Sidebar it is. The page is drawn in `shot.png`; next I wire the tabs."}]),
+             claude(550, [{"type": "text", "text": "A short walkthrough is in clip.mov, and the old spec in spec.pdf."}])]
     record = LAB.state / "records" / sid
     record.mkdir(parents=True, exist_ok=True)
     (record / "transcript.jsonl").write_text("".join(json.dumps(l) + "\n" for l in lines))
@@ -240,6 +245,9 @@ cfg["settings"] = {"theme": "dark"}
 LAB.config.write_text(json.dumps(cfg))
 (FOLDER / "shot.png").write_bytes(png(48, 32))
 (FOLDER / "notes.md").write_text("# Notes\nA made-up file.\n")
+shutil.copy(HERE / "screens" / "clip.mov", FOLDER / "clip.mov")  # 2 s, 64x48 (tests/make_clip.swift)
+(FOLDER / "spec.pdf").write_bytes(b"%PDF-1.1\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R 4 0 R]/Count 2>>endobj\n"
+                                  b"3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 400]>>endobj\n4 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 400]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n")
 session(SIDS["ask"], "Settings layout", "ask-single.ansi")
 session(SIDS["idle"], "Tabs wiring", "named-idle.txt")
 session(SIDS["ended"], "An old one")
@@ -278,6 +286,12 @@ try:
     kinds = [i["kind"] for i in (record or {}).get("items", [])]
     check("the record has your words, Claude's, steps and the question", {"you", "claude", "tools", "ask"} <= set(kinds), kinds)
     check("…and the pasted picture is a blob in your words", any(m.get("blob") for i in record["items"] for m in i.get("media", [])), [i.get("media") for i in record["items"]])
+    every = [m for i in record["items"] for m in i.get("media", [])]
+    check("every item has an id, every step its n, and the Edit step its path (H3)", len({i["id"] for i in record["items"]}) == len(record["items"])
+          and all(isinstance(st.get("n"), int) for i in record["items"] for st in i.get("steps", []))
+          and any(st.get("path") == str(FOLDER / "README.md") for i in record["items"] for st in i.get("steps", [])), [(i["kind"], i.get("id"), i.get("steps")) for i in record["items"]])
+    check("…every file and pasted picture in media has its size in bytes (H3)", every and all(isinstance(m.get("size"), int) for m in every if m.get("path") or m.get("blob"))
+          and any(m.get("name") == "clip.mov" and m.get("kind") == "video" for m in every), every)
     hit("session_record_same", "GET", f"sessions/{sid}/record?n=60&have={record['sign']}", pin={"same": B, "sign": S})
     s, peek, _ = hit("session_peek", "GET", f"sessions/{sid}/peek", pin=PEEK)
     dialog = (peek or {}).get("dialog") or {}
@@ -291,7 +305,11 @@ try:
         hit(f"session_{what}", "GET", f"sessions/{idle}/{what}", ok=(200, 409), pin=ANY)
     hit("session_artifact_text", "GET", f"sessions/{idle}/artifact-text?path={FOLDER / 'notes.md'}", ok=(200, 409), pin=ANY)
     hit("session_preview", "GET", f"sessions/{idle}/preview?path={FOLDER / 'notes.md'}", ok=(200, 409), pin=ANY)
-    hit("session_info", "GET", f"sessions/{sid}/info?path={FOLDER / 'shot.png'}", pin={"name": S, "path": S, "folder?": S, "kind": S, "size": int, "modified": NUM, "width?": int, "height?": int})
+    hit("session_info", "GET", f"sessions/{sid}/info?path={FOLDER / 'shot.png'}", pin=INFO)
+    s, info, _ = hit("session_info_video", "GET", f"sessions/{sid}/info?path={FOLDER / 'clip.mov'}", pin={**INFO, "duration": NUM, "width": int, "height": int, "poster": B})
+    check("…a video's length, picture size and poster (H3)", (info or {}).get("duration") == 2.0 and (info.get("width"), info.get("height")) == (64, 48) and info.get("poster") is True, info)
+    s, info, _ = hit("session_info_pdf", "GET", f"sessions/{sid}/info?path={FOLDER / 'spec.pdf'}", pin={**INFO, "pages": int})
+    check("…a PDF's pages (H3)", (info or {}).get("pages") == 2, info)
     hit("session_mode_confirm", "POST", f"sessions/{idle}/mode", {"mode": "bypassPermissions"}, ok=(409,), pin={"error": S, "confirm": S})
     hit("session_mode", "POST", f"sessions/{idle}/mode", {"mode": "acceptEdits"}, ok=(200, 409), pin={"mode": S})
     hit("session_model", "POST", f"sessions/{idle}/model", {"model": "opus"}, ok=(200, 409), pin=ANY)
@@ -316,7 +334,13 @@ try:
 
     # §4.3 projects, memory, dreams, Dream Catcher
     hit("folders", "GET", "folders", pin=ANY)
-    hit("projects_progress", "GET", "projects/progress", pin=ANY)
+    hit("projects_progress", "GET", "projects/progress", pin=PROGRESS)
+    hit("projects_create", "POST", "projects", {"name": "Kelp API"}, pin={"name": S, "display": S, "fresh": (S, N)})
+    s, progress, _ = hit("projects_progress_made", "GET", "projects/progress", pin={**PROGRESS, "last": LAST})
+    check("…how the last create ended, with its plan (H3)", ((progress or {}).get("last") or {}).get("ok") is True and progress["last"]["name"] == "kelp-api" and progress["last"]["done"] == ["folder", "memory", "commit"], progress)
+    hit("projects_create_taken", "POST", "projects", {"name": "tidepool"}, ok=(409,))
+    s, progress, _ = hit("projects_progress_refused", "GET", "projects/progress", pin={**PROGRESS, "last": LAST})
+    check("…and a create that was refused, in the hub's words (H3)", ((progress or {}).get("last") or {}).get("ok") is False and "already a project" in progress["last"].get("error", ""), progress)
     for what in ("home", "agents", "worktrees", "artifacts", "map", "memory", "lessons", "dreams", "pins"):
         hit(f"project_{what}", "GET", f"p/tidepool/{what}", ok=(200, 409), pin=ANY)
     hit("project_day", "GET", f"p/tidepool/day?day={time.strftime('%Y-%m-%d')}", ok=(200, 409), pin=ANY)
@@ -361,6 +385,10 @@ try:
 
     # §4.6 media
     hit("session_thumb", "GET", f"sessions/{sid}/thumb?path={FOLDER / 'shot.png'}&px=320", json_answer=False)
+    s, h, _, blob = A("GET", f"sessions/{sid}/thumb?path={FOLDER / 'clip.mov'}&px=640")
+    check(f"GET sessions/<id>/thumb of a video: {s}, its poster as a JPEG (H3)", s == 200 and h.get("content-type") == "image/jpeg" and blob[:2] == b"\xff\xd8", (s, h.get("content-type"), blob[:8]))
+    s, h, _, blob = A("GET", f"sessions/{sid}/thumb?path={FOLDER / 'notes.md'}&px=320")
+    check("…and of a file that is no picture, PDF or video: refused as before", s == 409 and b"That file isn't an image." in blob, (s, blob[:200]))
     s, _, blob = hit("session_file", "GET", f"sessions/{sid}/file?path={FOLDER / 'shot.png'}", json_answer=False)
     check("…the file is the picture's bytes", blob.startswith(b"\x89PNG"), blob[:8])
     s, h, _, blob = A("GET", f"sessions/{sid}/file?path={FOLDER / 'shot.png'}", headers={"Range": "bytes=0-7"})
