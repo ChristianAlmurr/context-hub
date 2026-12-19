@@ -111,6 +111,14 @@ a file holds, who calls a function and what a change reaches. Turning it off rem
 press Start. The session runs in a tmux terminal in your browser; it keeps running if you close the tab. It starts with
 `ORG.md`, Steering and the memory index already loaded, at most 9,500 characters.
 
+**Let Claude suggest the setup.** In a project's New session, write what you want and press **Suggest a setup**. The
+hub shows what it read about the project on the left (notes, memory, tests, folders, git, other sessions, pull
+requests, your roles and skills; secrets never), and one call to Claude, capped at $1.00 and three minutes, suggests
+how to run it: one session or an orchestrator, a goal or a loop, skills, a worktree, model, effort and mode, each with
+why and where it read that. A picture shows what happens after Start. Change any part, then press Start. **Start
+without it** (or `⌘↩`) starts straight away with your own defaults, and **Set it up myself** opens the full form
+(Settings › Features › **Suggested setup**).
+
 **Make the terminal yours** in **Settings › Terminal**: any font on your device, size and spacing, ten colour schemes or
 your own colours, the cursor and the margin. A sample shows each change as you make it. Web links are underlined and open
 on a click, and so does `localhost:5173`. When a session names a picture file, the picture shows beside its name; click it

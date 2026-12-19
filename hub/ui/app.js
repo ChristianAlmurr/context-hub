@@ -641,7 +641,7 @@ const route = () => {
   if (parts[0] === "new") return { name: "new" };
   if (parts[0] === "sessions") return { name: "sessions" };
   const tplRoute = window.hubTemplates && window.hubTemplates.routeOf(parts); if (tplRoute) return tplRoute;  // #/brief/templates[/<id>], #/brief?t=<id> (ui/templates.js)
-  if (parts[0] === "brief") return { name: "brief", tab: parts[1] || "" };
+  if (parts[0] === "brief") return { name: "brief", tab: parts[1] || "", way: parts[1] === "playbook" ? parts[2] || "" : "" };  // #/brief/playbook/<id> opens that way
   if (parts[0] === "catcher") return { name: "catcher" };
   if (parts[0] === "settings") return { name: "settings", tab: parts[1] || "" };
   const prsRoute = window.hubPrs && window.hubPrs.routeOf(parts); if (prsRoute) return prsRoute;  // #/prs, #/pr/… while Pull requests is on or not yet known (ui/prs.js)
@@ -3707,6 +3707,7 @@ function composer({ name, full, splitWith, pick, unpicked = false }) {
   if (full && carried) {
     if (carried.texts) saved.set(draftKey, [...carried.texts, ...(saved.get(draftKey, null) || [])]);
     if (carried.agent && carried.from === name) prefs.agent = carried.agent;
+    if (carried.prefs && carried.from === name) ["mode", "model", "effort"].forEach((k) => { if (typeof carried.prefs[k] === "string") prefs[k] = carried.prefs[k]; });  // "Show every option" (ui/newsession.js)
     isolate = !!carried.isolate; touched = !!carried.touched;
     carried = null;
   }
@@ -3751,6 +3752,11 @@ function newSession(projectName, thenSplitWith) {
 }
 function pageNewSession(name, splitWith) {
   const p = project(name);
+  // Settings › Features › Suggested setup (ui/newsession.js): a project's New session reads it and suggests a setup.
+  // Until the settings have answered it draws neither page; off, this page is as it was.
+  const advice = window.hubNewSession ? window.hubNewSession.wants(name) : false;
+  if (advice === null) return window.hubNewSession.waiting(name);
+  if (advice) return window.hubNewSession.page(name, splitWith);
   const compose = composer({ name, full: true, splitWith });
   const chooser = p.hub ? h("h1", { class: "tail marked" }, slot(uiIcon("hub")), h("span", { class: "t", textContent: "Hub sessions" })) : S.projects.length > 1 ? h("button", { class: "pill big", title: "Project", "aria-haspopup": "menu", onclick: (e) => popover(e.currentTarget, [...S.projects.map((x) => ({ name: x.display, on: x.name === name, run: () => { if (x.name === name) return; compose.handOver(); go(`#/p/${P(x.name)}/new${splitWith ? `/${splitWith}` : ""}`); } })),
     ...(!splitWith ? [{ group: hubHome() ? hubHome().display : "Context Hub" }, { name: "Hub-wide session", icon: "hub", run: () => { compose.handOver(); go(`#/p/${P(HUB)}/new`); } }] : [])]) }, mark(p, 15), h("span", { class: "t", dir: "auto", textContent: p.display }), svg(UI.updown)) : crumbTo(p);
@@ -3759,6 +3765,7 @@ function pageNewSession(name, splitWith) {
   bind([["⌘↩", "start"], ["esc", "leave the prompt"], ["i", "prompt"], ["tab", "choices"], ["← →", "change choice"]], { i: () => compose.focus() });
   const live = p.hub && !hubHome() ? S.sessions.filter((s) => s.project === HUB && !gone(s)) : [];  // with a home project they're on its Overview
   const root = h("div", { class: "page narrow" },
+    window.hubNewSession && !p.hub ? window.hubNewSession.backLink(name) : null,  // "Back to the setup", after "Set it up myself"
     p.hub ? h("div", { class: "hub-lead" },
       h("p", {}, "A Claude session that belongs to no project. It works on every project's memory store in ", h("code", { textContent: (S.hubwide || {}).stores || "~/agent-memory" }), ", so it can apply memory changes across all of them, and starts in your home folder."),
       h("p", { class: "hub-warn" }, h("b", { textContent: "Permissions are skipped." }), " It won't stop to ask before it edits a file or runs a command. It's told to write memory only through the kit's amk commands and never to unlock ORG.md. Say exactly what you want changed."),
@@ -11239,7 +11246,7 @@ window.addEventListener("keydown", (e) => {
     return;
   }
   // This listener runs first (capture). Esc inside something that closes itself on Esc is that thing's, not "go up a page".
-  if (key === "Escape" && e.target.closest && e.target.closest(".review, .peek-pop, .line-note-edit, .side-panel, .ro-line, .or-row.lift, .or-edit, .or-confirm, .or-sheet, .pr-msg, .pd-confirm, .pd-pair")) return;  // .pd-*: Paired devices' confirms and pairing blocks (ui/access.js)
+  if (key === "Escape" && e.target.closest && e.target.closest(".review, .peek-pop, .line-note-edit, .side-panel, .ro-line, .or-row.lift, .or-edit, .or-confirm, .or-sheet, .pr-msg, .pd-confirm, .pd-pair, .ns-part.more-open")) return;  // .pd-*: Paired devices' confirms and pairing blocks (ui/access.js)
   const crewDetail = key === "Escape" && !isTyping(e.target) && !document.querySelector(".crew-sheet") && document.querySelector(".crew-layer.with-detail:not([hidden])");
   if (crewDetail && crewDetail.crewClose) { e.preventDefault(); crewDetail.crewClose(); return; }  // a helper's detail closes before the page goes up
   const crewIn = key === "Escape" && !isTyping(e.target) && !document.querySelector(".crew-sheet") && e.target.closest && e.target.closest(".crew-layer:not([hidden])");

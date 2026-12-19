@@ -524,6 +524,9 @@ try:
     check("another page can hand over words and a project, and nothing is sent", c.hash() == "#/brief" and c.js("document.querySelector('#br-task').value") == "From Home" and NAME in c.js("document.querySelector('[data-key=brief-project]').getAttribute('aria-label')") and c.js("sent.length") == 0)
     c.js("hubBrief.carry({ task: 'Again, from here' })"); time.sleep(0.4)
     check("also while Brief is already open", c.js("document.querySelector('#br-task').value") == "Again, from here")
+    # The full form's Improve it first: with Settings › Features › Suggested setup on, New session is the suggested
+    # setup (tests/advise_browser_check.py), so these run with it off, where New session is the full form as it was.
+    c.js("previewSetting('feature_advice', false)")
     c.js(f"location.hash = '#/p/{NAME}/new'"); time.sleep(0.8)
     put(".composer textarea", "From New session"); c.js("sent.length = 0"); time.sleep(0.2)
     check("New session has Home's white start box", c.js("(() => { const s = getComputedStyle(document.querySelector('.composer.full .field-box')), d = document.createElement('i'); d.style.background = 'var(--raise)'; document.body.append(d); const want = getComputedStyle(d).backgroundColor; d.remove(); return s.backgroundColor === want; })()"))
@@ -533,6 +536,7 @@ try:
     check("and leaves them in New session's box", c.js("document.querySelector('.composer textarea').value") == "From New session")
     click("[data-key=add-agent]")
     check("with two agents it steps aside: a brief is for one task", not seen("[data-key=improve]"))
+    c.js("unpreviewSettings()")
     c.js(f"saved.set('draft:{NAME}', null); saved.set('draftWhere:{NAME}', null); location.hash = '#/brief'"); time.sleep(0.6)
     c.js("hubBrief.carry({ project: 'made-just-now', task: 'Words' })"); time.sleep(0.4); c.js("tick()"); time.sleep(0.6)
     click("[data-key=brief-write]"); time.sleep(0.4)

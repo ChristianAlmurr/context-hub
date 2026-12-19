@@ -617,6 +617,10 @@ try:
     status, settings = api("GET", "/api/settings")
     if settings.get("values", {}).get("feature_orchestrator") is False:
         api("PUT", "/api/settings", {"feature_orchestrator": True})
+    # New session's full form (How it starts, Run as) is what this suite checks: with Settings › Features › Suggested
+    # setup on, New session is the suggested setup instead (tests/advise_browser_check.py), so it is off here.
+    advice_was = settings.get("values", {}).get("feature_advice")
+    api("PUT", "/api/settings", {"feature_advice": False})
     orch(SIDS["closed"])  # read once, so its roles are swept as the hub does when it sees it closed
 
     profile = tempfile.mkdtemp(prefix="orch-chrome.")
@@ -1354,7 +1358,7 @@ try:
     check("R4-M1 a poll never draws the question again: the focused option is the same element and is never focused again (nothing to re-announce)", q4.js("_fin") == 0 and q4.js("document.activeElement?.dataset.key || ''").endswith(":1"), [q4.js("_fin"), q4.js("document.activeElement?.dataset.key")])
     q4.js("window._clicks = 0; document.addEventListener('click', (e) => { if (e.target.closest && e.target.closest('.chat-log [data-key^=\"gate-opt:\"]')) { _clicks++; e.stopPropagation(); e.preventDefault(); } }, true)")
     opt = q4.at(".chat-log .or-ask[data-need=gate] .qa-opt[role=radio]")
-    for _ in range(8):
+    for _ in range(8 if opt else 0):  # no question drawn: the check below fails, and the run goes on
         q4.call("Input.dispatchMouseEvent", type="mousePressed", x=opt["x"], y=opt["y"], button="left", buttons=1, clickCount=1)
         q4.js(f"tick(); hubOrch.feed('{S['two']}').load()")
         time.sleep(0.7)
@@ -1681,13 +1685,13 @@ try:
     check("no console errors anywhere", not c.errors, c.errors)
 except Exception as broke:  # a crash is never how a run ends: it is one failure, then the clean-up and the count
     import traceback
-    check("the run reached its end", False, "".join(traceback.format_exception(broke))[-1500:])
+    check("the run reached its end", False, "".join(traceback.format_exception(type(broke), broke, broke.__traceback__))[-1500:])
 finally:
     if chrome:
         chrome.terminate()
     if profile:
         shutil.rmtree(profile, ignore_errors=True)
-    api("PUT", "/api/settings", {"feature_orchestrator": True})
+    api("PUT", "/api/settings", {"feature_orchestrator": True, "feature_advice": True if advice_was is None else advice_was})
     for sid in SIDS.values():
         subprocess.run(TMUX + ["kill-session", "-t", f"hub-{sid}"], capture_output=True)
         shutil.rmtree(base.STATE / "orch" / sid, ignore_errors=True)
