@@ -2582,6 +2582,21 @@ stand in for the write's Origin check; on `/api` nothing changed.
 - **An older hub** reading a `devices.json` with app devices keeps them as browser devices, so on that hub an app's
   secret would work as a cookie. The owner runs one hub; noted, not guarded.
 - The preview listener drops a bearer in the token's shape, as it drops the hub's cookies.
+- **What the app reads that the page doesn't need** (all additive; the page ignores it). The record: each item's `id`
+  (`<line>.<block>` of the transcript entry it starts at, so it stays as the transcript grows), each step's `n` (its
+  place in its run, from 1) and, for Edit, Write, MultiEdit and NotebookEdit, its `path`; each file and pasted picture
+  in `media` has its `size` in bytes, and a pasted JPEG whose pixel size is past its first 64 KB is read whole for it.
+  `GET /api/sessions/<id>/info` gives a video's `duration`, `width`, `height` (from its MP4/MOV boxes, else Spotlight's
+  `mdls`) and `poster`, a recording's `duration`, a PDF's `pages` (its page tree, also inside compressed object
+  streams). `/thumb` of a video is its poster frame: Quick Look's thumbnail (`/usr/bin/qlmanage -t`, which works from
+  the hub's launchd job too) made a JPEG with `sips` and cached with the other thumbnails. qlmanage waits for ever on a
+  file it can't read, so an MP4 or MOV goes to it only when its boxes show a video track, a WebM only when it starts
+  as one, each with an 8-second deadline, and a video that gave no frame is not tried again for a day. Anything but a
+  picture, a PDF or a video is still "That file isn't an image." `GET /api/projects/progress` adds `plan` (the
+  create's lines, `create_plan`, in the page's words: `newproject_check` compares them with the page's list), `done`,
+  and `last`: how the last create ended (made, or the refusal in the hub's words with what came with it, its plan and
+  how far it got), kept ten minutes for a phone that lost the long `POST /api/projects` answer. Uploads are as the page
+  makes them (the file, then its path in the message): no change.
 
 `tests/app_check.py` replays a fixed list of browser requests against a lab on `main` 3d1da8c and one on this tree
 (identical status and refusal bodies), then checks the alias through `tests/serve_standin.py` (a stand-in for

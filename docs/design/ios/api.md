@@ -267,7 +267,7 @@ hub's own words from the row, never dropped.
 
 | Route | Handler | Request → response (pinned) |
 |---|---|---|
-| `GET sessions/<id>/record?n=60&have=<sign>` | `hub.session_record` | `{title, note, closedAt, closeResult, created, folder, kept, running[] (H1: a list, the servers still running), items[], earlier, sign}` or `{same: true, sign}`. Item: `{kind: you|claude|tools|ask, text, at, media?[]}`; tools: `{steps[{k, what}], count, errors}`. (+) H3: every item `id`, every step `n`, Edit/Write/MultiEdit steps `path` |
+| `GET sessions/<id>/record?n=60&have=<sign>` | `hub.session_record` | `{title, note, closedAt, closeResult, created, folder, kept, running[] (H1: a list, the servers still running), items[], earlier, sign}` or `{same: true, sign}`. Item: `{kind: you|claude|tools|ask, text, at, media?[]}`; tools: `{steps[{k, what}], count, errors}`. (H3, built) every item `id` (`<line>.<block>` of the entry it starts at: the same on every read and kept as the transcript grows), every step `n` (its place in its run, from 1), Edit/Write/MultiEdit/NotebookEdit steps `path` (the file as the tool was given it) |
 | `GET sessions/<id>/peek` | `hub_status.peek` | `{id, title, state, orb, activity, turn, error, asking, text, at, live, typed, menu, options[], dialog}`; dialog `{kind, question, detail?, multi, options[{n, label, description?, checked?, text?, value?, row?, apart?}], steps?[], step?, next?, rows?[], review?[], warning?, sign}` |
 | `POST sessions/<id>/answer` | `hub_status.answer` | `{choice}` · `{choice, text}` · `{picks[], text?, next?}` · `{step}` · `{row}` · `{text}`, each with `seen: <dialog.sign>` (`""` when answering no dialog) → `{ok, sent?}` |
 | `POST sessions/<id>/key` | `hub_status.press` | `{key: esc|enter|up|down|left|right|tab|btab|space|ctrl-c}`: a menu Claude shows, answered with its keys (the hub's phone path) |
@@ -291,7 +291,7 @@ ended." The two flags are additive; the sentence stays the hub's.
 
 | Route | Handler |
 |---|---|
-| `GET folders` · `POST projects` · `GET projects/progress` (+ H3) | `hub.folders`, `hub.create_project`, `hub.create_progress` |
+| `GET folders` · `POST projects` · `GET projects/progress` (H3, built: `{name, step, plan[{key, text}], done[], last}`; `plan` is `hub.create_plan`, the page's own lines for the hub's steps folder, memory, commit, in its words; `last` is `{name, display, at, plan, done, ok, fresh?}` or, refused, `{…, ok: false, error, plain?, detail?, folder?, git?}`, kept 10 minutes, else `null`) | `hub.folders`, `hub.create_project`, `hub.create_progress` |
 | `GET p/<name>/home` · `/day?day=` · `/agents` · `/worktrees` · `/artifacts` · `/map` · `/map-find?q=` · `/icon` | `hub.home_of`, `day_of`, `project_agents`, `hub_worktrees.route_list`, `artifacts.project_list`, `hub.map_page`, `map_find`, `icon_file` |
 | `GET p/<name>/memory` · `/lessons` · `/file?path=` · `/search?q=` · `/pins` | `hub.memory_files`, `lessons_of`, `read_memory` (with `history`), `search_memory`, `pins_of` |
 | `POST p/<name>/file` (ORG.md and Steering only, with the hub's conflict check) | `hub.write_memory` |
@@ -305,7 +305,7 @@ ended." The two flags are additive; the sentence stays the hub's.
 
 | Route | Handler |
 |---|---|
-| `GET advise?project=` · `/sources` · `/job/<id>` · `POST advise/{start, cancel, close}` | `hub_advise.route` |
+| `GET advise?project=` · `/sources` · `/job/<id>` · `POST advise/{start, cancel, close}` | `hub_advise.route`. Per-source gather progress needs no change (H3, checked): while a job reads, `job/<id>` gives `sources[{id, label, state: waiting → reading → found\|missing\|unreadable, fact, items, cut, at?}]`, each row updated as it is read |
 | `GET brief?project=` · `brief/job/<id>` · `POST brief/{write, stop, forget, refresh, link}` | `hub_brief` |
 | `GET orch/<sid>` · `POST orch/<sid>/plan` · `/gates/<gid>` · `/runs/<rid>/stop` · `/runs/<rid>/resume` · `/stop` | `hub_orch.route` (the person's answer stays the person's: `hub.the_person` passes for a paired device) |
 | `GET prs?project=` · `prs/<host>/<owner>/<repo>/<n>` · `POST …/{check, stop, follow, message, send, why}` · `POST prs` | `hub_prs.route` (no merge, ever) |
@@ -392,10 +392,10 @@ today (spec §9.4 left that choice open; keeping it means no hub change).
 
 | Route | Gives | Caps |
 |---|---|---|
-| `GET sessions/<id>/thumb?path=…` or `?ref=…`, `&px=320|640|960` | a JPEG or PNG made once with `sips` and cached; a PDF's first page; (+ H3) a video's poster frame | small images come back whole; SVG comes back as SVG and the app shows it as a file card, never as a picture |
+| `GET sessions/<id>/thumb?path=…` or `?ref=…`, `&px=320|640|960` | a JPEG or PNG made once with `sips` and cached; a PDF's first page; (H3, built) a video's poster frame, always a JPEG: Quick Look's (`qlmanage -t -s <px>`, never larger than the video) made a JPEG with `sips`; refused "That video has no frame to show." for an MP4/MOV with no video track or a WebM that doesn't start as one, never handed to Quick Look | small images come back whole; SVG comes back as SVG and the app shows it as a file card, never as a picture |
 | `GET sessions/<id>/file?path=…` | the file, with `Range` (`206`), `nosniff`, a sandbox CSP | at most 64 MB per response; more by Range |
 | `GET sessions/<id>/blob?ref=<line>.<block>[.<inner>]` | a pasted image or a screenshot from a tool result | |
-| `GET sessions/<id>/info?path=…` | `{name, path, folder, kind, size, modified, lines?, more?, head?, width?, height?}`; (+ H3) `duration` (s) and `width`/`height` for video and audio, `pages` for a PDF, `poster: true` when a poster can be made | |
+| `GET sessions/<id>/info?path=…` | `{name, path, folder, kind, size, modified, lines?, more?, head?, width?, height?}`; (H3, built) `duration` (s, 2 decimals) for video and audio, `width`/`height` for video (turned upright by its track matrix), from the MP4/MOV boxes else Spotlight; `poster` (bool) on every video; `pages` for a PDF when its page tree says | |
 | `GET preview/link?url=…` | a card `{url, host, title, description, site, image, icon, kind, asked}` or `{refused: "<sentence>"}` | the hub's guards: public addresses only, ports 80, 8080, 443, 8443, 2 s, 512 KB, 4 redirects |
 | `GET preview/cached?url=…&url=…` | the cards it already has | |
 | `GET preview/image?id=…` | a card's picture | |
@@ -405,7 +405,7 @@ All are guarded by `hub.resolve_shared` (the session's owner, the allowed roots,
 passes as it is: spec §9.1's worry about the link route needs no change.
 
 The record's `media` entries: `{kind: image|video|audio|pdf, path, name, w?, h?}`, `{kind: image, blob, name, w?,
-h?}`, `{kind: link, url}`. (+ H3) `size` in bytes on `path` and `blob` entries, `w`/`h` on blob images when the
+h?}`, `{kind: link, url}`. (H3, built) `size` in bytes on `path` and `blob` entries, `w`/`h` on blob images when the
 record had none. The app reads `size` to say "Too large to show here · Open on the Mac" (over 200 MB, or over 64 MB
 for anything but video) without another call.
 
