@@ -210,6 +210,7 @@ TOP = {
     "dream_catcher_auto": ("true or false", lambda v: isinstance(v, bool)),
     "dream_catcher_model": ("one of " + ", ".join(BUILT_IN_MODELS), lambda v: v in BUILT_IN_MODELS),
     KEY: ("an object of settings", lambda v: isinstance(v, dict)),
+    "apns": ("an object: team, key_id, key (or sign), topic", lambda v: isinstance(v, dict)),  # push to the iPhone app (hub_apns.py)
 }
 
 COLOUR = re.compile(r"^(#[0-9a-fA-F]{3,4}|#[0-9a-fA-F]{6}|#[0-9a-fA-F]{8}|(rgb|rgba|hsl|hsla|oklch|oklab)\([0-9.,%\s/+-]{1,48}\)|[a-zA-Z]{3,24})$")
@@ -600,6 +601,10 @@ def diagnostics() -> list:
             out.append({"level": "warn", "text": f"The {key} folder in config.json, {raw[key]}, doesn't exist.", "fix": f"Make the folder, or change {key} in {where}."})
     if not raw.get("login") and not (isinstance(raw.get("key"), str) and len(raw["key"]) >= 32):
         out.append({"level": "error", "text": "config.json has no login and no key, so the hub won't start.", "fix": "Run install.sh again."})
+    if isinstance(raw.get("apns"), dict):  # its shape, and where the key file is and who may read it; nothing from inside it
+        import hub_apns
+        for problem in hub_apns.problems(raw["apns"]):
+            out.append({"level": "warn", "text": f"Push to the iPhone is off: {problem}", "fix": f"Fix the apns block in {where}, then run python3 hub/server.py --check and restart the hub."})
     held = raw.get(KEY)
     if isinstance(held, dict):
         for name, v in held.items():

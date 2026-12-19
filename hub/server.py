@@ -30,6 +30,7 @@ import hub_templates
 import hub_preview as preview
 import hub_roles
 import hub_settings
+import hub_notify
 import hub_push
 import hub_status
 import hub_sync
@@ -213,6 +214,8 @@ def route(method, parts, query, body):
         return hub_templates.route(method, parts[2:], query, body)
     if parts[:2] == ["api", "browser"]:  # the built-in browser and device preview (hub_browser.py); a 404 while both are off
         return browser.route(method, parts[2:], query)
+    if parts[:2] == ["api", "push"]:  # notices to the iPhone app (hub_notify.py): the app's own push/*, and Settings' list
+        return hub_notify.route(method, parts[2:], query, body, base.CALLER.get())
     if method == "GET":
         if parts == ["api", "state"]:
             return {**cached_state(one("bg") == "1"), "reads": hub.reads_of(), "triggers": hub_terminal.hits(), "access": hub_access.summary()}  # read marks are one small file, so a mark made a moment ago shows at once
@@ -689,6 +692,7 @@ async def handle(reader, writer):
             if refusal:
                 return await respond(writer, "403 Forbidden", refusal)
         if app:
+            app["confirm"] = body.get("confirm") == hub_app.CONFIRM  # the person's yes, for wherever a start decides its mode (hub_app.confirm_skip)
             refusal = await loop.run_in_executor(None, hub_app.refuses, method, parts, body)  # and those its body decides: Skip permissions (D37)
             if refusal:
                 return await respond(writer, refusal[0], refusal[1])

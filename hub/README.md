@@ -2559,7 +2559,8 @@ Then `hub_app.admit` refuses any `Origin` (the hub's own and `null` too), any `S
 `{"error": "Wrong origin.", "app": "origin"}`, which shuts out every page in every browser, the hub's own and a
 sandboxed artifact included; and every route but `hello` and the pairing's start, finish, cancel, poll and a
 removal's Undo needs `Authorization: Bearer <id>.<secret>` (none: 401 `unpaired`; anything that doesn't fit: 401
-`removed`; past 20 of those in a minute, 429 for a minute while a valid bearer still gets in). On the alias these
+`removed`; past 20 of those in a minute, 429 for a minute while a valid bearer still gets in, and a removed phone's
+bearer still gets 401 `removed`). On the alias these
 stand in for the write's Origin check; on `/api` nothing changed.
 
 - **The token** is a paired device of kind `app`, made by the same pairing as a browser (the Mac's dialog says to
@@ -2569,15 +2570,19 @@ stand in for the write's Origin check; on `/api` nothing changed.
   A browser's cookie is matched against browser devices only and a bearer against app devices only, so neither
   works as the other. Settings › Access lists the app as "iPhone app" under its name.
 - **Its rights** are a paired browser's, so it passes "Changes only from paired devices", minus a few rules
-  (`hub_app.refuses`, 403 with `desk: true`): no terminal, no shell, no WebSocket (404), no role text writes, no sync
+  (`hub_app.refuses`, 403 with `desk: true`): no terminal, no shell, no WebSocket (404), no change to roles (they are read-only), no sync
   setup, join, recover or rotate, nothing that opens on the Mac. **Skip permissions** from the app needs
   `"confirm": "skip-permissions"` in the request, on the mode the start would resolve to (the given one, else the
   hub's default; a hub-wide session always skips permissions, so it needs it too): without it, 409 `{"confirm":
-  "skip-permissions"}`. The app can't make it the default (`PUT settings {"default_mode": "bypassPermissions"}` is
-  409). A start or mode change that passes writes "Skip permissions, from “<device>”" to the action log
+  "skip-permissions"}`. That rule sits where the mode is decided (`hub_app.confirm_skip`, called by
+  `hub_data.start_sessions` and `resume_session` and by `hub_catcher.start`), so every route that starts or resumes a
+  session with permissions skipped needs it: a dream's apply and waiting session, a pull request's new session, a
+  resume or `lost/resume` of a session saved in Skip permissions, the Dream Catcher. The app can't make it the default (`PUT settings {"default_mode": "bypassPermissions"}` is
+  409). A start, resume or mode change that passes writes "Skip permissions, from “<device>”" to the action log
   (`person-actions.jsonl`). Browsers need no confirm, as before.
 - **A removal** (Paired devices, on any paired device) takes effect at the next request (401 `removed`); an open
-  stream of that device gets `event: bye` `{"why": "removed"}` and is closed at once, and every ping checks again.
+  stream of that device gets `event: bye` `{"why": "removed"}` and is closed at once; a stream checks again right after
+  it registers and every 10 seconds, however busy its feed.
   Undo within 10 seconds brings the same token back. `hub_access.on_removed` is where the push sender listens too.
 - **An older hub** reading a `devices.json` with app devices keeps them as browser devices, so on that hub an app's
   secret would work as a cookie. The owner runs one hub; noted, not guarded.
@@ -2597,6 +2602,52 @@ stand in for the write's Origin check; on `/api` nothing changed.
   and `last`: how the last create ended (made, or the refusal in the hub's words with what came with it, its plan and
   how far it got), kept ten minutes for a phone that lost the long `POST /api/projects` answer. Uploads are as the page
   makes them (the file, then its path in the message): no change.
+
+**Notices and the Live Activity on the iPhone** (`hub_apns.py`, `hub_notify.py`; api.md §8). The hub sends them
+itself, from this Mac straight to Apple, as `~/projects/dashboard/bin/push.py` does: an ES256 provider token signed by
+`/usr/bin/openssl` with the APNs key, and `curl --http2` with the address, headers and body on stdin (so `ps` shows
+none of them). The hub never opens the key and never writes `config.json`.
+
+*Owner steps, once.* Keep the APNs key (the `.p8` file from the Apple Developer account) where it already lives, outside
+any repo, store or the hub's folder, readable by you only (`chmod 600`). Then add this block to
+`~/.config/agent-hub/config.json`, with the key's own 10-character id and its full path:
+
+```json
+"apns": {
+  "team": "K473AV4NLD",
+  "key_id": "<the key's 10-character id>",
+  "key": "/full/path/to/AuthKey_<key id>.p8",
+  "topic": "com.christianalmurr.contexthub"
+}
+```
+
+(or `"sign": ["/full/path/to/a/command", …]` in place of `"key"`: a command that reads the token's signing input on
+stdin and writes the DER signature on stdout, for a key kept in the Keychain). Run `python3 hub/server.py --check`: it
+says what is wrong with the block (a field missing, the key not there, readable by others, inside a repo) and never
+prints anything from the key. Restart the hub. Settings › Notifications & sound › On your iPhone then says "Ready",
+and "Send a test notice" sends one passive notice to each phone that turned notices on.
+
+- **Who gets them**: an iPhone paired as the app (Settings › Access › An iPhone) that registered its token
+  (`POST push/register`). The registry is `<state>/push/devices.json` (0600 in a 0700 folder no session may write); the
+  sender checks at send time that the device is still paired. A removal stops everything for it at once, ends its
+  Live Activity and drops its registration once the 10-second undo has passed.
+- **What becomes a notice** (§8.3): a session that needs you (held 2 s, so a flapping state sends nothing), an error, a
+  finish (off by default), the Dream Catcher with something waiting, a pull request that waits for you; one alert per
+  session per 20 s unless the kind changes, nothing from Settings' Quiet projects, everything quiet inside the phone's
+  quiet hours; withdrawn when the session moves on or is marked read.
+- **What Apple carries**: the project's name and the kind, never what Claude or you wrote. The phone fetches the words
+  over Tailscale (`GET push/notice/<ref>`, its own device, for an hour). The Live Activity carries the session's name and
+  what it waits on (D38) while "Show names and questions in the Live Activity" is on, its default.
+- **Cost**: a phone that registered counts as a hidden page, so the state loop keeps its slow lane; with only the
+  phone watching it looks again anyway and refreshes the projects every 5 minutes, and still reacts within a couple of
+  seconds to a hook, a status file or a pane's output. `tests/notify_cost_check.py` measures it.
+- **Record**: `<state>/push/sent.jsonl` (when, device, kind, session, status, Apple's reason, the token's first 8
+  characters; never a title, a body, the token or a key path), trimmed past 2000 lines.
+- **Stand-ins**: `HUB_PUSH_DRY=1` runs the whole path and writes `<state>/push/dry.jsonl`; `HUB_APNS_URL` sends to a
+  loopback stand-in, on a second instance only. `tests/apns_check.py` and `tests/notify_check.py` run offline.
+- **Pair an iPhone** (Settings › Access): a paired browser shows the code with a QR of
+  `contexthub://pair?hub=<origin>&code=<code>&until=<time>` (`hub_qr.py`, a stdlib encoder); a browser that isn't
+  paired shows the hub's address only (`GET /api/access/qr`), and the app asks the Mac for the code.
 
 `tests/app_check.py` replays a fixed list of browser requests against a lab on `main` 3d1da8c and one on this tree
 (identical status and refusal bodies), then checks the alias through `tests/serve_standin.py` (a stand-in for

@@ -261,6 +261,8 @@ def history(limit: int = 3) -> list:
 def start(body: dict):
     """Start a run: write what waits, then a Claude session to judge it. One run at a time."""
     hub.the_person("run the Dream Catcher")
+    import hub_app
+    hub_app.confirm_skip()  # its session always runs with permissions skipped: from the iPhone app only with the yes (D37)
     model = str(body.get("model") or default_model())
     if model and model not in hub.MODELS:
         raise Refused("That isn't a model.")
@@ -300,6 +302,7 @@ def start(body: dict):
                                                           "created": time.time(), "task": task[:400], "folder": where, "mode": "", "model": model,
                                                           "effort": "", "agent": "", "code": False, "catcher": run}))
         (folder / "run.json").write_text(json.dumps({"id": run, "started": time.time(), "sid": sid, "model": model, "project": project}))
+        hub_app.note_skip(project)  # from the iPhone app: who started it, in the action log
         return {"run": run, "ids": [sid]}
 
 

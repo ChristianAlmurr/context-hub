@@ -77,7 +77,8 @@ In this order, after `identified()`:
    - malformed, unknown id, wrong secret, or a device whose kind isn't `app` → `401 {"error": "This iPhone was
      removed from your hub.", "removed": true}`
    - more than 20 failed bearers in a minute from anywhere → `429` for a minute (a 256-bit secret makes guessing moot;
-     this keeps the log quiet).
+     this keeps the log quiet). A well-formed bearer whose id was an app device this server removed still gets
+     `401 removed`, limiter or not (H2), so a removed phone always learns it was removed.
 5. The prefix is stripped (`parts = ["api", *parts[3:]]`), the request is marked `app` with its device, and it goes
    on through the existing code: the preview-listener guard, the `hub_access.gate` (which returns the app's device,
    so "Changes only from paired devices" passes exactly as for a paired browser), the app rules (§2.6), then the
@@ -182,7 +183,7 @@ Equal to a paired browser, except where the owner's decisions or the phone's sha
 | `/ws/*` over the alias | 404: no terminal in the app | (none) |
 | `POST terminal/*` | refused | "The terminal is on the Mac." |
 | `POST sessions` with `kind: "shell"` | refused | "A shell is opened on the Mac." |
-| Writing a role's text: `PUT roles/<id>`, `POST roles` (create), `POST roles/<id>/project`, `POST roles/copy` | refused (owner: read-only in v1) | "Role texts are edited on the Mac for now." |
+| Any change under `roles/`: every method but `GET` (create, copy, save, its project's copy, reset, back, keep, delete, duplicate, restore, project/clear, project/back, starters) | refused (owner: read-only in v1; H2 widened it from the texts to every change, after the review of H1) | "Roles are changed on the Mac for now." |
 | `POST sync/setup`, `sync/join`, `sync/recover`, `sync/rotate` | refused: they show a recovery key on the Mac | "Set this up on the Mac: it shows a recovery key there." |
 | `POST sessions/<id>/reveal`, `browser/*` | refused | "That opens on the Mac." |
 | **Skip permissions** (D37) | allowed with an explicit confirm, see below | |
@@ -209,8 +210,16 @@ suggested, never the default, and never without the confirm:
     `409 {"error": "Skip permissions needs your yes on the iPhone first.", "confirm": "skip-permissions"}`.
   - `PUT settings {"default_mode": "bypassPermissions"}` from the app is refused: `409 {"error": "Skip permissions
     can't be the default from the iPhone. Choose it for each session.", "name": "default_mode"}`.
-  - A start or mode change that passes is written to the project's action log as "Skip permissions, from “iPhone”"
-    (`hub.record_action`), so the Mac shows who chose it.
+  - (H2, after the review of H1) **Enforced where the mode is decided, not per route**: `hub_data.start_sessions` and
+    `hub_data.resume_session` call `hub_app.confirm_skip()` when the session would run with permissions skipped, and
+    refuse an app caller with the same 409 unless its request carried `"confirm": "skip-permissions"` (the server
+    puts `confirm` on the caller it hands the executor). So every route that starts or resumes one needs it: a dream's
+    apply and its waiting session (`dream/apply`, `dream/session`, which start with the hub's default mode), a pull
+    request's "send to a new session", `sessions/<id>/resume` and `lost/resume` of a session saved in Skip
+    permissions (or a hub-wide one), and `catcher/run` (the Dream Catcher's session always skips permissions;
+    `hub_catcher.start`).
+  - A start, resume or mode change that passes is written to the project's action log as "Skip permissions, from
+    “iPhone”" (`hub.record_action`), so the Mac shows who chose it.
   - Notices, widgets and the Live Activity never carry a mode change at all.
 - **The confirm on the phone** (exact words; `spec.md` §4.4 had them): an alert, title "Skip permissions?", message
   "Claude will run every command without asking, on your Mac.", buttons "Cancel" (the default, bold) and "Skip
@@ -371,8 +380,9 @@ Media: `GET sessions/<id>/thumb`, `/file`, `/blob`, `/info`, `POST sessions/<id>
 - **The chat** is not on the stream: when a `diff` changes the open session's row, or every 2.5 s while that row is
   `working`, the app asks `record?n=…&have=<sign>`; while the row is `needs`, or its `ask.sign` changed, it asks
   `peek`. That is the page's own rhythm (`app.js` `loadRecord` / `loadPeek`).
-- **Device binding** (+): the stream remembers its device; each ping the hub checks the device is still paired and,
-  if not, sends `bye` and closes. Removal also kicks the streams at once.
+- **Device binding** (+): the stream remembers its device; the hub checks the device is still paired once right after
+  the stream registers (a removal between admission and then gets `bye` before any state) and every 10 s however
+  busy the feed, and if not, sends `bye` and closes. Removal also kicks the streams at once.
 
 ## 6. Uploads
 
@@ -476,6 +486,10 @@ apps, checked at send time.
 
 The hub's loop runs only while something watches. (+) A registered phone with notices on counts as a hidden page:
 the slow lane (`PROBE_BG` 2 s; a hook's write still shows within a couple of seconds; screens every 10 s at most).
+(H2, measured) With only the phone watching (no stream, no poll), the look-again-anyway and the projects come every
+5 minutes instead of 20 s and 60 s: 12 idle lab sessions cost about 6% of a core at 20 s (mostly the git and tmux
+the hub runs per row) and 1.65% so over 10 minutes; a hook's `needs` is a queued notice in about 2.2 s either way
+(`tests/notify_cost_check.py`).
 
 | Event | Fires when | Kind · level · collapse id · expiry | Actions (category) |
 |---|---|---|---|

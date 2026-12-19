@@ -42,6 +42,16 @@ _lock = threading.Lock()
 _fails = collections.deque()   # monotonic times of bearers that didn't fit, the last minute's
 _blocked_until = 0.0           # monotonic; wall time for the answer is worked out from it
 _name = None
+_gone = set()  # ids of app devices removed while this server runs (hub_access.on_removed); an undo takes one back out
+
+
+def _removed(ids, undone):
+    with _lock:
+        (_gone.difference_update if undone else _gone.update)(ids)
+
+
+if _removed not in hub_access.on_removed:
+    hub_access.on_removed.append(_removed)
 
 
 def is_app(parts) -> bool:
@@ -85,6 +95,8 @@ def admit(method, parts, headers):
     device = hub_access.app_device(headers) if raw else None
     if device:
         return device, None
+    if raw and raw.partition(".")[0] in _gone:  # a phone that was removed always learns so, however busy the limiter is
+        return None, ("401 Unauthorized", dict(REMOVED))
     if _failed():
         again = time.time() + max(0.0, _blocked_until - time.monotonic())
         return None, ("429 Too Many Requests", {"error": "Too many requests with a token that doesn't fit. Try again in a minute.", "again_at": again})
@@ -93,15 +105,6 @@ def admit(method, parts, headers):
 
 def _desk(sentence):
     return "403 Forbidden", {"error": sentence, "desk": True}
-
-
-def _role_text(method, rest) -> bool:
-    """Writing a role's text: create, copy, save, and its project's copy (owner: read-only from the app in v1)."""
-    if method == "PUT" and len(rest) == 1:
-        return True
-    if method != "POST":
-        return False
-    return rest in ([], ["copy"]) or (len(rest) >= 2 and rest[1] == "project")
 
 
 def start_mode(body) -> str:
@@ -126,8 +129,8 @@ def refuses(method, parts, body=None):
     if body is None:
         if rest[:1] == ["terminal"] and method == "POST":
             return _desk("The terminal is on the Mac.")
-        if rest[:1] == ["roles"] and _role_text(method, rest[1:]):
-            return _desk("Role texts are edited on the Mac for now.")
+        if rest[:1] == ["roles"] and method not in ("GET", "HEAD"):  # roles are read-only from the app in v1 (owner): every change, not only the text
+            return _desk("Roles are changed on the Mac for now.")
         if method == "POST" and key in ("sync/setup", "sync/join", "sync/recover", "sync/rotate"):
             return _desk("Set this up on the Mac: it shows a recovery key there.")
         if rest[:1] == ["browser"] or (method == "POST" and len(rest) == 3 and rest[0] == "sessions" and rest[2] == "reveal"):
@@ -138,12 +141,25 @@ def refuses(method, parts, body=None):
         if body.get("kind") == "shell":
             return _desk("A shell is opened on the Mac.")
         if start_mode(body) == SKIP and not confirmed:
-            return "409 Conflict", {"error": "Skip permissions needs your yes on the iPhone first.", "confirm": CONFIRM}
+            return "409 Conflict", {"error": SKIP_NEEDS, "confirm": CONFIRM}
     if method == "POST" and len(rest) == 3 and rest[0] == "sessions" and rest[2] == "mode" and body.get("mode") == SKIP and not confirmed:
-        return "409 Conflict", {"error": "Skip permissions needs your yes on the iPhone first.", "confirm": CONFIRM}
+        return "409 Conflict", {"error": SKIP_NEEDS, "confirm": CONFIRM}
     if method == "PUT" and rest == ["settings"] and body.get("default_mode") == SKIP:
         return "409 Conflict", {"error": "Skip permissions can't be the default from the iPhone. Choose it for each session.", "name": "default_mode"}
     return None
+
+
+SKIP_NEEDS = "Skip permissions needs your yes on the iPhone first."
+
+
+def confirm_skip(project: str = ""):
+    """Where a session is about to start or resume with permissions skipped (hub_data.start_sessions, resume_session,
+    resume_lost, hub_catcher.start): from the app only with "confirm": "skip-permissions" in its request (D37), so no
+    route can start one without it (a dream's apply, a pull request's new session, a resume of a session saved in Skip
+    permissions, the Dream Catcher). A browser, and the hub's own loops, pass as before."""
+    caller = base.CALLER.get()
+    if caller and caller.get("kind") == "app" and not caller.get("confirm"):
+        raise base.Refused(SKIP_NEEDS, confirm=CONFIRM)
 
 
 def caller_name() -> str:
@@ -187,6 +203,13 @@ def _features() -> dict:
             "templates": on("hub_templates"), "learn": on("hub_learn"), "catcher": True}
 
 
+def _push() -> dict:
+    import hub_apns
+    cfg = hub_apns.block()
+    topic = cfg.get("topic") if isinstance(cfg, dict) and isinstance(cfg.get("topic"), str) else TOPIC
+    return {"ready": hub_apns.ready(), "topic": topic}
+
+
 def hello(device) -> dict:
     """GET /api/app/v1/hello (open, read-only): that this is a Context Hub, which app versions it speaks, and with a
     valid bearer which device the phone is to it."""
@@ -196,7 +219,7 @@ def hello(device) -> dict:
     except (OSError, ValueError, AttributeError):
         origin = ""
     out = {"hub": "context-hub", "api": list(VERSIONS), "name": _mac_name(), "version": hub_update.version() or {}, "build": hub_data.version(),
-           "origin": origin, "features": _features(), "push": {"ready": False, "topic": TOPIC}}
+           "origin": origin, "features": _features(), "push": _push()}
     if device:
         out["device"] = {"id": device["id"], "name": device["name"]}
         out["paired"] = True

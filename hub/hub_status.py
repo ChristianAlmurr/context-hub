@@ -975,10 +975,49 @@ def screen_says(screen: str) -> dict:
         if heading in VIEWERS:
             out["viewer"] = True
         else:
-            out.update(dialog=found["kind"], question=found.get("question", ""))
+            out.update(dialog=found["kind"], question=found.get("question", ""), found=found)
     elif not box and any(HINT_LINE.match(line) for line in [line for line in lines if line.strip()][-3:]):
         out["dialog"] = "first-run"  # a menu the parsers don't know, whose key hints end the screen
     return out
+
+
+# ── the `ask` part of a needs row (api.md §4.1, §8.3): what kind of thing waits, its sign, and whether a notice may answer it ──
+_runs = {}  # session id -> the command a permission on its screen asks to run, for the Live Activity (hub_notify.py)
+
+
+def answerable(dialog) -> bool:
+    """A plain question (the owner's rule): one answer, at most one question, 2 to 4 numbered options, the first two
+    plain words. A permission, a plan, a review, a menu or several questions never are."""
+    if not dialog or dialog.get("kind") != "question" or dialog.get("multi"):
+        return False
+    if len([s for s in dialog.get("steps") or [] if not s.get("submit")]) > 1:
+        return False
+    options = [o for o in dialog.get("options") or [] if isinstance(o.get("n"), int)]
+    return 2 <= len(options) <= 4 and all(not o.get("text") and not o.get("value") for o in options[:2])
+
+
+def ask_of(sid: str, decided: dict) -> dict:
+    """For a needs row: {kind, sign, answerable}, from the dialog on the screen the loop already read. A permission the
+    hooks announced before the dialog is drawn is kind permission with no sign; a finished reply that asks is a question
+    with none."""
+    found = decided.get("found")
+    _runs.pop(sid, None)
+    if found:
+        if found.get("kind") == "permission":
+            wants = found.get("wants") or {}
+            run = (wants.get("run") or found.get("detail") or "").strip().splitlines()
+            if run:
+                _runs[sid] = run[0][:150]
+        return {"kind": found.get("kind") or "choice", "sign": sign_of(found), "answerable": answerable(found)}
+    if decided.get("seen_dialog") == "first-run":
+        return {"kind": "first-run", "sign": "", "answerable": False}
+    if decided.get("asks"):
+        return {"kind": "question", "sign": "", "answerable": False}
+    return {"kind": "permission", "sign": "", "answerable": False}
+
+
+def run_line(sid: str) -> str:
+    return _runs.get(sid, "")
 
 
 def _hook_why(event: dict) -> str:
@@ -997,7 +1036,8 @@ def decide(info, event: dict, starting: bool, screen: str, last: str, asks_as_ne
     import hub_data as hub
     seen = screen_says(screen)
     out = {"state": "ended", "why": "", "asks": False, "asking": "", "error": "", "decisive": False,
-           "thinking": seen.get("thinking", False), "retry": seen.get("retry"), "background": False}
+           "thinking": seen.get("thinking", False), "retry": seen.get("retry"), "background": False,
+           "found": seen.get("found"), "seen_dialog": seen["dialog"]}  # for the row's `ask` (ask_of), never sent
     if info is None and not starting:
         failed = error_of(event, False, True)
         if failed:
