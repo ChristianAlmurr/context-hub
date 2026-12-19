@@ -8,9 +8,9 @@
   const K = window.hubKit;
   const hk = K.h;  // only ever sets text
   const NO_ANSWER_ = "The hub didn't answer. Check the connection and try again.";
-  const P = { el: null, body: null, data: null, err: "", at: 0, busy: false, timer: 0, said: K.bag(), quiet: K.bag() };
+  const P = { el: null, body: null, data: null, err: "", at: 0, busy: false, timer: 0, said: K.bag() };
   const SWITCHES = [
-    ["needs", "Something needs you", "A question, a permission, a plan or a role's gate. Time-sensitive."],
+    ["needs", "Something needs you", "A question, a permission, a plan or a role's gate. It comes through a Focus."],
     ["error", "A session stops with an error", ""],
     ["finished", "A session finishes", "Quietly, in Notification Center."],
     ["catcher", "The Dream Catcher has something for you", ""],
@@ -52,7 +52,7 @@
   };
   const draw = () => {
     if (!P.el) return;
-    K.redrawIfChanged("pn-section", [P.data, P.err, P.said, P.quiet], paint, () => P.el);
+    K.redrawIfChanged("pn-section", [P.data, P.err, P.said], paint, () => P.el);
   };
   const paint = () => {
     const was = document.activeElement, wasKey = was && P.el.contains(was) && was.dataset && was.dataset.key;
@@ -70,7 +70,9 @@
       b.onclick = () => fresh(true);
       return [hk("div", { class: "fail-line", role: "alert" }, hk("span", { textContent: `The hub didn't answer, so this can't show your iPhones. ${P.err === NO_ANSWER_ ? "" : P.err}`.trim() }), b)];
     }
-    const out = [row("Push from this Mac", d.ready ? "Ready." : d.problem, hk("span", { class: `pn-state ${d.ready ? "ok" : "bad"}`, textContent: d.ready ? "Ready" : "Not set up" }), "pn-ready")];
+    // Not set up is trouble only once a phone waits for notices; before that it is a plain fact.
+    const bad = (d.devices || []).length > 0 ? "bad" : "soft";
+    const out = [row("Push from this Mac", d.ready ? "This Mac sends the notices to Apple itself." : d.problem, hk("span", { class: `pn-state ${d.ready ? "ok" : bad}`, textContent: d.ready ? "Ready" : "Not set up" }), "pn-ready")];
     if (P.err) out.unshift(hk("div", { class: "fail-line", role: "alert", textContent: "The hub didn't answer just now; this is what it said last." }));
     if (!(d.devices || []).length) {
       out.push(hk("p", { class: "set-note pn-none", "data-key": "pn-none", textContent: "No iPhone has turned notices on yet. Pair one in Settings › Access, open the Context Hub app on it and allow notices." }));
@@ -81,9 +83,10 @@
   };
   const device = (dev, ready) => {
     const p = dev.prefs || {};
-    const facts = [dev.registered_at ? `Notices on since ${day(dev.registered_at)}` : "", dev.last_sent ? `last sent ${when(dev.last_sent)}` : "",
-      dev.last_error && dev.last_error.at > (dev.last_sent || 0) ? `last try ${when(dev.last_error.at)}: ${dev.last_error.words}` : ""].filter(Boolean).join(" · ");
-    const kids = [hk("div", { class: "pn-dev-head" }, hk("span", { class: "pn-dev-name", textContent: dev.name }), hk("span", { class: "set-help", textContent: facts }))];
+    const facts = [dev.registered_at ? `Notices on since ${day(dev.registered_at)}` : "", dev.last_sent ? `last sent ${when(dev.last_sent)}` : ""].filter(Boolean).join(" · ");
+    const refused = dev.last_error && dev.last_error.at > (dev.last_sent || 0) ? `Last try ${when(dev.last_error.at)}: ${dev.last_error.words}` : "";
+    const kids = [hk("div", { class: "pn-dev-head" }, hk("span", { class: "pn-dev-name", textContent: dev.name }), hk("span", { class: "set-help", textContent: facts }),
+      refused ? hk("span", { class: "pn-said bad", role: "status", "data-key": `pn-refused-${dev.id}`, textContent: refused }) : null)];
     SWITCHES.forEach(([key, name, help]) => {
       if (key === "activity_text" && !p.activity) return;  // the activity is off: its text has nothing to show in
       kids.push(toggle(dev, key, name, help, !!p[key]));
@@ -107,32 +110,27 @@
     b.onclick = () => save(dev, { [key]: !on }, b);
     return b;
   };
+  // Quiet hours: two time fields that save on change (a field kept while it has the focus: hubKit.redrawIfChanged).
   const quiet = (dev, q) => {
     const id = `pn-${dev.id}-quiet`;
-    const held = P.quiet[dev.id] || null;  // what is typed and not kept yet
     const on = !!q;
     const sw = hk("button", { type: "button", role: "switch", class: "pn-switch", "aria-checked": on ? "true" : "false", "aria-labelledby": `${id}-n`, "aria-describedby": `${id}-h`, "data-key": id },
       hk("span", { class: "pn-text" }, hk("span", { class: "set-name", id: `${id}-n`, textContent: "Quiet hours" }),
-        hk("span", { class: "set-help", id: `${id}-h`, textContent: on ? `From ${q.from} to ${q.to}, every notice arrives quietly, with no sound.` : "Every notice arrives quietly, with no sound, between two times." })),
+        hk("span", { class: "set-help", id: `${id}-h`, textContent: on ? "Every notice arrives quietly, with no sound." : "Every notice arrives quietly, with no sound, between two times." })),
       hk("span", { class: `switch ${on ? "on" : ""}`, "aria-hidden": "true" }));
-    sw.onclick = () => { delete P.quiet[dev.id]; save(dev, { quiet: on ? null : { from: "22:30", to: "07:30" } }, sw); };
+    sw.onclick = () => save(dev, { quiet: on ? null : { from: "22:30", to: "07:30" } }, sw);
     if (!on) return sw;
     const field = (which, label) => {
-      const f = hk("input", { type: "text", class: "inp pn-time", inputmode: "numeric", maxlength: "5", autocomplete: "off", spellcheck: false, "aria-label": label, placeholder: which === "from" ? "22:30" : "07:30",
-        "data-key": `${id}-${which}`, value: held ? held[which] : q[which] });
-      f.addEventListener("input", () => { P.quiet[dev.id] = { ...(P.quiet[dev.id] || q), [which]: f.value }; });
-      f.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); keep(); } });
+      const f = hk("input", { type: "time", class: "inp pn-time", "aria-label": label, "data-key": `${id}-${which}`, value: q[which] });
+      f.addEventListener("change", () => {
+        if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(f.value)) return;  // half typed or cleared: nothing to keep yet
+        const now = (P.data && (P.data.devices || []).find((x) => x.id === dev.id) || {}).prefs || {};
+        const was = now.quiet || q;
+        if (was[which] !== f.value) save(dev, { quiet: { from: was.from, to: was.to, [which]: f.value } }, f);
+      });
       return f;
     };
-    const keep = () => {
-      const now = P.quiet[dev.id] || q;
-      const okTime = (t) => /^([01]\d|2[0-3]):[0-5]\d$/.test(t);
-      if (!okTime(now.from) || !okTime(now.to)) { P.said[dev.id] = { text: "Write the hours as 22:30 and 07:30.", bad: true }; draw(); return; }
-      save(dev, { quiet: { from: now.from, to: now.to } }, keepBtn).then((ok) => { if (ok) delete P.quiet[dev.id]; draw(); });
-    };
-    const keepBtn = hk("button", { type: "button", class: "btn", "data-key": `${id}-keep` }, "Keep these hours");
-    keepBtn.onclick = keep;
-    return hk("div", { class: "pn-quiet" }, sw, hk("div", { class: "pn-hours" }, hk("span", { textContent: "From" }), field("from", "Quiet from"), hk("span", { textContent: "to" }), field("to", "Quiet until"), keepBtn));
+    return hk("div", { class: "pn-quiet" }, sw, hk("div", { class: "pn-hours" }, hk("span", { textContent: "From" }), field("from", "Quiet from"), hk("span", { textContent: "to" }), field("to", "Quiet until")));
   };
   const save = async (dev, change, button) => {
     try {

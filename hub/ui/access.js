@@ -374,6 +374,18 @@
     if (!still()) { G.el.classList.add("pd-opening"); requestAnimationFrame(() => requestAnimationFrame(() => G.el.classList.remove("pd-opening"))); }
     if (G.address) showAddress(G); else newCode(G);
   };
+  // The block grows below its row; on a phone that is often below the screen, so it scrolls into view once drawn.
+  // It waits for the block's opening (max-height from 0): measured while it opens, it seems to fit already.
+  const inFrame = (G) => {
+    const go = () => { if (A.give === G && G.el.isConnected) G.el.scrollIntoView({ block: "nearest", behavior: still() ? "auto" : "smooth" }); };
+    if (still()) return go();
+    G.el.classList.remove("pd-opening");
+    setTimeout(go, 200);  // the opening takes 160 ms
+  };
+  const access = () => (typeof settingsData !== "undefined" && settingsData && settingsData.access) || {};
+  const hubOrigin = () => access().origin || location.origin;
+  // Settings › Features › iPhone app (off by default): off, Access draws no iPhone row. The app's own routes keep working.
+  const iphoneOn = () => typeof pref === "function" && pref("feature_iphone", false) === true;
   // Four pixels a module (the SVG's viewBox counts modules), so every module is whole pixels at any version.
   const qrImage = (svg, words) => {
     const n = Number((/viewBox="0 0 (\d+) /.exec(svg) || [])[1]) || 49;
@@ -390,6 +402,7 @@
         hk("p", { class: "pd-where", textContent: "Scan it with the iPhone's camera to open this hub in the Context Hub app. The app then asks for a code, which this Mac shows." }),
         hk("div", { class: "pd-acts" }, close));
       G.el.focus({ preventScroll: true });
+      inFrame(G);
     } catch (e) {
       if (A.give !== G) return;
       const b = hk("button", { type: "button", class: "btn", "data-key": "pd-again" }, "Try again");
@@ -409,11 +422,13 @@
       G.body.replaceChildren(
         ...(G.qr && got.qr ? [qrImage(got.qr, `A QR code that pairs the Context Hub app, with the code ${spoken(got.code)}`)] : []),
         hk("div", { class: "pd-shown", role: "img", "aria-label": spoken(got.code), "data-key": "pd-shown" }, spaced(got.code)),
-        hk("p", { class: "pd-where", textContent: G.qr ? `Scan it with the iPhone's camera, or open the Context Hub app and type the code. It works once, until ${hhmm(got.until)}.`
+        G.qr ? hk("p", { class: "pd-where pd-address", "data-key": "pd-address", textContent: `This hub's address: ${hubOrigin()}` }) : null,
+        hk("p", { class: "pd-where", textContent: G.qr ? `Scan it with the iPhone's camera, or open the Context Hub app, type this address and the code. It works once, until ${hhmm(got.until)}.`
           : `On the other device open this hub, press Pair this browser and type it. It works once, until ${hhmm(got.until)}.` }),
         hk("p", { class: "pd-foot", textContent: "Type it; copying is off, because programs on this Mac can read what you copy." }),
         hk("div", { class: "pd-acts" }, cancel));
       G.el.focus({ preventScroll: true });
+      inFrame(G);
       clearInterval(G.poll);
       G.poll = setInterval(() => pollGive(G), 2000);
     } catch (e) {
@@ -501,7 +516,7 @@
   const drawSection = (now = false) => {
     if (!A.el) return;
     const d = A.data, m = mine() || {};
-    const key = JSON.stringify([d, A.err, m, A.confirm, A.rename && A.rename.id]);
+    const key = JSON.stringify([d, A.err, m, A.confirm, A.rename && A.rename.id, iphoneOn(), access().way]);
     if (now) { K.forget("pd-section"); paint(); }
     K.redrawIfChanged("pd-section", key, now ? () => {} : () => paint(), () => A.el);
   };
@@ -559,12 +574,20 @@
     s.this.replaceChildren(thisRow);
     if (keepPair) { keepPair.button = thisBtn; thisRow.after(keepPair.el); }
     if (keepGive) { keepGive.button = thisBtn; thisRow.after(keepGive.el); }
-    // An iPhone: the Context Hub app pairs with a code from a paired browser (and its QR), or asks the Mac for one.
-    const phoneBtn = hk("button", { type: "button", class: "btn", "data-key": "pd-phone", "aria-expanded": keepPhone ? "true" : "false" }, me ? "Pair an iPhone" : "Show the hub's address");
-    phoneBtn.onclick = () => openGive(phoneBtn, phoneRow, me ? { qr: true } : { address: true });
-    const phoneRow = row("An iPhone", me ? "The Context Hub app pairs with a code from here, or by scanning it." : "The Context Hub app pairs with a code this Mac shows. Its QR gives the app this hub's address.", phoneBtn, "pd-phone-row");
-    s.phone.replaceChildren(phoneRow);
-    if (keepPhone) { keepPhone.button = phoneBtn; phoneRow.after(keepPhone.el); }
+    // An iPhone: the Context Hub app pairs with a code from a paired browser (and its QR), or asks the Mac for one. The
+    // app reaches only an https://….ts.net hub (api.md §2.5), so a hub on this Mac only offers nothing to press.
+    const reachable = access().way !== "key";
+    if (!iphoneOn()) {
+      if (keepPhone) closeGive(false);
+      s.phone.replaceChildren();
+    } else {
+      const phoneBtn = reachable ? hk("button", { type: "button", class: "btn", "data-key": "pd-phone", "aria-expanded": keepPhone ? "true" : "false" }, me ? "Pair an iPhone" : "Show the hub's address") : null;
+      const phoneRow = row("An iPhone", !reachable ? "An iPhone can't reach this hub: its way in is this Mac only. Run install.sh to open it over Tailscale."
+        : me ? "The Context Hub app pairs with a code from here, or by scanning it." : "The Context Hub app pairs with a code this Mac shows. Its QR gives the app this hub's address.", phoneBtn, "pd-phone-row");
+      if (phoneBtn) phoneBtn.onclick = () => openGive(phoneBtn, phoneRow, me ? { qr: true } : { address: true });
+      s.phone.replaceChildren(phoneRow);
+      if (keepPhone && phoneBtn) { keepPhone.button = phoneBtn; phoneRow.after(keepPhone.el); } else if (keepPhone) closeGive(false);
+    }
     // The switch
     const canFlip = any && !!me;
     const swHelp = !any ? "Off until a device is paired. Pairing the first one turns it on." : !me && d.on ? "Only a paired browser can change this."

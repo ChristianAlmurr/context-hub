@@ -148,6 +148,24 @@ try:
             c.call("Network.setCookie", name="hub_device", value=cookie, url=LAB.origin, httpOnly=True, sameSite="Strict", path="/")
         return c
 
+    # ── Settings › Features › iPhone app: off by default, and off the web shows nothing of it ──
+    c = tab()
+    br.load(c, "#/settings/features", "document.querySelector('#view') && document.body.innerText.includes('iPhone app')")
+    check("Features has an iPhone app switch, off by default", c.js("(() => { const r = [...document.querySelectorAll('.set-row')].find((x) => x.innerText.startsWith('iPhone app')); const sw = r && r.querySelector('[role=switch], input[type=checkbox]'); return !!sw && (sw.getAttribute('aria-checked') === 'false' || sw.checked === false); })()"),
+          c.js("[...document.querySelectorAll('.set-row')].filter((x) => x.innerText.includes('iPhone')).map((x) => x.outerHTML.slice(0, 300))"))
+    br.load(c, "#/settings/access", "document.querySelector('[data-key=pd-this-row]')")
+    time.sleep(1)
+    check("…off: Access has no An iPhone row", not c.js("!!document.querySelector('[data-key=pd-phone-row]')"))
+    c.requests.clear()
+    br.load(c, "#/settings/notifications", "document.querySelector('#view') && document.body.innerText.includes('Notices stay')")
+    time.sleep(3)
+    c.js("1")
+    check("…off: Notifications has no On your iPhone block and asks nothing of /api/push", not c.js("!!document.querySelector('.pn-section')") and not [u for u in c.requests if "/api/push" in u],
+          [u for u in c.requests if "/api/push" in u])
+    br.close(c)
+    s, b, _ = call("PUT", "/api/settings", {"feature_iphone": True}, cookie=cookie)
+    check("the switch turned on (PUT /api/settings)", s == 200, (s, b))
+
     # ── Settings › Access: An iPhone ──
     c = tab()
     br.load(c, "#/settings/access", "document.querySelector('[data-key=pd-phone]')")
@@ -161,6 +179,9 @@ try:
     m = re.fullmatch(r"contexthub://pair\?hub=([^&]+)&code=(\d{6})&until=(\d+)", raw)
     check(f"its QR decodes (Chrome's BarcodeDetector) to contexthub://pair with this hub, the code shown and its time ({raw})",
           bool(m) and m[1] == quote(LAB.origin, safe="") and m[2] == shown and int(m[3]) > time.time(), got)
+    check("…under the code, this hub's address in a line of its own; the sentence names the address and the code",
+          c.js("document.querySelector('[data-key=pd-address]').textContent") == f"This hub's address: {LAB.origin}"
+          and "open the Context Hub app, type this address and the code." in (c.js("document.querySelector('.pd-give').innerText") or ""))
     for light in (False, True):
         kit.set_theme(c, light)
         c.shot(str(SHOTS / f"access-pair-iphone-desk-{'light' if light else 'dark'}.png"))
@@ -187,13 +208,20 @@ try:
     got = c.js(DECODE) or {}
     check("…its QR is the hub's address only, no code", (got.get("raw") or [""])[0] == f"contexthub://pair?hub={quote(LAB.origin, safe='')}", got)
     c.shot(str(SHOTS / "access-address-qr-desk-dark.png"))
+    c.js("settingsData.access.way = 'key'; hubAccess.refresh(); 1")  # as on a hub reached on this Mac only, with a key
+    c.wait("!document.querySelector('[data-key=pd-phone]')", 5)
+    check("a hub on this Mac only: no button, and why an iPhone can't reach it",
+          not c.js("!!document.querySelector('[data-key=pd-phone]')") and not c.js("!!document.querySelector('.pd-give')")
+          and "An iPhone can't reach this hub: its way in is this Mac only. Run install.sh to open it over Tailscale." in (c.js("document.querySelector('[data-key=pd-phone-row]').innerText") or ""),
+          c.js("document.querySelector('[data-key=pd-phone-row]') && document.querySelector('[data-key=pd-phone-row]').innerText"))
     br.close(c)
 
     # ── Settings › Notifications & sound: On your iPhone ──
     READY = "document.querySelector('.pn-section .pn-state')"
     c = tab()
     br.load(c, "#/settings/notifications", READY)
-    check("no apns block: Not set up, and what to add", c.js("document.querySelector('.pn-state').textContent") == "Not set up"
+    check("no apns block: Not set up (as trouble: a phone waits), and what to add", c.js("document.querySelector('.pn-state').textContent") == "Not set up"
+          and c.js("document.querySelector('.pn-state').classList.contains('bad')")
           and "Add an apns block to config.json: team, key_id, key, topic." in (c.js("document.querySelector('[data-key=pn-ready]').innerText") or ""),
           c.js("document.querySelector('.pn-section') && document.querySelector('.pn-section').innerText"))
     check("…the phone is listed by its name; its test button says why it can't send", "Mira's iPhone" in (c.js("document.querySelector('.pn-dev').innerText") or "")
@@ -204,7 +232,9 @@ try:
     LAB.config.write_text(json.dumps(cfg))
     c = tab()
     br.load(c, "#/settings/notifications", f"{READY} && {READY}.textContent === 'Ready'")
-    check("the apns block in place: Ready", c.js(f"{READY}.textContent") == "Ready")
+    check("the apns block in place: Ready, and the line says what that means (no second Ready)", c.js(f"{READY}.textContent") == "Ready"
+          and c.js("document.querySelector('[data-key=pn-ready] .set-help').textContent") == "This Mac sends the notices to Apple itself.",
+          c.js("document.querySelector('[data-key=pn-ready]').innerText"))
     sw = f"[data-key=pn-{did}-finished]"
     check("each switch is its whole row, a role=switch, the owner's defaults (finished off, activity text on)",
           c.js(f"document.querySelector('{sw}').getAttribute('aria-checked')") == "false" and c.js(f"document.querySelector('[data-key=pn-{did}-activity_text]').getAttribute('aria-checked')") == "true"
@@ -227,19 +257,33 @@ try:
     c.wait(f"document.querySelector('[data-key=pn-said-{did}]').textContent !== 'Sent' && document.querySelector('[data-key=pn-said-{did}]').textContent !== 'Sending…'", 10)
     said = c.js(f"document.querySelector('[data-key=pn-said-{did}]').textContent")
     check(f"…Apple's reason in words when it refuses ({said})", said == "Apple says this iPhone's notice token isn't valid. Open the app on it once.", said)
+    c.wait(f"!!document.querySelector('[data-key=pn-refused-{did}]')", 10)
+    refused = c.js(f"(() => {{ const e = document.querySelector('[data-key=pn-refused-{did}]'); return e && [e.textContent, e.className, e.getAttribute('role')]; }})()") or ["", "", ""]
+    check("…and the phone's head says it on a line of its own: Last try HH:MM: …", re.fullmatch(r"Last try \d\d:\d\d: Apple says this iPhone's notice token isn't valid\. Open the app on it once\.", refused[0] or "")
+          and refused[1] == "pn-said bad" and refused[2] == "status" and "last try" not in (c.js(f"document.querySelector('[data-key=pn-dev-{did}] .pn-dev-head .set-help').textContent") or ""), refused)
+    c.shot(str(SHOTS / "notifications-refused-desk-dark.png"))
     s, b, _ = call("POST", "/api/app/v1/push/register", {"token": "ab" * 32, "env": "sandbox", "app": "1.0 (1)"}, port=SERVE, headers=bearer)  # the app registers again
     # quiet hours, and the shared checks: a look that brings changed data keeps typed text, focus and a press
     c.click(f"[data-key=pn-{did}-quiet]")
     c.wait(f"!!document.querySelector('[data-key=pn-{did}-quiet-from]')", 5)
     flip = (f"(async () => {{ const now = await (await fetch('/api/push')).json(); const p = now.devices.find((d) => d.id === {json.dumps(did)}).prefs;"
             f" await fetch('/api/push/devices/{did}/prefs', {{method: 'PUT', headers: {{'Content-Type': 'application/json'}}, body: JSON.stringify({{prs: !p.prs}})}}); hubPush.refresh(); return 1; }})()")
-    c.js(f"document.querySelector('[data-key=pn-{did}-quiet-from]').value = ''")
-    lost = kit.poll_keeps(c, f"[data-key=pn-{did}-quiet-from]", flip, text="23:15")
-    check("typed hours and the focus survive three looks that bring changed data", lost is None, lost)
-    c.key("Enter")
-    time.sleep(0.8)
+    FROM = f"[data-key=pn-{did}-quiet-from]"
+    check("quiet hours on: two time fields, no Keep button, the line says what it does",
+          c.js(f"document.querySelector('{FROM}').type") == "time" and not c.js(f"!!document.querySelector('[data-key=pn-{did}-quiet-keep]')")
+          and c.js(f"document.querySelector('#pn-{did}-quiet-h').textContent") == "Every notice arrives quietly, with no sound.")
+    c.click(FROM)
+    c.js(f"document.querySelector('{FROM}').focus(); 1")
+    for k in "2315":  # what the digits make depends on the field's 12- or 24-hour form; whatever it is, it must hold and save
+        c.key(k)
+    typed = c.js(f"document.querySelector('{FROM}').value")
+    for _ in range(3):
+        c.js(flip)
+        time.sleep(0.6)
+    got = c.js(f"(() => {{ const f = document.querySelector('{FROM}'); return {{ value: f.value, focused: document.activeElement === f }}; }})()") or {}
+    check(f"typed hours ({typed}) and the focus survive three looks that bring changed data", typed and typed != "22:30" and got == {"value": typed, "focused": True}, (typed, got))
     s, b, _ = call("GET", "/api/app/v1/push/prefs", port=SERVE, headers=bearer)
-    check("…Enter keeps them: the phone's quiet hours from 23:15", (b.get("prefs", {}).get("quiet") or {}).get("from") == "23:15", b)
+    check(f"…they save as they change, no button: the phone's quiet hours from {typed}", (b.get("prefs", {}).get("quiet") or {}) == {"from": typed, "to": "07:30"}, b)
     lost = kit.press_survives(c, f"[data-key=pn-{did}-error]", flip, f"document.querySelector('[data-key=pn-{did}-error]').getAttribute('aria-checked') === 'false'")
     check("a press that spans a look isn't eaten (A session stops with an error: off)", lost is None, lost)
     small = kit.small_targets(c, ".pn-section")
@@ -279,8 +323,13 @@ try:
         small = kit.small_targets(c, ".pn-section")
         check(f"{width} px: 44 px targets in the block", not small, small)
         br.load(c, "#/settings/access", "document.querySelector('[data-key=pd-phone]')")
-        c.click("[data-key=pd-phone]")
+        c.js("scrollTo(0, 0); document.querySelector('#view') && document.querySelector('#view').scrollTo(0, 0); 1")
+        c.tap("[data-key=pd-phone]")
         c.wait("!!document.querySelector('img.pd-qr')", 10)
+        IN = "(() => { const r = document.querySelector('img.pd-qr').getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; })()"
+        c.wait(IN, 4)  # the smooth scroll
+        seen = c.js("(() => { const r = document.querySelector('img.pd-qr').getBoundingClientRect(); return [Math.round(r.top), Math.round(r.bottom), innerHeight]; })()")
+        check(f"{width} px: the open block scrolls into frame (its QR on screen)", seen and seen[0] >= 0 and seen[1] <= seen[2], seen)
         check(f"{width} px: the iPhone's block fits (no sideways scroll)", not kit.sideways(c))
         small = kit.small_targets(c, "[data-key=pd-phone-row], .pd-give")
         check(f"{width} px: 44 px targets in the An iPhone row and its block", not small, small)

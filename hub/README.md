@@ -2646,8 +2646,13 @@ and "Send a test notice" sends one passive notice to each phone that turned noti
 - **Stand-ins**: `HUB_PUSH_DRY=1` runs the whole path and writes `<state>/push/dry.jsonl`; `HUB_APNS_URL` sends to a
   loopback stand-in, on a second instance only. `tests/apns_check.py` and `tests/notify_check.py` run offline.
 - **Pair an iPhone** (Settings › Access): a paired browser shows the code with a QR of
-  `contexthub://pair?hub=<origin>&code=<code>&until=<time>` (`hub_qr.py`, a stdlib encoder); a browser that isn't
-  paired shows the hub's address only (`GET /api/access/qr`), and the app asks the Mac for the code.
+  `contexthub://pair?hub=<origin>&code=<code>&until=<time>` (`hub_qr.py`, a stdlib encoder) and the address in words;
+  a browser that isn't paired shows the hub's address only (`GET /api/access/qr`), and the app asks the Mac for the
+  code. A hub reached on this Mac only (a `"key"`, no `"login"`) offers no button: the app reaches only an
+  `https://….ts.net` hub.
+- **Settings › Features › iPhone app** (`feature_iphone`, off by default, as the app is private for now) shows the
+  An iPhone row and the On your iPhone block; off, the web looks as before. It gates the web only: the app's routes,
+  pairing and notices keep working either way.
 
 `tests/app_check.py` replays a fixed list of browser requests against a lab on `main` 3d1da8c and one on this tree
 (identical status and refusal bodies), then checks the alias through `tests/serve_standin.py` (a stand-in for
