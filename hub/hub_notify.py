@@ -638,8 +638,13 @@ def notice(did, ref) -> dict:
         current = row.get("state") not in ("closed",)
     if not current:
         return {"current": False, **base_out}
-    session = str(row.get("title") or "")[:80]
-    out = {"current": True, **base_out, "session": session, "title": f"{held['project']} · {session}" if session else held["project"]}
+    session = str(row.get("title") or "")
+    for lead in (f"{held['project']} · ", f"{held['project']} ·"):
+        if session.startswith(lead):
+            session = session[len(lead):].strip()
+            break
+    session = session[:80]
+    out ={"current": True, **base_out, "session": session, "title": f"{held['project']} · {session}" if session else held["project"]}
     if kind == "permission":
         out["body"] = _line(row, "permission")[:300]
     elif kind == "plan":
