@@ -136,7 +136,7 @@ def look() -> dict:
     where = f"This copy is on {current}, not {branch}" if current and current != branch else "This copy isn't on a branch (a detached HEAD)" if not current else ""
     if git("merge-base", "--is-ancestor", "HEAD", remote).returncode != 0:
         mine = out("log", "-3", "--format=%h %s", f"{remote}..HEAD").splitlines()
-        if current:  # its own branch, with work on it: that is left alone, and the person moves to the default branch
+        if where and current:  # its own branch, with work on it: that is left alone, and the person moves to the default branch
             return {**base, "state": "by hand", "why": f"{where}, and it has commits of its own that the repository doesn't have ({'; '.join(mine)}). Switch to {branch}, then update: {current} stays as it is.",
                     "fix": f"git -C {at} checkout {branch} && sh {script}"}
         if where:  # a detached HEAD with work on it: a branch keeps that work first, or the switch would leave it on none

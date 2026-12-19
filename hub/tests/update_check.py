@@ -282,7 +282,7 @@ try:
     (source / "NEW.md").write_text("theirs\n"); git(source, "add", "NEW.md"); git(source, "commit", "-qm", "upstream"); git(source, "push", "-q", "origin", "main")
     mine = git(install, "rev-parse", "HEAD")
     found, ran = look(install), update(install)
-    check("a clone with commits of its own is told to update by hand", found["state"] == "by hand", found)
+    check("a clone with commits of its own is told to update by hand, rebasing them on the new version", found["state"] == "by hand" and "pull --rebase" in found.get("fix", "") and "stays as it is" not in found["why"], found)
     check("update.sh refuses diverged history and changes nothing", ran.returncode == 1 and "commits of its own" in ran.stderr and git(install, "rev-parse", "HEAD") == mine, ran.stderr)
 
     # no origin, not a clone

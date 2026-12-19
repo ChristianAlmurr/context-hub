@@ -13,7 +13,8 @@ The lab: <lab>/src (this release, committed, then three made-up commits, the las
 update asks for the reload), <lab>/origin.git (bare), <lab>/install (the clone the lab hub runs from), and the lab's
 HOME with a stand-in `git` first on its PATH: real git, except that update.sh's step that moves the clone waits while
 <lab>/git-hold exists, and fails when that file says "fail". Ports 8870 (hub), 8871 (preview), 9387 (Chrome), tmux
-socket agent-hub-upd. Nothing outside the lab is touched; no network.
+socket agent-hub-upd (--port, --cdp, --socket to run beside a gallery someone is looking at). Nothing outside the lab
+is touched; no network.
 """
 import http.client, json, os, shutil, subprocess, sys, time
 from pathlib import Path
@@ -30,7 +31,7 @@ RELEASE = HERE.parents[1]
 DIR = Path(opt("--lab", "/private/tmp/claude-502/s/508013870554/scratchpad/upd/lab")).resolve()
 SRC, ORIGIN, INSTALL, HOLD = DIR / "src", DIR / "origin.git", DIR / "install", DIR / "git-hold"
 kit.HUBDIR, kit.KIT = INSTALL / "hub", INSTALL / "agent-memory-kit"  # the lab hub runs from the clone, not from here
-LAB = kit.Lab(DIR, 8870, 9387, "agent-hub-upd")
+LAB = kit.Lab(DIR, int(opt("--port", "8870")), int(opt("--cdp", "9387")), opt("--socket", "agent-hub-upd"))
 SHOTS = Path(opt("--shots", str(DIR / "suite-shots")))
 H = {"Host": f"127.0.0.1:{LAB.port}", "Tailscale-User-Login": kit.LOGIN}
 W = {**H, "Origin": LAB.origin, "Content-Type": "application/json"}
