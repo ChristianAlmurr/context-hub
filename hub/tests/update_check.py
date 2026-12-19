@@ -159,9 +159,30 @@ try:
     (source / "IN-THE-WAY.md").write_text("theirs\n"); git(source, "add", "IN-THE-WAY.md"); git(source, "commit", "-qm", "a new file"); git(source, "push", "-q", "origin", "main")
     (seven / "IN-THE-WAY.md").write_text("an untracked file of mine\n")
     was, ran = refs(seven), update(seven)
-    check("a file of its own in the way of the switch: update.sh stops and nothing moved, main included",
-          ran.returncode == 1 and "couldn't switch" in ran.stderr and refs(seven) == was and on(seven) == "sync" and (seven / "IN-THE-WAY.md").read_text() == "an untracked file of mine\n", (ran.stdout, ran.stderr))
+    check("a file of its own in the way of the switch: update.sh stops, says what git said, and nothing moved, main included",
+          ran.returncode == 1 and "couldn't switch" in ran.stderr and "overwritten" in ran.stderr and refs(seven) == was and on(seven) == "sync" and (seven / "IN-THE-WAY.md").read_text() == "an untracked file of mine\n", (ran.stdout, ran.stderr))
     tip = git(source, "rev-parse", "HEAD")
+
+    # a detached HEAD with a commit of its own: the fix keeps it on a branch before the switch, so nothing is stranded
+    ten = clone_at("detached-own", branch=None)
+    (ten / "MINE.md").write_text("mine\n"); git(ten, "add", "MINE.md"); git(ten, "commit", "-qm", "work on a detached HEAD")
+    mine, short = git(ten, "rev-parse", "HEAD"), git(ten, "rev-parse", "--short", "HEAD")
+    was, found, ran = refs(ten), look(ten), update(ten)
+    check("a detached HEAD with commits of its own: by hand, and the fix keeps them on a branch first",
+          found["state"] == "by hand" and f"branch keep-{short} HEAD && " in found.get("fix", "") and "stays as it is" not in found["why"] and f"keep-{short}" in found["why"], found)
+    check("update.sh refuses it, names the same branch to keep them on, and moves nothing", ran.returncode == 1 and f"branch keep-{short} HEAD" in ran.stderr and refs(ten) == was and git(ten, "rev-parse", "HEAD") == mine, ran.stderr)
+    followed = sh("/bin/sh", "-c", found["fix"])
+    check("following the fix: the commit is on keep-<short>, and the clone is on main at origin's",
+          followed.returncode == 0 and f"keep-{short}" in git(ten, "branch", "--contains", mine) and on(ten) == "main" and git(ten, "rev-parse", "HEAD") == tip, (followed.stdout[-300:], followed.stderr[-300:]))
+
+    # main checked out in another worktree of the clone: git won't switch to it, so it's by hand, naming that worktree
+    eleven = clone_at("sync-worktree")
+    other = place / "eleven-main"
+    git(eleven, "worktree", "add", "-q", other, "main")
+    was, found, ran = refs(eleven), look(eleven), update(eleven)
+    check("main checked out in another worktree: by hand, that worktree named, no Update", found["state"] == "by hand" and str(other) in found["why"] and "move" not in found, found)
+    check("update.sh refuses it, naming that worktree, and moves nothing", ran.returncode == 1 and str(other) in ran.stderr and "another worktree" in ran.stderr and refs(eleven) == was and on(eleven) == "sync", ran.stderr)
+    check("that worktree itself, on main, is simply behind: available", look(other)["state"] == "available")
 
     eight = clone_at("sync-offline")
     git(eight, "remote", "set-url", "origin", str(place / "nowhere.git"))

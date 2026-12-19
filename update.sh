@@ -51,7 +51,9 @@ if [ "${1:-}" != --finish ]; then
   target=$(g rev-parse FETCH_HEAD)
   if [ "$before" != "$target" ] && ! g merge-base --is-ancestor "$target" "$before"; then
     if ! g merge-base --is-ancestor "$before" "$target"; then
-      [ -z "$where" ] || fail "this clone $where, and it has commits of its own that origin doesn't have ($(g log -3 --format='%h %s' "$target..HEAD" | paste -sd';' - | sed 's/;/; /g')). Switch with: git -C $at checkout $branch, then run sh $at/update.sh again; ${current:-that commit} stays as it is. Nothing was changed."
+      [ -z "$current" ] || [ "$current" = "$branch" ] || fail "this clone $where, and it has commits of its own that origin doesn't have ($(g log -3 --format='%h %s' "$target..HEAD" | paste -sd';' - | sed 's/;/; /g')). Switch with: git -C $at checkout $branch, then run sh $at/update.sh again; $current stays as it is. Nothing was changed."
+      keep=keep-$(g rev-parse --short HEAD)
+      [ -n "$current" ] || fail "this clone $where, and it has commits of its own that origin doesn't have ($(g log -3 --format='%h %s' "$target..HEAD" | paste -sd';' - | sed 's/;/; /g')). Keep them on a branch, then switch: git -C $at branch $keep HEAD, then git -C $at checkout $branch, then sh $at/update.sh again. Nothing was changed."
       fail "this clone has commits of its own that origin doesn't have ($(g log -3 --format='%h %s' "$target..HEAD" | paste -sd';' - | sed 's/;/; /g')), so it can't simply move forward. To put them on top of the new version: git -C $at pull --rebase origin $branch, then sh $at/update.sh again. Nothing was changed."
     fi
     if [ -z "$where" ]; then
@@ -63,7 +65,10 @@ if [ "${1:-}" != --finish ]; then
       fi
       # One step, so a checkout git refuses (a file of yours in the way) leaves everything as it was: the branch is set
       # to the new version and checked out together. Its only commits are ones the new version has (checked above).
-      g checkout -q -B "$branch" "$target" || fail "git couldn't switch the clone to $branch. Nothing was changed; see git -C $at status."
+      # git won't check out a branch another worktree of this clone has: say which, and change nothing.
+      elsewhere=$(g worktree list --porcelain | awk -v want="branch refs/heads/$branch" '/^worktree /{p=substr($0, 10)} $0 == want {print p}' | while IFS= read -r w; do [ "$w" -ef "$here" ] || printf '%s\n' "$w"; done | head -1)
+      [ -z "$elsewhere" ] || fail "this clone $where, and $branch is checked out in another worktree, $elsewhere, so it can't switch to it. Update that copy (git -C $(q "$elsewhere") pull --ff-only origin $branch), or switch this one by hand. Nothing was changed."
+      said=$(g checkout -q -B "$branch" "$target" 2>&1) || fail "git couldn't switch the clone to $branch: $(printf '%s\n' "$said" | grep . | head -1). Nothing was changed; see git -C $at status."
       if [ -z "$local_was" ]; then
         g config "branch.$branch.remote" origin && g config "branch.$branch.merge" "refs/heads/$branch"
         say "This clone $where. It is on $branch now, a new branch that follows origin's."

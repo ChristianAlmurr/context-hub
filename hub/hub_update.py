@@ -136,9 +136,13 @@ def look() -> dict:
     where = f"This copy is on {current}, not {branch}" if current and current != branch else "This copy isn't on a branch (a detached HEAD)" if not current else ""
     if git("merge-base", "--is-ancestor", "HEAD", remote).returncode != 0:
         mine = out("log", "-3", "--format=%h %s", f"{remote}..HEAD").splitlines()
-        if where:  # its own branch, with work on it: that is left alone, and the person moves to the default branch
-            return {**base, "state": "by hand", "why": f"{where}, and it has commits of its own that the repository doesn't have ({'; '.join(mine)}). Switch to {branch}, then update: {current or 'that commit'} stays as it is.",
+        if current:  # its own branch, with work on it: that is left alone, and the person moves to the default branch
+            return {**base, "state": "by hand", "why": f"{where}, and it has commits of its own that the repository doesn't have ({'; '.join(mine)}). Switch to {branch}, then update: {current} stays as it is.",
                     "fix": f"git -C {at} checkout {branch} && sh {script}"}
+        if where:  # a detached HEAD with work on it: a branch keeps that work first, or the switch would leave it on none
+            keep = f"keep-{out('rev-parse', '--short', 'HEAD')}"
+            return {**base, "state": "by hand", "why": f"{where}, and it has commits of its own that the repository doesn't have ({'; '.join(mine)}). Keep them on a branch ({keep}), switch to {branch}, then update.",
+                    "fix": f"git -C {at} branch {keep} HEAD && git -C {at} checkout {branch} && sh {script}"}
         return {**base, "state": "by hand", "why": f"This copy has commits of its own that the repository doesn't have ({'; '.join(mine)}), so it can't simply move forward.",
                 "fix": f"git -C {at} pull --rebase origin {branch} && sh {script}"}
     count = int(out("rev-list", "--count", f"HEAD..{remote}") or 0)
@@ -157,8 +161,23 @@ def look() -> dict:
             mine = out("log", "-3", "--format=%h %s", f"{remote}..{local}").splitlines()
             return {**record, "state": "by hand", "why": f"{where}, and its own {branch} has commits the repository doesn't have ({'; '.join(mine)}), so it can't simply move there.",
                     "fix": f"git -C {at} checkout {branch} && git -C {at} pull --rebase origin {branch} && sh {script}"}
+        elsewhere = checked_out_elsewhere(branch)
+        if elsewhere:  # git won't check out a branch another worktree has: that one is moved where it is
+            return {**record, "state": "by hand", "why": f"{where}, and {branch} is checked out in another worktree, {elsewhere}, so this copy can't switch to it. Update that copy, or switch this one to another branch by hand.",
+                    "fix": f"git -C {shlex.quote(elsewhere)} pull --ff-only origin {branch}"}
         record["move"] = {"from": current, "to": branch, "made": not local, "at": out("rev-parse", "--short", "HEAD")}
     return record
+
+
+def checked_out_elsewhere(branch: str) -> str:
+    """The folder of another worktree of this clone that has `branch` checked out, or ""."""
+    here, path = os.path.realpath(ROOT), ""
+    for line in out("worktree", "list", "--porcelain").splitlines():
+        if line.startswith("worktree "):
+            path = line[len("worktree "):]
+        elif line == f"branch refs/heads/{branch}" and path and os.path.realpath(path) != here:
+            return path
+    return ""
 
 
 def _run():
