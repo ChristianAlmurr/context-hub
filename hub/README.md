@@ -2569,7 +2569,7 @@ stand in for the write's Origin check; on `/api` nothing changed.
   A browser's cookie is matched against browser devices only and a bearer against app devices only, so neither
   works as the other. Settings › Access lists the app as "iPhone app" under its name.
 - **Its rights** are a paired browser's, so it passes "Changes only from paired devices", minus a few rules
-  (`hub_app.refuses`, 403 with `desk: true`): no terminal, no shell, no WebSocket (404), no role text writes, no sync
+  (`hub_app.refuses`, 403 with `desk: true`): no terminal, no shell, no WebSocket (404), no change to roles (they are read-only), no sync
   setup, join, recover or rotate, nothing that opens on the Mac. **Skip permissions** from the app needs
   `"confirm": "skip-permissions"` in the request, on the mode the start would resolve to (the given one, else the
   hub's default; a hub-wide session always skips permissions, so it needs it too): without it, 409 `{"confirm":

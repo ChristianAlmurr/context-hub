@@ -377,8 +377,10 @@ try:
     check("app rule: a shell", s == 403 and b == {"error": "A shell is opened on the Mac.", "desk": True}, (s, b))
     for method, rest, body, sentence in (
             ("POST", "terminal/scratch", {"sid": "deadbeef"}, "The terminal is on the Mac."), ("POST", "terminal/test", {}, "The terminal is on the Mac."),
-            ("PUT", "roles/designer", {"text": "x"}, "Role texts are edited on the Mac for now."), ("POST", "roles", {"name": "x"}, "Role texts are edited on the Mac for now."),
-            ("POST", "roles/designer/project", {"project": "tidepool"}, "Role texts are edited on the Mac for now."), ("POST", "roles/copy", {}, "Role texts are edited on the Mac for now."),
+            *(("PUT" if r == "designer" else "POST", f"roles/{r}" if r else "roles", {}, "Roles are changed on the Mac for now.")
+              for r in ("designer", "", "copy", "designer/project", "starters", "designer/reset", "designer/back", "designer/keep", "designer/delete", "designer/duplicate",
+                        "designer/restore", "designer/project/clear", "designer/project/back")),
+            ("DELETE", "roles/designer", None, "Roles are changed on the Mac for now."),
             ("POST", "sync/setup", {}, "Set this up on the Mac: it shows a recovery key there."), ("POST", "sync/join", {}, "Set this up on the Mac: it shows a recovery key there."),
             ("POST", "sync/recover", {}, "Set this up on the Mac: it shows a recovery key there."), ("POST", "sync/rotate", {}, "Set this up on the Mac: it shows a recovery key there."),
             ("POST", "sessions/deadbeef/reveal", {}, "That opens on the Mac."), ("GET", "browser/state", None, "That opens on the Mac.")):
@@ -387,8 +389,10 @@ try:
     for method, rest, body in (("POST", "terminal/test", {"pattern": "x", "text": "x"}), ("PUT", "roles/designer", {"text": "x"}), ("POST", "sessions/deadbeef/reveal", {})):
         s, _, b = call(method, f"/api/{rest}", body, browser(method != "GET", cookie))
         check(f"…a paired browser is not refused by it: {method} {rest} ({s})", not (isinstance(b, dict) and b.get("desk")), (s, b))
-    s, _, b = A("POST", "roles/starters", {}, token=token)
-    check("…what a role's text isn't stays open (roles/starters)", not (isinstance(b, dict) and b.get("desk")), (s, b))
+    s, _, b = A("GET", "roles", token=token)
+    check("…roles stay readable from the app (GET roles)", not (isinstance(b, dict) and b.get("desk")), (s, str(b)[:200]))
+    s, _, b = call("POST", "/api/roles/starters", {}, browser(True, cookie))
+    check("…and a paired browser's roles/starters is not refused by it", not (isinstance(b, dict) and b.get("desk")), (s, b))
 
     # Skip permissions (D37)
     actions = LAB.state / "person-actions.jsonl"

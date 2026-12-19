@@ -95,15 +95,6 @@ def _desk(sentence):
     return "403 Forbidden", {"error": sentence, "desk": True}
 
 
-def _role_text(method, rest) -> bool:
-    """Writing a role's text: create, copy, save, and its project's copy (owner: read-only from the app in v1)."""
-    if method == "PUT" and len(rest) == 1:
-        return True
-    if method != "POST":
-        return False
-    return rest in ([], ["copy"]) or (len(rest) >= 2 and rest[1] == "project")
-
-
 def start_mode(body) -> str:
     """The mode a POST /api/sessions would start in, as hub_data.start_sessions works it out: the one given, else the
     hub's default (an empty mode counts as none given, so a default can't slip Skip permissions in). A hub-wide
@@ -126,8 +117,8 @@ def refuses(method, parts, body=None):
     if body is None:
         if rest[:1] == ["terminal"] and method == "POST":
             return _desk("The terminal is on the Mac.")
-        if rest[:1] == ["roles"] and _role_text(method, rest[1:]):
-            return _desk("Role texts are edited on the Mac for now.")
+        if rest[:1] == ["roles"] and method not in ("GET", "HEAD"):  # roles are read-only from the app in v1 (owner): every change, not only the text
+            return _desk("Roles are changed on the Mac for now.")
         if method == "POST" and key in ("sync/setup", "sync/join", "sync/recover", "sync/rotate"):
             return _desk("Set this up on the Mac: it shows a recovery key there.")
         if rest[:1] == ["browser"] or (method == "POST" and len(rest) == 3 and rest[0] == "sessions" and rest[2] == "reveal"):

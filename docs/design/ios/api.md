@@ -182,7 +182,7 @@ Equal to a paired browser, except where the owner's decisions or the phone's sha
 | `/ws/*` over the alias | 404: no terminal in the app | (none) |
 | `POST terminal/*` | refused | "The terminal is on the Mac." |
 | `POST sessions` with `kind: "shell"` | refused | "A shell is opened on the Mac." |
-| Writing a role's text: `PUT roles/<id>`, `POST roles` (create), `POST roles/<id>/project`, `POST roles/copy` | refused (owner: read-only in v1) | "Role texts are edited on the Mac for now." |
+| Any change under `roles/`: every method but `GET` (create, copy, save, its project's copy, reset, back, keep, delete, duplicate, restore, project/clear, project/back, starters) | refused (owner: read-only in v1; H2 widened it from the texts to every change, after the review of H1) | "Roles are changed on the Mac for now." |
 | `POST sync/setup`, `sync/join`, `sync/recover`, `sync/rotate` | refused: they show a recovery key on the Mac | "Set this up on the Mac: it shows a recovery key there." |
 | `POST sessions/<id>/reveal`, `browser/*` | refused | "That opens on the Mac." |
 | **Skip permissions** (D37) | allowed with an explicit confirm, see below | |
