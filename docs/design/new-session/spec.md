@@ -142,7 +142,9 @@ A list `div.ns-parts`; each part is a row, grid `132px 1fr`:
 - **the reason**, always visible, 13/18: "Why: Settings has its own suite, so done is something a command can
   prove." + the source as a quiet tag ("from Tests"). It is Claude's sentence about its own suggestion. When you
   pick something else it stays and reads "Claude suggested a goal: …", and under it the Playbook's own line for what
-  you picked, led by your choice ("You chose a loop: it repeats on a timer until you stop it.") [6];
+  you picked, led by your choice ("You chose a loop: it repeats on a timer until you stop it."). Every such line
+  starts "it …", and a model, an effort or a mode keeps its capital ("Claude suggested Plan", "You chose Ask
+  first: it checks with you before edits and commands.") [6];
 - **More** (a `button`, `aria-expanded`): opens under the row, on a `--raise` ground, the choice's drawing at 64 px ·
   what this choice is, one sentence · **Not when**, one sentence · "How this works, in the Playbook" (to
   `#/brief/playbook`, at that technique). One open at a time.
@@ -153,7 +155,7 @@ Selecting a part (focus or press anywhere in its row) marks its step in the pict
 |---|---|---|---|
 | How it starts | One session · With an orchestrator | the orchestrator feature is on | with no roles, "With an orchestrator" is `aria-disabled`: "You have no roles yet. Make one in Settings › Roles." |
 | How to ask | One request · A goal · A loop · A workflow (+ one more if Claude suggests another starter from the Playbook, named as the Playbook names it) | always | under it, the choice's own field: a goal's finish line ("Until: `npm test settings` passes", a text field, and "or stop after 20 turns"); a loop's interval ("Every 10 minutes"). With an orchestrator, "A workflow" is `aria-disabled`: "An orchestrator does this job itself." |
-| Roles | one chip per role you have, its mark and name | How it starts is "With an orchestrator" | caption: "The orchestrator may use these. It decides who does what after it has read the code." None chosen: "Choose at least one role, or start with one session." |
+| Roles | one chip per role you have, its mark and name | How it starts is "With an orchestrator" | caption: "The orchestrator may use these. It decides who does what after it has read the code." None chosen: "Choose at least one role, or start with one session.", step 4 reads "No roles chosen yet" in `--trouble`, and Start sends nothing: focus goes to the first role and the line is said [23]. |
 | Skills | the suggested ones as chips, on; **Add a skill** opens a filter list of the rest | you have a skill | a skill never used in this project carries `.tag` "New here". No skills at all: the part isn't drawn |
 | Where | The project folder · Its own worktree | the project is a git repository | not a repository: the part isn't drawn |
 | Model | Opus · Fable · Sonnet · Haiku (your list from Settings) | always | |
@@ -227,6 +229,9 @@ With an orchestrator, **A workflow** is drawn off (`aria-disabled`, `--faint`, s
 the row, "A workflow is off: an orchestrator does this job itself." The Brief already treats the two as rivals
 (`COMPETES` in `hub_brief.py`). Picking One session turns it back on.
 
+A finish line is shown as words: what Claude wrote between backticks is set in mono and the backticks aren't drawn,
+in the step, in the sentence under the picture and in the field. A third line is cut at two lines like the second.
+
 Step 5 also carries the mode, as a third line 12/16 `--faint`, when Mode isn't Plan: "Asks before each change"
 (Ask first), "Edits without asking" (Accept edits), "Doesn't ask" (Auto).
 
@@ -259,16 +264,16 @@ orchestrator in the project folder: 2 · 3 · 4 · 6 (four). One request, Ask fi
 | A source missing | its row says so (1.2). After the answer, a part that would have leaned on it says so in its reason: "No test command was found, so a goal would need a finish line from you." Every source missing: one line above the setup, "The hub found little to read in tidepool, so this rests mostly on what you wrote." |
 | A source unreadable | its row, with the warning mark; the call still goes, without it |
 | A question | 1.4 |
-| Claude failed | in place of the wait line, `.fail-line` (`role="alert"`): "Claude didn't answer: " + the hub's own sentence ("Claude isn't signed in on this Mac. Open a session, sign in, then try again." / "You've reached your Claude usage limit. Try again when it resets." / "Claude is busy right now. Try again in a minute.") + "Nothing was started." · **Try again** · **Start without it** · **Set it up myself**. The box is back with the words. Focus on Try again |
+| Claude failed | in place of the wait line, `.fail-line` (`role="alert"`): "Claude didn't answer: " + the hub's own sentence ("Claude isn't signed in on this Mac. Open a session, sign in, then try again." / "You've reached your Claude usage limit. Try again when it resets." / "Claude is busy right now. Try again in a minute.") + "Nothing was started." · **Try again**, and nothing else: the box is back with the words and its own buttons right above, so the line repeats none of them [19]. Focus on Try again |
 | Ran out of time | the same, with "Claude took longer than three minutes, so the hub stopped it. Nothing was started." |
 | Cost more than the cap | the same, with "It would have cost more than $1.00, so the hub stopped it." |
-| Stale: the words changed | **Change it** opens the box above the setup. Once the words differ, the setup stays usable and a line sits above it: "This setup is for what you wrote before." · **Suggest again** (with the cost line) · **Keep it** (the line goes; the request's Outcome isn't rewritten). The picture and parts dim to 60% until one is pressed |
+| Stale: the words changed | **Change it** opens the box above the setup, with **Close** under it and nothing else: no second pair of buttons, no quiet row, and the "You wrote" line under it reads "This setup is for: “…”" without its own Change it [22]. Once the words differ, the setup stays usable and a line sits above it: "This setup is for what you wrote before." · **Suggest again** (with the cost line) · **Keep it** (the line goes; the request's Outcome isn't rewritten). The picture and parts dim to 60% until one is pressed |
 | Stale: the project changed | the hub reads the eight sources again when the page regains focus and every 60 s. A row that changed says so in place ("Now: 2 other sessions are running here"); if a part's reason named that row, a line above the setup: "tidepool changed since this was read: a second session started. The advice on Where may be out of date." · **Suggest again** · **Dismiss**. Nothing in the setup changes by itself |
 | Stale: old | a setup left open for more than 30 minutes: "Read 42 minutes ago." in the same line, same two buttons |
 | No roles | How it starts is drawn with "With an orchestrator" `aria-disabled` and its reason (1.6); no Roles part; the last evidence row says "No roles yet · 18 skills" |
 | Orchestrator off | no How it starts, no Roles, no steps 2 to 4, "Your skills" as the last evidence row; nothing says an orchestrator exists |
 | Very long words | "You wrote" shows two lines and **Show all**; the request's Outcome is Claude's own, not the long text |
-| Very long names | a role or skill chip is at most 22ch with an ellipsis and the whole in `title`; step 4's title lists two roles, then "and 3 more"; folder and file names in the evidence break at `/`, `-` and `_`, never mid-word |
+| Very long names | a role or skill chip is at most 22ch with an ellipsis and the whole in `title`; step 4's title names every role when there are three or fewer ("Designer, Coder, Reviewer") and from four names two, then "and 2 more" [20]; folder and file names in the evidence break at `/`, `-` and `_`, never mid-word |
 | The hub unreachable | the evidence: `.fail-line` "The hub didn't answer, so there is nothing to show about tidepool." + **Try again**; Suggest a setup is `aria-disabled` with that reason; the box keeps what was typed |
 | Leaving and coming back | the setup, your changes and the words are kept for this project until Start or **Start over** (a quiet link at the top of the setup); it is also in Brief's list |
 
@@ -281,8 +286,9 @@ One column in this order: `h1`, box, cost line, **Suggest a setup** (full width,
 - The evidence opened: the same eight rows, full width.
 - A part stacks: name, choices, reason, **More**. A pick-one part is a column of 44 px rows, each with the Brief's
   ring mark, its name and "Suggested" at the right: every choice is in view and none is cut. Chips wrap.
-- The foot is the sticky bar: the summary on one line, cut with an ellipsis, and **Start** at 44 px. With the
-  keyboard up the foot isn't sticky.
+- The foot is the sticky bar, stacked: the summary on one line of its own, cut with an ellipsis, then **Start** full
+  width at 44 px, so "Start with an orchestrator" never squeezes the summary [21]. With the keyboard up the foot
+  isn't sticky.
 - At 320 the `h1` is 24/28 and the buttons keep their whole words.
 
 ## 5. What the page needs from the hub

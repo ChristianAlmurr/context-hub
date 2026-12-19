@@ -58,6 +58,19 @@ after each look at the running page.
 18. **No step for "You press Start".** Why: the button is on the page; a step for it is filler, and the picture is
     better one step shorter.
 
+## After round 1 on the running page (2026-12-19)
+
+19. **A failure line carries Try again and nothing else.** My spec put Start without it and Set it up myself in it
+    too; on the page they sat six lines under the same two controls. One way to do a thing in one place.
+20. **Step 4 names every role when there are three or fewer.** "Designer, Coder and 1 more" hides one word to save
+    none. From four it names two, then "and 2 more".
+21. **On a phone the foot is stacked.** Side by side, "Start with an orchestrator" left the summary 141 px at 390 and
+    71 px at 320, which is no summary.
+22. **The box opened over a setup brings one control, Close.** The page drew the whole question again: two ways to
+    suggest, two cost lines, and a Change it under the box it had just opened.
+23. **An orchestrator with no role chosen can't start.** The page said "Choose at least one role" and drew "The
+    orchestrator alone" with Start live, which are two answers to one question.
+
 ## Open, with the default taken
 
 - Should a person be able to keep one source out of the call (say, memory)? Default: no; the line under the
