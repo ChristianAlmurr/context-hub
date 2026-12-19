@@ -60,7 +60,7 @@ Above the tab bar             the Now bar: the session to look at next
 | **Sessions** | Every session, By status / By project | A session |
 | **Projects** | Projects with their pulse | A project: Overview, Memory, Dreams, Code map, Artifacts, Worktrees, Pull requests |
 | **Memory** | Search, Dream Catcher card, projects' lessons, What happened | A project's lessons and files, a file's history; the Dream Catcher; a dream |
-| **Search** (trailing circle) | "Go to": a grid (Brief, Playbook, Templates, Pull requests, Roles, Dream Catcher), recent places, the search field at the bottom | Anything |
+| **Search** (the system search tab, `Tab(role: .search)`: the system draws it as the trailing circle or inside the bar; the app never builds its own) | "Go to": a grid (Brief, Playbook, Templates, Pull requests, Roles, Dream Catcher), recent places, the search field at the bottom | Anything |
 
 - **Settings** is a sheet from the connection pill, not a tab (D4).
 - **The Now bar** (`tabViewBottomAccessory`): one line naming the session that needs you next,
@@ -102,8 +102,9 @@ Words in quotes are final copy. Where the hub already has the words, they are th
 ### 4.2 Home
 
 - Connection pill top left: "Mac mini ●" (jade dot). Top right: +.
-- Large title, the hub's headline: "2 things need you" + "2 finished, 3 working." Calm: "Nothing
-  needs you" + "3 working." or "Everything is quiet."
+- Large title, the hub's headline: "2 things need you" + "2 finished, 3 are working." (the
+  hub's sentence, word for word). Calm: "Nothing needs you" + "3 are working." or "Everything is
+  quiet."
 - **Needs you**: one card per waiting session, oldest first: project mark · project · session
   name · how long. A rose label for the kind ("Claude asks", "Claude asks to run a command",
   "Claude's plan is ready", "Stopped with an error", "<Role> waits for your answer"), the
@@ -159,7 +160,9 @@ the session menu (⋯). On scroll the bar shrinks to the name.
 - A field at the bottom: "Type your own answer" (question), "Tell Claude what to change" (plan),
   "Or tell Claude what to do instead" (permission).
 - The thing being decided stays in the chat above, in view: the question as a title, the plan as
-  a card ("Claude's plan"), the command in a monospace card under "What Claude asks to do".
+  a card under the rose kind label "Claude's plan is ready" (the card keeps the plan's own
+  heading and gets no second one; the tray's label line says "Claude's plan"), the command in a
+  monospace card under "What Claude asks to do".
 - The options arm 450 ms after the tray lands (they brighten from 30% to full). A tap before
   that does nothing.
 - After a choice: the tray leaves, your choice lands in the chat as your own bubble, the composer
@@ -204,7 +207,7 @@ own 55, from `hub/ui/brief.js`, and the roles' 5×5 marks) and the same steps an
    hub read, each with its fact once read (Project notes "CLAUDE.md, 41 lines", Memory, Sessions,
    Git, Tests, Your roles and skills, Templates, The Playbook) · "All of this, and what you wrote,
    goes to Claude in that one call, under your own sign-in. Nothing else leaves this Mac." ·
-   "Stop". At three minutes: "Still working. It is stopped at three minutes." One question from
+   "Stop". After 30 seconds, in soft text: "Still working. It is stopped at three minutes." One question from
    Claude arrives as an answer tray with "Skip the question". The list shows what the hub reports:
    if it reports all eight at once they appear together and only the clock runs (§9).
 3. **The run** (`Setup`): "The setup is ready" · a one-sentence title ("An orchestrator with three
@@ -266,7 +269,7 @@ Merging it is yours, on GitHub." + "Open on GitHub". No merge button, ever.
 ### 4.8 Projects, and a project (D29)
 
 - **Projects**: a row per project: mark, name, a pulse of its sessions (orbs), "2 need you" or
-  "3 working" or last active. Edit: reorder, hide, colour. "+" in the list's title bar opens New
+  "3 working" or last active. Edit: reorder and hide, kept on this iPhone (the hub keeps no order); the mark keeps the hub's colour. "+" in the list's title bar opens New
   project (§4.11).
 - **A project, top** (`Project`): the mark at 60 pt, the name, one line of what it is on disk
   ("main · 3 files aren't committed" | "Everything is committed" | "No commits yet"; two repos:
@@ -287,8 +290,8 @@ Merging it is yours, on GitHub." + "Open on GitHub". No merge button, ever.
     principles", "Note 3 traps you already know", "Trust tidepool: start a session and accept",
     "Move Claude's own notes into memory").
   - Code · "On main. 3 files aren't committed." · Sort it out
-  - Memory · "12 lessons. Every session here starts with them." · Read it · a bar of the lessons
-    by kind (Your rules 2, Decisions 4, Traps 3, What works 2)
+  - Memory · "12 lessons. Every session here starts with them." · Read it (the bar by kind on the
+    board is not built: the sentence carries it)
   - Dreams · "Enough has happened for a new dream. The last dream ran 2 days ago." · Dream now ·
     switch "Automatic dreams, checked daily at 03:00" (off: "Off. Turned on, Claude rereads the
     sessions when the project is idle and suggests what to remember.")
@@ -413,7 +416,7 @@ Errors, with the hub's words:
   shows sync in Settings › Sync, and so does the app.
 - **A project's memory** (`MemoryLessons`): segments Lessons | Files. A card: "Every session
   starts with your rules and a list of lesson titles. About a third of the room is used." with
-  the meter ("That is more than fits, so some is left out." in rose). Chips: Everything 12, Your
+  the meter ("That is more than fits, so some is left out." in amber: rose stays for what needs you). Chips: Everything 12, Your
   rules 2, Decisions 4, Traps 3, What works 2, How it fits together 1, Other notes. Sections in
   that order, 5 rows then "Show all N"; "Edit rules" beside Your rules. A row: a bar in the
   kind's colour, the lesson (two lines), a second line (a trap's "→ fix", else the why), the date
@@ -521,7 +524,7 @@ proposes memory changes.").
   bottom: "What's the problem?".
 - **A technique** (`Technique`): the drawing at full width, drawing itself on when the page opens;
   name and what to type ("/goal") · what it is · "Good when" · "Not when" · "How to say it" (a
-  copyable example) · "Start with this" (opens New session with it set) · the docs link.
+  copyable example) · "Use it in a brief" (the hub's words: back to Write a brief with the technique picked) · the docs link.
 - The drawings are the hub's, unchanged: stroke 1.5 pt in the accent ink, results filled, the
   figure and "no" in rose, optional parts dashed. They sit on the content layer, never on glass.
 
