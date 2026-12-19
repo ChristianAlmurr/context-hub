@@ -208,7 +208,7 @@ Read top to bottom; a step is drawn when its condition holds, in this order.
 | 1 | The hub | "A copy of the project" · "Its own worktree, on a new branch" | `lanes` | Where is "Its own worktree" | Where |
 | 2 | Orchestrator | "It reads the code and plans" · "Which roles, in which order" | the orchestrator's mark, 32 px | With an orchestrator | How it starts |
 | 3 | You | "You approve the plan" · "Nothing changes until you say yes" | `gate` | With an orchestrator; or One session with Mode "Plan" | How it starts, or Mode |
-| 4 | The team | "Designer, Coder, Reviewer" · "As the plan says. It may stop for you" | the chosen roles' marks in a row, 20 px each | With an orchestrator | Roles |
+| 4 | The team | "Designer, Coder, Reviewer" · "As the plan says. It may stop for you" | the chosen roles' marks in one row, three at most: 20 px each in a 64 px picture column that every step shares, so titles line up; on a phone 12 px each in the 40 px slot [24] | With an orchestrator | Roles |
 | 5 | Claude | by How to ask, below | below | One session | How to ask |
 | 6 | Claude | "Claude reports" · the first words of the Report part | `line` | always | The request |
 | 7 | Afterwards | "/code-review" · "You send it when the work is done" | the technique's own (`review`) | one per "sent afterwards" technique that is on, three at most, then "and 2 more" | The request |
@@ -230,7 +230,10 @@ the row, "A workflow is off: an orchestrator does this job itself." The Brief al
 (`COMPETES` in `hub_brief.py`). Picking One session turns it back on.
 
 A finish line is shown as words: what Claude wrote between backticks is set in mono and the backticks aren't drawn,
-in the step, in the sentence under the picture and in the field. A third line is cut at two lines like the second.
+in the step and in the sentence under the picture. The field is a plain text field, which can't mix fonts: it
+drops the backticks and stays in the page's face [24]. In the sentence, a finish line that is words and not a command
+sits in quotes ("Claude works until “the choice is still there after a reload”, Claude reports"). A third line is cut
+at two lines like the second.
 
 Step 5 also carries the mode, as a third line 12/16 `--faint`, when Mode isn't Plan: "Asks before each change"
 (Ask first), "Edits without asking" (Accept edits), "Doesn't ask" (Auto).

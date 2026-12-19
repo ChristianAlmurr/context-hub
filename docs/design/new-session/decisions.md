@@ -71,6 +71,13 @@ after each look at the running page.
 23. **An orchestrator with no role chosen can't start.** The page said "Choose at least one role" and drew "The
     orchestrator alone" with Start live, which are two answers to one question.
 
+## After the confirm (2026-12-19)
+
+24. **Two of the builder's readings stand.** The Until field drops the backticks and isn't mono, because a text
+    field can't mix fonts and a mono field would make ordinary words look like code. Every step has a 64 px picture
+    column so three 20 px role marks fit in one row and titles line up; on a phone the marks are 12 px in the 40 px
+    slot, small but beside the roles' names, which carry the meaning.
+
 ## Open, with the default taken
 
 - Should a person be able to keep one source out of the call (say, memory)? Default: no; the line under the
