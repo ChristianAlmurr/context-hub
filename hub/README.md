@@ -501,8 +501,21 @@ and the list sorted by what needs you show them all, so there it stays away. In 
 under the top bar, gone when nothing waits; a project's Overview lists its own, so there the bar names only other
 projects'.
 
-**Updates.** After an update Home says so on one line, "Updated. See what's new", until you dismiss it. An update still to
-take shows on Home and in Settings; one that is running or stopped shows everywhere.
+**Updates.** After an update Home says so on one line, "Updated. See what's new", until you dismiss it. An update one press
+can take shows everywhere, and only once per screen: the banner on Home and Settings, Update now in Settings › About, and
+elsewhere a quiet line at the sidebar's foot above Settings, "New version available", with the count, **Later** and
+**Update** (in the rail, one mark that opens About; on a phone, the foot of the menu, whose button carries a mark). The
+line says "Updating…" in place while update.sh runs (its button keeps the focus), and the reload offer follows. One that
+stopped shows on every page but About, which says it itself with **Try again**. Settings › About › Updates says the state
+in words: up to date and when it checked, the new changes and the newest date (**See changes** opens them in place),
+"Update by hand" with why, the command and **Copy**, that the repository couldn't be reached, or Checking…; **Check for
+updates now** brings Update now beside it without a reload. The Keyboard sheet's link says "Update available" and leads
+there. *One press* (update.sh) moves the clone forward on its default branch, or, from another branch or a detached HEAD
+whose commits origin already has, moves it to the default branch: its own one fast-forwarded, or a new one that follows
+origin's, in one `git checkout -B` so a refused checkout changes nothing; the branch it was on is left as it was, and the
+log says so. *By hand* (no Update; the why and a command): uncommitted changes, commits of its own, or an own default
+branch with commits origin lacks. `tests/update_check.py` (offline) and `tests/update_browser_check.py` (a lab whose
+origin is a bare repository) check both.
 
 **Notices.** `notify_needs` (default `system`) and `notify_done` (default `off`) each take `system`, `banner` or `off`.
 `system` is the browser's notification while the hub isn't in front, and a card in the hub while it is (for needs, the

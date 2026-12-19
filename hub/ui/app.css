@@ -1853,7 +1853,7 @@ body.session-dragging, body.session-dragging * { cursor: grabbing !important; us
 .menu-btn { position: relative; }
 .menu-hot { position: absolute; top: 12px; right: 8px; width: 6px; height: 6px; box-shadow: 0 0 0 2px var(--panel); }
 .menu-hot.c-needs { background: var(--trouble); }
-.menu-hot.c-done { background: var(--accent-ink); }
+.menu-hot.c-done, .menu-hot.c-update { background: var(--accent-ink); }
 @media (max-width: 760px), (pointer: coarse) and (max-height: 500px) {
   #notices { left: 8px; right: 8px; bottom: calc(12px + env(safe-area-inset-bottom)); width: auto; max-width: none; }
   #notices .notice > .icon { width: 40px; height: 40px; margin: 2px; }
@@ -4806,3 +4806,35 @@ a.crew-what { color: inherit; text-decoration: none; }
   .crew-strip > :not(:first-child) { display: none; }
   .crew-strip { padding-inline: 7px; }
 }
+
+/* A new version, at the sidebar's foot above Settings (and the foot of the phone's menu): its name, the count, Later
+   and Update. Quiet: the accent only in its small mark and the button. It comes in without moving what is above it. */
+.side-update { display: flex; flex-direction: column; gap: 4px; padding: 8px 8px 8px 12px; margin-bottom: 4px; background: var(--accent-wash); box-shadow: inset 2px 0 0 var(--accent-ink); font-size: calc(13 * var(--tp)); animation: su-in .16s var(--out); }
+.side-update[hidden] { display: none; }
+@keyframes su-in { from { opacity: 0; transform: translateY(4px); } }
+.su-title { display: flex; align-items: center; gap: 8px; color: var(--ink); font-weight: 500; }
+.su-mark { flex: none; width: 6px; height: 6px; background: var(--accent-ink); }
+.su-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.su-sub { flex: 1; min-width: 0; color: var(--soft); font-variant-numeric: tabular-nums; }
+.su-acts { display: inline-flex; align-items: center; gap: 12px; flex: none; }
+.su-acts .su-later { color: var(--soft); }
+.su-acts .su-go { min-height: 28px; padding: 0 10px; font-size: calc(13 * var(--tp)); }
+.su-sub:focus { outline: none; }
+body.rail .side-update { padding: 0; margin: 0 0 2px; background: none; box-shadow: none; }
+.su-rail { position: relative; }
+.su-rail .su-dot { background: var(--accent-ink); }
+@media (hover: hover) { .su-acts .su-later:hover { color: var(--ink); } }
+@media (max-width: 760px), (pointer: coarse) and (max-height: 500px) {
+  .side-update { padding: 8px 0 8px 12px; font-size: calc(14 * var(--tp)); }
+  .su-acts { gap: 0; }
+  .su-acts .su-later, .su-acts .su-go { min-height: 44px; min-width: 44px; padding: 0 16px; justify-content: center; }
+  .su-acts .su-later { display: inline-flex; align-items: center; }
+}
+@media (prefers-reduced-motion: reduce) { .side-update { animation: none; } }
+/* Settings › About › Updates: the state in words; the command to update by hand; the changes, opened in place. */
+.about-updates .upd-state { color: var(--ink); }
+.about-updates .update-fix { margin-top: 4px; }
+.about-changes { padding: 8px 0 12px; box-shadow: inset 0 -1px 0 var(--line); }
+.about-changes .update-list { margin: 0 0 4px 16px; }
+.about-changes p { margin: 4px 0 0; font-size: calc(12 * var(--tp)); }
+@media (max-width: 760px), (pointer: coarse) and (max-height: 500px) { .about-updates .set-control .btn { min-height: 44px; } }

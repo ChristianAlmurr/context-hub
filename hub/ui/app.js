@@ -403,7 +403,12 @@ top_.after(banner);
 const staleBanner = h("div", { class: "banner stale", hidden: true }, h("span", { textContent: "Context Hub was updated. This page is from the version before: reload to use the new one." }), h("button", { class: "retry", textContent: "Reload", onclick: () => location.reload() }));
 banner.after(staleBanner);
 // ── a newer Context Hub: said quietly, installed only when the person presses Update ──
+// One answer of GET /api/update feeds three places: the banner (Home and Settings), the quiet line at the sidebar's foot
+// (every other page, and the phone's menu, whose button carries a mark), and Settings › About › Updates, which says the
+// state in words and has Update now. Only one Update button shows on a screen: where the banner shows, the foot's line
+// steps aside, and About has neither.
 let hubVersion = null;
+let updateNow = null, updateNewest = "", updateAsking = false;
 const updateText = h("span");
 const updateList = h("ul", { class: "update-list" });
 const updateLink = h("a", { class: "retry", target: "_blank", rel: "noopener noreferrer", textContent: "See changes" });
@@ -412,24 +417,37 @@ const updateLater = h("button", { class: "retry", textContent: "Later" });
 const updateBanner = h("div", { class: "banner update", hidden: true }, updateText, updateLink, updateGo, updateLater, h("details", { class: "update-more" }, h("summary", { textContent: "What changed" }), updateList));
 staleBanner.after(updateBanner);
 const laterKey = () => { try { return localStorage.getItem("hub.updateLater") || ""; } catch (e) { return ""; } };
+const newChanges = (n) => `${n} ${n === 1 ? "change" : "changes"}`;
+// An update one press takes: the copy is behind, and nothing of its own is in the way.
+const updateTakes = (u) => !!u && u.state === "available" && !u.why;
+const updateGoing = (u) => !!(u && u.run && u.run.state === "running");
+const onAbout = () => { const r = route(); return r.name === "settings" && r.tab === "about"; };
 // What there is to say: an update to take, one only you can (why, and the command), a hub older than its own files (a
 // `git pull` moved the clone, the server runs on), a kit that didn't reach every project, and how an update went. `asked`: you pressed Check, so what Later
 // hid shows again, and a repository that can't be reached says what git said.
 let updatePoll = null;
 const updateFix = h("span", { class: "update-fix", hidden: true });
 updateText.after(updateFix);
-let updateSays = false, updateGoing = false;
-// Home and Settings carry it. One that is under way, or stopped, shows wherever you are.
-const placeUpdate = () => { updateBanner.hidden = !updateSays || (!updateGoing && !["now", "settings"].includes(route().name)); };
+let updateSays = false, updateStopped = false;
+// Home and Settings carry it, except About, which says it all itself. One that stopped shows wherever you are.
+const placeUpdate = () => {
+  const r = route();
+  updateBanner.hidden = !updateSays || onAbout() || (!updateStopped && !["now", "settings"].includes(r.name));
+  paintFoot();
+};
 window.addEventListener("hashchange", placeUpdate);
 const paintUpdate = (u, asked) => {
+  updateNow = u;
   hubVersion = u.version || null;
   const run = u.run || null, restart = u.state === "restart", kit = u.state === "kit";
   if (asked) { try { localStorage.removeItem("hub.updateLater"); } catch (e) {} }
   const going = run && run.state === "running", failed = !asked && run && run.state === "failed", left = run && run.state === "done" && restart;
   if (!going && updatePoll) { clearInterval(updatePoll); updatePoll = null; }
+  if (going && !updatePoll) updatePoll = setInterval(pollUpdate, 1500);
   const newest = failed ? `failed:${run.said}` : `${u.state}:${u.remote || (u.commits && u.commits[0] ? u.commits[0].commit : "")}`;
+  updateNewest = newest;
   const show = going || failed || restart || kit || u.state === "available" || u.state === "by hand" || (asked && u.state === "offline");
+  aboutChanged();
   if (!show || (!going && laterKey() === newest)) { updateSays = false; placeUpdate(); return; }
   updateBanner.dataset.newest = newest;
   const n = u.behind || 0;
@@ -439,38 +457,112 @@ const paintUpdate = (u, asked) => {
     : restart ? "Restart the hub to finish the update. Sessions keep running."
     : kit ? `The memory kit isn't up to date in every project. ${u.why}`
     : u.state === "offline" ? `Couldn't reach the repository. ${u.why || ""}`
-    : u.state === "by hand" ? `Context Hub has an update. ${u.why}`
-    : `Update available: ${n} ${n === 1 ? "change" : "changes"}, newest ${u.newest || ""}.${u.why ? ` ${u.why}` : ""}`;
+    : u.state === "by hand" || u.why ? `Context Hub has an update${n ? ` (${newChanges(n)})` : ""}. Update it by hand: ${u.why}`
+    : `Update available: ${newChanges(n)}, newest ${u.newest || ""}.${u.move ? ` ${moveWords(u.move)}` : ""}`;
   updateFix.hidden = going || !u.fix;
   fill(updateFix, u.fix ? [h("code", { textContent: u.fix }), copyButton(u.fix)] : null);
   fill(updateList, (u.commits || []).map((c) => h("li", {}, h("code", { textContent: c.commit }), ` ${c.subject} `, h("span", { class: "faint", textContent: c.date }))));
   updateList.parentNode.hidden = !(u.commits || []).length;
   updateLink.hidden = !u.link || going; if (u.link) updateLink.href = u.link;
   updateGo.textContent = failed ? "Try again" : restart ? "Restart the hub" : kit ? "Finish the update" : "Update";
-  updateGo.hidden = going || left || !(restart || kit || (u.state === "available" && !u.why));
+  updateGo.hidden = going || left || !(restart || kit || updateTakes(u));
   updateLater.hidden = going;
-  updateSays = true; updateGoing = !!(going || failed); placeUpdate();
-  if (going && !updatePoll) updatePoll = setInterval(pollUpdate, 1500);
+  updateSays = true; updateStopped = !!failed; placeUpdate();
 };
-updateGo.onclick = once("One moment…", async () => { await api("/api/update/apply", {}); await pollUpdate(); }, updateGo);
-updateLater.onclick = () => { try { localStorage.setItem("hub.updateLater", updateBanner.dataset.newest || ""); } catch (e) {} updateSays = false; placeUpdate(); };
+// Off the default branch, one press moves the copy there and leaves the branch it was on as it was (update.sh).
+const moveWords = (m) => m.from ? `It moves this copy from ${m.from} to ${m.to}; ${m.from} stays as it is.` : `It moves this copy from a detached HEAD to ${m.to}.`;
+const startUpdate = async () => { await api("/api/update/apply", {}); await pollUpdate(); };
+updateGo.onclick = once("One moment…", startUpdate, updateGo);
+const updateLaterNow = () => { try { localStorage.setItem("hub.updateLater", updateNewest || updateBanner.dataset.newest || ""); } catch (e) {} updateSays = false; placeUpdate(); aboutChanged(); };
+updateLater.onclick = updateLaterNow;
 const pollUpdate = async () => { try { paintUpdate(await api("/api/update")); } catch (e) { /* a check that can't be read says nothing */ } };
 pollUpdate();
 setInterval(pollUpdate, 30 * 60 * 1000);
+
+// The sidebar's foot, above Settings: "New version available", the count, Update and Later. A node of its own beside
+// what drawSide refills, and redrawn only when what it says changes and no press is under way, so a poll never eats
+// a press. In the rail it is one mark that opens Settings › About. On a phone it sits at the foot of the menu, and
+// the menu button carries a mark while it waits there.
+const updateFoot = h("div", { class: "side-update", hidden: true });
+let footPressed = false;
+const footShown = () => {
+  const u = updateNow;
+  if (!u || hub.stale || onAbout() || !updateBanner.hidden) return false;
+  if (updateGoing(u)) return footPressed || !["now", "settings"].includes(route().name);
+  return updateTakes(u) && laterKey() !== updateNewest;
+};
+const footUpdate = async () => {
+  footPressed = true;
+  try { await api("/api/update/apply", {}); } catch (error) { footPressed = false; explain(error); }
+  await pollUpdate();
+};
+const paintFoot = () => {
+  if (held() && updateFoot.contains(document.activeElement)) { setTimeout(paintFoot, 300); return; }
+  const show = footShown(), u = updateNow || {}, going = updateGoing(u), n = u.behind || 0, rail = railed();
+  const had = updateFoot.contains(document.activeElement);
+  drawStateCounts();
+  if (!differs(updateFoot, show, going, n, u.newest, u.move, rail, phone.matches)) return;
+  updateFoot.hidden = !show;
+  if (!show) {
+    fill(updateFoot);
+    if (!going) footPressed = false;
+    // The focus was here: it goes to what says the next thing, the banner's button or the reload offer.
+    if (had) { const next = [staleBanner, updateBanner].find((b) => !b.hidden); const to = next && next.querySelector("button:not([hidden])"); (to || view).focus({ preventScroll: true }); }
+    return;
+  }
+  const sub = going ? `Updating ${newChanges(n)}…` : newChanges(n);
+  if (rail) {
+    fill(updateFoot, h("a", { class: "nav rail-item su-rail", href: "#/settings/about", "data-key": "foot-update", "data-label": `New version available, ${sub}`, "aria-label": `New version available, ${sub}. Open Settings, About` },
+      slot(uiIcon("download"), h("span", { class: "rail-count su-dot", "aria-hidden": "true" }))));
+    return;
+  }
+  fill(updateFoot,
+    h("span", { class: "su-title" }, h("i", { class: "su-mark", "aria-hidden": "true" }), "New version available"),
+    // While it runs the line says so in place of its buttons, and takes the focus they had.
+    h("div", { class: "su-row" }, h("span", { class: "su-sub", role: "status", tabindex: going ? "-1" : undefined, textContent: sub }), going ? null : h("span", { class: "su-acts" },
+      h("button", { type: "button", class: "retry su-later", "data-key": "foot-later", "aria-label": "Later: hide until a newer version", onclick: updateLaterNow }, "Later"),
+      h("button", { type: "button", class: "btn primary su-go", "data-key": "foot-update", "aria-label": `Update, ${newChanges(n)}`, onclick: once("Starting…", footUpdate) }, "Update"))));
+  if (had && going) updateFoot.querySelector(".su-sub").focus({ preventScroll: true });
+};
+// Settings › About redraws from updateNow; a press under way waits for its release (the page's own rule, held()).
+const aboutChanged = () => { if (route().name === "settings" && page.update) { if (held()) owed = true; else page.update(); } };
+// The words for Settings › About › Updates: what the state is, and the button that acts on it.
+const updateState = (u, on) => {
+  if (!on) return { text: "Daily checks are off in config.json (\"updates\": false)." };
+  if (hub.stale) return { text: "Updated. Reload this page to use the new version." };
+  if (!u || updateAsking || (u.checking && !u.state)) return { text: "Checking…" };
+  const run = u.run || null, at = u.at ? ` · checked ${agoWords(u.at)}` : "", n = u.behind || 0;
+  if (run && run.state === "running") return { text: "Updating… The hub restarts when it's done, and this page offers to reload.", go: "Updating…", busy: true };
+  if (run && run.state === "failed") return { text: `The update stopped: ${run.said}`, go: "Try again" };
+  if (u.state === "restart") return { text: run && run.state === "done" ? run.said : "Restart the hub to finish the update. Sessions keep running.", go: run && run.state === "done" ? "" : "Restart the hub" };
+  if (u.state === "kit") return { text: `The memory kit isn't up to date in every project. ${u.why}`, go: "Finish the update" };
+  if (updateTakes(u)) return { text: `${n} new ${n === 1 ? "change" : "changes"}, newest ${u.newest || ""}.${u.move ? ` ${moveWords(u.move)}` : ""}`, go: "Update now", list: true };
+  if (u.state === "by hand" || u.why) return { text: `${n ? `${n} new ${n === 1 ? "change" : "changes"}. ` : ""}Update by hand: ${u.why}`, fix: u.fix, list: !!n };
+  if (u.state === "current") return { text: `Up to date${at}` };
+  if (u.state === "offline") return { text: `Couldn't reach the repository${at}.${u.why ? ` ${u.why}` : ""}` };
+  if (u.state === "no origin") return { text: "This copy has no repository to check (no origin)." };
+  if (u.state === "not a clone") return { text: "This copy isn't a git clone, so it can't check for updates." };
+  return { text: "Not checked yet." };
+};
+const updateSig = () => { const u = updateNow || {}; return [u.state, u.remote, u.behind, u.why, u.fix, u.at && Math.floor(u.at / 60), u.run && [u.run.state, u.run.said], u.checking, updateAsking, hub.stale]; };
+// Check now. A button passed in says the answer itself (the Keyboard sheet's); About says it in its words instead.
 const checkUpdates = async (button) => {
-  button.disabled = true; button.textContent = "Checking…";
+  const say_ = (text) => { if (button) button.textContent = text; };
+  if (button) { button.disabled = true; say_("Checking…"); }
+  updateAsking = true; aboutChanged();
   try {
     await api("/api/update/check", {});
     for (let i = 0; i < 40; i++) {
       await new Promise((done) => setTimeout(done, 1000));
       const u = await api("/api/update");
       if (u.checking) continue;
+      updateAsking = false;
       paintUpdate(u, true);
-      button.textContent = { current: "Up to date", restart: "Restart to finish", kit: "Not finished", available: `${u.behind} new ${u.behind === 1 ? "change" : "changes"}`, offline: "Couldn't reach the repository", "by hand": "Update by hand", "no origin": "No repository to check", "not a clone": "Not a git clone" }[u.state] || "Checked";
+      say_({ current: "Up to date", restart: "Restart to finish", kit: "Not finished", available: `${u.behind} new ${u.behind === 1 ? "change" : "changes"}`, offline: "Couldn't reach the repository", "by hand": "Update by hand", "no origin": "No repository to check", "not a clone": "Not a git clone" }[u.state] || "Checked");
       return;
     }
-    button.textContent = "Still checking";
-  } catch (error) { button.textContent = error.message || "Couldn't check"; }
+    say_("Still checking");
+  } catch (error) { say_(error.message || "Couldn't check"); if (!button) explain(error); } finally { updateAsking = false; aboutChanged(); }
 };
 
 // ── keyboard: every page says what its keys do on the status line ──
@@ -884,7 +976,7 @@ const alertsSay = h("div", { class: "sr-only", role: "status" });
 const alertsList = h("div", { class: "alert-list" });
 const alertsBox = h("div", { id: "alerts" }, alertsSay, alertsList);
 const sideEnd = h("div", { class: "side-end" });
-const sideFoot = h("div", { class: "side-foot" }, sideEnd);
+const sideFoot = h("div", { class: "side-foot" }, updateFoot, sideEnd);  // the new version's line, drawn by paintFoot only
 side.append(sideWrap, sideFoot);
 const markSideEdge = () => sideWrap.classList.toggle("more", sideList.scrollTop + sideList.clientHeight < sideList.scrollHeight - 1);
 sideList.addEventListener("scroll", markSideEdge, { passive: true });
@@ -1018,7 +1110,7 @@ const settingsRow = (r) => {
     slot(uiIcon("gear"), railed() && n ? h("span", { class: "rail-count", "aria-hidden": "true" }) : null), railed() ? null : h("span", { class: "label", textContent: "Settings" }), !railed() && n ? h("span", { class: "count", "aria-hidden": "true", textContent: n }) : null,
     !railed() && !n && !phone.matches ? h("kbd", { class: "side-kbd", "aria-hidden": "true", textContent: "⌘," }) : null);
 };
-const drawSideFoot = (r) => fill(sideEnd, h("div", { class: `side-row foot-row ${railed() ? "rail-foot" : ""}` }, settingsRow(r), phone.matches ? null : sideToggle()));
+const drawSideFoot = (r) => (paintFoot(), fill(sideEnd, h("div", { class: `side-row foot-row ${railed() ? "rail-foot" : ""}` }, settingsRow(r), phone.matches ? null : sideToggle())));
 const sideToggle =() => h("button", { class: "icon side-toggle", type: "button", title: railed() ? "Expand the sidebar (⌘B)" : "Collapse the sidebar (⌘B)", "aria-label": railed() ? "Expand the sidebar" : "Collapse the sidebar", "aria-expanded": railed() ? "false" : "true", "aria-controls": "side", "data-key": "side-toggle", onclick: () => setRail(!railed()) }, uiIcon("sidebar"));
 // ── On screen: the panes of the split you are looking at, in their order, pinned above the list ──
 // The list can be long and a pane's own row far down it; these rows never scroll away. Each names its project, the one
@@ -1899,7 +1991,7 @@ const takeState = async (state) => {
   setDown(false);
   // A page loaded from an earlier build of the hub shows things the new one no longer accepts: say so, once, and offer to reload.
   if (!hub.version) hub.version = state.version;
-  else if (state.version && state.version !== hub.version && !hub.stale) { hub.stale = true; staleBanner.hidden = false; say("Context Hub was updated. Reload to use the new version."); }
+  else if (state.version && state.version !== hub.version && !hub.stale) { hub.stale = true; staleBanner.hidden = false; say("Context Hub was updated. Reload to use the new version."); paintFoot(); aboutChanged(); }
   if (peekOpen) peekOpen.draw();
   if (held()) { owed = true; return; }
   await settle();
@@ -2610,12 +2702,14 @@ const menuCounts = () => {
   const c = attentionCounts(), parts = [[c.needs, c.needs === 1 ? "needs you" : "need you"], [c.done, "done"], [c.working, "working"]].filter(([n]) => n);
   return { kind: c.needs ? "needs" : c.done ? "done" : "", label: ["Menu", ...parts.map(([n, word]) => `${n} ${word}`)].join(", ") };
 };
+// A new version waiting at the foot of the menu marks the button too, in the accent, when nothing else does.
 const markMenu = (button) => {
-  const m = menuCounts();
-  button.setAttribute("aria-label", m ? m.label : "Menu");
+  const m = menuCounts(), update = phone.matches && footShown() && !updateGoing(updateNow);
+  const kind = m && m.kind ? m.kind : update ? "update" : "";
+  button.setAttribute("aria-label", `${m ? m.label : "Menu"}${update ? ", new version available" : ""}`);
   const had = button.querySelector(".menu-hot");
-  if (!m || !m.kind) { if (had) had.remove(); return button; }
-  if (had) had.className = `menu-hot c-${m.kind}`; else button.append(h("i", { class: `menu-hot c-${m.kind}`, "aria-hidden": "true" }));
+  if (!kind) { if (had) had.remove(); return button; }
+  if (had) had.className = `menu-hot c-${kind}`; else button.append(h("i", { class: `menu-hot c-${kind}`, "aria-hidden": "true" }));
   return button;
 };
 const drawStateCounts = () => { const button = top_.querySelector(".menu-btn"); if (button) markMenu(button); };
@@ -9804,7 +9898,7 @@ function pageSettings() {
   setKeys();
   const said = {};  // a row's last word: "Saved", or why not
   let termBefore = null;
-  let shownTab = "", snapshot = null, health = null, about = null, healthAt = 0, sig = "";
+  let shownTab = "", snapshot = null, health = null, about = null, healthAt = 0, sig = "", updateListOpen = false;
   const syncPart = syncSection();
   const tabNow = () => { const t = route().tab; return SETTING_PAGES().some((s) => s.id === t) ? t : "appearance"; };
   // On a phone, #/settings is the list of sections and each section a page under it, with Settings to go back.
@@ -10008,13 +10102,25 @@ function pageSettings() {
     about: () => {
       if (!about) return h("div", { class: "empty-line", role: "status", textContent: "Loading…" });
       const v = about.version, list = about.news.length ? about.news : about.recent;
-      const check = h("button", { type: "button", class: "btn", "data-key": "update-check", textContent: "Check for updates now", disabled: !about.updates });
-      check.onclick = () => checkUpdates(check);
+      // Updates: the state in words, and what acts on it. Each button keeps its data-key through the redraws its own
+      // press causes (Update now says "Updating…" and stays where the focus is), so the focus stays put.
+      const u = updateNow, st = updateState(u, about.updates), asking = updateAsking || !!(u && u.checking && !u.state);
+      const check = h("button", { type: "button", class: "btn", "data-key": "update-check", textContent: asking ? "Checking…" : "Check for updates now", disabled: !about.updates, "aria-disabled": asking ? "true" : undefined, onclick: () => { if (!updateAsking) checkUpdates(null); } });
+      const go = st.go ? h("button", { type: "button", class: "btn primary", "data-key": "update-now", "aria-disabled": st.busy ? "true" : undefined, textContent: st.go, onclick: st.busy ? undefined : once("Starting…", startUpdate) }) : null;
+      const commits = (u && u.commits) || [], more = u ? (u.behind || 0) - commits.length : 0;
+      const see = st.list && commits.length ? h("button", { type: "button", class: "btn", "data-key": "update-see", "aria-expanded": updateListOpen ? "true" : "false", "aria-controls": "about-changes", textContent: updateListOpen ? "Hide changes" : "See changes", onclick: () => { updateListOpen = !updateListOpen; draw(true); } }) : null;
+      const changes = see && updateListOpen ? h("div", { class: "about-changes", id: "about-changes" },
+        h("ul", { class: "update-list" }, commits.map((c) => h("li", {}, h("code", { textContent: c.commit }), ` ${c.subject} `, h("span", { class: "faint", textContent: c.date })))),
+        more > 0 || u.link ? h("p", { class: "faint" }, more > 0 ? `And ${more} more.` : null, more > 0 && u.link ? " " : null, u.link ? h("a", { class: "in-link", href: u.link, target: "_blank", rel: "noopener noreferrer", textContent: "All of them on the repository's page" }) : null) : null) : null;
       return [
         h("div", { class: "set-row" }, h("div", { class: "set-label" }, h("span", { class: "set-name", textContent: "Version" }), h("span", { class: "set-help", textContent: about.branch ? `Follows ${about.branch}${about.current && about.current !== about.branch ? `. This copy is on ${about.current}` : ""}.` : about.current ? `On ${about.current}.` : "" })),
           h("div", { class: "set-control" }, h("code", { class: "set-fact", textContent: v ? `${v.commit} · ${v.date}` : "Not a git clone" }))),
-        h("div", { class: "set-row" }, h("div", { class: "set-label" }, h("span", { class: "set-name", textContent: "Updates" }), h("span", { class: "set-help", textContent: about.updates ? "Checked once a day. Nothing installs until you press Update." : "Daily checks are off in config.json (\"updates\": false)." })),
-          h("div", { class: "set-control" }, check)),
+        h("div", { class: "set-row about-updates" }, h("div", { class: "set-label" }, h("span", { class: "set-name", textContent: "Updates" }),
+            h("span", { class: "set-help upd-state", role: "status", "data-state": u ? u.state || "" : "", textContent: st.text }),
+            st.fix ? h("span", { class: "update-fix" }, h("code", { textContent: st.fix }), copyButton(st.fix)) : null,
+            about.updates && !st.go && !st.fix ? h("span", { class: "set-help faint", textContent: "Checked once a day. Nothing installs until you press Update." }) : null),
+          h("div", { class: "set-control" }, go, see, check)),
+        changes,
         h("div", { class: "set-row" }, h("div", { class: "set-label" }, h("span", { class: "set-name", textContent: "Tour" }), h("span", { class: "set-help", textContent: "Six short steps through projects, sessions, memory and dreams, settings and sync." })),
           h("div", { class: "set-control" }, h("button", { type: "button", class: "btn", "data-key": "take-tour", textContent: "Take the tour", onclick: takeTour }))),
         h("div", { class: "set-row" }, h("div", { class: "set-label" }, h("span", { class: "set-name", textContent: "Completely free" }), h("span", { class: "set-help", textContent: "Context Hub is free and open source, with no paid tier. If it saves you time, you can support its work on Ko-fi." })),
@@ -10030,7 +10136,7 @@ function pageSettings() {
     if (!settingsData) { fill(body, h("div", { class: "empty-line", role: "status", textContent: "Loading settings…" })); return; }
     const tab = tabNow();
     const problems = (health ? health.config.filter((p) => p.level !== "info").length + health.parts.filter((p) => p.ok === false).length : settingsData.problems.filter((p) => p.level !== "info").length);
-    const now = JSON.stringify([tab, listOnly(), syncTrouble(syncs.data), settingsData.values, S.projects.map((p) => [p.name, p.display, !!p.start]), notifyState(), problems, !!health, !!about, editingModels && editingModels.length, typeof window.hubPlaySound, tab === "roles" ? location.hash : "", window.hubLearn ? hubLearn.waiting() : 0, window.hubAccess ? hubAccess.locked() : false]);
+    const now = JSON.stringify([tab, listOnly(), syncTrouble(syncs.data), settingsData.values, S.projects.map((p) => [p.name, p.display, !!p.start]), notifyState(), problems, !!health, !!about, editingModels && editingModels.length, typeof window.hubPlaySound, tab === "roles" ? location.hash : "", window.hubLearn ? hubLearn.waiting() : 0, window.hubAccess ? hubAccess.locked() : false, tab === "about" ? updateSig() : 0, updateListOpen]);
     if (!force && now === sig) return;
     sig = now;
     if (tab !== shownTab) {
@@ -10638,8 +10744,9 @@ function openKeys() {
   search.addEventListener("input", paint);
   dialog.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); dialog.close(); } });
   dialog.addEventListener("close", () => { dialog.remove(); if (back && back.isConnected && back !== document.body) back.focus({ preventScroll: true }); });
-  const checkButton = h("button", { type: "button", class: "linkish", textContent: "Check for updates" });
-  checkButton.onclick = () => checkUpdates(checkButton);
+  // An update to take: the link says so and leads to Settings › About, where Update now is.
+  const checkButton = updateTakes(updateNow) ? h("a", { class: "linkish", href: "#/settings/about", textContent: "Update available", onclick: () => dialog.close() })
+    : h("button", { type: "button", class: "linkish", textContent: "Check for updates", onclick: (e) => checkUpdates(e.currentTarget) });
   const credit = h("p", { class: "keys-credit" }, `Context Hub${hubVersion ? ` ${hubVersion.commit} of ${hubVersion.date}` : ""} · `, checkButton, " · By ", h("a", { href: "https://github.com/ChristianAlmurr", target: "_blank", rel: "noopener noreferrer", textContent: "Christian Almurr" }));
   fill(dialog, h("div", { class: "keys-top" }, h("h1", { textContent: "Keyboard" }), h("button", { class: "icon", type: "button", title: "Close", onclick: () => dialog.close() }, uiIcon("close"))), search, list, credit);
   paint();

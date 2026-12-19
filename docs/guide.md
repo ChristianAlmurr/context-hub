@@ -400,9 +400,12 @@ of that is done.
 
 Once a day, when it starts, and when you press **Check for updates** in the `?` sheet, the hub asks the repository it
 was cloned from (`git ls-remote` on your clone's `origin`) whether its default branch has moved. If it has, the hub
-fetches that one branch to count the new commits and shows a quiet notice on Home and in Settings: "Update available: N
-changes", with each commit's subject and date, and on GitHub a link to the commits page. **Later** hides it until
-something newer arrives. The `?` sheet shows the commit and date you run.
+fetches that one branch to count the new commits and says so: a notice on Home and in Settings ("Update available: N
+changes", with each commit's subject and date, and on GitHub a link to the commits page), and on every other page a quiet
+"New version available" line at the foot of the sidebar (on a phone, at the foot of the menu) with **Update**.
+**Later** hides it until something newer arrives. **Settings › About › Updates** says where things stand in words, and
+has **Update now** when there is one to take, **See changes**, and **Check for updates now**. The `?` sheet shows the
+commit and date you run.
 
 ![The update notice: three changes, with their subjects](screenshots/update.png)
 
@@ -413,8 +416,11 @@ Nothing is installed by itself: running new code from the internet without your 
 sh update.sh
 ```
 
-It refuses, changing nothing, when your clone has uncommitted changes, isn't on its default branch, has commits of its
-own, or can't reach the remote. Otherwise it moves the clone forward (`git merge --ff-only`), copies the kit into the
+It refuses, changing nothing, when your clone has uncommitted changes, has commits of its own, or can't reach the
+remote; then the page says "Update by hand", why, and the command to run. A clone on another branch or a detached HEAD,
+with nothing of its own, still updates with one press: it is moved to the default branch (your own copy of it
+fast-forwarded, or a new one made that follows the remote's), and the branch you were on is left exactly as it was. If
+your own default branch has commits the remote lacks, that is by hand too. Otherwise it moves the clone forward (`git merge --ff-only`), copies the kit into the
 repos of every store when the kit changed (skipping a store whose dream is in progress, and saying so), lists the repos
 whose kit files now differ so you can commit them yourself, and restarts the hub's launchd job if you installed it
 (otherwise it tells you to restart the hub). Running sessions keep running: their terminals live in tmux. Run it again

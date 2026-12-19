@@ -1,0 +1,395 @@
+#!/usr/bin/env python3
+"""The update flow in a browser: the quiet "New version available" line at the sidebar's foot on every page (the foot
+of the phone's menu, with a mark on its button), the banner on Home and Settings, and Settings › About › Updates with
+Update now, through every state, with browser_kit's shared checks. Offline: the lab hub runs from a clone of this
+release whose origin is a bare repository in the lab, a few made-up commits ahead.
+
+    /usr/bin/python3 tests/update_browser_check.py [--lab <folder>] [--shots <folder>]   build the lab, run the suite
+    /usr/bin/python3 tests/update_browser_check.py --seed <state> [--lab <folder>]   a gallery, left running; states:
+        main (available on main), branch (available from another branch), detached, byhand, updating, failed, current
+    /usr/bin/python3 tests/update_browser_check.py --clear [--lab <folder>]   stop the lab hub and take its state away
+
+The lab: <lab>/src (this release, committed, then three made-up commits, the last touching hub/ui/app.css so that an
+update asks for the reload), <lab>/origin.git (bare), <lab>/install (the clone the lab hub runs from), and the lab's
+HOME with a stand-in `git` first on its PATH: real git, except that update.sh's step that moves the clone waits while
+<lab>/git-hold exists, and fails when that file says "fail". Ports 8870 (hub), 8871 (preview), 9387 (Chrome), tmux
+socket agent-hub-upd. Nothing outside the lab is touched; no network.
+"""
+import http.client, json, os, shutil, subprocess, sys, time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import browser_kit as kit
+
+ARGV = sys.argv[1:]
+def opt(name, default):
+    return ARGV[ARGV.index(name) + 1] if name in ARGV and ARGV.index(name) + 1 < len(ARGV) else default
+
+RELEASE = HERE.parents[1]
+DIR = Path(opt("--lab", "/private/tmp/claude-502/s/508013870554/scratchpad/upd/lab")).resolve()
+SRC, ORIGIN, INSTALL, HOLD = DIR / "src", DIR / "origin.git", DIR / "install", DIR / "git-hold"
+kit.HUBDIR, kit.KIT = INSTALL / "hub", INSTALL / "agent-memory-kit"  # the lab hub runs from the clone, not from here
+LAB = kit.Lab(DIR, 8870, 9387, "agent-hub-upd")
+SHOTS = Path(opt("--shots", str(DIR / "suite-shots")))
+H = {"Host": f"127.0.0.1:{LAB.port}", "Tailscale-User-Login": kit.LOGIN}
+W = {**H, "Origin": LAB.origin, "Content-Type": "application/json"}
+NEW = [("docs/lab-notes.md", "Brief: say why a prompt runs long"), ("docs/lab-notes.md", "Sessions: keep their order after a restart"),
+       ("hub/ui/app.css", "Sidebar: a hairline above Settings")]
+failures = 0
+
+
+def check(label, ok, extra=""):
+    global failures
+    print(("PASS  " if ok else "FAIL  ") + label + (f"  [{str(extra)[:600]}]" if not ok else ""), flush=True)
+    failures += 0 if ok else 1
+    return ok
+
+
+def api(method, path, body=None):
+    c = http.client.HTTPConnection("127.0.0.1", LAB.port, timeout=60)
+    c.request(method, path, json.dumps(body) if body is not None else None, W if body is not None else H)
+    r = c.getresponse()
+    raw = r.read()
+    try:
+        return r.status, json.loads(raw or b"{}")
+    except ValueError:
+        return r.status, {"raw": raw[:200].decode("utf-8", "replace")}
+
+
+def git(where, *args, ok=True):
+    env = {**LAB.env(), "GIT_CONFIG_NOSYSTEM": "1", "PATH": "/usr/bin:/bin", "GIT_AUTHOR_NAME": "lab", "GIT_AUTHOR_EMAIL": "lab@example.com",
+           "GIT_COMMITTER_NAME": "lab", "GIT_COMMITTER_EMAIL": "lab@example.com"}
+    done = subprocess.run(["git", "-C", str(where), *map(str, args)], env=env, capture_output=True, text=True)
+    if ok and done.returncode:
+        raise SystemExit(f"git {' '.join(map(str, args))} in {where}: {done.stderr.strip()}")
+    return done.stdout.strip()
+
+
+# ══ the lab ══
+
+def commit_new(path, subject):
+    target = SRC / path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with open(target, "a") as f:
+        f.write(f"\n/* {subject} */\n" if path.endswith(".css") else f"\n- {subject}\n")
+    git(SRC, "add", "-A"); git(SRC, "commit", "-qm", subject)
+
+
+def build():
+    """The release as it is here, committed in <lab>/src, three made-up commits on top, pushed to <lab>/origin.git; the
+    install a clone of it. Run from scratch each time, so the lab runs this folder's code."""
+    if LAB.pid():
+        LAB.stop()
+    DIR.mkdir(parents=True, exist_ok=True)
+    for old in (SRC, ORIGIN, INSTALL):
+        shutil.rmtree(old, ignore_errors=True)
+    shutil.copytree(RELEASE, SRC, ignore=shutil.ignore_patterns(".git", "__pycache__", "memory", ".DS_Store", "*.log"))
+    git(SRC, "init", "-q", "-b", "main"); git(SRC, "add", "-A"); git(SRC, "commit", "-qm", "Context Hub as it is here")
+    base = git(SRC, "rev-parse", "HEAD")
+    for path, subject in NEW:
+        commit_new(path, subject)
+    git(DIR, "clone", "-q", "--bare", SRC, ORIGIN)
+    git(SRC, "remote", "add", "origin", ORIGIN)
+    git(DIR, "clone", "-q", ORIGIN, INSTALL)
+    (DIR / "base").write_text(base)
+    print(LAB.setup())  # the lab's HOME and made-up projects, once, with the install's kit
+    cfg = json.loads(LAB.config.read_text()); cfg["updates"] = True; LAB.config.write_text(json.dumps(cfg))
+    real = shutil.which("git", path="/opt/homebrew/bin:/usr/local/bin:/usr/bin") or "/usr/bin/git"
+    stand_in = LAB.home / ".local" / "bin" / "git"
+    stand_in.write_text(f"""#!/bin/sh
+# The lab's git: the real one, except that update.sh's step that moves the clone waits while {HOLD} exists, and fails
+# when that file says fail. Nothing else is changed.
+case " $* " in
+  *" merge --ff-only "*|*" checkout -q -B "*)
+    while [ -f {HOLD} ]; do
+      if grep -q fail {HOLD} 2>/dev/null; then echo "error: the lab stopped this step" >&2; exit 1; fi
+      sleep 0.1
+    done ;;
+esac
+exec {real} "$@"
+""")
+    stand_in.chmod(0o755)
+    return base
+
+
+def base():
+    return (DIR / "base").read_text().strip()
+
+
+def tip():
+    return git(ORIGIN, "rev-parse", "main")
+
+
+def place(state):
+    """Put the install where `state` wants it, with the hub stopped."""
+    git(INSTALL, "fetch", "-q", "origin")
+    git(INSTALL, "checkout", "-q", "-f", "--detach", base())
+    git(INSTALL, "clean", "-fdq")
+    for branch in git(INSTALL, "for-each-ref", "--format=%(refname:short)", "refs/heads").split():
+        git(INSTALL, "branch", "-q", "-D", branch)
+    if state == "branch":  # the owner's case: a branch of its own name, at an older commit of main, and no main
+        git(INSTALL, "checkout", "-q", "-b", "sync", base())
+    elif state == "detached":
+        pass
+    elif state == "current":
+        git(INSTALL, "checkout", "-q", "-b", "main", tip()); git(INSTALL, "branch", "-q", "-u", "origin/main")
+    else:
+        git(INSTALL, "checkout", "-q", "-b", "main", base()); git(INSTALL, "branch", "-q", "-u", "origin/main")
+    if state == "byhand":
+        (INSTALL / "docs").mkdir(exist_ok=True)
+        (INSTALL / "docs" / "mine.md").write_text("A note of my own.\n")
+        git(INSTALL, "add", "-A"); git(INSTALL, "commit", "-qm", "A note of my own")
+
+
+def update_now(seconds=20, test=lambda u: u.get("state") and not u.get("checking")):
+    end = time.time() + seconds
+    while time.time() < end:
+        s, u = api("GET", "/api/update")
+        if s == 200 and test(u):
+            return u
+        time.sleep(0.3)
+    return api("GET", "/api/update")[1]
+
+
+def seed(state):
+    LAB.stop()
+    HOLD.unlink(missing_ok=True)
+    place(state)
+    for name in ("update.json", "update.log", "running.json"):
+        (LAB.state / name).unlink(missing_ok=True)
+    LAB.start()
+    u = update_now()
+    if state in ("updating", "failed"):
+        HOLD.write_text("fail" if state == "failed" else "hold")
+        api("POST", "/api/update/apply", {})
+        u = update_now(30, lambda u: (u.get("run") or {}).get("state") == ("failed" if state == "failed" else "running"))
+        if state == "failed":
+            HOLD.unlink(missing_ok=True)
+    return u
+
+
+def push_one(subject):
+    commit_new("docs/lab-notes.md", subject)
+    git(SRC, "push", "-q", "origin", "main")
+
+
+PAGES = ["#/", "#/sessions", "#/brief", "#/catcher", "#/settings/appearance", "#/settings/about", "#/p/tidepool", "#/new"]
+
+if "--clear" in ARGV:
+    print(LAB.stop() if LAB.pid() else "not running")
+    HOLD.unlink(missing_ok=True)
+    print(LAB.clear())
+    sys.exit(0)
+
+if "--seed" in ARGV:
+    state = opt("--seed", "main")
+    if not INSTALL.is_dir():
+        build()
+    u = seed(state)
+    print(f"{state}: {u.get('state')}{' · ' + u['why'] if u.get('why') else ''}{' · run ' + u['run']['state'] if u.get('run') else ''}")
+    for page in ("#/sessions", "#/", "#/settings/about"):
+        print(f"  {LAB.origin}/{page}")
+    sys.exit(0)
+
+# ══ the suite ══
+build()
+br = kit.Browser(LAB.cdp, LAB.origin, kit.LOGIN)
+SHOTS.mkdir(parents=True, exist_ok=True)
+
+VIS = "(sel) => { const e = document.querySelector(sel); return !!e && !e.closest('[hidden]') && e.getClientRects().length > 0; }"
+UPDATES = """[...document.querySelectorAll('.banner.update button, .side-update button, [data-key=update-now]')].filter((b) => !b.closest('[hidden]') && b.getClientRects().length && /^(Update|Update now|Try again)$/.test(b.textContent.trim())).length"""
+
+
+def look(c, hash_, ready="true"):
+    # A fresh document in a tab that has loaded many sometimes never gets Settings' own requests answered (About stays
+    # at "Loading…"); the same on main (checked 2026-12-19: 3 loads in 12). One more load then, so the check is of the page.
+    if not br.load(c, hash_, ready, seconds=8 if hash_.startswith("#/settings") else 20) and hash_.startswith("#/settings"):
+        br.load(c, hash_, ready)
+    if getattr(c, "light", False):
+        kit.set_theme(c, True)
+    time.sleep(0.4)
+
+
+def vis(c, sel):
+    return c.js(f"({VIS})({json.dumps(sel)})")
+
+
+def shot(c, name):
+    c.shot(SHOTS / f"{name}.png")
+
+
+try:
+    # ── available on main ──
+    u = seed("main")
+    check("the lab is behind by three, on main, nothing in the way", u.get("state") == "available" and u.get("behind") == 3 and not u.get("why"), u)
+    for width, mobile in ((1440, False), (1024, False)):
+        for light in (False, True):
+            c = br.tab(width, 900, light=light)
+            c.light = light
+            wrong = []
+            for page in PAGES:
+                look(c, page, "!!document.querySelector('.upd-state')" if page.endswith("about") else "!!document.querySelector('#view')")
+                time.sleep(0.4)
+                banner, foot, about, n = vis(c, ".banner.update"), vis(c, ".side-update .su-go"), vis(c, "[data-key=update-now]"), c.js(UPDATES)
+                home_or_settings = page == "#/" or page.startswith("#/settings") and not page.endswith("about")
+                want = (banner and not foot) if home_or_settings else (about and not banner and not foot) if page.endswith("about") else (foot and not banner)
+                if not want or n != 1 or c.js("document.documentElement.scrollWidth > document.documentElement.clientWidth + 1"):
+                    wrong.append([page, banner, foot, about, n])
+            check(f"{width}{' light' if light else ''}: one Update on every page: the banner on Home and Settings, Update now on About, the foot's line elsewhere", not wrong, wrong)
+            look(c, "#/sessions", "!!document.querySelector('.side-update .su-go')")
+            check(f"{width}{' light' if light else ''}: the foot's line reads New version available and 3 changes, text at 4.5:1",
+                  "New version available" in (c.js("document.querySelector('.side-update').innerText") or "") and "3 changes" in c.js("document.querySelector('.side-update').innerText") and not kit.contrast(c, ".side-update"), kit.contrast(c, ".side-update"))
+            shot(c, f"foot-{width}{'-light' if light else ''}")
+            look(c, "#/settings/about", "!!document.querySelector('[data-key=update-now]')")
+            check(f"{width}{' light' if light else ''}: About says the count and newest date, with Update now first and See changes", "3 new changes, newest" in c.js("document.querySelector('.upd-state').textContent")
+                  and c.js("[...document.querySelectorAll('.about-updates .set-control .btn')].map(b => b.textContent).join('|')") == "Update now|See changes|Check for updates now" and not kit.contrast(c, ".about-updates"), (c.js("document.querySelector('.about-updates').innerText"), kit.contrast(c, ".about-updates")))
+            shot(c, f"about-{width}{'-light' if light else ''}")
+            br.close(c)
+
+    c = br.tab()
+    look(c, "#/settings/about", "!!document.querySelector('[data-key=update-see]')")
+    c.click("[data-key=update-see]")
+    check("See changes opens the list in place, newest first, and keeps the focus on its button",
+          c.js("[...document.querySelectorAll('.about-changes li')].map(l => l.textContent)").__len__() == 3 and "Sidebar: a hairline" in c.js("document.querySelector('.about-changes li').textContent")
+          and c.js("document.activeElement.dataset.key") == "update-see" and c.js("document.querySelector('[data-key=update-see]').getAttribute('aria-expanded')") == "true", c.js("document.querySelector('.about-updates').parentNode.innerText"))
+    look(c, "#/sessions", "!!document.querySelector('.side-update .su-go')")
+    c.js("setRail(true)")
+    time.sleep(0.4)
+    check("in the rail the line is one mark that opens Settings › About, named for what it is", vis(c, ".su-rail") and c.js("document.querySelector('.su-rail').getAttribute('href')") == "#/settings/about"
+          and "New version available" in c.js("document.querySelector('.su-rail').getAttribute('aria-label')") and c.js(UPDATES) == 0)
+    shot(c, "rail")
+    c.js("setRail(false)")
+    time.sleep(0.3)
+    c.js("openKeys()")
+    time.sleep(0.3)
+    check("the Keyboard sheet says Update available and leads to Settings › About", c.js("[...document.querySelectorAll('.keys-credit a')].some(a => a.textContent === 'Update available' && a.getAttribute('href') === '#/settings/about')"))
+    c.js("document.querySelector('dialog.keys-help').close()")
+    errs = kit.page_errors(c)
+    check("no errors on the way", not errs, errs)
+    br.close(c)
+
+    # the phone: the line at the foot of the menu, a mark on the menu button, 44 px targets, nothing sideways
+    for width, height in ((390, 844), (320, 640)):
+        for light in (False, True):
+            c = br.tab(width, height, mobile=True, light=light)
+            c.light = light
+            look(c, "#/sessions", "!!document.querySelector('.menu-btn')")
+            time.sleep(0.4)
+            marked = c.js("!!document.querySelector('.menu-btn .menu-hot.c-update') && /new version available/.test(document.querySelector('.menu-btn').getAttribute('aria-label'))")
+            c.tap(".menu-btn")
+            time.sleep(0.5)
+            small = kit.small_targets(c, ".side-update")
+            check(f"phone {width}{' light' if light else ''}: the menu button is marked, the menu's foot has the line with 44 px targets, nothing sideways, text at 4.5:1",
+                  marked and vis(c, ".side-update .su-go") and not small and not kit.sideways(c) and not kit.contrast(c, ".side-update"), (marked, small, kit.contrast(c, ".side-update")))
+            shot(c, f"phone-{width}{'-light' if light else ''}")
+            look(c, "#/", "!!document.querySelector('.banner.update')")
+            check(f"phone {width}{' light' if light else ''}: on Home the banner has the Update, and the menu has no second one", c.js(UPDATES) == 1 and not c.js("!!document.querySelector('.menu-btn .menu-hot.c-update')"))
+            br.close(c)
+
+    c = br.tab(reduce=True)
+    look(c, "#/sessions", "!!document.querySelector('.side-update .su-go')")
+    moving = kit.still_motion(c, ".side-update")
+    check("with reduced motion the line comes in without moving", not moving, moving)
+    br.close(c)
+
+    # Later: hidden here and on Home, after a reload too, until a newer version
+    c = br.tab()
+    look(c, "#/sessions", "!!document.querySelector('.side-update .su-later')")
+    c.click(".side-update .su-later")
+    time.sleep(0.3)
+    gone_here = not vis(c, ".side-update")
+    look(c, "#/", "true")
+    time.sleep(0.6)
+    check("Later hides the line, and the banner on Home, after a reload too", gone_here and not vis(c, ".side-update") and not vis(c, ".banner.update"))
+    push_one("Docs: one more line for the lab")
+    api("POST", "/api/update/check", {})
+    update_now(20, lambda u: u.get("behind") == 4 and not u.get("checking"))
+    look(c, "#/sessions", "!!document.querySelector('.side-update .su-go')")
+    check("a newer version brings it back", vis(c, ".side-update .su-go") and "4 changes" in c.js("document.querySelector('.side-update').innerText"))
+    br.close(c)
+
+    # the press: one that spans a poll still starts the update; the line says Updating; then the reload offer
+    u = seed("main")
+    HOLD.write_text("hold")
+    c = br.tab()
+    look(c, "#/sessions", "!!document.querySelector('.side-update .su-go')")
+    missed = kit.press_survives(c, ".side-update .su-go", "pollUpdate(); tick(); drawSide();", "updateGoing(updateNow)")
+    check("Update in the foot survives a poll, and starts the update", missed is None, missed)
+    time.sleep(1.8)
+    says = c.js("document.querySelector('.side-update').innerText") or ""
+    check("while it runs the line says Updating, with the count, in place of its buttons, and has the focus they had", "Updating 4 changes" in says and not vis(c, ".su-go") and c.js(UPDATES) == 0
+          and c.js("document.activeElement.classList.contains('su-sub')"), (says, c.js("document.activeElement.className")))
+    shot(c, "updating")
+    HOLD.unlink()
+    done = update_now(60, lambda u: (u.get("run") or {}).get("state") in ("done", "failed"))
+    check("the update ran, on main at origin's", (done.get("run") or {}).get("state") == "done" and git(INSTALL, "rev-parse", "HEAD") == tip(), done)
+    LAB.stop(); LAB.start()  # what launchd does for an installed hub
+    check("then the page offers to reload, and the line has stepped aside", c.wait("!document.querySelector('.banner.stale').hidden", 20) and not vis(c, ".side-update"))
+    shot(c, "reload-offer")
+    br.close(c)
+
+    # Settings: Check for updates now, then Update now beside it, with no reload; the focus stays on Check
+    u = seed("current")
+    c = br.tab()
+    look(c, "#/settings/about", "document.querySelector('.upd-state') && /Up to date/.test(document.querySelector('.upd-state').textContent)")
+    check("up to date: About says so, and when it checked", "Up to date · checked" in (c.js("document.querySelector('.upd-state').textContent") or "") and not vis(c, "[data-key=update-now]") and not vis(c, ".side-update"), c.js("document.querySelector('.upd-state').textContent"))
+    push_one("Templates: name the one you started from")
+    c.js("document.querySelector('[data-key=update-check]').focus()")
+    c.key("Enter")
+    checking = c.wait("/Checking/.test(document.querySelector('.upd-state').textContent)", 3)
+    found = c.wait("!!document.querySelector('[data-key=update-now]')", 30)
+    check("Check for updates now says Checking, then Update now appears beside it with no reload, the focus kept on Check",
+          checking and found and c.js("document.activeElement.dataset.key") == "update-check" and "1 new change" in c.js("document.querySelector('.upd-state').textContent") and c.js("performance.getEntriesByType('navigation').length") == 1,
+          (checking, found, c.js("document.activeElement.dataset.key"), c.js("document.querySelector('.upd-state').textContent")))
+    shot(c, "after-check")
+    missed = kit.press_survives(c, "[data-key=update-now]", "pollUpdate(); aboutChanged(); tick();", "updateGoing(updateNow) || ((updateNow || {}).run || {}).state === 'done'")
+    check("Update now survives a poll, and starts the update", missed is None, missed)
+    br.close(c)
+    update_now(60, lambda u: (u.get("run") or {}).get("state") in ("done", "failed"))
+
+    # from another branch: one press, and the install is on main, the branch kept
+    u = seed("branch")
+    c = br.tab()
+    look(c, "#/settings/about", "!!document.querySelector('[data-key=update-now]')")
+    check("on another branch: available, and About says the move and that sync stays", "moves this copy from sync to main; sync stays as it is" in (c.js("document.querySelector('.upd-state').textContent") or ""), c.js("document.querySelector('.upd-state').textContent"))
+    shot(c, "branch-about")
+    c.click("[data-key=update-now]")
+    ran = update_now(60, lambda u: (u.get("run") or {}).get("state") in ("done", "failed"))
+    check("Update now from sync lands the install on main at origin's, sync left where it was", (ran.get("run") or {}).get("state") == "done" and git(INSTALL, "symbolic-ref", "--short", "HEAD") == "main"
+          and git(INSTALL, "rev-parse", "HEAD") == tip() and git(INSTALL, "rev-parse", "sync") == base(), ran)
+    br.close(c)
+
+    # by hand: the why, the command and Copy; no Update anywhere
+    u = seed("byhand")
+    c = br.tab()
+    look(c, "#/settings/about", "document.querySelector('.upd-state') && /by hand/.test(document.querySelector('.upd-state').textContent)")
+    check("by hand: About says why, shows the command with Copy, and has no Update now", "A note of my own" in c.js("document.querySelector('.upd-state').textContent") and "pull --rebase" in c.js("document.querySelector('.about-updates .update-fix code').textContent")
+          and c.js("[...document.querySelectorAll('.about-updates .update-fix button')].some(b => b.textContent === 'Copy')") and not vis(c, "[data-key=update-now]"))
+    shot(c, "byhand-about")
+    wrong = []
+    for page in PAGES:
+        look(c, page, "!!document.querySelector('#view')")
+        if c.js(UPDATES) or vis(c, ".side-update"):
+            wrong.append(page)
+    check("by hand: no Update and no foot line on any page", not wrong, wrong)
+    br.close(c)
+
+    # stopped: said everywhere but About, which says it itself, with Try again
+    u = seed("failed")
+    c = br.tab()
+    look(c, "#/sessions", "!!document.querySelector('.banner.update:not([hidden])')")
+    check("a stopped update is said on every page, with Try again, and the foot steps aside", "The update stopped" in c.js("document.querySelector('.banner.update').innerText") and not vis(c, ".side-update") and c.js(UPDATES) == 1)
+    look(c, "#/settings/about", "!!document.querySelector('[data-key=update-now]')")
+    check("About says it stopped and why, with Try again, and the banner steps aside", "The update stopped" in c.js("document.querySelector('.upd-state').textContent") and c.js("document.querySelector('[data-key=update-now]').textContent") == "Try again" and not vis(c, ".banner.update"))
+    shot(c, "failed-about")
+    errs = kit.page_errors(c)
+    check("no errors", not errs, errs)
+    br.close(c)
+finally:
+    br.stop()
+    HOLD.unlink(missing_ok=True)
+    if LAB.pid():
+        LAB.stop()
+print(f"--- failures: {failures}")
+sys.exit(1 if failures else 0)
