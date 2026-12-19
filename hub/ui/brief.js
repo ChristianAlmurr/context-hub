@@ -566,7 +566,7 @@
     };
 
     // ── the playbook ──
-    let filter = "", cat = "all", loadedFor = "", shown = "";
+    let filter = "", cat = "all", loadedFor = "", shown = route().way || "";
     const NEW = "New in Claude Code", OWN = "Your own skills", REST = "Other commands", all_ = { of: null, list: [] };
     const everything = () => {
       if (!data) return [];

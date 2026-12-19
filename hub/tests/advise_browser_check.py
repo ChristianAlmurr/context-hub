@@ -120,6 +120,18 @@ def setup(**over):
 
 ORCH = dict(start="orchestrator", why="A page, its states and a review: parts that can be judged apart.", roles=["designer", "coder", "reviewer"], roles_why="A page people see, code with tests, and a second read.",
             roles_source="team", ask="one", ask_source="your_words", ask_why="The orchestrator plans the steps itself.", worktree=False, worktree_why="Nothing else runs in atlas-notes.", worktree_source="sessions")
+# harbor-api as the lab makes it: notes (README, CLAUDE.md), two folders, git on main with nothing uncommitted, your roles
+# and skills; no test command, no memory, no other session. Every reason leans on what is there, and every part has a source.
+HARBOR = dict(
+    done="The alerts page saves a choice, and the choice is still there after a reload",
+    ask_why="No test command was found, so the finish line is one you can see: the choice kept after a reload.", ask_source="your_words",
+    worktree_why="git is on main with nothing uncommitted, so a branch of its own starts clean and main stays as it is.", worktree_source="git",
+    effort_why="CLAUDE.md sets 47 lines of the project's own rules: worth the extra thought to keep to them.", effort_source="notes",
+    why="Four roles are there, but one page and its check are one session's work.", start_source="team",
+    skills_why="The alerts lean on tide times, and /tide-check is your skill for them.", skills_source="team",
+    took=[{"source": "notes", "line": "CLAUDE.md holds the project's own rules for agents."}, {"source": "git", "line": "On main, nothing uncommitted."},
+          {"source": "team", "line": "Four roles, and /tide-check for tide times."}],
+)
 QUESTION = {"ask": "Which alerts do you mean?", "why": "“Alerts” could be the tide warnings or the e-mails, and the setup differs.", "answers": ["The tide warnings on the page", "The e-mails", "Both"]}
 LONG_WORDS = ("Add a notifications page to settings, so a sailor can choose which alerts reach them " + "and how often they come, by tide, by harbour and by the time of day, " * 14).strip()
 GALLERY_PROJECTS = {  # name → what its folder holds (beyond the lab's own README), for the states that need their own project
@@ -249,7 +261,7 @@ def seed_all(variant=""):
         no_roles()
     if variant == "orch-off":
         put({"feature_orchestrator": False})
-    suggest("harbor-api", TASK)
+    suggest("harbor-api", TASK, answer=setup(**HARBOR))
     if variant:
         suggest("tidepool", TASK, answer=setup(**ORCH) if variant == "no-roles" else None)
         return
@@ -373,6 +385,16 @@ def type_in(c, sel, words):
     c.type(words)
 
 
+# Text nodes on the page with a straight apostrophe between letters, the person's own words (You wrote, the fields) aside.
+APOS = """(() => { const out = [], t = document.createTreeWalker(document.querySelector('.ns'), NodeFilter.SHOW_TEXT); let n;
+  while ((n = t.nextNode())) { if (n.parentElement.closest('.ns-wroteline, textarea, input, .ns-box')) continue; if (/\\w'\\w/.test(n.nodeValue)) out.push(n.nodeValue.slice(0, 60)); }
+  return out.length ? out : null; })()"""
+
+
+def location_is(c, tail):
+    return (c.js("location.hash") or "").endswith(tail)
+
+
 def wait_setup(c, seconds=20):
     return c.wait(f"!!({SETUP_READY})", seconds)
 
@@ -416,9 +438,9 @@ try:
     check("the setup arrives: focus on its heading, said in a status", wait_setup(c) and c.wait("document.activeElement?.id === 'ns-setup-h'", 4), c.js("document.activeElement && document.activeElement.outerHTML.slice(0, 80)"))
     check("one call, with no tools, and the digest fenced once", len(calls()) == 1 and calls()[0]["tools"] == "" and calls()[0]["digest"] == 1, calls())
     check("the run: worktree · you approve · Claude works until · reports · /code-review afterwards", steps(c) == ["tree", "gate", "work", "report", "after:code-review"], steps(c))
-    check("…the goal's step says its finish line", "Until: `npm run test:settings` passes" in text(c, "[data-step=work]"), text(c, "[data-step=work]"))
+    check("…the goal's step says its finish line", "Until: npm run test:settings passes" in text(c, "[data-step=work]"), text(c, "[data-step=work]"))
     check("…Afterwards is dashed, You is rose", c.js("document.querySelector('[data-step^=\"after:\"]').classList.contains('after') && document.querySelector('[data-step=gate]').classList.contains('you')"))
-    check("…the sentence under the picture says the steps", text(c, ".ns-runsay").startswith("Five steps: the hub makes a copy of the project, you approve a plan, Claude works until `npm run test:settings` passes"), text(c, ".ns-runsay"))
+    check("…the sentence under the picture says the steps", text(c, ".ns-runsay").startswith("Five steps: the hub makes a copy of the project, you approve a plan, Claude works until npm run test:settings passes"), text(c, ".ns-runsay"))
     check("…the list is named The run, 5 steps", c.js("document.querySelector('.ns-run').getAttribute('aria-label')") == "The run, 5 steps")
     parts = c.js("[...document.querySelectorAll('.ns-part')].map(p => p.dataset.part)") or []
     check("the parts: how it starts, how to ask, skills, where, model, effort, mode", parts == ["start", "ask", "skills", "where", "model", "effort", "mode"], parts)
@@ -429,6 +451,14 @@ try:
     check("the request is folded, its summary the outcome's first line", c.js("!document.querySelector('.ns-req').open") and text(c, ".ns-sumline").startswith("Outcome: A page in Settings"), text(c, ".ns-sumline"))
     check("the foot: the summary and Start", text(c, ".ns-summary") == "One session · a goal · Opus 5.5 · High · Plan · its own worktree" and text(c, "[data-key=ns-start]").startswith("Start"), text(c, ".ns-foot"))
     check("the cost and time of this advice", re.search(r"This advice cost 3¢ of your plan and took \d+ s\.", text(c, ".ns-spent")) is not None, text(c, ".ns-spent"))
+    check("the finish line: its command in mono, no backticks, in the step and the sentence under the picture",
+          text(c, "[data-step=work] .ns-line code.ns-code") == "npm run test:settings" and "`" not in text(c, ".ns-run") and text(c, ".ns-runsay code.ns-code") == "npm run test:settings" and "`" not in text(c, ".ns-runsay"),
+          [text(c, "[data-step=work]"), text(c, ".ns-runsay")])
+    check("…and in the Until field, without backticks", (c.js("document.querySelector('#ns-until').value") or "").startswith("npm run test:settings passes"), c.js("document.querySelector('#ns-until').value"))
+    check("every apostrophe the hub or Claude writes is ’ (your own words aside)", not c.js(APOS),
+          c.js(APOS))
+    check("More sits at the right of the reason line", c.js("(() => { const m = document.querySelector('[data-part=ask] .ns-morebtn'), r = m.closest('.ns-whyrow'); const a = m.getBoundingClientRect(), b = r.getBoundingClientRect(); return Math.abs(a.right - b.right) < 2 && a.top < b.top + 12; })()"))
+    check("Your roles and skills has its icon", c.js("(document.querySelector('[data-src=team] svg.ns-ic')?.innerHTML || '').length > 20"))
     shot(c, "setup-1440")
     shared(c, "a setup at 1440")
 
@@ -442,6 +472,9 @@ try:
     check("…the steps that stay are the same nodes", c.js("['tree', 'gate', 'report'].every(k => document.querySelector(`[data-step=${k}]`) === _steps[k])"))
     check("…the reason reads Claude suggested … and You chose a loop", "Claude suggested a goal" in text(c, "[data-part=ask]") and "You chose a loop:" in text(c, "[data-part=ask]"), text(c, "[data-part=ask]"))
     check("…1 changed · Back to the suggestion; the step carries the changed mark", "1 changed" in text(c, ".ns-partsec .ns-head") and c.js("document.querySelector('[data-step=work]').classList.contains('chg')"))
+    c.js("(() => { const f = document.querySelector('#ns-every'); f.value = ''; f.dispatchEvent(new Event('input', { bubbles: true })); })()")
+    check("…no interval: the step reads On a timer, until you stop it; the field says Every, 10 minutes", c.wait("(document.querySelector('[data-step=work] .ns-line')?.innerText || '') === 'On a timer, until you stop it'", 3)
+          and text(c, "label[for=ns-every]") == "Every" and c.js("document.querySelector('#ns-every').placeholder") == "10 minutes", text(c, "[data-step=work]"))
     type_in(c, "#ns-every", "15m")
     check("…the interval field: Every 15 minutes", c.wait("(document.querySelector('[data-step=work]')?.innerText || '').includes('Every 15 minutes')", 3), text(c, "[data-step=work]"))
     check("…and the request leads with /loop 15m", c.js("hubBrief.promptOf ? true : false") and "/loop 15m" in (c.js("document.querySelector('.ns-lead')?.textContent || ''") or ""), c.js("document.querySelector('.ns-lead')?.textContent"))
@@ -453,6 +486,7 @@ try:
     check("the project folder: the worktree step goes", c.wait("!document.querySelector('[data-step=tree]') || document.querySelector('[data-step=tree]').classList.contains('ns-out')", 3) and c.js("document.activeElement?.dataset?.key") == "ns-where-false")
     c.click("[data-key=ns-mode-manual]")
     check("Ask first: the gate goes, step 5 says Asks before each change", c.wait("!document.querySelector('[data-step=gate]:not(.ns-out)') && (document.querySelector('[data-step=work]')?.innerText || '').includes('Asks before each change')", 3), steps(c))
+    check("…the reason: Claude suggested Plan, and You chose Ask first: it checks with you before edits and commands.", "Claude suggested Plan" in text(c, "[data-part=mode]") and "You chose Ask first: it checks with you before edits and commands." in text(c, "[data-part=mode]"), text(c, "[data-part=mode]"))
     before = steps(c)
     c.click("[data-key=ns-model-sonnet]")
     c.click("[data-key=ns-effort-low]")
@@ -461,12 +495,25 @@ try:
     check("with an orchestrator: steps 2 to 4 in place of 5, Roles shown, A workflow off", c.wait("document.querySelector('[data-step=plan]') && document.querySelector('[data-step=team]') && !document.querySelector('[data-step=work]:not(.ns-out)')", 3)
           and c.js("!!document.querySelector('[data-part=roles]')") and c.js("document.querySelector('[data-key=ns-ask-workflow]').getAttribute('aria-disabled')") == "true", steps(c))
     check("…the roles part: one chip per role you have; the foot says Start with an orchestrator", c.wait("document.querySelectorAll('[data-part=roles] .ns-chip').length >= 4", 4) and text(c, "[data-key=ns-start]").startswith("Start with an orchestrator"), text(c, "[data-part=roles]"))
+    check("no role chosen: step 4 reads No roles chosen yet, in rose", text(c, "[data-step=team] b") == "No roles chosen yet" and c.js("getComputedStyle(document.querySelector('[data-step=team] b')).color === getComputedStyle(document.querySelector('[data-step=gate] .ns-kind')).color"), text(c, "[data-step=team]"))
+    sessions_before = len(api("GET", "/api/state")[1].get("sessions", []))
+    c.click("[data-key=ns-start]")
+    check("…Start sends nothing, the focus goes to the first role, and the line is said", c.wait("document.activeElement === document.querySelector('[data-part=roles] .ns-chip')", 3)
+          and c.js("document.getElementById('say').textContent") == "Choose at least one role, or start with one session." and location_is(c, "/new") and len(api("GET", "/api/state")[1].get("sessions", [])) == sessions_before,
+          [c.js("document.activeElement?.dataset?.key"), c.js("document.getElementById('say').textContent")])
     c.click("[data-part=roles] .ns-chip")
-    check("…a role chip rewrites the team step", c.wait("(document.querySelector('[data-step=team] b')?.textContent || '') !== 'The orchestrator alone'", 3), text(c, "[data-step=team]"))
+    check("…a role chip rewrites the team step", c.wait("(document.querySelector('[data-step=team] b')?.textContent || '') !== 'No roles chosen yet'", 3), text(c, "[data-step=team]"))
+    c.click("[data-part=roles] .ns-chip:nth-child(2)")
+    c.click("[data-part=roles] .ns-chip:nth-child(3)")
+    check("three roles: step 4 names all three", c.wait("!(document.querySelector('[data-step=team] b')?.textContent || '').includes('more') && (document.querySelector('[data-step=team] b')?.textContent || '').split(', ').length === 3", 3), text(c, "[data-step=team] b"))
     shot(c, "setup-changed-orch-1440")
     c.click("[data-key=ns-more-ask]")
     check("More: the drawing, what it is, the Playbook link; aria-expanded", c.wait("document.querySelector('[data-key=ns-more-ask]').getAttribute('aria-expanded') === 'true' && !!document.querySelector('#ns-more-ask a[href=\"#/brief/playbook\"]')", 3))
+    c.key("Escape")
+    check("Esc with More open: the panel closes, the focus stays on More, the page stays", c.wait("document.querySelector('[data-key=ns-more-ask]').getAttribute('aria-expanded') === 'false' && !document.querySelector('#ns-more-ask')", 3)
+          and c.js("document.activeElement?.dataset?.key") == "ns-more-ask" and location_is(c, "/new"), c.js("location.hash"))
     c.click("[data-key=ns-reset]")
+    check("Back to the suggestion: the focus is on Your setup", c.wait("document.activeElement?.id === 'ns-parts-h'", 3), c.js("document.activeElement?.outerHTML?.slice(0, 80)"))
     check("Back to the suggestion: the setup as Claude wrote it", c.wait("steps_ = [...document.querySelectorAll('.ns-run > .ns-step:not(.ns-out)')].map(li => li.dataset.step).join(); steps_ === 'tree,gate,work,report,after:code-review'", 4), steps(c))
     # a poll while Start is held down
     got = kit.press_survives(c, "[data-key=ns-start]", "window.dispatchEvent(new Event('focus'))", "location.hash.startsWith('#/s/') || location.hash.includes('/~')", wait=0.6)
@@ -504,11 +551,11 @@ try:
     check("Stop: the box is back with the words and the focus, nothing started", c.wait("document.activeElement?.id === 'ns-task' && document.querySelector('#ns-task').value.startsWith('Add a notifications')", 4)
           and not c.js("!!document.querySelector('.ns-wait')"), text(c, ".ns-main")[:200])
     check("…the hub has nothing running", kit.waited(lambda: not api("GET", "/api/advise?project=kelp-api")[1].get("running"), 5))
-    for mode, words, name in (("fail", "Claude didn’t answer: Claude isn't signed in on this Mac.", "failed"), ("budget", "It would have cost more than $1.00, so the hub stopped it.", "cap")):
+    for mode, words, name in (("fail", "Claude didn’t answer: Claude isn’t signed in on this Mac.", "failed"), ("budget", "It would have cost more than $1.00, so the hub stopped it.", "cap")):
         scenario(mode)
         c.click("[data-key=ns-suggest]")
-        check(f"{name}: the fail line says so, with Try again, Start without it and Set it up myself; the box keeps the words", c.wait(f"(document.querySelector('.ns-fail')?.innerText || '').includes({json.dumps(words)})", 10)
-              and c.js("!!document.querySelector('[data-key=ns-retry]') && !!document.querySelector('[data-key=ns-fail-plain]') && !!document.querySelector('[data-key=ns-fail-myself]')")
+        check(f"{name}: the fail line says so, with Try again and nothing else; the box keeps the words", c.wait(f"(document.querySelector('.ns-fail')?.innerText || '').includes({json.dumps(words)})", 10)
+              and c.js("document.querySelectorAll('.ns-fail button').length === 1 && !!document.querySelector('.ns-fail [data-key=ns-retry]')")
               and c.js("document.querySelector('#ns-task').value").startswith("Add a notifications"), text(c, ".ns-failbox"))
         shot(c, f"{name}-1440")
     br.close(c)
@@ -541,12 +588,25 @@ try:
           [text(c, "[data-src=git]"), text(c, ".ns-stalebox")])
     check("…nothing in the setup changed by itself", c.js("document.querySelector('[data-key=ns-where-true]').getAttribute('aria-pressed')") == "true")
     shot(c, "stale-project-1440")
-    was_open = c.js("!document.querySelector('.ns-ask').hidden")
-    c.click("[data-key=ns-change]")
-    check("…Change it redraws the stage and the stale line stays", c.wait(f"!document.querySelector('.ns-ask').hidden === {'false' if was_open else 'true'}", 3)
+    check("the box open over a setup: Close and nothing else under it; This setup is for, with no Change it; no second cost line", c.js("!document.querySelector('.ns-ask').hidden")
+          and c.js("[...document.querySelectorAll('.ns-buttons button')].map(b => b.dataset.key).join() === 'ns-close' && document.querySelector('.ns-ask .ns-cost').hidden && document.querySelector('.ns-ask .ns-quiet').hidden")
+          and text(c, ".ns-said").startswith("This setup is for: “") and not c.js("!!document.querySelector('[data-key=ns-change]')"), [text(c, ".ns-buttons"), text(c, ".ns-said")[:60]])
+    c.click("[data-key=ns-close]")
+    check("…Close: the box goes, focus on Change it, and the stale line stays", c.wait("document.querySelector('.ns-ask').hidden && document.activeElement?.dataset?.key === 'ns-change'", 3)
           and c.wait("(document.querySelector('.ns-stale')?.innerText || '').includes('changed since this was read')", 2), text(c, ".ns-stalebox"))
     c.click("[data-key=ns-change]")
-    check("…and closing the box again keeps it", c.wait("(document.querySelector('.ns-stale')?.innerText || '').includes('changed since this was read')", 2), text(c, ".ns-stalebox"))
+    check("…Change it again: the stale line stays", c.wait("!document.querySelector('.ns-ask').hidden", 3) and c.wait("(document.querySelector('.ns-stale')?.innerText || '').includes('changed since this was read')", 2), text(c, ".ns-stalebox"))
+    c.click("[data-key=ns-close]")
+    br.close(c)
+    c = look("#/p/lantern-app/new", SETUP_READY, width=390, mobile=True)
+    check("390: You wrote is cut, so Show all is there", c.js("(() => { const p = document.querySelector('.ns-said'), b = document.querySelector('[data-key=ns-showall]'); return p.scrollHeight > p.clientHeight + 1 && !b.hidden; })()"), text(c, ".ns-wroteline"))
+    check("390: the Until field has a row of its own", c.js("(() => { const f = document.querySelector('#ns-until'), r = f.parentNode; return f.getBoundingClientRect().width >= r.getBoundingClientRect().width - 2; })()"))
+    br.close(c)
+    c = look("#/p/lantern-app/new", SETUP_READY)
+    c.click("[data-key=ns-more-where]")
+    check("More on Where links to that technique in the Playbook", c.wait("document.querySelector('[data-key=ns-playbook-where]')?.getAttribute('href') === '#/brief/playbook/worktree'", 3), c.js("document.querySelector('[data-key=ns-playbook-where]')?.getAttribute('href')"))
+    c.click("[data-key=ns-playbook-where]")
+    check("…and the Playbook opens on it", c.wait("location.hash === '#/brief/playbook/worktree' && (document.querySelector('#view')?.innerText || '').includes('Gives a session its own copy of the code')", 8), c.js("location.hash"))
     br.close(c)
     c = look("#/p/lantern-app/new", SETUP_READY)
     check("leaving and coming back: the setup is kept for this project", c.js("!!document.querySelector('.ns-run')"))
@@ -584,14 +644,19 @@ try:
     type_in(c, "#ns-task", LONG_WORDS)
     c.click("[data-key=ns-suggest]")
     wait_setup(c)
-    check("long words: You wrote is two lines, with Show all", c.js("(() => { const p = document.querySelector('.ns-said'); return p.getBoundingClientRect().height <= parseFloat(getComputedStyle(p).lineHeight) * 2 + 2; })()") and c.js("!!document.querySelector('[data-key=ns-showall]')"))
+    check("long words: You wrote is two lines, with Show all", c.js("(() => { const p = document.querySelector('.ns-said'); return p.getBoundingClientRect().height <= parseFloat(getComputedStyle(p).lineHeight) * 2 + 2; })()") and c.js("!document.querySelector('[data-key=ns-showall]').hidden"))
     check("long names: a chip is at most 22ch, the whole name in its title", c.js("[...document.querySelectorAll('.ns-chip:not(.ns-add)')].every(b => b.title && b.getBoundingClientRect().width <= parseFloat(getComputedStyle(b).fontSize) * 22 + 2)"))
     check("…the team step names two roles, then and 2 more", "and 2 more" in text(c, "[data-step=team] b"), text(c, "[data-step=team]"))
+    check("…its marks: one row of three, 20 px each", c.js("(() => { const m = [...document.querySelectorAll('[data-step=team] .ns-marks.row .mark')]; const t = m.map(x => x.getBoundingClientRect()); return m.length === 3 && t.every(r => Math.round(r.width) === 20 && Math.abs(r.top - t[0].top) < 1); })()"))
+    check("…every step's title starts at the same place", c.js("(() => { const run = document.querySelector('.ns-run'); if (getComputedStyle(run).flexDirection !== 'column') return true; const xs = [...run.querySelectorAll('.ns-step:not(.ns-out) .ns-stepbtn > b')].map(b => Math.round(b.getBoundingClientRect().left)); return xs.every(x => x === xs[0]); })()"))
+    check("…the Until line is cut at two lines", c.js("getComputedStyle(document.querySelector('[data-step=team] .ns-line3')).webkitLineClamp") == "2")
     shot(c, "long-1440")
     for width, mobile in ((390, True), (320, True)):
         c2 = look(f"#/p/{long_}/new", SETUP_READY, width=width, mobile=mobile)
         shot(c2, f"long-{width}")
         shared(c2, f"long words at {width}")
+        check(f"{width}: the foot is stacked, the summary on its line and Start full width under it", c2.js("(() => { const f = document.querySelector('.ns-foot').getBoundingClientRect(), s = document.querySelector('.ns-summary').getBoundingClientRect(), b = document.querySelector('[data-key=ns-start]').getBoundingClientRect(); return s.bottom <= b.top + 1 && b.width >= f.width - 2 && s.width >= f.width - 2; })()"))
+        check(f"{width}: the team's marks fit the slot, 12 px each", c2.js("[...document.querySelectorAll('[data-step=team] .ns-marks.row .mark')].every(m => Math.round(m.getBoundingClientRect().width) === 12)"))
         br.close(c2)
     c.click("[data-key=ns-change]")
     type_in(c, "#ns-task", "Something else entirely")
@@ -604,6 +669,7 @@ try:
     check("unreadable: package.json isn't text, with the warning mark; README.md leads out of the project, so it wasn't read", c.js("document.querySelector('[data-src=tests]').classList.contains('unreadable') && !!document.querySelector('[data-src=tests] .ns-fact svg')")
           and "README.md points outside the project" in text(c, "[data-src=notes]"), text(c, ".ns-read"))
     check("…the made-up key behind the link is never shown", "not a key" not in text(c, ".ns-read"))
+    check("…Notes found CLAUDE.md but not README.md: the row carries the warning mark", c.js("!!document.querySelector('[data-src=notes] .ns-fact svg')"), text(c, "[data-src=notes]"))
     shot(c, "unreadable-1440")
     br.close(c)
     scenario("ok", setup(worktree=False, ask="one", took=[], skills=[]))

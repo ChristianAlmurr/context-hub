@@ -641,7 +641,7 @@ const route = () => {
   if (parts[0] === "new") return { name: "new" };
   if (parts[0] === "sessions") return { name: "sessions" };
   const tplRoute = window.hubTemplates && window.hubTemplates.routeOf(parts); if (tplRoute) return tplRoute;  // #/brief/templates[/<id>], #/brief?t=<id> (ui/templates.js)
-  if (parts[0] === "brief") return { name: "brief", tab: parts[1] || "" };
+  if (parts[0] === "brief") return { name: "brief", tab: parts[1] || "", way: parts[1] === "playbook" ? parts[2] || "" : "" };  // #/brief/playbook/<id> opens that way
   if (parts[0] === "catcher") return { name: "catcher" };
   if (parts[0] === "settings") return { name: "settings", tab: parts[1] || "" };
   const prsRoute = window.hubPrs && window.hubPrs.routeOf(parts); if (prsRoute) return prsRoute;  // #/prs, #/pr/… while Pull requests is on or not yet known (ui/prs.js)
@@ -11246,7 +11246,7 @@ window.addEventListener("keydown", (e) => {
     return;
   }
   // This listener runs first (capture). Esc inside something that closes itself on Esc is that thing's, not "go up a page".
-  if (key === "Escape" && e.target.closest && e.target.closest(".review, .peek-pop, .line-note-edit, .side-panel, .ro-line, .or-row.lift, .or-edit, .or-confirm, .or-sheet, .pr-msg, .pd-confirm, .pd-pair")) return;  // .pd-*: Paired devices' confirms and pairing blocks (ui/access.js)
+  if (key === "Escape" && e.target.closest && e.target.closest(".review, .peek-pop, .line-note-edit, .side-panel, .ro-line, .or-row.lift, .or-edit, .or-confirm, .or-sheet, .pr-msg, .pd-confirm, .pd-pair, .ns-part.more-open")) return;  // .pd-*: Paired devices' confirms and pairing blocks (ui/access.js)
   const crewDetail = key === "Escape" && !isTyping(e.target) && !document.querySelector(".crew-sheet") && document.querySelector(".crew-layer.with-detail:not([hidden])");
   if (crewDetail && crewDetail.crewClose) { e.preventDefault(); crewDetail.crewClose(); return; }  // a helper's detail closes before the page goes up
   const crewIn = key === "Escape" && !isTyping(e.target) && !document.querySelector(".crew-sheet") && e.target.closest && e.target.closest(".crew-layer:not([hidden])");

@@ -749,7 +749,9 @@ full form in place, with the choices carried.
 
 Claude may answer with one question first; answering asks Claude once more, and the page says so. The failures are
 told apart: Claude didn't answer (with its reason), out of time, over the cap, stopped by you, and cancelled by a hub
-restart. A setup is stale when you change your words, when a source a part leaned on reads differently now, or after 30
+restart; each line carries only **Try again**, the box and its own buttons being right above. An orchestrator with no
+role chosen can't start: Start moves the focus to the first role and says why. **Change it** over a setup opens the box
+with one control, **Close**. A finish line's command (what Claude wrote between backticks) is shown in mono. A setup is stale when you change your words, when a source a part leaned on reads differently now, or after 30
 minutes; the page says so and changes nothing by itself. The newest setup of each project is kept by the hub
 (`STATE/advise/jobs`, the last 20) until you start from it or press **Start over**, and your changes to it in this
 browser; it is also in Brief's list.

@@ -23,14 +23,14 @@
     git: [() => UI.branch, "The branch and what is uncommitted"],
     sessions: [() => UI.sessions, "Sessions this hub runs in PROJECT"],
     prs: [PR_ICON, "Pull requests this hub tracks"],
-    team: [() => UI.role, "From Settings › Roles and your Claude Code skills"],
+    team: [() => UI.crew, "From Settings › Roles and your Claude Code skills"],
   };
   const LABEL = { notes: "Notes", memory: "Memory", tests: "Tests", folders: "Folders", git: "Git", sessions: "Sessions", prs: "Pull requests", team: "Your roles and skills" };
   const EFFORT = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" };
-  const EFFORT_SAY = { low: "Quick and light: for small, clear changes.", medium: "The normal setting.", high: "Thinks further: for a hidden cause, or a wrong guess that costs a lot.", xhigh: "Thinks much further, and costs more.", max: "As far as it goes: almost never needed." };
+  const EFFORT_SAY = { low: "it is quick and light: for small, clear changes.", medium: "it is the normal setting.", high: "it thinks further: for a hidden cause, or a wrong guess that costs a lot.", xhigh: "it thinks much further, and costs more.", max: "it goes as far as it can: almost never needed." };
   const MODE_STEP = { manual: "Asks before each change", acceptEdits: "Edits without asking", auto: "Doesn’t ask" };
   const ASK = {
-    one: { name: "One request", a: "one request", title: "Claude does it", line: "Answers once, then stops", draw: "once", say: "Claude answers once, then stops." },
+    one: { name: "One request", a: "one request", title: "Claude does it", line: "Answers once, then stops", draw: "once", say: "it answers once, then stops." },
     goal: { name: "A goal", a: "a goal", title: "Claude works until it is done", draw: "until" },
     loop: { name: "A loop", a: "a loop", title: "Claude repeats it", draw: "repeat" },
     workflow: { name: "A workflow", a: "a workflow", title: "Claude splits it up", line: "Helpers at once, then one result", draw: "stages" },
@@ -42,6 +42,27 @@
   const lower = (t) => t ? t[0].toLowerCase() + t.slice(1) : "";
   const icon16 = (paths) => { const el = svg(typeof paths === "function" ? paths() : paths); el.setAttribute("class", "ns-ic"); return el; };
   const plain = (s) => (s || "").replace(/[“”"]/g, "");
+  // What Claude wrote between backticks is shown in mono, without the backticks (spec 2.1).
+  const codeBits = (t) => { const s = String(t || ""), out = []; let last = 0; s.replace(/`([^`]+)`/g, (m, inner, at) => { if (at > last) out.push(s.slice(last, at)); out.push(h("code", { class: "ns-code", textContent: inner })); last = at + m.length; return m; }); if (last < s.length) out.push(s.slice(last)); return out; };
+  const unticked = (t) => String(t || "").replace(/`/g, "");
+  // Every apostrophe the hub or Claude writes on this page is the typographer’s.
+  const curly = (t) => typeof t === "string" ? t.replace(/(\w)'(\w)/g, "$1’$2") : t;
+  const curlySources = (got) => { (got && got.sources || []).forEach((r) => { r.fact = curly(r.fact); r.label = curly(r.label); }); return got; };
+  const curlyJob = (j) => {
+    if (!j) return j;
+    j.error = curly(j.error); curlySources(j);
+    const a = j.advice;
+    if (a) {
+      Object.keys(a).forEach((k) => { if (k === "why" || k.endsWith("_why")) a[k] = curly(a[k]); });
+      if (Array.isArray(a.took)) a.took.forEach((t) => { t.line = curly(t.line); });
+      else if (a.took && typeof a.took === "object") Object.keys(a.took).forEach((k) => { a.took[k] = curly(a.took[k]); });
+      if (a.question) { a.question.ask = curly(a.question.ask); a.question.why = curly(a.question.why); a.question.answers = (a.question.answers || []).map(curly); }
+      Object.values(a.lines || {}).forEach((l) => { if (l) { l.what = curly(l.what); l.never = curly(l.never); } });
+    }
+    return j;
+  };
+  // "You chose …: it …": every such line starts with it (spec 1.6).
+  const itLine = (t) => { const s = tidy(t); if (!s) return ""; if (/^claude\b/i.test(s)) return `it${s.slice(6)}`; return /^it\b/i.test(s) ? lower(s) : `it ${lower(s)}`; };
   const wantsMotion = () => !(typeof stillMotion === "function" ? stillMotion() : matchMedia("(prefers-reduced-motion: reduce)").matches);
 
   // ── For app.js ──
@@ -114,7 +135,7 @@
           return h("li", { class: `ns-row ${r.state}`, "data-src": r.id, "aria-current": on === r.id ? "true" : null },
             icon16(ic), h("div", {},
               h("b", { textContent: r.label }),
-              h("span", { class: `ns-fact${r.id === "tests" && r.state === "found" ? " mono" : ""}`, dir: "auto" }, r.state === "unreadable" ? svg(WARN_ICON) : null, now ? `Now: ${now}` : r.fact || ""),
+              h("span", { class: `ns-fact${r.id === "tests" && r.state === "found" ? " mono" : ""}`, dir: "auto" }, r.state === "unreadable" || r.warn ? svg(WARN_ICON) : null, now ? `Now: ${now}` : r.fact || ""),
               h("span", { class: "ns-cap", textContent: cap.replace("PROJECT", pName()) + (r.cut ? " · long, so Claude gets the first part" : "") }),
               took ? h("span", { class: "ns-took", dir: "auto", textContent: took }) : null));
         }));
@@ -134,9 +155,9 @@
       const n = ++reads;
       let got = null, failed = "";
       try { got = await net.get(`/api/advise/sources?project=${P(name)}`); }
-      catch (error) { if (error.off) return; failed = error.known ? error.message : NO_ANSWER; }
+      catch (error) { if (error.off) return; failed = curly(error.known ? error.message : NO_ANSWER); }
       if (!here() || n !== reads) return;
-      if (got) { sources = got; sourcesError = ""; } else if (!sources) sourcesError = failed;
+      if (got) { sources = curlySources(got); sourcesError = ""; } else if (!sources) sourcesError = failed;
       whenFree(() => { drawEvidence(); drawButtons(); drawStale(); });
       if (now && sourcesError) say("The hub still didn’t answer.");
     };
@@ -153,9 +174,15 @@
     const defaults = () => { const s = startPrefs(name); return [modelName(s.model), s.effort ? EFFORT[s.effort] : "Claude’s default effort", modeName(s.mode)].filter(Boolean).join(" · "); };
     const needWords = (e) => { if (words()) return false; e.preventDefault(); box.focus(); say("Write what you want first."); toast("Write what you want first."); return true; };
     const drawButtons = () => {
-      const empty = !words(), cantSuggest = !!sourcesError, cost = costWords(false);
+      const empty = !words(), cantSuggest = !!sourcesError, cost = costWords(false), over = stage === "setup" && editing;
       if (costLine.textContent !== cost) costLine.textContent = cost;
-      if (!differs(buttons, empty, cantSuggest, defaults(), !!window.hubTemplates)) return;
+      costLine.hidden = over; quiet.hidden = over;
+      if (!differs(buttons, empty, cantSuggest, defaults(), !!window.hubTemplates, over)) return;
+      if (over) {
+        fill(buttons, h("button", { type: "button", class: "btn big", "data-key": "ns-close", textContent: "Close", onclick: () => { editing = false; drawStage(true); const b = wrote.querySelector("[data-key=ns-change]"); if (b) b.focus(); } }));
+        fill(quiet);
+        return;
+      }
       fill(buttons,
         h("button", { type: "button", class: "btn big", "data-key": "ns-plain", title: defaults(), "aria-disabled": empty ? "true" : null, onclick: (e) => { if (!needWords(e)) startPlain(e); } }, "Start without it"),
         h("button", { type: "button", class: "btn primary big", "data-key": "ns-suggest", "aria-disabled": empty || cantSuggest ? "true" : null, title: cantSuggest ? "The hub didn’t answer, so nothing can be read for Claude." : null,
@@ -207,7 +234,7 @@
       try {
         const got = await net.get(`/api/advise/job/${id}`);
         if (!here() || !job || job.id !== id) return;
-        job = got;
+        job = curlyJob(got);
         if (!writing()) { landed(); return; }
         drawWait();
       } catch (error) { if (error.off) return; if (error.status === 404) { job = null; drawStage(); return; } }
@@ -281,19 +308,21 @@
     const runBox = h("ol", { class: "ns-run", "aria-labelledby": "ns-run-h" }), runSay = h("p", { class: "ns-note ns-runsay", "aria-live": "polite" });
     const stepsOf = () => {
       const out = [], orch = orchNow(), ask = w.askNow, roleIds = wished();
-      const until = ask === "goal" ? `Until: ${firstOf(w.done) || "it is done"}` : "", every = ask === "loop" ? `Every ${intervalWords((askTech("loop") || {}).text)}, until you stop it` : "";
+      const until = ask === "goal" ? `Until: ${firstOf(w.done) || "it is done"}` : "", every = ask === "loop" ? (tidy((askTech("loop") || {}).text) ? `Every ${intervalWords((askTech("loop") || {}).text)}, until you stop it` : "On a timer, until you stop it") : "";
       if (w.worktree && first.can_tree) out.push({ id: "tree", kind: "The hub", title: "A copy of the project", line: "Its own worktree, on a new branch", draw: "lanes", part: "where", say: "the hub makes a copy of the project" });
       if (orch) {
         out.push({ id: "plan", kind: "Orchestrator", title: "It reads the code and plans", line: "Which roles, in which order", mark: ["orchestrator"], part: "start", say: "the orchestrator reads the code and plans" });
         out.push({ id: "gate", kind: "You", you: true, title: "You approve the plan", line: "Nothing changes until you say yes", draw: "gate", part: "start", say: "you approve the plan" });
-        const names = roleIds.map(roleName), title = !names.length ? "The orchestrator alone" : names.length <= 2 ? names.join(", ") : `${names.slice(0, 2).join(", ")} and ${names.length - 2} more`;
-        out.push({ id: "team", kind: "The team", title, line: "As the plan says. It may stop for you", line3: until || every, mark: roleIds.length ? roleIds.slice(0, 4) : ["orchestrator"], part: until || every ? "ask" : "roles", say: until ? `the team works until ${firstOf(w.done) || "it is done"}` : "the team works as the plan says" });
+        const names = roleIds.map(roleName), title = !names.length ? "No roles chosen yet" : names.length <= 3 ? names.join(", ") : `${names.slice(0, 2).join(", ")} and ${names.length - 2} more`;
+        out.push({ id: "team", kind: "The team", title, none: !names.length, line: names.length ? "As the plan says. It may stop for you" : "Choose at least one role, or start with one session", line3: names.length ? until || every : "",
+          mark: roleIds.length ? roleIds.slice(0, 3) : ["orchestrator"], row: roleIds.length > 0, part: names.length && (until || every) ? "ask" : "roles",
+          say: !names.length ? "no roles are chosen yet" : until ? `the team works until ${firstOf(w.done) || "it is done"}` : "the team works as the plan says" });
       } else {
         if (w.mode === "plan") out.push({ id: "gate", kind: "You", you: true, title: "You approve the plan", line: "Nothing changes until you say yes", draw: "gate", part: "mode", say: "you approve a plan" });
         const a = own(ASK, ask), other = !a ? askTech(ask) || otherStarter() : null;
         const line = ask === "goal" ? until : ask === "loop" ? every : a ? a.line : firstOf((other || {}).what);
         out.push({ id: "work", kind: "Claude", title: a ? a.title : (other || {}).name || "Claude does it", line, line3: w.mode !== "plan" ? own(MODE_STEP, w.mode) || "" : "", draw: a ? a.draw : (other || {}).draw || "once", part: "ask",
-          say: ask === "goal" ? `Claude works until ${firstOf(w.done) || "it is done"}` : ask === "loop" ? `Claude repeats it every ${intervalWords((askTech("loop") || {}).text)}` : ask === "workflow" ? "Claude splits it up" : a ? "Claude does it" : `Claude uses ${(other || {}).name || "it"}` });
+          say: ask === "goal" ? `Claude works until ${firstOf(w.done) || "it is done"}` : ask === "loop" ? (tidy((askTech("loop") || {}).text) ? `Claude repeats it every ${intervalWords((askTech("loop") || {}).text)}` : "Claude repeats it on a timer") : ask === "workflow" ? "Claude splits it up" : a ? "Claude does it" : `Claude uses ${(other || {}).name || "it"}` });
       }
       out.push({ id: "report", kind: "Claude", title: "Claude reports", line: firstOf(w.report) || "What it did, and what it couldn’t check", draw: "line", part: "request", say: "Claude reports" });
       const next = later();
@@ -303,7 +332,7 @@
     };
     const intervalWords = (text) => {
       const m = tidy(text).match(/^(\d+)\s*([smhd])\b/i);
-      if (!m) return tidy(text) || "few minutes";
+      if (!m) return tidy(text);
       const n = +m[1], unit = { s: "second", m: "minute", h: "hour", d: "day" }[m[2].toLowerCase()];
       return `${n} ${unit}${n === 1 ? "" : "s"}`;
     };
@@ -311,13 +340,15 @@
     const stepNode = (s) => {
       const btn = h("button", { type: "button", class: "ns-stepbtn", "data-key": `ns-step-${s.id}`, onclick: () => focusPart(s.part) });
       const li = h("li", { class: "ns-step", "data-step": s.id }, btn);
-      li.paint = (x) => {
-        li.className = `ns-step${x.you ? " you" : ""}${x.dashed ? " after" : ""}${x.part === selected ? " sel" : ""}${x.part !== "request" && first && partKeys().includes(x.part) && changed(x.part) ? " chg" : ""}`;
-        const sig = JSON.stringify([x.kind, x.title, x.line, x.line3, x.draw, x.mark]);
+      li.paint = (x_) => {
+        const x = { ...x_, title: curly(x_.title), line: curly(x_.line), line3: curly(x_.line3) };
+        li.className = `ns-step${x.you ? " you" : ""}${x.none ? " none" : ""}${x.dashed ? " after" : ""}${x.part === selected ? " sel" : ""}${x.part !== "request" && first && partKeys().includes(x.part) && changed(x.part) ? " chg" : ""}`;
+        const sig = JSON.stringify([x.kind, x.title, x.line, x.line3, x.draw, x.mark, x.row]);
         if (li.sig === sig) return;
         li.sig = sig;
-        const pic = x.mark ? h("span", { class: "ns-marks", "aria-hidden": "true" }, x.mark.map((id) => hb().roleMark(id, x.mark.length === 1 ? 32 : x.mark.length === 2 ? 20 : 14))) : x.draw ? hb().drawing(x.draw) : h("span", { class: "ns-nodraw" });
-        fill(btn, h("span", { class: "ns-kind", textContent: x.kind }), pic, h("b", { dir: "auto", title: x.title, textContent: x.title }), h("span", { class: "ns-line", dir: "auto", textContent: x.line || "" }), x.line3 ? h("span", { class: "ns-line3", dir: "auto", textContent: x.line3 }) : null);
+        // Roles: one row of 20 px marks (at most three) in the slot a drawing takes; the orchestrator alone: its 32 px mark.
+        const pic = x.mark ? h("span", { class: `ns-marks${x.row ? " row" : ""}`, "aria-hidden": "true" }, x.mark.map((id) => hb().roleMark(id, x.row ? 20 : 32))) : x.draw ? hb().drawing(x.draw) : h("span", { class: "ns-nodraw" });
+        fill(btn, h("span", { class: "ns-kind", textContent: x.kind }), pic, h("b", { dir: "auto", title: unticked(x.title), textContent: unticked(x.title) }), h("span", { class: "ns-line", dir: "auto", title: unticked(x.line) || null }, ...codeBits(x.line)), x.line3 ? h("span", { class: "ns-line3", dir: "auto", title: unticked(x.line3) }, ...codeBits(x.line3)) : null);
       };
       return li;
     };
@@ -337,8 +368,8 @@
       runBox.dataset.drawn = "1";
       runBox.setAttribute("aria-label", `The run, ${steps.length} ${steps.length === 1 ? "step" : "steps"}`);
       const said = steps.map((s) => s.say).filter(Boolean);
-      const sentence = `${NUM[said.length] || said.length} ${said.length === 1 ? "step" : "steps"}: ${said.length > 1 ? `${said.slice(0, -1).join(", ")}, ${said[said.length - 1]}` : said[0] || ""}.`;
-      if (runSay.textContent !== sentence) runSay.textContent = sentence;
+      const sentence = curly(`${NUM[said.length] || said.length} ${said.length === 1 ? "step" : "steps"}: ${said.length > 1 ? `${said.slice(0, -1).join(", ")}, ${said[said.length - 1]}` : said[0] || ""}.`);
+      if (runSay.dataset.said !== sentence) { runSay.dataset.said = sentence; fill(runSay, ...codeBits(sentence)); }
     };
 
     // ── the parts ──
@@ -370,16 +401,16 @@
     const nameOf = (key, v) => ({
       start: () => v === "orch" ? "with an orchestrator" : "one session",
       ask: () => own(ASK, v) ? own(ASK, v).a : ((askTech(v) || otherStarter() || {}).name || v),
-      where: () => v ? "its own worktree" : "the project folder", model: () => modelName(v) || v, effort: () => (own(EFFORT, v) || v || "").toLowerCase(), mode: () => (modeName(v) || v).toLowerCase(),
+      where: () => v ? "its own worktree" : "the project folder", model: () => modelName(v) || v, effort: () => own(EFFORT, v) || v || "", mode: () => modeName(v) || v,
     }[key] || (() => ""))();
     const lineOf = (key, v) => {
       const L = first.lines || {};
-      if (key === "start") return v === "orch" ? "it plans a small team and shows you the plan before anyone starts." : "Claude works alone, as today.";
-      if (key === "ask") return v === "one" ? ASK.one.say : lower(((own(L, v) || askTech(v) || otherStarter() || {}).what) || "");
-      if (key === "where") return v ? lower((own(L, "worktree") || {}).what || "it gets its own copy of the code, so two sessions can’t collide.") : "it works in the project’s own folder, beside any other session there.";
-      if (key === "model") return lower(((MODELS.find((m) => m.id === v) || {}).say) || "");
-      if (key === "effort") return lower(own(EFFORT_SAY, v) || "");
-      if (key === "mode") return lower(((MODES.find((m) => m.id === v) || {}).say) || "");
+      if (key === "start") return v === "orch" ? "it plans a small team and shows you the plan before anyone starts." : "it works alone, as today.";
+      if (key === "ask") return v === "one" ? ASK.one.say : itLine(curly(((own(L, v) || askTech(v) || otherStarter() || {}).what) || ""));
+      if (key === "where") return v ? itLine(curly((own(L, "worktree") || {}).what) || "it gets its own copy of the code, so two sessions can’t collide.") : "it works in the project’s own folder, beside any other session there.";
+      if (key === "model") { const say_ = (MODELS.find((m) => m.id === v) || {}).say; return say_ ? `it is ${lower(tidy(say_).replace(/\.$/, ""))}.` : ""; }
+      if (key === "effort") return own(EFFORT_SAY, v) || "";
+      if (key === "mode") return itLine(((MODES.find((m) => m.id === v) || {}).say) || "");
       return "";
     };
     const reason = (key) => {
@@ -403,13 +434,13 @@
       const m = MORE[key](VALUE[key](w));
       return h("div", { class: "ns-more", id: `ns-more-${key}` }, m.mark ? h("span", { class: "ns-bigmark" }, hb().roleMark(m.mark, 48)) : m.draw ? hb().drawing(m.draw) : null,
         h("div", {}, m.what ? h("p", { dir: "auto", textContent: m.what }) : null, m.never ? h("p", { dir: "auto" }, h("span", { class: "ns-faint", textContent: "Not when " }), lower(m.never)) : null,
-          h("p", {}, h("a", { class: "rv-link", href: "#/brief/playbook", textContent: "How this works, in the Playbook" }))));
+          h("p", {}, h("a", { class: "rv-link", "data-key": `ns-playbook-${key}`, href: m.tech ? `#/brief/playbook/${encodeURIComponent(m.tech)}` : "#/brief/playbook", textContent: "How this works, in the Playbook" }))));
     };
     const moreBtn = (key) => h("button", { type: "button", class: "rv-link ns-morebtn", "data-key": `ns-more-${key}`, "aria-expanded": openMore === key ? "true" : "false", "aria-controls": `ns-more-${key}`,
       onclick: () => { openMore = openMore === key ? "" : key; drawParts(); const b = partsBox.querySelector(`[data-key="ns-more-${key}"]`); if (b) b.focus({ preventScroll: true }); } }, "More");
     const chip = (id, text, on, run, extra) => h("button", { type: "button", class: "ns-chip", "data-key": `ns-chip-${id}`, "aria-pressed": on ? "true" : "false", title: text, onclick: run }, extra || null, h("span", { class: "ns-chipname", dir: "auto", textContent: text }));
-    const partRow = (key, ...body) => h("div", { class: `ns-part${selected === key ? " sel" : ""}`, "data-part": key, onfocusin: () => select(key), onpointerdown: () => select(key) },
-      h("h3", { textContent: PART_NAME[key] }), h("div", { class: "ns-partbody" }, body, reason(key), moreBtn(key), moreOf(key)));
+    const partRow = (key, ...body) => h("div", { class: `ns-part${selected === key ? " sel" : ""}${openMore === key ? " more-open" : ""}`, "data-part": key, onfocusin: () => select(key), onpointerdown: () => select(key) },
+      h("h3", { textContent: PART_NAME[key] }), h("div", { class: "ns-partbody" }, body, h("div", { class: "ns-whyrow" }, reason(key), moreBtn(key)), moreOf(key)));
     const drawParts = () => {
       if (!w) return;
       const rows = partKeys().map((key) => {
@@ -422,7 +453,7 @@
           if (other) opts.push([other.id, other.name]);
           const off = orchNow() ? { workflow: "A workflow is off: an orchestrator does this job itself." } : {};
           const field = w.askNow === "goal" ? h("div", { class: "ns-askfield" }, h("label", { for: "ns-until" }, "Until: "), untilField(), h("label", { class: "check ns-stop" }, h("input", { type: "checkbox", "data-key": "ns-stop20", checked: !w.noStop, onchange: (e) => { w.noStop = !e.target.checked; keep(); drawRequest(); } }), h("span", { textContent: "or stop after 20 turns" })))
-            : w.askNow === "loop" ? h("div", { class: "ns-askfield" }, h("label", { for: "ns-every" }, "Every "), everyField(), h("span", { class: "ns-faint", textContent: `(${intervalWords((askTech("loop") || {}).text)})` })) : null;
+            : w.askNow === "loop" ? h("div", { class: "ns-askfield" }, h("label", { for: "ns-every" }, "Every"), everyField(), tidy((askTech("loop") || {}).text) ? h("span", { class: "ns-faint", textContent: `(${intervalWords((askTech("loop") || {}).text)})` }) : null) : null;
           return partRow(key, seg(key, opts, w.askNow, setAsk, off), field, orchNow() ? h("p", { class: "ns-note", textContent: "A workflow is off: an orchestrator does this job itself." }) : null);
         }
         if (key === "roles") {
@@ -449,12 +480,12 @@
       });
       const n = partKeys().filter(changed).length;
       fill(partsBox, rows);
-      fill(partsHead, h("h2", { id: "ns-parts-h", textContent: "Your setup" }), n ? h("span", { class: "ns-note ns-changed" }, `${n} changed · `, h("button", { type: "button", class: "rv-link", "data-key": "ns-reset", textContent: "Back to the suggestion", onclick: () => { setupFrom(job.advice, null); keep(); drawSetup(); } })) : null);
+      fill(partsHead, h("h2", { id: "ns-parts-h", tabindex: "-1", textContent: "Your setup" }), n ? h("span", { class: "ns-note ns-changed" }, `${n} changed · `, h("button", { type: "button", class: "rv-link", "data-key": "ns-reset", textContent: "Back to the suggestion", onclick: () => { setupFrom(job.advice, null); keep(); drawSetup(); const head = partsHead.querySelector("#ns-parts-h"); if (head) head.focus({ preventScroll: true }); say("Back to the suggestion"); } })) : null);
     };
     const partsHead = h("div", { class: "ns-head" });
     // The goal's finish line is the request's Done when; a loop's interval is what follows /loop.
-    const untilField = () => { const f = h("input", { id: "ns-until", class: "ns-in", dir: "auto", "data-key": "ns-until", value: w.done || "", placeholder: "What proves it is done", oninput: () => { w.done = f.value; keep(); drawRun(); syncRequest("done"); drawFoot(); } }); return f; };
-    const everyField = () => { const t = askTech("loop") || {}; const f = h("input", { id: "ns-every", class: "ns-in short", "data-key": "ns-every", value: t.text || "", placeholder: "10m", oninput: () => { t.text = f.value; keep(); drawRun(); drawRequest(true); } }); return f; };
+    const untilField = () => { const f = h("input", { id: "ns-until", class: "ns-in", dir: "auto", "data-key": "ns-until", value: unticked(w.done), placeholder: "What proves it is done", oninput: () => { w.done = f.value; keep(); drawRun(); syncRequest("done"); drawFoot(); } }); return f; };
+    const everyField = () => { const t = askTech("loop") || {}; const f = h("input", { id: "ns-every", class: "ns-in short", "data-key": "ns-every", value: t.text || "", placeholder: "10 minutes", oninput: () => { t.text = f.value; keep(); drawRun(); drawRequest(true); } }); return f; };
 
     // ── the request ──
     const reqBox = h("div", {});
@@ -467,7 +498,7 @@
     const fit = (f) => { if (!f.isConnected) return; f.style.height = "auto"; f.style.height = `${f.scrollHeight + 2}px`; };
     const syncRequest = (key) => { const f = reqBox.querySelector(`[data-key="ns-req-${key}"]`); if (f && f !== document.activeElement) { f.value = w[key] || ""; fit(f); } drawSummary(); };
     let summary = null;
-    const drawSummary = () => { if (summary) summary.textContent = `Outcome: ${tidy(w.outcome).split("\n")[0]}`; };
+    const drawSummary = () => { if (summary) summary.textContent = curly(`Outcome: ${tidy(w.outcome).split("\n")[0]}`); };
     const drawRequest = (soft) => {
       if (!w) return;
       if (soft && reqBox.contains(document.activeElement)) { const lead = reqBox.querySelector(".ns-lead"); if (lead) lead.textContent = leadText(); return; }
@@ -510,7 +541,11 @@
       }
       const text = prompt();
       if (text.startsWith("/goal ") && text.length > 4000) { blankSaid = "A goal can be 4,000 characters at most. Shorten a passage, or take one out."; drawBlank(); return; }
-      if (orchNow() && !wished().length && team && team.roles && team.roles.length) { blankSaid = "Choose at least one role, or start with one session."; drawBlank(); focusPart("roles"); return; }
+      if (orchNow() && !wished().length) {
+        const chip_ = partsBox.querySelector("[data-part=roles] .ns-chip");
+        if (chip_) { chip_.focus(); select("roles"); } else focusPart("roles");
+        say("Choose at least one role, or start with one session."); return;
+      }
       const orch = orchNow();
       const done = await api("/api/sessions", { project: name, tasks: [text], mode: w.mode, model: w.model, effort: w.effort, isolate: !!(w.worktree && first.can_tree), ...(orch ? { orchestrator: true, roles: wished(), brief: job.id } : {}) });
       api("/api/brief/link", { id: job.id, session: done.ids[0], orchestrator: orch, roles: orch ? wished() : [] }).catch(() => {});
@@ -542,11 +577,15 @@
     // ── the stages ──
     const quoteLine = () => {
       const task = job ? job.task : words();
-      return h("div", { class: `ns-wroteline${showAll ? " all" : ""}` }, h("p", { class: "ns-said", dir: "auto" }, h("span", { class: "ns-faint", textContent: "You wrote: " }), `“${task}”`),
-        h("div", { class: "ns-row2" }, task.length > 160 ? h("button", { type: "button", class: "rv-link", "data-key": "ns-showall", textContent: showAll ? "Show less" : "Show all", onclick: () => { showAll = !showAll; drawStage(true); } }) : null,
-          h("button", { type: "button", class: "rv-link", "data-key": "ns-change", textContent: "Change it", onclick: () => { if (writing()) { stop(); return; } editing = !editing; if (!words()) box.value = job.task; drawStage(true); if (editing) box.focus(); } }),
+      const over = stage === "setup" && editing;  // the box is open above: this line only says what the setup is for
+      requestAnimationFrame(checkCut);
+      return h("div", { class: `ns-wroteline${showAll ? " all" : ""}` }, h("p", { class: "ns-said", dir: "auto" }, h("span", { class: "ns-faint", textContent: over ? "This setup is for: " : "You wrote: " }), `“${task}”`),
+        h("div", { class: "ns-row2" }, h("button", { type: "button", class: "rv-link", "data-key": "ns-showall", hidden: !showAll, textContent: showAll ? "Show less" : "Show all", onclick: () => { showAll = !showAll; drawStage(true); } }),
+          over ? null : h("button", { type: "button", class: "rv-link", "data-key": "ns-change", textContent: "Change it", onclick: () => { if (writing()) { stop(); return; } editing = !editing; if (!words()) box.value = job.task; drawStage(true); if (editing) box.focus(); } }),
           stage === "setup" ? h("button", { type: "button", class: "rv-link", "data-key": "ns-over", textContent: "Start over", onclick: () => { forget(); job = null; w = null; first = null; box.value = ""; keepWords(); editing = false; drawStage(); box.focus(); } }) : null));
     };
+    // Show all is there whenever the quote is cut, at any width.
+    const checkCut = () => { const said = wrote.querySelector(".ns-said"), b = wrote.querySelector("[data-key=ns-showall]"); if (!said || !b || showAll) return; const cut = said.scrollHeight > said.clientHeight + 1; if (b.hidden === cut) b.hidden = !cut; };
     const drawWait = () => {
       if (stage !== "wait") return;
       const s = Math.max(0, Math.round(Date.now() / 1000 - (job.at || Date.now() / 1000)));
@@ -561,9 +600,7 @@
       if (!f) { fill(fail); return; }
       const said = f.state === "cancelled" ? `${f.error} Nothing was started.` : f.fail === "failed" ? `Claude didn’t answer: ${f.error} Nothing was started.` : `${f.error} Nothing was started.`;
       fill(fail, h("div", { class: "fail-line ns-fail", role: "alert" }, h("span", { dir: "auto", textContent: said }),
-        h("div", { class: "ns-row2" }, h("button", { type: "button", class: "btn", "data-key": "ns-retry", textContent: "Try again", onclick: () => { box.value = box.value || f.task; suggest(); } }),
-          h("button", { type: "button", class: "btn", "data-key": "ns-fail-plain", textContent: "Start without it", onclick: () => { if (!box.value) box.value = f.task; startPlain(); } }),
-          h("button", { type: "button", class: "rv-link", "data-key": "ns-fail-myself", textContent: "Set it up myself", onclick: () => { saved.set(`draft:${name}`, [box.value || f.task]); toForm(name); } }))));
+        h("div", { class: "ns-row2" }, h("button", { type: "button", class: "btn", "data-key": "ns-retry", textContent: "Try again", onclick: () => { box.value = box.value || f.task; suggest(); } }))));
     };
     const drawQuestion = () => {
       const q = job.advice.question, answer = (text) => suggest({ question: q.ask, answer: text });
@@ -635,6 +672,7 @@
       if (!wide && evBox.parentNode !== main) main.insertBefore(evBox, evLine.nextSibling);
       evBox.hidden = !wide && !evOpen;
       if (was !== wide) drawEvidence();
+      checkCut();
     };
     const seen = new ResizeObserver(() => { if (here()) place(); });
     seen.observe(view);
@@ -646,6 +684,17 @@
       if (stage === "setup") startSetup(); else if (stage === "ask") { if (!needWords(e)) startPlain(); }
     });
     bind([["⌘↩", "start"], ["i", "the box"]], { i: () => box.focus() });
+    // Esc in a part whose More is open closes the panel, focus on its More; app.js's own Esc (which goes up) steps aside
+    // for .ns-part.more-open.
+    const onEsc = (e) => {
+      if (e.key !== "Escape" || e.isComposing || !here() || !openMore || document.querySelector("dialog[open], .popup") || !(e.target.closest && e.target.closest(".ns-part.more-open"))) return;
+      const key = openMore, b = partsBox.querySelector(`[data-key="ns-more-${key}"]`);
+      if (!b) return;
+      e.preventDefault(); e.stopImmediatePropagation();
+      openMore = ""; drawParts();
+      const nb = partsBox.querySelector(`[data-key="ns-more-${key}"]`); if (nb) nb.focus({ preventScroll: true });
+    };
+    window.addEventListener("keydown", onEsc, true);
 
     // ── polls: the sources on focus and every 60 s, never under the person's typing ──
     const onFocus = () => { if (here()) readSources(); };
@@ -655,7 +704,7 @@
       if (K.featureOn("advice") !== true || formFor.has(name)) { page.key = ""; render(); return; }
       if (stage === "setup" && w && orchOn() !== !!(root.dataset.orch === "1")) { root.dataset.orch = orchOn() ? "1" : ""; drawSetup(); }
     };
-    page.leave = () => { clearTimeout(timer); clearInterval(every); clearInterval(minute); seen.disconnect(); window.removeEventListener("focus", onFocus); };
+    page.leave = () => { clearTimeout(timer); clearInterval(every); clearInterval(minute); seen.disconnect(); window.removeEventListener("focus", onFocus); window.removeEventListener("keydown", onEsc, true); };
 
     // ── first draw ──
     place();
@@ -666,7 +715,7 @@
     // this browser). One you stopped yourself doesn't come back.
     loadEst().then(() => {
       if (!here() || job) return;
-      const take = est && est.last;
+      const take = est && curlyJob(est.last);
       if (!take || (take.state === "cancelled" && take.why !== "restart")) return;
       if (!words() && take.task) { box.value = take.task; keepWords(); drawCount(); }
       else if (take.state === "done" && words() !== tidy(take.task)) editing = true;  // you wrote more since: the box stays open, the setup says it is for the words before

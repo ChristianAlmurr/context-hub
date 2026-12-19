@@ -162,7 +162,7 @@ def _notes(ctx):
         if problems:
             raise Unreadable(problems[0])
         return None
-    return " · ".join(facts + problems), [f.split(",")[0] for f in facts], cut, "\n\n".join(texts)
+    return " · ".join(facts + problems), [f.split(",")[0] for f in facts], cut, "\n\n".join(texts), bool(problems)  # found, but a part couldn't be read: the row carries the warning mark
 
 
 def _memory(ctx):
@@ -388,8 +388,10 @@ def read_sources(project: str, ctx: dict = None, rows: list = None, step=None, s
             if got is None:
                 row.update(state="missing", fact=MISSING[row["id"]] if row["id"] != "team" or brief.orchestrator_on() else "No skills of your own yet", items=[], cut=False)
             else:
-                fact, items, cut, text = got
+                fact, items, cut, text, *more = got
                 row.update(state="found", fact=_short(fact, 180), items=[_short(i, 80) for i in items][:8], cut=bool(cut))
+                if more and more[0]:
+                    row["warn"] = True
                 texts[row["id"]] = text
         row["at"] = time.time()
         if step:
