@@ -5,7 +5,7 @@ Update now, through every state, with browser_kit's shared checks. Offline: the 
 release whose origin is a bare repository in the lab, a few made-up commits ahead.
 
     /usr/bin/python3 tests/update_browser_check.py [--lab <folder>] [--shots <folder>]   build the lab, run the suite
-    /usr/bin/python3 tests/update_browser_check.py --seed <state> [--lab <folder>]   a gallery, left running; states:
+    /usr/bin/python3 tests/update_browser_check.py --seed <state> [--build] [--lab <folder>]   a gallery, left running; states:
         main (available on main), branch (available from another branch), detached, byhand, updating, failed, current
     /usr/bin/python3 tests/update_browser_check.py --clear [--lab <folder>]   stop the lab hub and take its state away
 
@@ -16,7 +16,7 @@ HOME with a stand-in `git` first on its PATH: real git, except that update.sh's 
 socket agent-hub-upd (--port, --cdp, --socket to run beside a gallery someone is looking at). Nothing outside the lab
 is touched; no network.
 """
-import http.client, json, os, shutil, subprocess, sys, time
+import http.client, json, os, re, shutil, subprocess, sys, time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -189,7 +189,7 @@ if "--clear" in ARGV:
 
 if "--seed" in ARGV:
     state = opt("--seed", "main")
-    if not INSTALL.is_dir():
+    if "--build" in ARGV or not INSTALL.is_dir():  # --build: from this folder's code as it is now
         build()
     u = seed(state)
     print(f"{state}: {u.get('state')}{' · ' + u['why'] if u.get('why') else ''}{' · run ' + u['run']['state'] if u.get('run') else ''}")
@@ -236,19 +236,18 @@ try:
             for page in PAGES:
                 look(c, page, "!!document.querySelector('.upd-state')" if page.endswith("about") else "!!document.querySelector('#view')")
                 time.sleep(0.4)
-                banner, foot, about, n = vis(c, ".banner.update"), vis(c, ".side-update .su-go"), vis(c, "[data-key=update-now]"), c.js(UPDATES)
-                home_or_settings = page == "#/" or page.startswith("#/settings") and not page.endswith("about")
-                want = (banner and not foot) if home_or_settings else (about and not banner and not foot) if page.endswith("about") else (foot and not banner)
-                if not want or n != 1 or c.js("document.documentElement.scrollWidth > document.documentElement.clientWidth + 1"):
+                banner, foot, about, n = c.js("!!document.querySelector('.banner.update')"), vis(c, ".side-update .su-go"), vis(c, "[data-key=update-now]"), c.js(UPDATES)
+                want = foot and not banner and (about and n == 2 if page.endswith("about") else not about and n == 1)
+                if not want or c.js("document.documentElement.scrollWidth > document.documentElement.clientWidth + 1"):
                     wrong.append([page, banner, foot, about, n])
-            check(f"{width}{' light' if light else ''}: one Update on every page: the banner on Home and Settings, Update now on About, the foot's line elsewhere", not wrong, wrong)
+            check(f"{width}{' light' if light else ''}: the side navigation's line on every page, Home and About included, no update banner anywhere, Update now on About too", not wrong, wrong)
             look(c, "#/sessions", "!!document.querySelector('.side-update .su-go')")
             check(f"{width}{' light' if light else ''}: the foot's line reads New version available and 3 changes, text at 4.5:1",
                   "New version available" in (c.js("document.querySelector('.side-update').innerText") or "") and "3 changes" in c.js("document.querySelector('.side-update').innerText") and not kit.contrast(c, ".side-update"), kit.contrast(c, ".side-update"))
             shot(c, f"foot-{width}{'-light' if light else ''}")
             look(c, "#/settings/about", "!!document.querySelector('[data-key=update-now]')")
             check(f"{width}{' light' if light else ''}: About says the count and newest date, with Update now first and See changes", "3 new changes, newest" in c.js("document.querySelector('.upd-state').textContent")
-                  and c.js("[...document.querySelectorAll('.about-updates .set-control .btn')].map(b => b.textContent).join('|')") == "Update now|See changes|Check for updates now" and not kit.contrast(c, ".about-updates"), (c.js("document.querySelector('.about-updates').innerText"), kit.contrast(c, ".about-updates")))
+                  and c.js("[...document.querySelectorAll('.about-updates .set-control .btn')].map(b => b.textContent).join('|')") == "Update now|See changes|Check for updates" and not kit.contrast(c, ".about-updates"), (c.js("document.querySelector('.about-updates').innerText"), kit.contrast(c, ".about-updates")))
             shot(c, f"about-{width}{'-light' if light else ''}")
             br.close(c)
 
@@ -290,8 +289,9 @@ try:
             check(f"phone {width}{' light' if light else ''}: a dot on the shut menu's button and nothing else in the top bar; the open menu's foot has the line (44 px targets, nothing sideways, 4.5:1) and the dot is gone",
                   marked and not any("Update" in t or "version" in t for t in top) and vis(c, ".side-update .su-go") and shut_only and not small and not kit.sideways(c) and not kit.contrast(c, ".side-update"), (marked, top, shut_only, small, kit.contrast(c, ".side-update")))
             shot(c, f"phone-{width}{'-light' if light else ''}")
-            look(c, "#/", "!!document.querySelector('.banner.update')")
-            check(f"phone {width}{' light' if light else ''}: on Home the banner has the Update, and the menu has no second one", c.js(UPDATES) == 1 and not c.js("!!document.querySelector('.menu-btn .menu-hot.c-update')"))
+            look(c, "#/", "!!document.querySelector('.menu-btn')")
+            time.sleep(0.4)
+            check(f"phone {width}{' light' if light else ''}: on Home the same dot, and no banner", c.js("!!document.querySelector('.menu-btn .menu-hot.c-update')") and not c.js("!!document.querySelector('.banner.update')"))
             br.close(c)
 
     c = br.tab(reduce=True)
@@ -303,12 +303,14 @@ try:
     # Later: hidden here and on Home, after a reload too, until a newer version
     c = br.tab()
     look(c, "#/sessions", "!!document.querySelector('.side-update .su-later')")
-    c.click(".side-update .su-later")
-    time.sleep(0.3)
-    gone_here = not vis(c, ".side-update")
+    c.js("document.querySelector('.side-update .su-later').focus()")
+    c.key("Enter")
+    time.sleep(0.4)
+    gone_here, said, focus = not vis(c, ".side-update"), c.js("document.getElementById('say').textContent"), c.js("document.activeElement.dataset.key")
     look(c, "#/", "true")
     time.sleep(0.6)
-    check("Later hides the line, and the banner on Home, after a reload too", gone_here and not vis(c, ".side-update") and not vis(c, ".banner.update"))
+    check("Later hides the line, says so once, puts the focus on Settings below it, and stays hidden after a reload",
+          gone_here and said == "Hidden until a newer version. You can still update in Settings › About." and focus == "settings" and not vis(c, ".side-update"), (gone_here, said, focus))
     push_one("Docs: one more line for the lab")
     api("POST", "/api/update/check", {})
     update_now(20, lambda u: u.get("behind") == 4 and not u.get("checking"))
@@ -325,14 +327,19 @@ try:
     check("Update in the foot survives a poll, and starts the update", missed is None, missed)
     time.sleep(1.8)
     says = c.js("document.querySelector('.side-update').innerText") or ""
-    check("while it runs the line says Updating, with the count, in place of its buttons, and has the focus they had", "Updating 4 changes" in says and not vis(c, ".su-go") and c.js(UPDATES) == 0
-          and c.js("document.activeElement.classList.contains('su-sub')"), (says, c.js("document.activeElement.className")))
+    check("while it runs the line says Updating… with the working orb and the count, in place of its buttons, and keeps the focus", "Updating…" in says and "4 changes" in says and vis(c, ".side-update .su-orb") and not vis(c, ".su-mark")
+          and not vis(c, ".su-go") and c.js(UPDATES) == 0 and c.js("document.querySelector('.side-update').contains(document.activeElement)"), (says, c.js("document.activeElement.className")))
     shot(c, "updating")
     HOLD.unlink()
     done = update_now(60, lambda u: (u.get("run") or {}).get("state") in ("done", "failed"))
     check("the update ran, on main at origin's", (done.get("run") or {}).get("state") == "done" and git(INSTALL, "rev-parse", "HEAD") == tip(), done)
+    ended = c.wait("/Restart the hub to run it/.test(document.querySelector('.side-update').innerText)", 10)
+    check("a hub that can't restart itself: the line stays and says Updated, Restart the hub to run it, with See how to About", ended and c.js("document.querySelector('.su-see').getAttribute('href')") == "#/settings/about" and not vis(c, ".su-go"),
+          c.js("document.querySelector('.side-update').innerText"))
+    shot(c, "updated-restart")
     LAB.stop(); LAB.start()  # what launchd does for an installed hub
-    check("then the page offers to reload, and the line has stepped aside", c.wait("!document.querySelector('.banner.stale').hidden", 20) and not vis(c, ".side-update"))
+    check("once the hub restarted: the line says Updated, Reload to use it, with Reload", c.wait("/Reload to use it/.test(document.querySelector('.side-update').innerText) && document.querySelector('.su-go').textContent === 'Reload'", 25),
+          c.js("document.querySelector('.side-update').innerText"))
     shot(c, "reload-offer")
     br.close(c)
 
@@ -340,13 +347,13 @@ try:
     u = seed("current")
     c = br.tab()
     look(c, "#/settings/about", "document.querySelector('.upd-state') && /Up to date/.test(document.querySelector('.upd-state').textContent)")
-    check("up to date: About says so, and when it checked", "Up to date · checked" in (c.js("document.querySelector('.upd-state').textContent") or "") and not vis(c, "[data-key=update-now]") and not vis(c, ".side-update"), c.js("document.querySelector('.upd-state').textContent"))
+    check("up to date: About says so, and when it checked, and the side navigation says nothing", "Up to date · checked" in (c.js("document.querySelector('.upd-state').textContent") or "") and not vis(c, "[data-key=update-now]") and not vis(c, ".side-update"), c.js("document.querySelector('.upd-state').textContent"))
     push_one("Templates: name the one you started from")
     c.js("document.querySelector('[data-key=update-check]').focus()")
     c.key("Enter")
     checking = c.wait("/Checking/.test(document.querySelector('.upd-state').textContent)", 3)
     found = c.wait("!!document.querySelector('[data-key=update-now]')", 30)
-    check("Check for updates now says Checking, then Update now appears beside it with no reload, the focus kept on Check",
+    check("Check for updates says Checking, then Update now appears beside it with no reload, the focus kept on Check",
           checking and found and c.js("document.activeElement.dataset.key") == "update-check" and "1 new change" in c.js("document.querySelector('.upd-state').textContent") and c.js("performance.getEntriesByType('navigation').length") == 1,
           (checking, found, c.js("document.activeElement.dataset.key"), c.js("document.querySelector('.upd-state').textContent")))
     shot(c, "after-check")
@@ -371,28 +378,52 @@ try:
     u = seed("byhand")
     c = br.tab()
     look(c, "#/settings/about", "document.querySelector('.upd-state') && /by hand/.test(document.querySelector('.upd-state').textContent)")
-    check("by hand: About says why, shows the command with Copy, and has no Update now", "A note of my own" in c.js("document.querySelector('.upd-state').textContent") and "pull --rebase" in c.js("document.querySelector('.about-updates .update-fix code').textContent")
+    words = c.js("document.querySelector('.upd-state').textContent")
+    check("by hand: About says it in one sentence (count, what is in the way, what to do), no empty clause", re.match(r"^\d+ new changes, newest \d{4}-\d\d-\d\d\. This copy has a commit of its own", words) and "so update it by hand: put it on top of the new version, then update." in words and ", ," not in words and ". ," not in words, words)
+    check("by hand: About says why, shows the command with Copy, and has no Update now", "A note of my own" in words and "pull --rebase" in c.js("document.querySelector('.about-updates .update-fix code').textContent")
           and c.js("[...document.querySelectorAll('.about-updates .update-fix button')].some(b => b.textContent === 'Copy')") and not vis(c, "[data-key=update-now]"))
     shot(c, "byhand-about")
     wrong = []
     for page in PAGES:
         look(c, page, "!!document.querySelector('#view')")
-        if c.js(UPDATES) or vis(c, ".side-update"):
-            wrong.append(page)
-    check("by hand: no Update and no foot line on any page", not wrong, wrong)
+        time.sleep(0.3)
+        text = c.js("document.querySelector('.side-update').innerText") or ""
+        if c.js(UPDATES) or not ("New version available" in text and "Update by hand" in text and c.js("(document.querySelector('.su-see') || {}).textContent") == "See how"):
+            wrong.append([page, text])
+    check("by hand: on every page the line says New version available, Update by hand, See how, and there is no Update button", not wrong, wrong)
+    shot(c, "byhand-foot")
+    p = br.tab(390, 844, mobile=True)
+    look(p, "#/settings/about", "document.querySelector('.upd-state') && /by hand/.test(document.querySelector('.upd-state').textContent)")
+    small = kit.small_targets(p, ".about-updates")
+    check("by hand on a phone: Copy and the buttons in About are 44 px", not small, small)
+    br.close(p)
+    m = br.tab(390, 844, mobile=True)
+    look(m, "#/sessions", "!!document.querySelector('.menu-btn')")
+    time.sleep(0.4)
+    check("by hand on a phone: the menu button's dot shows", m.js("!!document.querySelector('.menu-btn .menu-hot.c-update')"))
+    br.close(m)
     br.close(c)
 
     # stopped: said everywhere but About, which says it itself, with Try again
     u = seed("failed")
     c = br.tab()
     look(c, "#/sessions", "!!document.querySelector('.side-update:not([hidden])')")
-    check("a stopped update is said at the side navigation's foot on other pages, with See why and Try again, and no banner", "The update stopped" in (c.js("document.querySelector('.side-update').innerText") or "")
+    check("a stopped update is said at the side navigation's foot, with See why and Try again, and no banner", "The update stopped" in (c.js("document.querySelector('.side-update').innerText") or "")
           and c.js("document.querySelector('.su-why').getAttribute('href')") == "#/settings/about" and not vis(c, ".banner.update") and c.js(UPDATES) == 1, c.js("document.querySelector('.side-update').innerText"))
     shot(c, "failed-foot")
-    look(c, "#/", "!!document.querySelector('.banner.update:not([hidden])')")
-    check("on Home the banner says it, with Try again, and the foot steps aside", "The update stopped" in c.js("document.querySelector('.banner.update').innerText") and not vis(c, ".side-update") and c.js(UPDATES) == 1)
+    look(c, "#/", "!!document.querySelector('.side-update:not([hidden])')")
+    check("on Home too, the same line, and no banner", "The update stopped" in (c.js("document.querySelector('.side-update').innerText") or "") and not c.js("!!document.querySelector('.banner.update')"))
     look(c, "#/settings/about", "!!document.querySelector('[data-key=update-now]')")
-    check("About says it stopped and why, with Try again, and the banner steps aside", "The update stopped" in c.js("document.querySelector('.upd-state').textContent") and c.js("document.querySelector('[data-key=update-now]').textContent") == "Try again" and not vis(c, ".banner.update"))
+    check("About says it stopped and why, with Try again", "The update stopped" in c.js("document.querySelector('.upd-state').textContent") and c.js("document.querySelector('[data-key=update-now]').textContent") == "Try again")
+    m = br.tab(390, 844, mobile=True)
+    look(m, "#/sessions", "!!document.querySelector('.menu-btn')")
+    time.sleep(0.4)
+    check("stopped, on a phone: a rose dot on the menu button, and its name says the update stopped", m.js("!!document.querySelector('.menu-btn .menu-hot.c-needs')") and m.js("document.querySelector('.menu-btn').getAttribute('aria-label')") == "Menu, the update stopped",
+          m.js("document.querySelector('.menu-btn').getAttribute('aria-label')"))
+    m.tap(".menu-btn"); time.sleep(0.5)
+    small = kit.small_targets(m, ".side-update")
+    check("and the menu's line has 44 px targets", not small, small)
+    br.close(m)
     shot(c, "failed-about")
     errs = kit.page_errors(c)
     check("no errors", not errs, errs)

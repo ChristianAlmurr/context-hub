@@ -400,10 +400,9 @@ of that is done.
 
 Once a day, when it starts, and when you press **Check for updates** in the `?` sheet, the hub asks the repository it
 was cloned from (`git ls-remote` on your clone's `origin`) whether its default branch has moved. If it has, the hub
-fetches that one branch to count the new commits and says so: a notice on Home and in Settings ("Update available: N
-changes", with each commit's subject and date, and on GitHub a link to the commits page), and on every other page a quiet
-"New version available" line at the foot of the sidebar (on a phone, at the foot of the menu) with **Update**.
-**Later** hides it until something newer arrives. **Settings › About › Updates** says where things stand in words, and
+fetches that one branch to count the new commits and says so on every page, in a quiet "New version available" line at
+the foot of the sidebar (on a phone, at the foot of the menu, with a dot on the menu button) with the count and
+**Update**. The line stays through the update and says how it ended. **Later** hides it until something newer arrives. **Settings › About › Updates** says where things stand in words, and
 has **Update now** when there is one to take, **See changes**, and **Check for updates now**. The `?` sheet shows the
 commit and date you run.
 

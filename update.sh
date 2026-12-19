@@ -57,7 +57,7 @@ if [ "${1:-}" != --finish ]; then
       fail "this clone has commits of its own that origin doesn't have ($(g log -3 --format='%h %s' "$target..HEAD" | paste -sd';' - | sed 's/;/; /g')), so it can't simply move forward. To put them on top of the new version: git -C $at pull --rebase origin $branch, then sh $at/update.sh again. Nothing was changed."
     fi
     if [ -z "$where" ]; then
-      g merge --ff-only --quiet "$target" || fail "git couldn't move the clone forward. Nothing was changed; see git -C $at status."
+      g merge --ff-only --quiet "$target" || fail "git couldn't move this copy forward. Nothing was changed; see git -C $at status."
     else
       local_was=$(g rev-parse --verify -q "refs/heads/$branch")
       if [ -n "$local_was" ] && ! g merge-base --is-ancestor "$local_was" "$target"; then
