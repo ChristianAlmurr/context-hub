@@ -250,9 +250,12 @@ Map and the Code map graph; "Open in Finder" and fixes that are Mac terminal com
 5. **One Live Activity for the hub (designed), or one per session you choose to follow?**
 6. **Role texts: read-only on the phone (designed), or editable?** Long-form editing on a phone
    is possible but rarely wanted.
-7. **Hub address: typed or scanned (designed). Should the hub's Access page show a QR that
-   carries address and code together, so pairing is one scan?** It is quicker; it also puts a
-   live pairing code in a picture.
+7. **Decided by the owner (recorded in `api.md` §2.5): one QR, address and code together.** A
+   paired browser's Access page shows "Pair an iPhone": the six digits and a QR of
+   `contexthub://pair?hub=…&code=…&until=…`; an unpaired browser shows the address only and the
+   Mac shows the code. The code in the picture keeps the typed code's rules (120 s, once, 3 tries)
+   and the picture goes when the code is used, cancelled or runs out. Was: typed or scanned
+   address, code typed apart; the worry was a live pairing code in a picture.
 8. **More than one hub** (a second Mac)? The pill could become a switcher. Not designed.
 9. **Skip permissions from the phone**: decided by the owner, allowed with a confirm: see D37.
 10. **iPad and iPhone Duo layouts** are not drawn this round.
