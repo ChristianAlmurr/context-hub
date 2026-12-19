@@ -23,7 +23,7 @@ wrote, inline code that computes a name). The wall is the hub's own record and i
 """
 import os, re
 
-NAMES = ("orch", "orch-ledger", "evidence", "orch-key", "claude-hooks-orch.json", "roles-key", "roles-ledger.json", "access")  # access: paired devices (hub_access.py)
+NAMES = ("orch", "orch-ledger", "evidence", "orch-key", "claude-hooks-orch.json", "roles-key", "roles-ledger.json", "access", "push")  # access: paired devices (hub_access.py); push: the iPhone's registry and what was sent (hub_apns.py)
 ENV_MARKERS = ("HUB_STATE", "HUB_ORCH", "HUB_ROLES_FILE")  # names of variables that lead to the hub's files, as code spells them
 NAME_MARKERS = ("orch-key", "orch-ledger", "roles-key", "roles-ledger", "claude-hooks-orch")
 _ENV_SPELLED = re.compile(r"\$\{?(HOME|HUB_STATE|HUB_ORCH|HUB_ROLES_FILE)\}?(?![A-Za-z0-9_])")

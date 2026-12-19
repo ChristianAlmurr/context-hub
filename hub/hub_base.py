@@ -1,7 +1,13 @@
 """What every part of Context Hub stands on: which hub this is, the environment its commands run in, and how a refusal
 and a file that can't be used are said."""
-import json, os, shlex, subprocess
+import contextvars, json, os, shlex, subprocess
 from pathlib import Path
+
+# Who sent the request being handled: None for a browser (and for the hub's own loops), {"kind": "app", "device": {…}}
+# for the iPhone app through /api/app/v1 (hub_app.py). server.py sets it in the request's task and passes it into the
+# executor with contextvars.copy_context().run, since run_in_executor doesn't carry a context by itself. Read only to
+# say who did something (the action log); every decision about what an app may do is hub_app.refuses.
+CALLER = contextvars.ContextVar("hub_caller", default=None)
 
 HOME = Path.home()
 APP = Path(__file__).resolve().parent

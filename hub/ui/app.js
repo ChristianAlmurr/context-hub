@@ -10047,7 +10047,7 @@ function pageSettings() {
       const word = { on: "On in this browser", off: "Off in this browser", denied: "Blocked by this browser", default: "Not allowed yet in this browser", none: "This browser can't show them" }[state];
       return [h("div", { class: "set-row" }, h("div", { class: "set-label" }, h("span", { class: "set-name", textContent: "System notifications" }), h("span", { class: "set-help", textContent: word })),
         h("div", { class: "set-control" }, state === "none" ? null : h("button", { type: "button", class: "btn", "data-key": "notify-browser", textContent: state === "on" ? "Turn off here" : state === "denied" ? "How to allow" : "Turn on here", onclick: async () => { await toggleNotify(); draw(true); } }))),
-        schemaRows("notifications")];
+        schemaRows("notifications"), window.hubPush && pref("feature_iphone", false) === true ? hubPush.section() : null];  // On your iPhone (ui/push.js), Settings › Features › iPhone app
     },
     sessions: () => [schemaRows("sessions"), h("div", { class: "set-row" }, h("div", { class: "set-label" }, h("span", { class: "set-name", textContent: "Projects' own choices" }),
       h("span", { class: "set-help", textContent: `${S.projects.filter((p) => p.start).length} of ${S.projects.length} projects keep the choice their last session started with.` })),

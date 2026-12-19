@@ -5,12 +5,14 @@ Binds to loopback. Two ways in, chosen by the config:
 - "login": reached only through Tailscale Serve, which sets Tailscale-User-Login; every request must carry that login.
 - "key" (no "login"): this Mac only; the browser opens /?key=<key> once and from then on carries it in a cookie.
 Every request must carry the app's Host; writes and terminals must also carry the app's Origin.
+The iPhone app comes in through /api/app/v1/<rest>, an alias of /api/<rest> with an admission of its own (hub_app.py).
 """
-import asyncio, atexit, base64, errno, fcntl, gzip, hashlib, hmac, json, mimetypes, os, re, resource, signal, stat, struct, subprocess, sys, termios, time
+import asyncio, atexit, base64, contextvars, errno, fcntl, gzip, hashlib, hmac, json, mimetypes, os, re, resource, signal, stat, struct, subprocess, sys, termios, time
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
 import hub_access
+import hub_app
 import hub_artifacts as artifacts
 import hub_base as base
 import hub_advise
@@ -28,6 +30,7 @@ import hub_templates
 import hub_preview as preview
 import hub_roles
 import hub_settings
+import hub_notify
 import hub_push
 import hub_status
 import hub_sync
@@ -211,6 +214,8 @@ def route(method, parts, query, body):
         return hub_templates.route(method, parts[2:], query, body)
     if parts[:2] == ["api", "browser"]:  # the built-in browser and device preview (hub_browser.py); a 404 while both are off
         return browser.route(method, parts[2:], query)
+    if parts[:2] == ["api", "push"]:  # notices to the iPhone app (hub_notify.py): the app's own push/*, and Settings' list
+        return hub_notify.route(method, parts[2:], query, body, base.CALLER.get())
     if method == "GET":
         if parts == ["api", "state"]:
             return {**cached_state(one("bg") == "1"), "reads": hub.reads_of(), "triggers": hub_terminal.hits(), "access": hub_access.summary()}  # read marks are one small file, so a mark made a moment ago shows at once
@@ -592,12 +597,26 @@ async def handle(reader, writer):
             return await let_in(writer)
         if not identified(headers):
             return await respond(writer, "403 Forbidden", {"error": "Not yours."})
+        # The iPhone app (hub_app.py): after identified(), before every guard that reads `parts`. Its own admission (no
+        # Origin, no Sec-Fetch-*, no Cookie, a paired app's bearer); then the canonical path, the app's device and the
+        # caller, through the same guards and handlers as /api. `app` stays None for every browser request.
+        app = None
+        if hub_app.is_app(parts):
+            app_device, refusal = await asyncio.get_event_loop().run_in_executor(None, hub_app.admit, method, parts, headers)
+            if refusal:
+                return await respond(writer, refusal[0], refusal[1])
+            parts, app = hub_app.canonical(parts), {"kind": "app", "device": app_device}
+            base.CALLER.set(app)
+            if method == "GET" and parts == ["api", "hello"]:
+                return await respond(writer, "200 OK", await asyncio.get_event_loop().run_in_executor(None, hub_app.hello, app_device))
         if parts[:1] == ["api"] and not artifacts.raw_route(parts) and (headers.get("origin") == "null" or headers.get("sec-fetch-site") in ("cross-site", "same-site")):
             return await respond(writer, "403 Forbidden", {"error": "Wrong origin."})  # a sandboxed page (an HTML artifact) or another site: never the API
         if parts[:1] in (["api"], ["ws"]) and browser.refuses(headers) and not (artifacts.raw_route(parts) and headers.get("origin", "") not in browser.ORIGINS):  # an artifact's own pictures load from a sandboxed page
             return await respond(writer, "403 Forbidden", {"error": "Wrong origin."})  # a page from the preview listener never reaches the API
         upgrade = headers.get("upgrade", "").lower() == "websocket"
-        if upgrade or method != "GET":
+        if app and upgrade:  # no terminal in the app
+            return await respond(writer, "404 Not Found", {"error": "Not found"})
+        if (upgrade or method != "GET") and not app:  # on the alias, hub_app.admit stands in for it
             if not same_origin(headers):
                 return await respond(writer, "403 Forbidden", {"error": "Wrong origin."})
         if upgrade:
@@ -606,16 +625,22 @@ async def handle(reader, writer):
                 return await terminal(reader, writer, headers, parts[2], query, watch)
             return await respond(writer, "404 Not Found", {"error": "Not found"})
         if method == "GET" and parts == ["api", "stream"]:
-            return await hub_push.stream(reader, writer, SECURITY, query.get("bg") == ["1"])
+            return await hub_push.stream(reader, writer, SECURITY, query.get("bg") == ["1"], device=app["device"]["id"] if app and app["device"] else None)
         if parts[:1] != ["api"]:
             if method != "GET":
                 return await respond(writer, "405 Method Not Allowed", {"error": "No."})
             return await serve_static(writer, url.path, headers)
         # Paired devices (hub_access.py): with the protection on, a change comes only from a paired browser.
         loop = asyncio.get_event_loop()
-        device, renew, refusal = await loop.run_in_executor(None, hub_access.gate, method, parts, headers)  # off the loop: a pairing may hold its lock a moment
+        device, renew, refusal = await loop.run_in_executor(None, hub_access.gate, method, parts, headers, bool(app))  # off the loop: a pairing may hold its lock a moment
         if refusal:
             return await respond(writer, "403 Forbidden", refusal)
+        if app and app["device"] and not device:  # removed between its admission and here
+            return await respond(writer, "401 Unauthorized", dict(hub_app.REMOVED))
+        if app:
+            refusal = hub_app.refuses(method, parts)  # the app's rules a path decides (api.md §2.6)
+            if refusal:
+                return await respond(writer, refusal[0], refusal[1])
         if parts[:2] == ["api", "preview"] and headers.get("sec-fetch-site", "same-origin") not in ("same-origin", "none"):
             return await respond(writer, "403 Forbidden", {"error": "Wrong origin."})  # another site in the browser can't make the hub fetch for it
         loop = asyncio.get_event_loop()
@@ -666,15 +691,21 @@ async def handle(reader, writer):
             refusal = await loop.run_in_executor(None, hub_access.refuses_setting, body, device)
             if refusal:
                 return await respond(writer, "403 Forbidden", refusal)
+        if app:
+            app["confirm"] = body.get("confirm") == hub_app.CONFIRM  # the person's yes, for wherever a start decides its mode (hub_app.confirm_skip)
+            refusal = await loop.run_in_executor(None, hub_app.refuses, method, parts, body)  # and those its body decides: Skip permissions (D37)
+            if refusal:
+                return await respond(writer, refusal[0], refusal[1])
         try:
             if parts[:2] == ["api", "access"]:  # paired devices: these see the request's cookie and may set one
-                result, cookie_line = await loop.run_in_executor(None, hub_access.route, method, parts[2:], query, body, headers, device)
+                result, cookie_line = await loop.run_in_executor(None, hub_access.route, method, parts[2:], query, body, headers, device, bool(app))
                 if result is None:
                     return await respond(writer, "404 Not Found", {"error": "Not found"})
                 if method != "GET":
                     hub_push.kick(write=True)
                 return await respond(writer, "200 OK", result, extra=renew + cookie_line)
-            result = await asyncio.get_event_loop().run_in_executor(None, route, method, parts, query, body)
+            # The caller (base.CALLER) goes with it into the executor's thread: run_in_executor doesn't carry the context.
+            result = await asyncio.get_event_loop().run_in_executor(None, contextvars.copy_context().run, route, method, parts, query, body)
             if parts == ["api", "settings"] and isinstance(result, dict):
                 result = {**result, "paired_devices": await loop.run_in_executor(None, hub_access.mine, device)}  # this browser's own: on, paired, any
             if method != "GET" and parts not in (["api", "reads"], ["api", "terminal", "test"]):  # a read mark isn't in the cached state: it is read fresh each poll; trying a pattern changes nothing

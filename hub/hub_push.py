@@ -11,6 +11,10 @@ from the loop's state while it is fresh.
 Nobody watching (no stream open, no poll lately), the loop does nothing. Only hidden pages watching (a tab in the
 background: its stream and polls say `bg=1`), it keeps a slow lane: a hook's write still shows within a couple of seconds,
 but a printing pane recomputes every QUIET_BG seconds at most and the projects every PROJECTS_BG.
+
+A stream the iPhone app opened (through /api/app/v1, hub_app.py) knows its device: on every ping it checks the device
+is still paired, and a removal (hub_access.on_removed) tells it at once; either way it gets `event: bye` {why:
+"removed"} and is closed.
 """
 import asyncio, json, os, sys, threading, time
 
@@ -35,6 +39,11 @@ PROBE_BG, QUIET_BG, REFRESH_BG, PROJECTS_BG = 2.0, 10.0, 20.0, 60.0
 # A recompute costs more with many agents (each one's files are read): what only redraws (a spinner, a hook's tick) waits
 # DUTY times as long as the last recompute took, so the loop stays near 1/(DUTY+1) of a core however busy the sessions are.
 DUTY = 6
+# The phone's lane, while only a registered iPhone watches (no page open, no poll): a hook's or Claude's own status write
+# and a pane's output still count as in the slow lane, but the look-again-anyway and the projects come only every 5
+# minutes, as nothing on a phone's notices needs them (measured: 12 idle lab sessions cost 6% of a core at 20 s, 1.65%
+# at 300 s over 10 minutes, children included; tests/notify_cost_check.py).
+REFRESH_PHONE = PROJECTS_PHONE = 300.0
 
 _wake, _loop = None, None  # an asyncio.Event set by kick(), and the server's event loop
 _lock = threading.Lock()
@@ -203,10 +212,33 @@ def _publish(state: dict, gen: int):
             full = full or _event("full", {"seq": _seq, "state": state})
             stream["synced"] = True
             _send(stream, full)
+    try:  # notices for the iPhone (hub_notify.py): it compares and queues; Apple is the sender thread's
+        import hub_notify
+        hub_notify.observe(state)
+    except Exception as error:
+        print(f"error: notices: {type(error).__name__}: {error}", file=sys.stderr, flush=True)
+
+
+def _phone() -> bool:
+    """A registered iPhone with notices on counts as a hidden page: the slow lane runs for it (hub_notify.py)."""
+    try:
+        import hub_notify
+        return hub_notify.listening()
+    except Exception:
+        return False
 
 
 def watched() -> bool:
-    return bool(_streams) or time.monotonic() - _polled < WATCHED
+    return bool(_streams) or time.monotonic() - _polled < WATCHED or _phone()
+
+
+def _notice_due():
+    """Seconds until a held notice is due (hub_notify), or None."""
+    try:
+        import hub_notify
+        return hub_notify.due_in()
+    except Exception:
+        return None
 
 
 def in_view() -> bool:
@@ -259,7 +291,12 @@ async def _run():
     while True:
         near = in_view()
         probe, quiet, refresh, projects = (PROBE, QUIET, REFRESH, PROJECTS) if near else (PROBE_BG, QUIET_BG, REFRESH_BG, PROJECTS_BG)
+        if not near and not _streams and time.monotonic() - _polled >= WATCHED:  # nobody but a registered phone, if anyone
+            refresh, projects = REFRESH_PHONE, PROJECTS_PHONE
         quiet = max(quiet, DUTY * cost)
+        due = _notice_due()
+        if due is not None:
+            probe = min(probe, max(0.05, due + 0.02))  # a notice held for its 2 s, or a Live Activity update held for its 15 s, is looked at again then
         try:
             await asyncio.wait_for(_wake.wait(), probe)
         except asyncio.TimeoutError:
@@ -284,7 +321,8 @@ async def _run():
             files = marks is None or (now[1][:2] != marks[1][:2] and since > DUTY * cost)  # a hook or the hub wrote: a state may have changed
             # Claude's status files are every Claude's on this Mac, the hub's or not, so they count as a busy pane does.
             screens = marks is not None and (now[0] != marks[0] or now[3] or now[1][2] != marks[1][2]) and (since > quiet or (now[2] and near))
-            if not ((woken and (near or any(not s["synced"] for s in _streams))) or write or files or screens or since > refresh):
+            due = _notice_due()
+            if not ((woken and (near or any(not s["synced"] for s in _streams))) or write or files or screens or since > refresh or (due is not None and due <= 0)):
                 continue
             marks = now
             state, gen, cost = await loop.run_in_executor(None, _timed_sessions)
@@ -295,25 +333,53 @@ async def _run():
             await asyncio.sleep(1)
 
 
+BYE = object()  # put on an app stream's queue when its device is removed: `bye`, then the stream ends
+
+
+def _removed(ids, undone):
+    """hub_access.on_removed, in a request's thread: every open stream of a removed device is told to go."""
+    if undone or _loop is None:
+        return
+    for stream in list(_streams):
+        if stream.get("device") in ids:
+            _loop.call_soon_threadsafe(stream["queue"].put_nowait, BYE)
+
+
+def _still_paired(did) -> bool:
+    import hub_access
+    try:
+        return hub_access.paired(did)
+    except Exception as error:  # a file that can't be read never ends a stream
+        print(f"error: paired devices: {type(error).__name__}", flush=True)
+        return True
+
+
 def start():
     """Called once from the server's main(): the loop, and the screen cache in front of hub.pane_of."""
     global _wake, _loop
+    import hub_access
     _loop = asyncio.get_event_loop()
     _wake = asyncio.Event()
     hub.pane_of = _pane
     status.processes, status.commands_of = _cached_ps("processes"), _cached_ps("commands_of")
+    if _removed not in hub_access.on_removed:
+        hub_access.on_removed.append(_removed)
+    import hub_notify
+    hub_notify.start()
+    hub_notify.app_open = lambda did: any(s.get("device") == did and not s.get("bg") for s in list(_streams))
     return asyncio.ensure_future(_run())
 
 
-async def stream(reader, writer, security: str, bg: bool = False):
-    """GET /api/stream: the whole state once, then what changes, as Server-Sent Events, until the page goes."""
+async def stream(reader, writer, security: str, bg: bool = False, device: str = None):
+    """GET /api/stream: the whole state once, then what changes, as Server-Sent Events, until the page goes.
+    `device`: the app device's id, for a stream through /api/app/v1 (None for a browser's)."""
     if len(_streams) >= STREAMS:
         writer.write(f"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n{security}\r\n".encode())
         await writer.drain()
         return
     writer.write(f"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\nX-Accel-Buffering: no\r\n{security}\r\n".encode())
     writer.write(b"retry: 2000\n\n")  # how long the browser waits before it reconnects on its own
-    me = {"queue": asyncio.Queue(), "synced": False, "behind": False, "bg": bg}
+    me = {"queue": asyncio.Queue(), "synced": False, "behind": False, "bg": bg, "device": device}
     with _lock:
         ready = _latest is not None and _latest_gen == _writes and time.monotonic() - _latest_at < (REFRESH_BG if bg and not in_view() else REFRESH)
     if ready and _seq:
@@ -322,8 +388,14 @@ async def stream(reader, writer, security: str, bg: bool = False):
     _streams.append(me)
     kick()
     gone = asyncio.ensure_future(reader.read(1))  # a page sends nothing on this connection: anything at all, or its end, means it has gone
+    loop = asyncio.get_event_loop()
+    checked = time.monotonic()
     try:
         await writer.drain()
+        if device and not await loop.run_in_executor(None, _still_paired, device):  # removed between its admission and now: not one state
+            writer.write(_event("bye", {"why": "removed"}))
+            await asyncio.wait_for(writer.drain(), PING * 2)
+            return
         while not gone.done():
             getting = asyncio.ensure_future(me["queue"].get())
             done, _ = await asyncio.wait([getting, gone], timeout=PING, return_when=asyncio.FIRST_COMPLETED)
@@ -334,7 +406,15 @@ async def stream(reader, writer, security: str, bg: bool = False):
                 message = _event("ping", {"seq": _seq})
             else:
                 message = getting.result()
+            if device and message is not BYE and time.monotonic() - checked >= PING:  # every PING seconds, however busy the feed
+                checked = time.monotonic()
+                if not await loop.run_in_executor(None, _still_paired, device):
+                    message = BYE
             if message is None:  # fell too far behind
+                break
+            if message is BYE:  # its device was removed
+                writer.write(_event("bye", {"why": "removed"}))
+                await asyncio.wait_for(writer.drain(), PING * 2)
                 break
             writer.write(message)
             await asyncio.wait_for(writer.drain(), PING * 2)  # a page that stops reading is gone too

@@ -2550,6 +2550,116 @@ growing wait and its year's bound, the terminal's socket, a dev server behind th
 in the page on a lab (`--seed none` or `--seed paired` leaves a gallery; `--clear`), with the shared checks of
 `tests/browser_kit.py` at every width and in both themes.
 
+### The iPhone app
+
+The app (its own repo; the contract is `docs/design/ios/api.md`) talks to the hub through **`/api/app/v1/<rest>`**, an
+alias of `/api/<rest>`: the same guards and the same handlers, on the canonical path. It works only behind Tailscale
+Serve with the phone's Tailscale signed in as the owner: `identified()` runs first for the alias as for everything.
+Then `hub_app.admit` refuses any `Origin` (the hub's own and `null` too), any `Sec-Fetch-*` and any `Cookie` with 403
+`{"error": "Wrong origin.", "app": "origin"}`, which shuts out every page in every browser, the hub's own and a
+sandboxed artifact included; and every route but `hello` and the pairing's start, finish, cancel, poll and a
+removal's Undo needs `Authorization: Bearer <id>.<secret>` (none: 401 `unpaired`; anything that doesn't fit: 401
+`removed`; past 20 of those in a minute, 429 for a minute while a valid bearer still gets in, and a removed phone's
+bearer still gets 401 `removed`). On the alias these
+stand in for the write's Origin check; on `/api` nothing changed.
+
+- **The token** is a paired device of kind `app`, made by the same pairing as a browser (the Mac's dialog says to
+  type the code into the Context Hub app on that iPhone). `POST /api/app/v1/access/pair/finish {…, "as": "app"}`
+  answers with the credential once, as `token`, and sets no cookie; over `/api` the field means nothing and a browser
+  gets its cookie. The hub keeps only the salted hash, as for a browser; the secret is never written anywhere.
+  A browser's cookie is matched against browser devices only and a bearer against app devices only, so neither
+  works as the other. Settings › Access lists the app as "iPhone app" under its name.
+- **Its rights** are a paired browser's, so it passes "Changes only from paired devices", minus a few rules
+  (`hub_app.refuses`, 403 with `desk: true`): no terminal, no shell, no WebSocket (404), no change to roles (they are read-only), no sync
+  setup, join, recover or rotate, nothing that opens on the Mac. **Skip permissions** from the app needs
+  `"confirm": "skip-permissions"` in the request, on the mode the start would resolve to (the given one, else the
+  hub's default; a hub-wide session always skips permissions, so it needs it too): without it, 409 `{"confirm":
+  "skip-permissions"}`. That rule sits where the mode is decided (`hub_app.confirm_skip`, called by
+  `hub_data.start_sessions` and `resume_session` and by `hub_catcher.start`), so every route that starts or resumes a
+  session with permissions skipped needs it: a dream's apply and waiting session, a pull request's new session, a
+  resume or `lost/resume` of a session saved in Skip permissions, the Dream Catcher. The app can't make it the default (`PUT settings {"default_mode": "bypassPermissions"}` is
+  409). A start, resume or mode change that passes writes "Skip permissions, from “<device>”" to the action log
+  (`person-actions.jsonl`). Browsers need no confirm, as before.
+- **A removal** (Paired devices, on any paired device) takes effect at the next request (401 `removed`); an open
+  stream of that device gets `event: bye` `{"why": "removed"}` and is closed at once; a stream checks again right after
+  it registers and every 10 seconds, however busy its feed.
+  Undo within 10 seconds brings the same token back. `hub_access.on_removed` is where the push sender listens too.
+- **An older hub** reading a `devices.json` with app devices keeps them as browser devices, so on that hub an app's
+  secret would work as a cookie. The owner runs one hub; noted, not guarded.
+- The preview listener drops a bearer in the token's shape, as it drops the hub's cookies.
+- **What the app reads that the page doesn't need** (all additive; the page ignores it). The record: each item's `id`
+  (`<line>.<block>` of the transcript entry it starts at, so it stays as the transcript grows), each step's `n` (its
+  place in its run, from 1) and, for Edit, Write, MultiEdit and NotebookEdit, its `path`; each file and pasted picture
+  in `media` has its `size` in bytes, and a pasted JPEG whose pixel size is past its first 64 KB is read whole for it.
+  `GET /api/sessions/<id>/info` gives a video's `duration`, `width`, `height` (from its MP4/MOV boxes, else Spotlight's
+  `mdls`) and `poster`, a recording's `duration`, a PDF's `pages` (its page tree, also inside compressed object
+  streams). `/thumb` of a video is its poster frame: Quick Look's thumbnail (`/usr/bin/qlmanage -t`, which works from
+  the hub's launchd job too) made a JPEG with `sips` and cached with the other thumbnails. qlmanage waits for ever on a
+  file it can't read, so an MP4 or MOV goes to it only when its boxes show a video track, a WebM only when it starts
+  as one, each with an 8-second deadline, and a video that gave no frame is not tried again for a day. Anything but a
+  picture, a PDF or a video is still "That file isn't an image." `GET /api/projects/progress` adds `plan` (the
+  create's lines, `create_plan`, in the page's words: `newproject_check` compares them with the page's list), `done`,
+  and `last`: how the last create ended (made, or the refusal in the hub's words with what came with it, its plan and
+  how far it got), kept ten minutes for a phone that lost the long `POST /api/projects` answer. Uploads are as the page
+  makes them (the file, then its path in the message): no change.
+
+**Notices and the Live Activity on the iPhone** (`hub_apns.py`, `hub_notify.py`; api.md §8). The hub sends them
+itself, from this Mac straight to Apple, as `~/projects/dashboard/bin/push.py` does: an ES256 provider token signed by
+`/usr/bin/openssl` with the APNs key, and `curl --http2` with the address, headers and body on stdin (so `ps` shows
+none of them). The hub never opens the key and never writes `config.json`.
+
+*Owner steps, once.* Keep the APNs key (the `.p8` file from the Apple Developer account) where it already lives, outside
+any repo, store or the hub's folder, readable by you only (`chmod 600`). Then add this block to
+`~/.config/agent-hub/config.json`, with the key's own 10-character id and its full path:
+
+```json
+"apns": {
+  "team": "K473AV4NLD",
+  "key_id": "<the key's 10-character id>",
+  "key": "/full/path/to/AuthKey_<key id>.p8",
+  "topic": "com.christianalmurr.contexthub"
+}
+```
+
+(or `"sign": ["/full/path/to/a/command", …]` in place of `"key"`: a command that reads the token's signing input on
+stdin and writes the DER signature on stdout, for a key kept in the Keychain). Run `python3 hub/server.py --check`: it
+says what is wrong with the block (a field missing, the key not there, readable by others, inside a repo) and never
+prints anything from the key. Restart the hub. Settings › Notifications & sound › On your iPhone then says "Ready",
+and "Send a test notice" sends one passive notice to each phone that turned notices on.
+
+- **Who gets them**: an iPhone paired as the app (Settings › Access › An iPhone) that registered its token
+  (`POST push/register`). The registry is `<state>/push/devices.json` (0600 in a 0700 folder no session may write); the
+  sender checks at send time that the device is still paired. A removal stops everything for it at once, ends its
+  Live Activity and drops its registration once the 10-second undo has passed.
+- **What becomes a notice** (§8.3): a session that needs you (held 2 s, so a flapping state sends nothing), an error, a
+  finish (off by default), the Dream Catcher with something waiting, a pull request that waits for you; one alert per
+  session per 20 s unless the kind changes, nothing from Settings' Quiet projects, everything quiet inside the phone's
+  quiet hours; withdrawn when the session moves on or is marked read.
+- **What Apple carries**: the project's name and the kind, never what Claude or you wrote. The phone fetches the words
+  over Tailscale (`GET push/notice/<ref>`, its own device, for an hour). The Live Activity carries the session's name and
+  what it waits on (D38) while "Show names and questions in the Live Activity" is on, its default.
+- **Cost**: a phone that registered counts as a hidden page, so the state loop keeps its slow lane; with only the
+  phone watching it looks again anyway and refreshes the projects every 5 minutes, and still reacts within a couple of
+  seconds to a hook, a status file or a pane's output. `tests/notify_cost_check.py` measures it.
+- **Record**: `<state>/push/sent.jsonl` (when, device, kind, session, status, Apple's reason, the token's first 8
+  characters; never a title, a body, the token or a key path), trimmed past 2000 lines.
+- **Stand-ins**: `HUB_PUSH_DRY=1` runs the whole path and writes `<state>/push/dry.jsonl`; `HUB_APNS_URL` sends to a
+  loopback stand-in, on a second instance only. `tests/apns_check.py` and `tests/notify_check.py` run offline.
+- **Pair an iPhone** (Settings › Access): a paired browser shows the code with a QR of
+  `contexthub://pair?hub=<origin>&code=<code>&until=<time>` (`hub_qr.py`, a stdlib encoder) and the address in words;
+  a browser that isn't paired shows the hub's address only (`GET /api/access/qr`), and the app asks the Mac for the
+  code. A hub reached on this Mac only (a `"key"`, no `"login"`) offers no button: the app reaches only an
+  `https://….ts.net` hub.
+- **Settings › Features › iPhone app** (`feature_iphone`, off by default, as the app is private for now) shows the
+  An iPhone row and the On your iPhone block; off, the web looks as before. It gates the web only: the app's routes,
+  pairing and notices keep working either way.
+
+`tests/app_check.py` replays a fixed list of browser requests against a lab on `main` 3d1da8c and one on this tree
+(identical status and refusal bodies), then checks the alias through `tests/serve_standin.py` (a stand-in for
+Tailscale Serve: it drops any `Tailscale-User-*` a client sends, sets the lab's login and Host, and passes the rest on
+unbuffered). `tests/app_contract_check.py` calls every route of api.md §4 through the alias on made-up sessions and
+checks the fields the app reads; `--write` saves the answers and the stream as the app's fixtures.
+
 **Repos the hub never runs git or jj in.** `NO_VCS` in `hub_base.py` is the config's `"no_vcs"` list: repos that
 aren't only yours, such as a partner's repo where the kit's files stay untracked on purpose, or a shared company
 monorepo (each a path from the home folder, or a whole path). Every git call the hub makes goes through `run` in `hub_base.py` or `git` in `hub_diff.py`, and both refuse

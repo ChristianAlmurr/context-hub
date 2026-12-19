@@ -91,6 +91,23 @@ try:
     (hub.RECORDS / sid / "transcript.jsonl").write_text("\n".join(json.dumps(line) for line in lines) + "\n")
     last = [i for i in hub.session_record(sid)["items"] if i["kind"] == "ask"][-1]
     check("once answered, the open question carries its answer", last.get("answers") == ["Yes"], last)
+
+    # ── where each turn is: ids that stay, steps by number, the file a step changed ──
+    hub._record_cache.clear()
+    first = hub.session_record(sid)["items"]
+    check("every turn has an id, <line>.<block> of where it starts", [i.get("id") for i in first] == ["0.0", "1.0", "3.0", "5.0", "7.0", "9.0", "11.0", "12.0"], [i.get("id") for i in first])
+    check("the ids are the same on a second read", [i["id"] for i in hub.session_record(sid)["items"]] == [i["id"] for i in first])
+    lines += [said("user", 0, {"type": "text", "text": "Now write it down"}),
+              said("assistant", 0, {"type": "text", "text": "Writing."}, use("w1", "Write", {"file_path": str(folder / "notes.md"), "content": "x"}), use("e1", "Edit", {"file_path": str(folder / "notes.md"), "old_string": "x", "new_string": "y"}),
+                   use("g1", "Grep", {"pattern": "y"}), use("m1", "MultiEdit", {"file_path": str(folder / "app.py"), "edits": []}), use("n1", "NotebookEdit", {"notebook_path": str(folder / "a.ipynb"), "new_source": ""}))]
+    (hub.RECORDS / sid / "transcript.jsonl").write_text("\n".join(json.dumps(line) for line in lines) + "\n")
+    grown = hub.session_record(sid)["items"]
+    check("old turns keep their ids after the transcript grows", [i["id"] for i in grown[:len(first)]] == [i["id"] for i in first], [i["id"] for i in grown])
+    check("a turn later in an entry has that block's number", [i["id"] for i in grown[len(first):]] == [f"{len(lines) - 2}.0", f"{len(lines) - 1}.0", f"{len(lines) - 1}.1"], [i["id"] for i in grown[len(first):]])
+    steps = grown[-1]["steps"]
+    check("each step has its number in its run, from 1", [step.get("n") for step in steps] == [1, 2, 3, 4, 5], steps)
+    check("a step that wrote or edited one file names it; others don't", [step.get("path") for step in steps] == [str(folder / "notes.md"), str(folder / "notes.md"), None, str(folder / "app.py"), str(folder / "a.ipynb")], steps)
+    check("a step keeps no tool call id", not any("id" in step for item in grown for step in item.get("steps", [])))
 finally:
     shutil.rmtree(folder, ignore_errors=True)
     shutil.rmtree(hub.RECORDS / sid, ignore_errors=True)

@@ -80,6 +80,10 @@ def prepare():
     roles_deny += [rule for path in dict.fromkeys((str(STATE), os.path.realpath(STATE))) for rule in (
         f"Read(/{path}/roles-key)", f"Edit(/{path}/roles-key)", f"Edit(/{path}/roles-ledger.json)",
         f"Read(/{path}/orch-key)", f"Edit(/{path}/orch-key)", f"Edit(/{path}/orch-ledger/**)", f"Edit(/{path}/access/**)")]  # access: paired devices
+    # Push to the iPhone (hub_apns.py): its registry is the hub's, and the APNs key the config names is never read by a session.
+    roles_deny += [f"Edit(/{path}/push/**)" for path in dict.fromkeys((str(STATE), os.path.realpath(STATE)))]
+    import hub_apns
+    roles_deny += [rule for key in hub_apns.key_paths() for rule in (f"Read(/{key})", f"Edit(/{key})")]
     titles["permissions"]["deny"] = roles_deny
     text = json.dumps({**titles, **tree, "hooks": {name: hook for name in names}})
     if not HOOKS.exists() or HOOKS.read_text() != text:  # running sessions read this file, so it is never seen half written
@@ -325,11 +329,50 @@ def slug_of(text: str) -> str:
 
 
 _creating = threading.Lock()  # one New project at a time: two presses of the same name must not both make it
-_step = {"name": "", "step": ""}  # how far the create that runs now has got, for the page: folder, memory, commit
+_step = {"name": "", "step": "", "plan": []}  # how far the create that runs now has got, for the page: folder, memory, commit
+_last = {}  # how the last create ended, kept LAST_FOR seconds: a phone that lost the long POST's answer still learns it
+LAST_FOR = 600
+STEP_ORDER = ("folder", "memory", "commit")
+
+
+def create_plan(name: str, chosen: list) -> list:
+    """What a create of `name` in the folders `chosen` will do, line by line, each with the step of the progress it is
+    part of: the page's own list (ui/app.js pageNew, steps()) for the parts the hub does, in the same words, so a
+    phone that shows it says what the desk says. The lines the page adds after these (Steering, principles, the map)
+    are the page's own saves, made after the create: the hub never knows of them."""
+    root, stores_at = pasteable(PROJECTS), pasteable(STORES)
+    at = f"{root}/{name}"
+    there = not chosen and (PROJECTS / name).exists()
+    fresh = not chosen and not there
+    plain = [f for f in chosen if (PROJECTS / f).is_dir() and not (PROJECTS / f / ".git").exists()]
+    lines = [("folder", f"Use {', '.join(chosen)}, where {'they are' if len(chosen) > 1 else 'it is'}" if chosen else
+              f"Use {at}, which is already there, if you say so" if there else f"Make the folder {at}, a new git repository")]
+    if plain:
+        lines.append(("folder", f"Make {', '.join(plain)} a git repository. Your files stay, uncommitted"))
+    lines.append(("memory", f"Make its memory, {stores_at}/{name}{', and start a dream by itself when one is due, which uses your Claude plan' if kit.SCHEDULES else ''}"))
+    if fresh:
+        lines.append(("commit", "Add the memory kit to the folder: CLAUDE.md, scripts/ and .claude/, and commit it"))
+    else:
+        lines.append(("memory", f"Add the memory kit to {'each folder' if len(chosen) > 1 else 'the folder'}: scripts/, .claude/, a link named memory, and a git hook that gives new worktrees that link"))
+        lines.append(("memory", "Add a section to CLAUDE.md and entries to .claude/settings.json. What is there stays, and you commit it"))
+    return [{"key": key, "text": text} for key, text in lines]
 
 
 def create_progress() -> dict:
-    return dict(_step)
+    """GET /api/projects/progress: the create that runs now (`name`, its `step`, its `plan` and the steps `done`), and
+    `last`, how the one before ended (its outcome, or the refusal in the hub's words with what came with it), for
+    LAST_FOR seconds. The page asks it every 250 ms while its own create runs and reads only name and step."""
+    now = dict(_step, plan=list(_step["plan"]))
+    step = now["step"]
+    now["done"] = list(STEP_ORDER[:STEP_ORDER.index(step)]) if step in STEP_ORDER else []
+    last = dict(_last)
+    now["last"] = last if last and time.time() - last.get("at", 0) < LAST_FOR else None
+    return now
+
+
+def _create_ended(name: str, display: str, plan: list, done: list, **outcome):
+    _last.clear()
+    _last.update({"name": name, "display": display, "at": time.time(), "plan": plan, "done": done, **outcome})
 
 
 def create_project(body: dict):
@@ -345,12 +388,22 @@ def create_project(body: dict):
     name = slug_of(display)
     if not NAME.match(name):
         raise Refused("Use at least one letter or number.")
+    chosen = [str(f) for f in body.get("folders", [])]
     with _creating:
+        plan = create_plan(name, chosen)
         try:
-            _step.update(name=name, step="folder")
-            return _create(name, display, [str(f) for f in body.get("folders", [])], body.get("use_existing") is True)
+            _step.update(name=name, step="folder", plan=plan)
+            made = _create(name, display, chosen, body.get("use_existing") is True)
+        except Refused as refused:
+            _create_ended(name, display, plan, create_progress()["done"], ok=False, error=str(refused), **refused.more)
+            raise
+        except Exception:
+            _create_ended(name, display, plan, create_progress()["done"], ok=False, error="Something went wrong.")
+            raise
         finally:
-            _step.update(name="", step="")
+            _step.update(name="", step="", plan=[])
+        _create_ended(name, display, plan, [key for key in STEP_ORDER if any(line["key"] == key for line in plan)], ok=True, fresh=made.get("fresh"))
+        return made
 
 
 def _create(name: str, display: str, chosen: list, use_existing: bool):
@@ -1551,6 +1604,9 @@ def start_sessions(body: dict, ask=False) -> dict:
             raise Refused("The orchestrator is switched off in Settings › Features.")
         if hubwide or kind != "claude" or agent or len(tasks) != 1:
             raise Refused("An orchestrator is one Claude session in a project, without Run as.")
+    if kind == "claude" and (mode == "bypassPermissions" or hubwide):
+        import hub_app
+        hub_app.confirm_skip()  # from the iPhone app, whatever route started it: only with the person's yes (D37)
     made, missing = [], []
     for index, task in enumerate(tasks):
         sid = secrets.token_hex(4)
@@ -1591,6 +1647,9 @@ def start_sessions(body: dict, ask=False) -> dict:
                                                        **({"orch": True} if orch else {}), **({"role": started["role"]} if run_as else {}), **({"prs_ask": ask if isinstance(ask, str) else True} if ask and kind == "claude" else {}),
                                                        **({"tree": {**origin, "branch": f"hub/{Path(folder).name}", **({"placed": True} if Path(folder).parent != Path(repo) / ".claude" / "worktrees" else {})}} if isolate else {})}))
         made.append(sid)
+    if made and kind == "claude" and (mode == "bypassPermissions" or hubwide):  # from the iPhone app: who chose it, in the action log
+        import hub_app
+        hub_app.note_skip(project)
     return {"ids": made, **({"missing": missing, "outside": outside, "dropped": started.get("dropped") or []} if orch else {}), **({"missing": missing, "role": started["role"]} if run_as else {})}
 
 
@@ -2289,6 +2348,10 @@ def resume_session(sid: str, ask=False):
         if (RECORDS / sid / "transcript" / "subagents").is_dir():
             shutil.copytree(RECORDS / sid / "transcript" / "subagents", home.with_suffix("") / "subagents", dirs_exist_ok=True)
     hubwide, catching = meta.get("project") == HUB_PROJECT, bool(meta.get("catcher"))
+    skips = resume_skips(meta)
+    if skips:
+        import hub_app
+        hub_app.confirm_skip()  # from the iPhone app: a session saved in Skip permissions resumes in it, so it needs the yes too (D37)
     name = claude_name(meta.get("project", ""), meta["title"])
     code = meta.get("code") is True  # Claude refuses to resume a Code Mode session without it
     import hub_orch
@@ -2308,7 +2371,16 @@ def resume_session(sid: str, ask=False):
     if result.returncode != 0:
         raise Refused("The session didn't start: " + result.stderr.strip()[:200])
     update_meta(sid, lambda m: (m.pop("closed", None), m.pop("closing", None), m.update(resumed=time.time(), **({"prs_ask": ask if isinstance(ask, str) else True} if ask and not hubwide and not catching else {}))))
+    if skips:
+        import hub_app
+        hub_app.note_skip(meta.get("project", ""))
     return {"ok": True}
+
+
+def resume_skips(meta: dict) -> bool:
+    """Whether a resume runs with permissions skipped: a hub-wide session or the Dream Catcher always does, any other in
+    the mode it was saved in."""
+    return meta.get("kind") == "claude" and (meta.get("project") == HUB_PROJECT or bool(meta.get("catcher")) or meta.get("mode") == "bypassPermissions")
 
 
 PASTED = re.compile(r"</?pasted_content[^>]*>")
@@ -2322,18 +2394,26 @@ def _text_of(content) -> str:
 
 
 _record_cache = {}
+EDITS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}  # the steps that change one file, named in the record's step as its `path`
 IMAGE_MARK = re.compile(r"\s*\[Image #\d+\]")  # how Claude Code marks a pasted picture in the words; the picture itself is shown
 
 
 def _base64_image(source) -> dict:
-    """A picture carried in the record itself, as a blob reference's facts: its pixel size, read from its first bytes."""
+    """A picture carried in the record itself, as a blob reference's facts: its pixel size, read from its first bytes
+    (from all of them when its header is further in, as a JPEG's after a large EXIF block), and its size in bytes,
+    counted from the base64 without decoding it."""
     if not isinstance(source, dict) or source.get("type") != "base64":
         return None
+    data = str(source.get("data", ""))
     try:
-        size = pixel_size(base64.b64decode(str(source.get("data", ""))[:87_380]))
+        size = pixel_size(base64.b64decode(data[:87_380]))
+        if not size and len(data) > 87_380:
+            size = pixel_size(base64.b64decode(data))
     except ValueError:
         size = None
-    return {"w": size[0], "h": size[1]} if size else {}
+    facts = {"w": size[0], "h": size[1]} if size else {}
+    facts["size"] = len(data.rstrip("=")) * 3 // 4
+    return facts
 
 
 def _subagents_of(transcript) -> list:
@@ -2372,7 +2452,10 @@ def _answered(item: dict, block: dict, result) -> None:
 
 def session_record(sid: str, count: str = "", have: str = "") -> dict:
     """The conversation as something to read: what you asked, what Claude said, and what it did in between.
-    What a turn shows besides its words is under `media` (see _media_finder), at the point it was shared.
+    What a turn shows besides its words is under `media` (see _media_finder), at the point it was shared, each file and
+    pasted picture with its `size` in bytes. Every item has an `id`, `<line>.<block>` of the transcript entry it starts
+    at, which stays as it is while the transcript grows; a step has `n`, its place in its run (from 1), and a step that
+    changed one file (EDITS) its `path`, so a file in Changes or Artifacts can point back to where it was made.
     A chat on screen asks every few seconds, often from a phone: it asks for its newest `count` turns and says which
     answer it has (`have`, the `sign` of the last one), and an unchanged conversation answers {"same": true}."""
     meta = session_meta(sid)
@@ -2423,7 +2506,7 @@ def session_record(sid: str, count: str = "", have: str = "") -> dict:
                     if not text or text.startswith("<") or said_closing(text):
                         continue
                     tools = None
-                    item = {"kind": "you" if entry["type"] == "user" else "claude", "text": text[:20000], "at": at}
+                    item = {"kind": "you" if entry["type"] == "user" else "claude", "id": f"{number}.{index}", "text": text[:20000], "at": at}
                     found = media.of_text(text)
                     if found:
                         item["media"] = found
@@ -2433,13 +2516,14 @@ def session_record(sid: str, count: str = "", have: str = "") -> dict:
                 elif kind == "image" and entry["type"] == "user" and (block.get("source") or {}).get("type") == "base64":
                     tools = None
                     if you is None:
-                        you = {"kind": "you", "text": "", "at": at}
+                        you = {"kind": "you", "id": f"{number}.{index}", "text": "", "at": at}
                         items.append(you)
                     you.setdefault("media", []).append({"kind": "image", "blob": f"{number}.{index}", "name": "Pasted image", **(_base64_image(block.get("source")) or {})})
                 elif kind == "tool_use" and block.get("name") == "AskUserQuestion":
                     tools = None  # a question is a turn of its own, where it was asked: the steps before and after stay apart
                     item = _asked(block.get("input"), at)
                     if item:
+                        item["id"] = f"{number}.{index}"
                         items.append(item)
                         asks[block.get("id")] = item
                 elif kind == "tool_result" and block.get("tool_use_id") in asks:
@@ -2447,12 +2531,16 @@ def session_record(sid: str, count: str = "", have: str = "") -> dict:
                 elif kind == "tool_use":
                     tool, given = str(block.get("name", "")), block.get("input") or {}
                     if tools is None:
-                        tools = {"kind": "tools", "steps": [], "count": 0, "errors": 0, "at": at}
+                        tools = {"kind": "tools", "id": f"{number}.{index}", "steps": [], "count": 0, "errors": 0, "at": at}
                         items.append(tools)
                     tools["count"] += 1
                     by_tool[block.get("id")] = tools
                     if len(tools["steps"]) < 60:
-                        tools["steps"].append({"id": block.get("id"), "k": agents.KINDS.get(tool, "m"), "what": agents.phrase(tool, given)})
+                        step = {"id": block.get("id"), "n": tools["count"], "k": agents.KINDS.get(tool, "m"), "what": agents.phrase(tool, given)}
+                        changed = given.get("file_path") or given.get("notebook_path") if tool in EDITS and isinstance(given, dict) else None
+                        if changed:
+                            step["path"] = str(changed)[:1000]  # the file a step changed, so Changes can point back at it
+                        tools["steps"].append(step)
                     made = media.of_tool(tool, given, at)
                     if made:
                         tools.setdefault("media", []).extend(made)
@@ -2563,7 +2651,7 @@ class _media_finder:
                 kind = kind_of(path.name)
                 if kind in self.SHOWN and not (NEVER_SERVED & set(path.parts)) and any(r == path or r in path.parents for r in self.roots) and path.is_file():
                     upload = UPLOADS.resolve() in path.parents  # save_upload names a file <4 hex>-<its name>; the name is what was sent
-                    found = {"kind": kind, "path": str(path), "name": re.sub(r"^[0-9a-f]{4}-", "", path.name) if upload else path.name}
+                    found = {"kind": kind, "path": str(path), "name": re.sub(r"^[0-9a-f]{4}-", "", path.name) if upload else path.name, "size": path.stat().st_size}
                     if kind == "image":
                         try:
                             with open(path, "rb") as f:
@@ -2764,6 +2852,9 @@ def set_mode(sid: str, body: dict):
     def landed():
         meta["mode"] = wanted
         (META / f"{sid}.json").write_text(json.dumps(meta))
+        if wanted == "bypassPermissions":  # from the iPhone app: who chose it, in the action log
+            import hub_app
+            hub_app.note_skip(meta.get("project", ""))
         return {"mode": wanted}
 
     # Shift+Tab steps through the modes and the footer says where it landed. The steps stop when the round is back where
@@ -2898,7 +2989,7 @@ def sessions_state() -> list:
         row.update(state="ended", phone=None, connected=False, alive=name in panes, why="", asks=False)
         if meta.get("isolate") and meta.get("folder"):  # its own worktree, on the branch make_worktree named after the folder
             row["branch"] = f"hub/{Path(meta['folder']).name}"
-        pane_pid, claude_pid, transcript = int(panes.get(name, 0) or 0), 0, None
+        pane_pid, claude_pid, transcript, decided_ask = int(panes.get(name, 0) or 0), 0, None, None
         # One look at the screen per session: the mode in its footer, a first-run question, whether Claude says it works.
         screen = pane_of(name) if row["alive"] and meta["kind"] == "claude" else ""
         if meta["kind"] == "claude":
@@ -2922,6 +3013,8 @@ def sessions_state() -> list:
             if decided.get("resolved") is not None:
                 status.resolve_needs(meta["id"], decided["resolved"], str(info.get("status") or ""))
             row.update(state=decided["state"], why=decided["why"], asks=decided["asks"])
+            if decided["state"] == "needs":
+                decided_ask = status.ask_of(meta["id"], decided)
             row["live"] = {key: decided.get(key) for key in ("thinking", "retry", "background", "held")}  # for the orb, read by enrich
             if decided["error"]:
                 row["error"] = decided["error"]
@@ -2958,6 +3051,12 @@ def sessions_state() -> list:
                 print(f"error: orchestrator {meta['id']}: {type(error).__name__}: {error}", flush=True)
         if row["state"] != "error":
             row.pop("error", None)
+        if row["state"] == "needs" and meta["kind"] == "claude":  # what waits, its sign, and whether a notice may answer it (api.md §8.3)
+            waiting = ((row.get("orch") or {}).get("needs") or [{}])[0]
+            if decided_ask is not None:
+                row["ask"] = decided_ask
+            elif waiting.get("kind") in ("plan", "gate"):  # an orchestrator's plan or a role's gate (hub_orch.overlay)
+                row["ask"] = {"kind": waiting["kind"], "sign": status.sign_of({"kind": waiting["kind"], "question": waiting.get("asking"), "step": waiting.get("gate") or waiting.get("version")}), "answerable": False}
         status.enrich(row, meta, transcript, pane_pid, claude_pid, children)
         if meta["kind"] == "claude" and hub_setting("feature_title_sync", True) is not False:
             sync_title(meta, digest.get("title", ""), row)
@@ -3070,6 +3169,14 @@ def resume_lost(body: dict):
     with _alive_lock:
         lost = read_alive()["lost"]
     wanted = body.get("ids") if isinstance(body, dict) and isinstance(body.get("ids"), list) else list(lost)
+    for sid in [s for s in wanted if isinstance(s, str) and s in lost]:  # from the iPhone app: one in Skip permissions needs the yes, before any resumes
+        try:
+            meta = session_meta(sid)
+        except (Refused, OSError, ValueError):
+            continue
+        if resume_skips(meta):
+            import hub_app
+            hub_app.confirm_skip()
     done, failed = [], {}
     for sid in [s for s in wanted if isinstance(s, str) and s in lost]:
         try:

@@ -886,6 +886,31 @@ for label, ua, want in (("Safari on iPhone", "Mozilla/5.0 (iPhone; CPU iPhone OS
                         ("curl", "curl/8.7.1", "curl"), ("nothing", "", "Something unnamed")):
     check(f"a browser's short name: {label}", acc.short_ua(ua) == want, acc.short_ua(ua))
 
+# The iPhone app's devices (kind "app", hub_app.py): added with the app, nothing above changed.
+check("the app's short name", acc.short_ua("ContextHub-iOS/1.0 (iPhone; iOS 26.2)") == "Context Hub app on iPhone", acc.short_ua("ContextHub-iOS/1.0 (iPhone; iOS 26.2)"))
+check("a record from before the app reads as a browser", acc._clean_rec({"devices": [{"id": "b0b0b0b0b0b0b0b0", "salt": "s", "hash": "0" * 64}]})["devices"][0]["kind"] == "browser")
+APP_UA = "ContextHub-iOS/1.0 (iPhone; iOS 26.2)"
+with acc._lock:
+    a = acc.start({}, APP_UA, app=True)
+    words = json.loads(SHOWN.read_text().splitlines()[-1])
+    check("the Mac's dialog for the app says to type the code into the app", "type it only into the Context Hub app on that iPhone" in words["sentence"], words["sentence"])
+    res, line = acc.finish({"pairing": a["pairing"], "code": last_code(), "name": "iPhone"}, APP_UA, None, app=True)
+check("the app's pairing: a token in the answer, no cookie, kind app", line == "" and re.fullmatch(r"[0-9a-f]{16}\.[A-Za-z0-9_-]{43}", res.get("token", "")) is not None and res["device"]["kind"] == "app", {k: v for k, v in res.items() if k != "token"})
+app_token = res["token"]
+check("the app's secret is never in devices.json", app_token.split(".")[1] not in acc.DEVICES.read_text() and '"kind": "app"' in acc.DEVICES.read_text())
+check("an app token is no cookie: a browser sending it is not paired", acc.device_of({"cookie": f"hub_device={app_token}"})[0] is None)
+check("…and the app's bearer is its device", (acc.device_of({"authorization": f"Bearer {app_token}"}, app=True)[0] or {}).get("id") == app_token.split(".")[0])
+check("a browser's cookie is no bearer", acc.device_of({"authorization": f"Bearer {c3}"}, app=True)[0] is None and acc.app_device({"authorization": f"Bearer {c3}"}) is None)
+check("a bearer that isn't one: None; no header: empty", acc.bearer({"authorization": "Basic eDp5"}) is None and acc.bearer({}) == "")
+heard = []
+acc.on_removed.append(lambda ids, undone: heard.append((sorted(ids), undone)))
+with acc._lock:
+    gone = acc._remove({"id": c3.split(".")[0]}, {app_token.split(".")[0]})
+    acc.undo({"token": gone["undo"]})
+check("a removal and its undo are told to the hooks", heard == [([app_token.split(".")[0]], False), ([app_token.split(".")[0]], True)], heard)
+acc.on_removed.clear()
+check("the undo brings the same token back", (acc.device_of({"authorization": f"Bearer {app_token}"}, app=True)[0] or {}).get("id") == app_token.split(".")[0])
+
 shutil.rmtree(ROOT, ignore_errors=True)
 print(f"\n{'ALL PASS' if not fails else f'{fails} FAILED'}")
 sys.exit(1 if fails else 0)

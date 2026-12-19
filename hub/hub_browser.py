@@ -380,6 +380,8 @@ def _upstream_head(method, target, pairs, port, document=False, websocket=False,
         low = key.lower()
         if low in HOP or low == "host" or low.startswith("tailscale-") or low.startswith("sec-websocket") and not websocket:
             continue
+        if low == "authorization" and hub_access.bearer({"authorization": value}):
+            continue  # a bearer in the shape of the iPhone app's token is the hub's, like its cookies: never a dev server's
         if low == "cookie":
             value = "; ".join(p.strip() for p in value.split(";") if p.strip() and p.strip().partition("=")[0] not in OURS)
             if not value:

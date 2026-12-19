@@ -33,6 +33,18 @@ PDF = (b"%PDF-1.1\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pa
        b"3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 400]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>endobj\n"
        b"4 0 obj<</Length 44>>stream\nBT /F1 24 Tf 50 300 Td (Hello PDF) Tj ET\nendstream endobj\n"
        b"5 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n")
+# Three pages whose page tree is only inside a compressed object stream, as PDF 1.5 writers keep it.
+_tree = b"2 0 <</Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3>>"
+PDF3 = (b"%PDF-1.5\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n6 0 obj<</Type /ObjStm /N 1 /First 4 /Filter /FlateDecode /Length " + str(len(zlib.compress(_tree))).encode()
+        + b">>stream\n" + zlib.compress(_tree) + b"\nendstream endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n")
+
+
+def jpeg_far(w, h):
+    """A JPEG whose size is said after 80 KB of other segments, past what the record reads first."""
+    app = lambda n: b"\xff\xe1" + struct.pack(">H", n + 2) + b"\x00" * n
+    return b"\xff\xd8" + app(40000) + app(40000) + b"\xff\xc0" + struct.pack(">HBHHB", 11, 8, h, w, 1) + b"\x01\x11\x00" + b"\xff\xd9"
+
+
 now = datetime.now(timezone.utc)
 stamp = lambda seconds_ago=0: datetime.fromtimestamp(now.timestamp() - seconds_ago, timezone.utc).isoformat().replace("+00:00", "Z")
 b64 = lambda data: base64.b64encode(data).decode()
@@ -54,6 +66,9 @@ try:
     (folder / "clip.mp4").write_bytes(b"\x00\x00\x00\x18ftypmp42")
     (folder / "voice.wav").write_bytes(b"RIFF\x24\x00\x00\x00WAVE")
     (folder / "doc.pdf").write_bytes(PDF)
+    (folder / "three.pdf").write_bytes(PDF3)
+    shutil.copy(Path(__file__).resolve().parent / "screens" / "clip.mov", folder / "clip.mov")
+    (folder / "notes.md").write_text("# notes\n")
     (folder / ".git").mkdir()
     (folder / ".git" / "secret.png").write_bytes(png(8, 8))
     (outside / "far.png").write_bytes(png(20, 20))
@@ -102,6 +117,9 @@ try:
         {"type": "user", "timestamp": stamp(3), "message": {"role": "user", "content": f"and this one {hub.UPLOADS / sid / 'ab12-photo.png'}"}},
         # 15: a sidechain line in the main file is never a turn
         {"type": "assistant", "isSidechain": True, "timestamp": stamp(4), "message": {"role": "assistant", "content": [{"type": "text", "text": "side: bare.png"}]}},
+        # 16: a photo pasted whose pixel size is far into it; 17: Claude names a video, a PDF and a note
+        {"type": "user", "timestamp": stamp(2), "message": {"role": "user", "content": [{"type": "text", "text": "a photo"}, {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": b64(jpeg_far(300, 200))}}]}},
+        {"type": "assistant", "timestamp": stamp(1), "message": {"role": "assistant", "content": [{"type": "text", "text": "The clip is clip.mov, the paper three.pdf."}]}},
     ]
     (hub.UPLOADS / sid).mkdir(parents=True, exist_ok=True)
     (hub.UPLOADS / sid / "ab12-photo.png").write_bytes(png(50, 25))
@@ -122,7 +140,7 @@ try:
     names = lambda item: sorted(m.get("name") or m.get("url") for m in media_of(item))
 
     first = items[0]
-    check("a pasted picture shows inside what you said, with its pixel size", first["kind"] == "you" and media_of(first) == [{"kind": "image", "blob": "0.1", "name": "Pasted image", "w": 64, "h": 48}], first)
+    check("a pasted picture shows inside what you said, with its pixel size and its size in bytes", first["kind"] == "you" and media_of(first) == [{"kind": "image", "blob": "0.1", "name": "Pasted image", "w": 64, "h": 48, "size": len(png(64, 48))}], first)
     check("the [Image #1] mark leaves the words when the picture is shown", first["text"] == "look at this", first["text"])
     check("a picture pasted alone is a turn of yours holding it", items[1]["kind"] == "you" and items[1]["text"] == "" and media_of(items[1])[0]["blob"] == "1.0", items[1])
     steps = [i for i in items if i["kind"] == "tools"]
@@ -152,6 +170,43 @@ try:
     check("a sidechain line in the main transcript is not a turn", by_text("side:") is None)
     upload = by_text("and this one")
     check("a picture you sent through the hub shows under its own name, with its size", media_of(upload) and media_of(upload)[0]["name"] == "photo.png" and media_of(upload)[0]["w"] == 50, media_of(upload))
+
+    # sizes, in the record and in what a card asks for
+    every = [m for i in items for m in media_of(i)]
+    check("every file in the record has its size in bytes, the file's own", all(m.get("size") == os.path.getsize(m["path"]) for m in every if m.get("path")) and any(m.get("path") for m in every), [(m.get("name"), m.get("size")) for m in every if m.get("path")])
+    check("every pasted picture and screenshot has its size in bytes, the decoded picture's", all(m.get("size") == len(hub.blob_of(sid, m["blob"])[0]) for m in every if m.get("blob")) and any(m.get("blob") for m in every), [(m.get("blob"), m.get("size")) for m in every if m.get("blob")])
+    photo = by_text("a photo")
+    check("a pasted photo whose pixel size is far into it still has its pixel size", media_of(photo) and media_of(photo)[0].get("w") == 300 and media_of(photo)[0].get("h") == 200, media_of(photo))
+    told = {m.get("name"): m for m in media_of(by_text("The clip is"))}
+    check("a video and a PDF Claude names are shown with their sizes", told.get("clip.mov", {}).get("kind") == "video" and told["clip.mov"].get("size") == os.path.getsize(folder / "clip.mov") and told.get("three.pdf", {}).get("kind") == "pdf", told)
+    info = preview.file_info(sid, str(folder / "clip.mov"))
+    check("a video's card says its length, its picture size and that it has a poster", info.get("duration") == 2.0 and (info.get("width"), info.get("height")) == (64, 48) and info.get("poster") is True and info.get("size") == os.path.getsize(folder / "clip.mov"), info)
+    bogus = preview.file_info(sid, str(folder / "clip.mp4"))
+    check("a file named as a video that isn't one has no length and no poster", "duration" not in bogus and bogus.get("poster") is False, bogus)
+    check("a PDF's card says its pages, also when its page tree is compressed", preview.file_info(sid, str(folder / "doc.pdf")).get("pages") == 1 and preview.file_info(sid, str(folder / "three.pdf")).get("pages") == 3,
+          (preview.file_info(sid, str(folder / "doc.pdf")).get("pages"), preview.file_info(sid, str(folder / "three.pdf")).get("pages")))
+    check("a recording that isn't a whole file says no length, and a picture no poster", "duration" not in preview.file_info(sid, str(folder / "voice.wav")) and "poster" not in preview.file_info(sid, str(folder / "shot.png")))
+    posters = {}
+    for px in ("320", "640", "960"):
+        took = time.time()
+        data, mime = preview.thumbnail(sid, str(folder / "clip.mov"), "", px)
+        posters[px] = (mime, data[:2], hub.pixel_size(data), round(time.time() - took, 2))
+    check("a video's poster comes back as a JPEG at each size", all(p[0] == "image/jpeg" and p[1] == b"\xff\xd8" and p[2] == (64, 48) for p in posters.values()), posters)
+    kept = sorted(p.name for p in (preview.CACHE / "thumbs").glob("*.jpeg"))
+    took = time.time()
+    again = preview.thumbnail(sid, str(folder / "clip.mov"), "", "640")
+    check("…kept once made: asked again, it is read from the cache", again[1] == "image/jpeg" and time.time() - took < 0.05 and sorted(p.name for p in (preview.CACHE / "thumbs").glob("*.jpeg")) == kept, (time.time() - took, len(kept)))
+    try:
+        preview.thumbnail(sid, str(folder / "notes.md"), "", "320")
+        check("a file that isn't a picture, PDF or video gets no poster, in the same words as before", False)
+    except hub.Refused as refused:
+        check("a file that isn't a picture, PDF or video gets no poster, in the same words as before", str(refused) == "That file isn't an image.", str(refused))
+    took = time.time()
+    try:
+        preview.thumbnail(sid, str(folder / "clip.mp4"), "", "320")
+        check("a video that isn't one is refused at once, never handed to Quick Look", False)
+    except hub.Refused as refused:
+        check("a video that isn't one is refused at once, never handed to Quick Look", str(refused) == "That video has no frame to show." and time.time() - took < 1, (str(refused), time.time() - took))
 
     # the record is read once per change, and a subagent's file changing is a change
     again = hub.session_record(sid)

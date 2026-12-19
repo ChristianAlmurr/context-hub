@@ -356,12 +356,14 @@
     if (still()) gone(); else { G.el.classList.add("pd-closing"); setTimeout(gone, 160); }
     if (focusBack && G.button && G.button.isConnected) G.button.focus();
   };
-  const openGive = async (button, after) => {
-    if (A.give) { closeGive(true); return; }
+  // `qr`: "Pair an iPhone": the same code, and a QR of the hub's address with it that the Context Hub app opens.
+  // `address`: this browser isn't paired, so it has no code to give: the address only, and the app asks the Mac.
+  const openGive = async (button, after, how = {}) => {
+    if (A.give) { const same = A.give.button === button; closeGive(true); if (same) return; }
     closePair("cancel", false);
     const id = `pd-give-${Date.now()}`;
-    const G = A.give = { button, id: "", state: "", poll: 0 };
-    const title = hk("div", { class: "pd-title", id: `${id}-t` }, "Type this on the other device");
+    const G = A.give = { button, id: "", state: "", poll: 0, qr: !!how.qr, address: !!how.address };
+    const title = hk("div", { class: "pd-title", id: `${id}-t` }, G.address ? "Scan this with the iPhone" : G.qr ? "Scan this with the iPhone, or type the code" : "Type this on the other device");
     const body = hk("div", { class: "pd-give-body" }, hk("p", { class: "pd-where", role: "status", textContent: "Asking the hub for a code…" }));
     G.el = hk("div", { class: "pd-pair pd-give", role: "group", "aria-labelledby": `${id}-t`, "data-key": "pd-give", tabindex: "-1" }, title, body);
     G.el.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeGive(true); } });
@@ -370,22 +372,63 @@
     button.setAttribute("aria-expanded", "true");
     after.after(G.el);
     if (!still()) { G.el.classList.add("pd-opening"); requestAnimationFrame(() => requestAnimationFrame(() => G.el.classList.remove("pd-opening"))); }
-    newCode(G);
+    if (G.address) showAddress(G); else newCode(G);
+  };
+  // The block grows below its row; on a phone that is often below the screen, so it scrolls into view once drawn.
+  // It waits for the block's opening (max-height from 0): measured while it opens, it seems to fit already.
+  const inFrame = (G) => {
+    const go = () => { if (A.give === G && G.el.isConnected) G.el.scrollIntoView({ block: "nearest", behavior: still() ? "auto" : "smooth" }); };
+    if (still()) return go();
+    G.el.classList.remove("pd-opening");
+    setTimeout(go, 200);  // the opening takes 160 ms
+  };
+  const access = () => (typeof settingsData !== "undefined" && settingsData && settingsData.access) || {};
+  const hubOrigin = () => access().origin || location.origin;
+  // Settings › Features › iPhone app (off by default): off, Access draws no iPhone row. The app's own routes keep working.
+  const iphoneOn = () => typeof pref === "function" && pref("feature_iphone", false) === true;
+  // Four pixels a module (the SVG's viewBox counts modules), so every module is whole pixels at any version.
+  const qrImage = (svg, words) => {
+    const n = Number((/viewBox="0 0 (\d+) /.exec(svg) || [])[1]) || 49;
+    return hk("img", { class: "pd-qr", src: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`, alt: words, width: String(n * 4), height: String(n * 4), "data-key": "pd-qr", draggable: "false" });
+  };
+  const showAddress = async (G) => {
+    try {
+      const got = await call("GET", "/api/access/qr");
+      if (A.give !== G) return;
+      const close = hk("button", { type: "button", class: "btn quiet", "data-key": "pd-give-cancel" }, "Close");
+      close.onclick = () => closeGive(true);
+      G.body.replaceChildren(
+        qrImage(got.qr, "A QR code of this hub's address, for the Context Hub app"),
+        hk("p", { class: "pd-where", textContent: "Scan it with the iPhone's camera to open this hub in the Context Hub app. The app then asks for a code, which this Mac shows." }),
+        hk("div", { class: "pd-acts" }, close));
+      G.el.focus({ preventScroll: true });
+      inFrame(G);
+    } catch (e) {
+      if (A.give !== G) return;
+      const b = hk("button", { type: "button", class: "btn", "data-key": "pd-again" }, "Try again");
+      b.onclick = () => showAddress(G);
+      G.body.replaceChildren(hk("div", { class: "fail-line", role: "alert" }, hk("span", { textContent: e.offline ? "The hub didn't answer, so there is no address to show yet." : e.message }), b));
+      b.focus();
+    }
   };
   const newCode = async (G) => {
     try {
-      const got = await call("POST", "/api/access/pair/code", {});
+      const got = await call("POST", "/api/access/pair/code", G.qr ? { qr: true } : {});
       if (A.give !== G) { call("POST", "/api/access/pair/cancel", { give: got.give }).catch(() => {}); return; }
       Object.assign(G, { id: got.give, state: "waiting" });
-      K.text(G.title, "Type this on the other device");
+      K.text(G.title, G.qr ? "Scan this with the iPhone, or type the code" : "Type this on the other device");
       const cancel = hk("button", { type: "button", class: "btn quiet", "data-key": "pd-give-cancel" }, "Cancel this code");
       cancel.onclick = () => closeGive(true);
       G.body.replaceChildren(
+        ...(G.qr && got.qr ? [qrImage(got.qr, `A QR code that pairs the Context Hub app, with the code ${spoken(got.code)}`)] : []),
         hk("div", { class: "pd-shown", role: "img", "aria-label": spoken(got.code), "data-key": "pd-shown" }, spaced(got.code)),
-        hk("p", { class: "pd-where", textContent: `On the other device open this hub, press Pair this browser and type it. It works once, until ${hhmm(got.until)}.` }),
+        G.qr ? hk("p", { class: "pd-where pd-address", "data-key": "pd-address", textContent: `This hub's address: ${hubOrigin()}` }) : null,
+        hk("p", { class: "pd-where", textContent: G.qr ? `Scan it with the iPhone's camera, or open the Context Hub app, type this address and the code. It works once, until ${hhmm(got.until)}.`
+          : `On the other device open this hub, press Pair this browser and type it. It works once, until ${hhmm(got.until)}.` }),
         hk("p", { class: "pd-foot", textContent: "Type it; copying is off, because programs on this Mac can read what you copy." }),
         hk("div", { class: "pd-acts" }, cancel));
       G.el.focus({ preventScroll: true });
+      inFrame(G);
       clearInterval(G.poll);
       G.poll = setInterval(() => pollGive(G), 2000);
     } catch (e) {
@@ -424,9 +467,9 @@
   const section = () => {
     if (!A.el) {
       const head = hk("h3", { class: "set-sub pd-head", id: "paired", tabindex: "-1", "data-key": "pd-head" }, "Paired devices");
-      const slots = { warn: hk("div"), lead: hk("div"), this: hk("div"), sw: hk("div"), odd: hk("div"), list: hk("div"), others: hk("div") };
+      const slots = { warn: hk("div"), lead: hk("div"), this: hk("div"), phone: hk("div"), sw: hk("div"), odd: hk("div"), list: hk("div"), others: hk("div") };
       A.slots = slots;
-      A.el = hk("div", { class: "pd-section", "data-key": "pd-section" }, head, slots.warn, slots.lead, slots.this, slots.sw, slots.odd, slots.list, slots.others);
+      A.el = hk("div", { class: "pd-section", "data-key": "pd-section" }, head, slots.warn, slots.lead, slots.this, slots.phone, slots.sw, slots.odd, slots.list, slots.others);
       // The hub didn't answer: what is kept is shown, and nothing in it can be pressed until it answers again.
       A.el.addEventListener("click", (e) => { const b = e.target.closest && e.target.closest("button, [role=switch]"); if (b && A.err && A.data && b.getAttribute("aria-disabled") === "true" && b.dataset.key !== "pd-retry") { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
     }
@@ -473,7 +516,7 @@
   const drawSection = (now = false) => {
     if (!A.el) return;
     const d = A.data, m = mine() || {};
-    const key = JSON.stringify([d, A.err, m, A.confirm, A.rename && A.rename.id]);
+    const key = JSON.stringify([d, A.err, m, A.confirm, A.rename && A.rename.id, iphoneOn(), access().way]);
     if (now) { K.forget("pd-section"); paint(); }
     K.redrawIfChanged("pd-section", key, now ? () => {} : () => paint(), () => A.el);
   };
@@ -498,17 +541,18 @@
     const s = A.slots, d = A.data, m = mine() || {};
     const keepPair = A.pair && A.pair.button && s.this.contains(A.pair.button) ? A.pair : null;
     const keepGive = A.give && A.give.button && s.this.contains(A.give.button) ? A.give : null;
+    const keepPhone = A.give && A.give.button && s.phone.contains(A.give.button) ? A.give : null;
     if (!d && !A.err) {
       s.lead.replaceChildren();
       s.this.replaceChildren(row("This browser", "Checking…", null, "pd-this-row"));
-      [s.sw, s.odd, s.list, s.others].forEach((x) => x.replaceChildren());
+      [s.phone, s.sw, s.odd, s.list, s.others].forEach((x) => x.replaceChildren());
       return;
     }
     if (A.err && !d) {
       const b = hk("button", { type: "button", class: "btn", "data-key": "pd-retry" }, "Try again");
       b.onclick = () => { fresh(true).then(() => { const again = A.el.querySelector("[data-key=pd-retry]"); if (again) again.focus(); }); };
       s.this.replaceChildren(hk("div", { class: "fail-line", role: "alert" }, hk("span", { textContent: "The hub didn't answer, so this can't show which devices are paired. Nothing was changed." }), b));
-      [s.lead, s.sw, s.odd, s.list, s.others].forEach((x) => x.replaceChildren());
+      [s.lead, s.phone, s.sw, s.odd, s.list, s.others].forEach((x) => x.replaceChildren());
       return;
     }
     const devices = d.devices || [], me = devices.find((x) => x.this), any = devices.length > 0;
@@ -530,6 +574,20 @@
     s.this.replaceChildren(thisRow);
     if (keepPair) { keepPair.button = thisBtn; thisRow.after(keepPair.el); }
     if (keepGive) { keepGive.button = thisBtn; thisRow.after(keepGive.el); }
+    // An iPhone: the Context Hub app pairs with a code from a paired browser (and its QR), or asks the Mac for one. The
+    // app reaches only an https://….ts.net hub (api.md §2.5), so a hub on this Mac only offers nothing to press.
+    const reachable = access().way !== "key";
+    if (!iphoneOn()) {
+      if (keepPhone) closeGive(false);
+      s.phone.replaceChildren();
+    } else {
+      const phoneBtn = reachable ? hk("button", { type: "button", class: "btn", "data-key": "pd-phone", "aria-expanded": keepPhone ? "true" : "false" }, me ? "Pair an iPhone" : "Show the hub's address") : null;
+      const phoneRow = row("An iPhone", !reachable ? "An iPhone can't reach this hub: its way in is this Mac only. Run install.sh to open it over Tailscale."
+        : me ? "The Context Hub app pairs with a code from here, or by scanning it." : "The Context Hub app pairs with a code this Mac shows. Its QR gives the app this hub's address.", phoneBtn, "pd-phone-row");
+      if (phoneBtn) phoneBtn.onclick = () => openGive(phoneBtn, phoneRow, me ? { qr: true } : { address: true });
+      s.phone.replaceChildren(phoneRow);
+      if (keepPhone && phoneBtn) { keepPhone.button = phoneBtn; phoneRow.after(keepPhone.el); } else if (keepPhone) closeGive(false);
+    }
     // The switch
     const canFlip = any && !!me;
     const swHelp = !any ? "Off until a device is paired. Pairing the first one turns it on." : !me && d.on ? "Only a paired browser can change this."
@@ -577,7 +635,8 @@
   // Esc in a confirm is its Keep: the confirm closes, the focus goes back to the button, the page stays.
   const escKeeps = (keep) => (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); keep.click(); } };
   const device = (x, canEdit, count) => {
-    const facts = `Paired ${dayTime(x.paired_at)} · ${usedWords(x)}`;
+    // The iPhone app's token (hub_app.py) is a paired device too: its kind is said first, under its name.
+    const facts = `${x.kind === "app" ? `${/iPad$/.test(x.claim || "") ? "iPad" : "iPhone"} app · ` : ""}Paired ${dayTime(x.paired_at)} · ${usedWords(x)}`;
     const el = hk("div", { class: "pd-dev", "data-key": `pd-dev:${x.id}` });
     if (A.rename && A.rename.id === x.id) {
       const field = hk("input", { class: "inp pd-name-field", type: "text", maxLength: 40, value: A.rename.value, "aria-label": `New name for ${x.name}`, "data-key": "pd-rename-field" });
