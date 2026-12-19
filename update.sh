@@ -5,9 +5,11 @@
 # Safe to run again: with nothing new, the kit copied and the hub running this version, it says so and changes nothing.
 # After a `git pull` of your own it does what is left: the pull brings the files, not the kit and not the restart.
 # It refuses, changing nothing, when the clone has
-# uncommitted changes, is not on its default branch, has commits of its own, or can't reach origin. It moves the clone
-# forward only (git merge --ff-only), never commits in your repos, and leaves running sessions alone: their terminals
-# live in tmux, which a hub restart doesn't touch. The hub's Update button runs this same script.
+# uncommitted changes, has commits of its own, or can't reach origin. It moves the clone forward only (git merge
+# --ff-only), never commits in your repos, and leaves running sessions alone: their terminals live in tmux, which a hub
+# restart doesn't touch. A clone on another branch or a detached HEAD, with no commits of its own, is moved to the default
+# branch (its own one fast-forwarded, or a new one made); the branch it was on is left as it was. If its own default
+# branch has commits origin lacks, it refuses. The hub's Update button runs this same script.
 set -u
 here=$(cd "$(dirname "$0")" && pwd -P)
 kit=$here/agent-memory-kit
@@ -34,16 +36,49 @@ if [ "${1:-}" != --finish ]; then
   branch=$(g symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null | sed 's|^origin/||')
   [ -n "$branch" ] || branch=$(g ls-remote --symref origin HEAD 2>/dev/null | sed -n 's|^ref: refs/heads/\([^	]*\)	HEAD$|\1|p')
   [ -n "$branch" ] || branch=main
-  current=$(g symbolic-ref --short -q HEAD) || fail "this clone isn't on a branch (a detached HEAD). Run: git -C $at checkout $branch, then sh $at/update.sh again. Nothing was changed."
-  [ "$current" = "$branch" ] || fail "this clone is on $current, not $branch. Switch with: git -C $at checkout $branch, then run sh $at/update.sh again. Nothing was changed."
+  # On another branch or a detached HEAD the clone can still move, to the default branch, when that loses nothing: it
+  # has no commits of its own (checked below, once the remote is fetched), and the clone's own default branch, if it has
+  # one, has none either. The branch it was on is left as it was.
+  current=$(g symbolic-ref --short -q HEAD)
+  if [ -z "$current" ]; then where="isn't on a branch (a detached HEAD at $(g log -1 --format=%h))"
+  elif [ "$current" != "$branch" ]; then where="is on $current, not $branch"
+  else where=
+  fi
   dirty=$(g status --porcelain --untracked-files=no | head -5 | cut -c4- | paste -sd, - | sed 's/,/, /g')
   [ -z "$dirty" ] || fail "this clone has uncommitted changes, in $dirty. Commit or stash them, then run sh $at/update.sh again. Nothing was changed."
 
   said=$(g fetch --quiet --no-tags origin "$branch" 2>&1) || fail "couldn't reach origin ($(g remote get-url origin)). git said: $(printf '%s\n' "$said" | grep . | head -1). Nothing was changed; try again when you're online."
   target=$(g rev-parse FETCH_HEAD)
   if [ "$before" != "$target" ] && ! g merge-base --is-ancestor "$target" "$before"; then
-    g merge-base --is-ancestor "$before" "$target" || fail "this clone has commits of its own that origin doesn't have ($(g log -3 --format='%h %s' "$target..HEAD" | paste -sd';' - | sed 's/;/; /g')), so it can't simply move forward. To put them on top of the new version: git -C $at pull --rebase origin $branch, then sh $at/update.sh again. Nothing was changed."
-    g merge --ff-only --quiet "$target" || fail "git couldn't move the clone forward. Nothing was changed; see git -C $at status."
+    if ! g merge-base --is-ancestor "$before" "$target"; then
+      [ -z "$current" ] || [ "$current" = "$branch" ] || fail "this clone $where, and it has commits of its own that origin doesn't have ($(g log -3 --format='%h %s' "$target..HEAD" | paste -sd';' - | sed 's/;/; /g')). Switch with: git -C $at checkout $branch, then run sh $at/update.sh again; $current stays as it is. Nothing was changed."
+      keep=keep-$(g rev-parse --short HEAD)
+      [ -n "$current" ] || fail "this clone $where, and it has commits of its own that origin doesn't have ($(g log -3 --format='%h %s' "$target..HEAD" | paste -sd';' - | sed 's/;/; /g')). Keep them on a branch, then switch: git -C $at branch $keep HEAD, then git -C $at checkout $branch, then sh $at/update.sh again. Nothing was changed."
+      fail "this clone has commits of its own that origin doesn't have ($(g log -3 --format='%h %s' "$target..HEAD" | paste -sd';' - | sed 's/;/; /g')), so it can't simply move forward. To put them on top of the new version: git -C $at pull --rebase origin $branch, then sh $at/update.sh again. Nothing was changed."
+    fi
+    if [ -z "$where" ]; then
+      g merge --ff-only --quiet "$target" || fail "git couldn't move this copy forward. Nothing was changed; see git -C $at status."
+    else
+      local_was=$(g rev-parse --verify -q "refs/heads/$branch")
+      if [ -n "$local_was" ] && ! g merge-base --is-ancestor "$local_was" "$target"; then
+        fail "this clone $where, and its own $branch has commits that origin doesn't have ($(g log -3 --format='%h %s' "$target..$local_was" | paste -sd';' - | sed 's/;/; /g')), so it can't simply move there. Run: git -C $at checkout $branch, then git -C $at pull --rebase origin $branch, then sh $at/update.sh again. Nothing was changed."
+      fi
+      # One step, so a checkout git refuses (a file of yours in the way) leaves everything as it was: the branch is set
+      # to the new version and checked out together. Its only commits are ones the new version has (checked above).
+      # git won't check out a branch another worktree of this clone has: say which, and change nothing.
+      elsewhere=$(g worktree list --porcelain | awk -v want="branch refs/heads/$branch" '/^worktree /{p=substr($0, 10)} $0 == want {print p}' | while IFS= read -r w; do [ "$w" -ef "$here" ] || printf '%s\n' "$w"; done | head -1)
+      [ -z "$elsewhere" ] || fail "this clone $where, and $branch is checked out in another worktree, $elsewhere, so it can't switch to it. Update that copy (git -C $(q "$elsewhere") pull --ff-only origin $branch), or switch this one by hand. Nothing was changed."
+      said=$(g checkout -q -B "$branch" "$target" 2>&1) || fail "git couldn't switch the clone to $branch: $(printf '%s\n' "$said" | grep . | head -1). Nothing was changed; see git -C $at status."
+      if [ -z "$local_was" ]; then
+        g config "branch.$branch.remote" origin && g config "branch.$branch.merge" "refs/heads/$branch"
+        say "This clone $where. It is on $branch now, a new branch that follows origin's."
+      else
+        say "This clone $where. It is on $branch now, moved forward from $(g log -1 --format=%h "$local_was")."
+      fi
+      if [ -n "$current" ]; then say "The branch $current is left as it was, at $(g log -1 --format=%h "$before")."
+      else say "The commit it was on ($(g log -1 --format=%h "$before")) is part of the new version."
+      fi
+    fi
     say "Updated Context Hub from $(g log -1 --format=%h "$before") to $(g log -1 --format='%h (%cs)'):"
     g log --format='  %h %s' "$before..HEAD"
   fi

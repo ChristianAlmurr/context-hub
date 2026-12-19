@@ -501,8 +501,26 @@ and the list sorted by what needs you show them all, so there it stays away. In 
 under the top bar, gone when nothing waits; a project's Overview lists its own, so there the bar names only other
 projects'.
 
-**Updates.** After an update Home says so on one line, "Updated. See what's new", until you dismiss it. An update still to
-take shows on Home and in Settings; one that is running or stopped shows everywhere.
+**Updates.** After an update Home says so on one line, "Updated. See what's new", until you dismiss it. No banner says
+anything else about updates. A quiet line at the foot of the side navigation, above Settings, follows an update through,
+the same on every page, Home and Settings › About included (in the rail, one mark that opens About; on a phone, the foot
+of the menu, whose button carries a dot while the menu is shut, rose when the update stopped): "New version available"
+with the count, **Later** and **Update**; "Update by hand" with **See how**; "Updating…" with the working orb, in place of
+its buttons, keeping the focus; "The update stopped" with **See why** and **Try again**; and how it ended, "Updated.
+Reload to use it" with **Reload** once the hub restarted (the one Reload then: the hub-wide "Context Hub was updated"
+banner stays for a change that didn't come from Update, such as update.sh in a terminal, and then the line stays out), or "Updated. Restart the hub to run it" with **See how** when it
+can't restart itself. **Later** says once that it is hidden until a newer version, and moves the focus to Settings.
+Settings › About › Updates says the state in words: up to date and when it checked, the new changes and the newest date
+(**See changes** opens them in place), by hand in one sentence (what is in the way, what to do) with the command and
+**Copy**, that the repository couldn't be reached, or Checking…; **Update now** when one press can take it, and **Check
+for updates**, which brings Update now beside it without a reload. The Keyboard sheet's link says "Update available" and
+leads there. *One press* (update.sh) moves the clone forward on its default branch, or, from another branch or a
+detached HEAD whose commits origin already has, moves it to the default branch: its own one fast-forwarded, or a new one
+that follows origin's, in one `git checkout -B` so a refused checkout changes nothing (git's own words say why); the
+branch it was on is left as it was, and the log says so. *By hand* (no Update; the why and a command): uncommitted
+changes; commits of its own (on a detached HEAD the command first keeps them on a branch, `keep-<commit>`); an own
+default branch with commits origin lacks; or the default branch checked out in another worktree, which is named.
+`tests/update_check.py` (offline) and `tests/update_browser_check.py` (a lab whose origin is a bare repository) check both.
 
 **Notices.** `notify_needs` (default `system`) and `notify_done` (default `off`) each take `system`, `banner` or `off`.
 `system` is the browser's notification while the hub isn't in front, and a card in the hub while it is (for needs, the
