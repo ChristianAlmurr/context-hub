@@ -310,6 +310,8 @@ try:
     c.key("Enter")
     time.sleep(0.4)
     gone_here, said, focus = not vis(c, ".side-update"), c.js("document.getElementById('say').textContent"), c.js("document.activeElement.dataset.key")
+    toasted = c.js("document.getElementById('toast').textContent")
+    check("Later shows it in a toast too, the same words", toasted == "Hidden until a newer version. You can still update in Settings › About.", toasted)
     look(c, "#/", "true")
     time.sleep(0.6)
     check("Later hides the line, says so once, puts the focus on Settings below it, and stays hidden after a reload",
@@ -357,6 +359,32 @@ try:
     check("update.sh run in a terminal: the reload banner offers Reload, the side line doesn't, one Reload in all", ran.returncode == 0 and shown and c.js(RELOADS) == 1 and not vis(c, ".side-update"),
           (ran.returncode, ran.stderr[-300:], shown, c.js(RELOADS), c.js("document.querySelector('.side-update').innerText")))
     shot(c, "reload-offer")
+    br.close(c)
+
+    # an update that leaves the hub's own files alone, and a page loaded after it: Updated with Hide, and Home's What's
+    # new banner keeps away while the line says it; Hide marks the news seen, so the banner doesn't take its place
+    push_one("Docs: a line that changes no page")
+    api("POST", "/api/update/check", {})
+    update_now(20, lambda u: u.get("behind") == 1 and not u.get("checking"))
+    c = br.tab()
+    look(c, "#/sessions", "!!document.querySelector('.side-update .su-go')")
+    c.js("document.querySelector('.side-update .su-go').click()")
+    update_now(60, lambda u: (u.get("run") or {}).get("state") in ("done", "failed"))
+    look(c, "#/", "!!document.querySelector('.side-update .su-later') && hasNews")
+    time.sleep(0.6)
+    news = api("GET", "/api/settings/about")[1].get("news") or []
+    check("Home after an update: the line says Updated with See what's new and Hide, and the What's new banner keeps away", bool(news) and "Updated" in (c.js("document.querySelector('.side-update').innerText") or "")
+          and c.js("document.querySelector('.banner.news').hidden"), (len(news), c.js("hasNews"), c.js("document.querySelector('.side-update').innerText")))
+    shot(c, "updated-home")
+    c.js("document.querySelector('.side-update .su-later').click()")
+    time.sleep(1.0)
+    news = api("GET", "/api/settings/about")[1].get("news") or []
+    check("Hide puts the line away and marks the news seen, so the banner doesn't come back in its place", not vis(c, ".side-update") and not news and c.js("document.querySelector('.banner.news').hidden")
+          and c.js("document.getElementById('say').textContent") == "Hidden.", (vis(c, ".side-update"), len(news), c.js("document.getElementById('say').textContent")))
+    look(c, "#/", "!!document.querySelector('.banner.news')")
+    time.sleep(1.2)
+    check("and after a reload neither comes back", not vis(c, ".side-update") and not vis(c, ".banner.news"),
+          (c.js("document.querySelector('.side-update').innerText"), c.js("JSON.stringify(footState())"), vis(c, ".banner.news"), c.js("localStorage.getItem('hub.updateLater')"), c.js("updateNewest"), c.js("JSON.stringify(updateNow)")))
     br.close(c)
 
     # Settings: Check for updates now, then Update now beside it, with no reload; the focus stays on Check
@@ -426,6 +454,8 @@ try:
     look(c, "#/sessions", "!!document.querySelector('.side-update:not([hidden])')")
     check("a stopped update is said at the side navigation's foot, with See why and Try again, and no banner", "The update stopped" in (c.js("document.querySelector('.side-update').innerText") or "")
           and c.js("document.querySelector('.su-see').getAttribute('href')") == "#/settings/about" and not vis(c, ".banner.update") and c.js(UPDATES) == 1, c.js("document.querySelector('.side-update').innerText"))
+    see_h = c.js("document.querySelector('.su-see').getBoundingClientRect().height")
+    check("See why is a 24 px target at desk width, as See how is", see_h >= 24, see_h)
     shot(c, "failed-foot")
     look(c, "#/", "!!document.querySelector('.side-update:not([hidden])')")
     check("on Home too, the same line, and no banner", "The update stopped" in (c.js("document.querySelector('.side-update').innerText") or "") and c.js(NO_BANNER))

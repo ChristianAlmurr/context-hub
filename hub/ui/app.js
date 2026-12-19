@@ -430,7 +430,11 @@ const paintUpdate = (u, asked) => {
   if (!going && updatePoll) { clearInterval(updatePoll); updatePoll = null; }
   if (going && !updatePoll) updatePoll = setInterval(pollUpdate, 1500);
   updateFailed = !!failed;
-  updateNewest = failed ? `failed:${run.said}` : run && run.state === "done" ? `done:${u.remote || ""}` : `${u.state}:${u.remote || (u.commits && u.commits[0] ? u.commits[0].commit : "")}`;
+  // What Later and Hide remember. A record read while a check runs has no remote yet: it keeps the key it had, so a
+  // Hide pressed then still holds once the check is done (else the line came back on the next load).
+  const tipNow = u.remote || (u.commits && u.commits[0] ? u.commits[0].commit : "");
+  const key = failed ? `failed:${run.said}` : run && run.state === "done" ? `done:${(u.version && u.version.commit) || tipNow}` : `${u.state}:${tipNow}`;
+  if (tipNow || failed || !(u.checking && updateNewest)) updateNewest = key;
   aboutChanged();
   paintFoot();
 };
@@ -465,9 +469,12 @@ const footState = () => {
 };
 const FOOT_DOT = { stopped: ["needs", "the update stopped"], available: ["update", "new version available"], byhand: ["update", "new version available"], done: ["update", "updated"], unfinished: ["update", "the update isn't finished"] };
 const footLater = () => {
+  const done = (footState() || {}).kind === "done";
   try { localStorage.setItem("hub.updateLater", updateNewest); } catch (e) {}
+  if (done) api("/api/settings/seen", {}).then(paintNews, () => {});  // Hide on "Updated": what's new is seen too
   paintFoot();
-  say("Hidden until a newer version. You can still update in Settings › About.");
+  if (done) say("Hidden.");  // the update ran: nothing is waiting to be updated
+  else { const words = "Hidden until a newer version. You can still update in Settings › About."; say(words); toast(words); }
   const next = sideEnd.querySelector(".side-settings");
   if (next) next.focus({ preventScroll: true });
   aboutChanged();
@@ -476,6 +483,7 @@ const paintFoot = () => {
   if (held() && (updateFoot.contains(document.activeElement) || updateFoot.querySelector(":active"))) { setTimeout(paintFoot, 300); return; }  // a press here (focused or not) ends first
   const st = footState(), rail = railed(), had = updateFoot.contains(document.activeElement);
   drawStateCounts();
+  if (window.hubPlaceNews) hubPlaceNews();
   if (!differs(updateFoot, st && [st.kind, st.title, st.sub, st.see, st.later, st.go && st.go[0]], rail, phone.matches)) return;
   updateFoot.hidden = !st;
   updateFoot.className = `side-update${st ? ` is-${st.kind}` : ""}`;
@@ -9287,7 +9295,9 @@ let hasNews = false;
 fill(newsBanner, h("span", {}, "Updated. ", h("a", { class: "retry", href: "#/settings/about", "aria-label": "Context Hub was updated. See what's new", textContent: "See what's new" })),
   h("button", { class: "icon", type: "button", title: "Dismiss", "aria-label": "Dismiss", "data-key": "news-dismiss", onclick: () => { hasNews = false; placeNews(); api("/api/settings/seen", {}).catch(() => {}); } }, uiIcon("close")));
 // On Home only, on one line, and never beside the line about an update still to take.
-function placeNews() { newsBanner.hidden = !hasNews || route().name !== "now"; }
+// Not while the side line says the update ended ("Updated"): that line says it, once.
+function placeNews() { const st = footState(); newsBanner.hidden = !hasNews || route().name !== "now" || !!(st && st.kind === "done"); }
+window.hubPlaceNews = placeNews;  // paintFoot calls it; the banner is made further down than the line
 const paintNews = (about) => { hasNews = !!(about && about.news || []).length; placeNews(); };
 window.addEventListener("hashchange", placeNews);
 api("/api/settings/about").then(paintNews, () => {});

@@ -4819,6 +4819,7 @@ a.crew-what { color: inherit; text-decoration: none; }
 .su-acts { display: inline-flex; align-items: center; gap: 12px; flex: none; }
 .su-acts .su-later { color: var(--soft); }
 .su-sub .su-see { color: var(--ink); }
+.su-see { display: inline-flex; align-items: center; }  /* in the words as in the buttons' row: the 24 px a .retry has */
 .su-acts .su-go { min-height: 28px; padding: 0 10px; font-size: calc(13 * var(--tp)); }
 .su-sub:focus { outline: none; }
 body.rail .side-update { padding: 0; margin: 0 0 2px; background: none; box-shadow: none; }
