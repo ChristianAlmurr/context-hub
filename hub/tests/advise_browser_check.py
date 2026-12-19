@@ -548,6 +548,29 @@ try:
     check("…Start over: an empty box", c.wait("document.querySelector('#ns-task').value === '' && !document.querySelector('.ns-run')", 3))
     br.close(c)
 
+    # ── a press across a read the window's focus starts; overlapping reads ──
+    scenario("ok", setup(), delay=2)
+    c = look("#/p/kelp-api/new")
+    type_in(c, "#ns-task", TASK)
+    c.js("window._reads = 0; const f0 = window.fetch; window.fetch = (u, o) => { if (String(u).includes('/api/advise/sources')) _reads++; return f0(u, o); }; window._suggestBtn = document.querySelector('[data-key=ns-suggest]')")
+    got = kit.press_survives(c, "[data-key=ns-suggest]", "window.dispatchEvent(new Event('focus'))", "document.querySelector('[data-key=ns-page]')?.dataset.stage === 'wait' || !!document.querySelector('.ns-run')", wait=0.8)
+    check("a press on Suggest held across a read the window's focus starts: it still asks, and the button is the one pressed", got is None and c.js("window._reads") >= 1 and c.js("window._suggestBtn.isConnected"), [got, c.js("window._reads")])
+    wait_setup(c)
+    c.click("[data-key=ns-over]")
+    c.wait("!document.querySelector('.ns-run')", 3)
+    # An older read that answers last is dropped: the first read is held 1.5 s and says OLD READ; a second answers at once.
+    c.js("""(() => { const f0 = window.fetch; let first = true;
+      window.fetch = (u, o) => {
+        if (first && String(u).includes('/api/advise/sources')) { first = false;
+          const old = { project: 'kelp-api', sources: [{ id: 'notes', label: 'Notes', state: 'found', fact: 'OLD READ' }] };
+          return new Promise((done) => setTimeout(() => done(new Response(JSON.stringify(old), { status: 200, headers: { 'Content-Type': 'application/json' } })), 1500)); }
+        return f0(u, o); };
+      window.dispatchEvent(new Event('focus'));
+      setTimeout(() => window.dispatchEvent(new Event('focus')), 150); })()""")
+    time.sleep(2.5)
+    check("two reads overlap and the older answers last: the newer one stays on the page", "OLD READ" not in text(c, ".ns-read") and "README.md" in text(c, "[data-src=notes]"), text(c, "[data-src=notes]"))
+    br.close(c)
+
     # ── long words and names; unreadable sources; every source missing; hostile words ──
     scenario("ok", setup(start="orchestrator", roles=["designer", "coder", "reviewer", "researcher"], skills=[{"id": "skill:harbour-master-of-ceremonies-and-every-berth-in-between", "text": "Use it."}, {"id": "skill:release-notes", "text": "x"}]))
     long_ = "mooring-desk-and-its-very-long-names"
@@ -564,6 +587,14 @@ try:
         shot(c2, f"long-{width}")
         shared(c2, f"long words at {width}")
         br.close(c2)
+    c.click("[data-key=ns-change]")
+    type_in(c, "#ns-task", "Something else entirely")
+    c.wait("!!document.querySelector('.ns-stale')", 3)
+    c.click("[data-key=ns-showall]")
+    check("Show all redraws You wrote and the stale line stays", c.wait("document.querySelector('[data-key=ns-showall]')?.textContent === 'Show less'", 3)
+          and c.wait("(document.querySelector('.ns-stale')?.innerText || '').includes('This setup is for what you wrote before.')", 2), text(c, ".ns-stalebox"))
+    c.click("[data-key=ns-change]")
+    check("…and Change it (closing the box) keeps it too", c.wait("(document.querySelector('.ns-stale')?.innerText || '').includes('This setup is for what you wrote before.')", 2), text(c, ".ns-stalebox"))
     br.close(c)
     c = look("#/p/atlas-notes/new")
     check("unreadable: package.json isn't text, with the warning mark; README.md leads out of the project, so it wasn't read", c.js("document.querySelector('[data-src=tests]').classList.contains('unreadable') && !!document.querySelector('[data-src=tests] .ns-fact svg')")

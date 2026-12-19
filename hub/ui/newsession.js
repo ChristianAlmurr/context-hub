@@ -127,14 +127,21 @@
     }, evBox);
     evBox.id = "ns-read";
     const WARN_ICON = '<path d="M8 2.5 14 13H2Z"/><path d="M8 6.5v3M8 11.2v.1"/>';
+    // Reads overlap (focus, the minute, Try again): only the newest one's answer is used.
+    let reads = 0;
     const readSources = async (now) => {
       if (!here()) return;
-      try { sources = await net.get(`/api/advise/sources?project=${P(name)}`); sourcesError = ""; }
-      catch (error) { if (error.off) return; if (!sources) sourcesError = error.known ? error.message : NO_ANSWER; }
-      if (!here()) return;
-      drawEvidence(); drawButtons(); drawStale();
+      const n = ++reads;
+      let got = null, failed = "";
+      try { got = await net.get(`/api/advise/sources?project=${P(name)}`); }
+      catch (error) { if (error.off) return; failed = error.known ? error.message : NO_ANSWER; }
+      if (!here() || n !== reads) return;
+      if (got) { sources = got; sourcesError = ""; } else if (!sources) sourcesError = failed;
+      whenFree(() => { drawEvidence(); drawButtons(); drawStale(); });
       if (now && sourcesError) say("The hub still didn’t answer.");
     };
+    // Nothing under a held press is redrawn: the press lands on the button it started on (app.js held()).
+    const whenFree = (draw) => { if (typeof held === "function" && held()) { clearTimeout(whenFree.t); whenFree.t = setTimeout(() => whenFree(draw), 120); return; } if (here()) draw(); };
 
     // ── the box, the cost, the buttons ──
     const drawCount = () => { const n = box.value.length; count.classList.toggle("full", n >= MOST); count.textContent = n >= MOST ? `${MOST.toLocaleString("en")} characters is the most a setup can read.` : n > MOST - 500 ? `${n.toLocaleString("en")} of ${MOST.toLocaleString("en")}` : ""; };
@@ -146,8 +153,9 @@
     const defaults = () => { const s = startPrefs(name); return [modelName(s.model), s.effort ? EFFORT[s.effort] : "Claude’s default effort", modeName(s.mode)].filter(Boolean).join(" · "); };
     const needWords = (e) => { if (words()) return false; e.preventDefault(); box.focus(); say("Write what you want first."); toast("Write what you want first."); return true; };
     const drawButtons = () => {
-      const empty = !words(), cantSuggest = !!sourcesError;
-      costLine.textContent = costWords(false);
+      const empty = !words(), cantSuggest = !!sourcesError, cost = costWords(false);
+      if (costLine.textContent !== cost) costLine.textContent = cost;
+      if (!differs(buttons, empty, cantSuggest, defaults(), !!window.hubTemplates)) return;
       fill(buttons,
         h("button", { type: "button", class: "btn big", "data-key": "ns-plain", title: defaults(), "aria-disabled": empty ? "true" : null, onclick: (e) => { if (!needWords(e)) startPlain(e); } }, "Start without it"),
         h("button", { type: "button", class: "btn primary big", "data-key": "ns-suggest", "aria-disabled": empty || cantSuggest ? "true" : null, title: cantSuggest ? "The hub didn’t answer, so nothing can be read for Claude." : null,
@@ -247,12 +255,13 @@
     const roleName = (id) => { const r = team && team.roles ? team.roles.find((x) => x.id === id) : null; return r ? r.name || id : id.replace(/-/g, " ").replace(/^./, (c) => c.toUpperCase()); };
     const wished = () => { const known = team && team.roles ? new Set(team.roles.map((r) => r.id)) : null; return (w.wished || []).filter((id) => !known || known.has(id)); };
     const noRoles = () => !!team && !!team.roles && !team.roles.length;
+    const teamDrawn = {};  // the roles last drawn into the parts
     const loadTeam = async () => {
       if (!orchOn() || teamFor === job.id) return;
       teamFor = job.id;
       try { const got = await api(`/api/orch/check?project=${P(name)}&mode=${P(w.mode || "")}`); team = { roles: got.roles || [], missing: got.missing || [] }; }
       catch (error) { team = { roles: [], missing: [], error: error.known ? error.message : NO_ANSWER }; }
-      if (here() && stage === "setup") { drawParts(); drawRun(); }
+      if (here() && stage === "setup" && differs(teamDrawn, team)) whenFree(() => { if (stage === "setup") { drawParts(); drawRun(); } });
     };
 
     // The value of each part, and the suggested one.
@@ -602,7 +611,7 @@
       const asking = next === "ask" || (next === "setup" && editing);
       askBlock.hidden = !asking;
       fill(wrote, next === "ask" ? null : quoteLine());
-      fill(waitBox); fill(staleBox);
+      fill(waitBox); fill(staleBox); drawn.delete(staleBox);  // emptied here, so drawStale draws it again
       if (next === "wait") { drawWait(); tickWait(); }
       drawFail();
       if (next === "question") drawQuestion();
