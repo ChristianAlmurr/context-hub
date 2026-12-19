@@ -2325,18 +2325,26 @@ def _text_of(content) -> str:
 
 
 _record_cache = {}
+EDITS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}  # the steps that change one file, named in the record's step as its `path`
 IMAGE_MARK = re.compile(r"\s*\[Image #\d+\]")  # how Claude Code marks a pasted picture in the words; the picture itself is shown
 
 
 def _base64_image(source) -> dict:
-    """A picture carried in the record itself, as a blob reference's facts: its pixel size, read from its first bytes."""
+    """A picture carried in the record itself, as a blob reference's facts: its pixel size, read from its first bytes
+    (from all of them when its header is further in, as a JPEG's after a large EXIF block), and its size in bytes,
+    counted from the base64 without decoding it."""
     if not isinstance(source, dict) or source.get("type") != "base64":
         return None
+    data = str(source.get("data", ""))
     try:
-        size = pixel_size(base64.b64decode(str(source.get("data", ""))[:87_380]))
+        size = pixel_size(base64.b64decode(data[:87_380]))
+        if not size and len(data) > 87_380:
+            size = pixel_size(base64.b64decode(data))
     except ValueError:
         size = None
-    return {"w": size[0], "h": size[1]} if size else {}
+    facts = {"w": size[0], "h": size[1]} if size else {}
+    facts["size"] = len(data.rstrip("=")) * 3 // 4
+    return facts
 
 
 def _subagents_of(transcript) -> list:
@@ -2375,7 +2383,10 @@ def _answered(item: dict, block: dict, result) -> None:
 
 def session_record(sid: str, count: str = "", have: str = "") -> dict:
     """The conversation as something to read: what you asked, what Claude said, and what it did in between.
-    What a turn shows besides its words is under `media` (see _media_finder), at the point it was shared.
+    What a turn shows besides its words is under `media` (see _media_finder), at the point it was shared, each file and
+    pasted picture with its `size` in bytes. Every item has an `id`, `<line>.<block>` of the transcript entry it starts
+    at, which stays as it is while the transcript grows; a step has `n`, its place in its run (from 1), and a step that
+    changed one file (EDITS) its `path`, so a file in Changes or Artifacts can point back to where it was made.
     A chat on screen asks every few seconds, often from a phone: it asks for its newest `count` turns and says which
     answer it has (`have`, the `sign` of the last one), and an unchanged conversation answers {"same": true}."""
     meta = session_meta(sid)
@@ -2426,7 +2437,7 @@ def session_record(sid: str, count: str = "", have: str = "") -> dict:
                     if not text or text.startswith("<") or said_closing(text):
                         continue
                     tools = None
-                    item = {"kind": "you" if entry["type"] == "user" else "claude", "text": text[:20000], "at": at}
+                    item = {"kind": "you" if entry["type"] == "user" else "claude", "id": f"{number}.{index}", "text": text[:20000], "at": at}
                     found = media.of_text(text)
                     if found:
                         item["media"] = found
@@ -2436,13 +2447,14 @@ def session_record(sid: str, count: str = "", have: str = "") -> dict:
                 elif kind == "image" and entry["type"] == "user" and (block.get("source") or {}).get("type") == "base64":
                     tools = None
                     if you is None:
-                        you = {"kind": "you", "text": "", "at": at}
+                        you = {"kind": "you", "id": f"{number}.{index}", "text": "", "at": at}
                         items.append(you)
                     you.setdefault("media", []).append({"kind": "image", "blob": f"{number}.{index}", "name": "Pasted image", **(_base64_image(block.get("source")) or {})})
                 elif kind == "tool_use" and block.get("name") == "AskUserQuestion":
                     tools = None  # a question is a turn of its own, where it was asked: the steps before and after stay apart
                     item = _asked(block.get("input"), at)
                     if item:
+                        item["id"] = f"{number}.{index}"
                         items.append(item)
                         asks[block.get("id")] = item
                 elif kind == "tool_result" and block.get("tool_use_id") in asks:
@@ -2450,12 +2462,16 @@ def session_record(sid: str, count: str = "", have: str = "") -> dict:
                 elif kind == "tool_use":
                     tool, given = str(block.get("name", "")), block.get("input") or {}
                     if tools is None:
-                        tools = {"kind": "tools", "steps": [], "count": 0, "errors": 0, "at": at}
+                        tools = {"kind": "tools", "id": f"{number}.{index}", "steps": [], "count": 0, "errors": 0, "at": at}
                         items.append(tools)
                     tools["count"] += 1
                     by_tool[block.get("id")] = tools
                     if len(tools["steps"]) < 60:
-                        tools["steps"].append({"id": block.get("id"), "k": agents.KINDS.get(tool, "m"), "what": agents.phrase(tool, given)})
+                        step = {"id": block.get("id"), "n": tools["count"], "k": agents.KINDS.get(tool, "m"), "what": agents.phrase(tool, given)}
+                        changed = given.get("file_path") or given.get("notebook_path") if tool in EDITS and isinstance(given, dict) else None
+                        if changed:
+                            step["path"] = str(changed)[:1000]  # the file a step changed, so Changes can point back at it
+                        tools["steps"].append(step)
                     made = media.of_tool(tool, given, at)
                     if made:
                         tools.setdefault("media", []).extend(made)
@@ -2566,7 +2582,7 @@ class _media_finder:
                 kind = kind_of(path.name)
                 if kind in self.SHOWN and not (NEVER_SERVED & set(path.parts)) and any(r == path or r in path.parents for r in self.roots) and path.is_file():
                     upload = UPLOADS.resolve() in path.parents  # save_upload names a file <4 hex>-<its name>; the name is what was sent
-                    found = {"kind": kind, "path": str(path), "name": re.sub(r"^[0-9a-f]{4}-", "", path.name) if upload else path.name}
+                    found = {"kind": kind, "path": str(path), "name": re.sub(r"^[0-9a-f]{4}-", "", path.name) if upload else path.name, "size": path.stat().st_size}
                     if kind == "image":
                         try:
                             with open(path, "rb") as f:

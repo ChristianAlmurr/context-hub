@@ -14,7 +14,7 @@ Every fetch is held to the same guards, at every hop of a redirect:
 - no cookies, no referrer, and a User-Agent that says nothing about who runs the hub.
 Cards, pictures and refusals are kept on disk under the hub's state folder.
 """
-import concurrent.futures, hashlib, html.parser, http.client, ipaddress, json, os, re, socket, ssl, struct, subprocess, tempfile, time
+import concurrent.futures, hashlib, html.parser, http.client, ipaddress, json, os, re, socket, ssl, struct, subprocess, tempfile, threading, time, zlib
 from pathlib import Path
 from urllib.parse import unquote, urljoin, urlsplit
 
@@ -335,8 +335,163 @@ def image_size(path: Path):
         return None
 
 
+# ── what a video, a recording or a PDF is: its length, picture size and pages, read from the file, never fetched ──
+QLMANAGE, MDLS = "/usr/bin/qlmanage", "/usr/bin/mdls"
+_facts = {}  # (path, mtime_ns, size) → what media_facts found, so a list of cards asking again reads nothing
+
+
+def _boxes(f, start: int, end: int):
+    """The boxes (atoms) of an MP4/MOV between two offsets: (type, where its body starts, where it ends). A box that
+    doesn't fit stops the walk, so a broken file gives what was read before the break."""
+    at, seen = start, 0
+    while at + 8 <= end and seen < 4000:
+        seen += 1
+        f.seek(at)
+        head = f.read(16)
+        if len(head) < 8:
+            return
+        size, kind = struct.unpack(">I4s", head[:8])
+        body = at + 8
+        if size == 1:
+            if len(head) < 16:
+                return
+            size, body = struct.unpack(">Q", head[8:16])[0], at + 16
+        elif size == 0:
+            size = end - at
+        if size < body - at or at + size > end:
+            return
+        yield kind, body, at + size
+        at += size
+
+
+def movie_facts(path: Path) -> dict:
+    """A movie's or recording's length in seconds (mvhd's duration over its timescale) and its picture size (the
+    first track whose tkhd has one, turned by its matrix as a phone's upright video is), from the boxes of an MP4,
+    MOV, M4A or M4V: about 20 small reads, wherever the moov box is. {} for a file that isn't one; `boxes` when it is
+    one, and `track` whether its moov box was found with a video track in it."""
+    out = {}
+    try:
+        with open(path, "rb") as f:
+            end = os.fstat(f.fileno()).st_size
+            f.seek(4)
+            if f.read(4) not in (b"ftyp", b"moov", b"mdat", b"wide", b"free", b"skip"):
+                return {}
+            out["boxes"] = True  # it is one, whole or not
+            for kind, body, stop in _boxes(f, 0, end):
+                if kind != b"moov":
+                    continue
+                out["track"] = False
+                for kind, inner, last in _boxes(f, body, stop):
+                    if kind == b"mvhd":
+                        f.seek(inner)
+                        data = f.read(32)
+                        scale, length = struct.unpack(">IQ", data[20:32]) if data[:1] == b"\x01" else struct.unpack(">II", data[12:20])
+                        if scale and 0 < length < (1 << 63) - 1 and length != 0xFFFFFFFF:
+                            out["duration"] = round(length / scale, 2)
+                    elif kind == b"trak" and not out["track"]:
+                        for part, at, _ in _boxes(f, inner, last):
+                            if part != b"tkhd":
+                                continue
+                            f.seek(at)
+                            data = f.read(96)
+                            matrix = 52 if data[:1] == b"\x01" else 40
+                            if len(data) < matrix + 44:
+                                break
+                            a, _b, _u, _c, d = struct.unpack(">iiiii", data[matrix:matrix + 20])
+                            w, h = (v >> 16 for v in struct.unpack(">II", data[matrix + 36:matrix + 44]))
+                            if w and h:
+                                out.update(track=True, width=h if a == 0 and d == 0 else w, height=w if a == 0 and d == 0 else h)
+                            break
+                break
+    except (OSError, struct.error):
+        return {}
+    return out
+
+
+def _spotlight(path: Path, names) -> dict:
+    """What Spotlight knows of a file (mdls), for what the file itself didn't say. {} when it isn't indexed."""
+    try:
+        said = subprocess.run([MDLS, *[x for name in names for x in ("-name", name)], str(path)], capture_output=True, text=True, timeout=3).stdout
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    out = {}
+    for line in said.splitlines():
+        key, _, value = line.partition("=")
+        try:
+            out[key.strip()] = float(value.strip())
+        except ValueError:
+            pass
+    return out
+
+
+def pdf_pages(path: Path):
+    """How many pages a PDF has, best effort: the largest /Count of a /Type /Pages in its page tree, read from the file
+    and from its compressed object streams, else Spotlight's count. None when neither says."""
+    try:
+        with open(path, "rb") as f:
+            data = f.read(24 * 1024 * 1024)
+    except OSError:
+        return None
+    counts = []
+
+    def scan(text: bytes):
+        for found in re.finditer(rb"/Type\s*/Pages\b", text):
+            near = text[max(0, found.start() - 600):found.end() + 600]
+            counts.extend(int(n) for n in re.findall(rb"/Count\s+(\d{1,7})\b", near))
+
+    scan(data)
+    if not counts:
+        for streams, found in enumerate(re.finditer(rb"/Type\s*/ObjStm\b.*?stream\r?\n", data, re.S)):
+            if streams >= 200:
+                break
+            try:
+                scan(zlib.decompressobj().decompress(data[found.end():found.end() + 4 * 1024 * 1024], 8 * 1024 * 1024))
+            except zlib.error:
+                continue
+    if counts:
+        return max(counts)
+    pages = _spotlight(path, ["kMDItemNumberOfPages"]).get("kMDItemNumberOfPages")
+    return int(pages) if pages else None
+
+
+def media_facts(path: Path, kind: str) -> dict:
+    """For a video: duration, width, height, and `poster` when a poster frame can be made; for a recording: duration;
+    for a PDF: pages. From the file's own boxes or page tree first, Spotlight second, else nothing."""
+    try:
+        st = path.stat()
+    except OSError:
+        return {}
+    key = (str(path), st.st_mtime_ns, st.st_size, kind)
+    if key in _facts:
+        return dict(_facts[key])
+    out = {}
+    if kind == "pdf":
+        pages = pdf_pages(path)
+        if pages:
+            out["pages"] = pages
+    elif kind in ("video", "audio"):
+        found = movie_facts(path)
+        if "duration" not in found or (kind == "video" and "width" not in found):
+            known = _spotlight(path, ["kMDItemDurationSeconds", "kMDItemPixelWidth", "kMDItemPixelHeight"])
+            if "duration" not in found and known.get("kMDItemDurationSeconds"):
+                found["duration"] = round(known["kMDItemDurationSeconds"], 2)
+            if kind == "video" and "width" not in found and known.get("kMDItemPixelWidth") and known.get("kMDItemPixelHeight"):
+                found.update(width=int(known["kMDItemPixelWidth"]), height=int(known["kMDItemPixelHeight"]))
+        if "duration" in found:
+            out["duration"] = found["duration"]
+        if kind == "video":
+            if "width" in found:
+                out["width"], out["height"] = found["width"], found["height"]
+            out["poster"] = _poster_possible(path, found)
+    if len(_facts) > 512:
+        _facts.clear()
+    _facts[key] = out
+    return dict(out)
+
+
 def file_info(sid: str, raw: str) -> dict:
-    """Name, folder, size, time, and for text its line count and first lines; for an image its pixel size."""
+    """Name, folder, size, time, and for text its line count and first lines; for an image its pixel size; for a
+    video its length, picture size and whether a poster can be made; for a recording its length; for a PDF its pages."""
     path = hub.resolve_shared(sid, raw)
     st = path.stat()
     kind = hub.kind_of(path.name)
@@ -355,6 +510,8 @@ def file_info(sid: str, raw: str) -> dict:
         size = image_size(path)
         if size:
             info["width"], info["height"] = size
+    elif kind in ("video", "audio", "pdf"):
+        info.update(media_facts(path, kind))
     return info
 
 
@@ -364,8 +521,8 @@ SIZES = (320, 640, 960)  # the list and filmstrip ask for the smallest; a chat a
 
 
 def thumbnail(sid: str, path_text: str = "", ref: str = "", px=THUMB_PX):
-    """A small copy of a shared image, or the first page of a shared PDF, made once with macOS's sips and kept, so a
-    chat or a panel of screenshots stays light. An image sips can't read (or an SVG, which is drawn at any size) comes back whole."""
+    """A small copy of a shared image, the first page of a shared PDF, or a shared video's poster frame (`poster`),
+    made once with macOS's sips (and Quick Look) and kept, so a chat or a panel of screenshots stays light. An image sips can't read (or an SVG, which is drawn at any size) comes back whole."""
     try:
         px = int(px)
     except (TypeError, ValueError):
@@ -376,7 +533,7 @@ def thumbnail(sid: str, path_text: str = "", ref: str = "", px=THUMB_PX):
         source, key = None, _key(f"{sid}:{ref}:{px}")
     else:
         source = hub.resolve_shared(sid, path_text)
-        if hub.kind_of(source.name) not in ("image", "pdf"):
+        if hub.kind_of(source.name) not in ("image", "pdf", "video"):
             raise Refused("That file isn't an image.")
         st = source.stat()
         mime, key = hub.mime_of(source), _key(f"{source}:{st.st_mtime_ns}:{st.st_size}:{px}")
@@ -385,6 +542,8 @@ def thumbnail(sid: str, path_text: str = "", ref: str = "", px=THUMB_PX):
         return source.read_bytes(), mime
     folder = CACHE / "thumbs"
     folder.mkdir(parents=True, exist_ok=True)
+    if mime.startswith("video/"):
+        return poster(source, px, folder, key)
     out_kind = "jpeg" if mime == "image/jpeg" else "png"
     out = folder / f"{key}.{out_kind}"
     if out.exists():
@@ -408,3 +567,66 @@ def thumbnail(sid: str, path_text: str = "", ref: str = "", px=THUMB_PX):
     if pdf:
         raise Refused("That PDF has no page to show.")
     return (data if data is not None else source.read_bytes()), mime
+
+
+# A video's poster: Quick Look's thumbnail of it (qlmanage, which macOS ships; it reads the video with AVFoundation),
+# made into a JPEG with sips and kept beside the other thumbnails. qlmanage waits for ever on a file it can't read, so
+# an MP4 or MOV goes to it only once its own boxes show a video track, anything else with a deadline, and a video that
+# gave no frame is remembered (a .none file) for a day, or until it changes. One at a time: a list of
+# cards asking for posters at once waits in turn rather than starting a Quick Look each.
+POSTER_WAIT, POSTER_RETRY = 8, 86400
+_posters = threading.Lock()
+
+
+def _no_poster_mark(source: Path, folder: Path) -> Path:
+    st = source.stat()
+    return folder / f"{_key(f'{source}:{st.st_mtime_ns}:{st.st_size}:poster')}.none"
+
+
+def _poster_possible(source: Path, found: dict) -> bool:
+    """Whether Quick Look is worth asking: an MP4 or MOV whose boxes hold a video track, or a WebM that starts as one."""
+    if not os.access(QLMANAGE, os.X_OK):
+        return False
+    if found.get("boxes") or source.suffix.lower() in (".mp4", ".mov", ".m4v"):
+        if not found.get("track"):
+            return False
+    else:
+        try:
+            with open(source, "rb") as f:
+                if f.read(4) != b"\x1a\x45\xdf\xa3":  # EBML, as every WebM starts
+                    return False
+        except OSError:
+            return False
+    try:
+        return time.time() - _no_poster_mark(source, CACHE / "thumbs").stat().st_mtime > POSTER_RETRY
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+
+
+def poster(source: Path, px: int, folder: Path, key: str):
+    out = folder / f"{key}.jpeg"
+    if out.exists():
+        return out.read_bytes(), "image/jpeg"
+    if not _poster_possible(source, movie_facts(source)):
+        raise Refused("That video has no frame to show.")
+    with _posters:
+        if out.exists():
+            return out.read_bytes(), "image/jpeg"
+        with tempfile.TemporaryDirectory(dir=folder) as scratch:
+            try:
+                subprocess.run([QLMANAGE, "-t", "-s", str(px), "-o", scratch, str(source)], capture_output=True, timeout=POSTER_WAIT, check=True)
+                made = next(Path(scratch).glob("*.png"), None)
+                if made is not None:
+                    jpeg = Path(scratch) / "poster.jpeg"
+                    subprocess.run(["/usr/bin/sips", "-s", "format", "jpeg", str(made), "--out", str(jpeg)], capture_output=True, timeout=8, check=True)
+                    os.replace(jpeg, out)
+                    return out.read_bytes(), "image/jpeg"
+            except (OSError, subprocess.SubprocessError):
+                pass
+        try:
+            _no_poster_mark(source, folder).touch()
+        except OSError:
+            pass
+    raise Refused("That video has no frame to show.")
