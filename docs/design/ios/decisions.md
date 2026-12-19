@@ -194,6 +194,23 @@ why-sheet without choosing does not replay it; any touch finishes it. Under Redu
 simply there. Why: D21: the drawing-on says "this is what will happen, in this order", and a
 redraw says "you changed it".
 
+## Round 3 (19 Dec): the owner's answers, as engineering planned them (`api.md`, `plan.md`)
+
+**D37. Skip permissions is on the phone (changed: Open 9 asked; the owner chose "allowed").** It is
+offered where the web hub offers it: a session's Mode sheet, and New session's Mode when the person sets
+the session up themselves. It is never suggested (the Suggested setup can't produce it; the hub's advice
+schema already allows only Plan, Ask first, Accept edits, Auto) and never the default: the phone never
+pre-selects it, and its Settings › New sessions › Mode doesn't list it (a default set on the Mac reads
+"Skip permissions · set on the Mac" and the phone still starts with Auto). Choosing it always asks first:
+an alert "Skip permissions?" / "Claude will run every command without asking, on your Mac." / "Cancel"
+(the default) and "Skip permissions" (destructive, rose), its buttons arming after 450 ms (D11). The hub
+checks the same thing for the app: without the confirm in the request it refuses the change, and it
+refuses Skip permissions as the default from the app; the Mac's action log names the iPhone that chose
+it. Why: the owner wants parity with the web here; the confirm and the server check keep D10's promise
+that nothing risky happens by a slip of the thumb. Designer: the Mode sheet of §4.4 stays as drawn; New
+session's Mode chip lists it only in "set it up myself"; Settings › New sessions drops it from the
+default's list.
+
 ## Desk-only (9), each with its reason
 
 Raw terminal; scratch terminal; tabs, splits, boards and pane layouts; keyboard settings and
@@ -220,7 +237,7 @@ Map and the Code map graph; "Open in Finder" and fixes that are Mac terminal com
    carries address and code together, so pairing is one scan?** It is quicker; it also puts a
    live pairing code in a picture.
 8. **More than one hub** (a second Mac)? The pill could become a switcher. Not designed.
-9. **Skip permissions from the phone**: allowed with a confirm (designed), or desk-only?
+9. **Skip permissions from the phone**: decided by the owner, allowed with a confirm: see D37.
 10. **iPad and iPhone Duo layouts** are not drawn this round.
 11. **What a project is, in words.** The hub stores no description. Leave the page as designed
     (mark, name, repos, branch), or show the first line of Steering under the name?
