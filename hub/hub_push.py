@@ -351,8 +351,14 @@ async def stream(reader, writer, security: str, bg: bool = False, device: str = 
     _streams.append(me)
     kick()
     gone = asyncio.ensure_future(reader.read(1))  # a page sends nothing on this connection: anything at all, or its end, means it has gone
+    loop = asyncio.get_event_loop()
+    checked = time.monotonic()
     try:
         await writer.drain()
+        if device and not await loop.run_in_executor(None, _still_paired, device):  # removed between its admission and now: not one state
+            writer.write(_event("bye", {"why": "removed"}))
+            await asyncio.wait_for(writer.drain(), PING * 2)
+            return
         while not gone.done():
             getting = asyncio.ensure_future(me["queue"].get())
             done, _ = await asyncio.wait([getting, gone], timeout=PING, return_when=asyncio.FIRST_COMPLETED)
@@ -360,12 +366,13 @@ async def stream(reader, writer, security: str, bg: bool = False, device: str = 
                 getting.cancel()
                 if gone.done():
                     break
-                if device and not await asyncio.get_event_loop().run_in_executor(None, _still_paired, device):
-                    message = BYE
-                else:
-                    message = _event("ping", {"seq": _seq})
+                message = _event("ping", {"seq": _seq})
             else:
                 message = getting.result()
+            if device and message is not BYE and time.monotonic() - checked >= PING:  # every PING seconds, however busy the feed
+                checked = time.monotonic()
+                if not await loop.run_in_executor(None, _still_paired, device):
+                    message = BYE
             if message is None:  # fell too far behind
                 break
             if message is BYE:  # its device was removed

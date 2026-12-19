@@ -380,8 +380,9 @@ Media: `GET sessions/<id>/thumb`, `/file`, `/blob`, `/info`, `POST sessions/<id>
 - **The chat** is not on the stream: when a `diff` changes the open session's row, or every 2.5 s while that row is
   `working`, the app asks `record?n=…&have=<sign>`; while the row is `needs`, or its `ask.sign` changed, it asks
   `peek`. That is the page's own rhythm (`app.js` `loadRecord` / `loadPeek`).
-- **Device binding** (+): the stream remembers its device; each ping the hub checks the device is still paired and,
-  if not, sends `bye` and closes. Removal also kicks the streams at once.
+- **Device binding** (+): the stream remembers its device; the hub checks the device is still paired once right after
+  the stream registers (a removal between admission and then gets `bye` before any state) and every 10 s however
+  busy the feed, and if not, sends `bye` and closes. Removal also kicks the streams at once.
 
 ## 6. Uploads
 

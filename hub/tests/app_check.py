@@ -530,6 +530,100 @@ check("the preview proxy drops a bearer in the hub's shape, as it drops the hub'
 head = hub_browser._upstream_head("GET", "/", [("Authorization", "Basic eDp5")], 3000).decode()
 check("…and passes a dev server's own Basic auth on", "Authorization: Basic eDp5" in head, head)
 
+# Skip permissions where the mode is decided (review of H1): the routes that start or resume a session without naming a mode
+import asyncio, hub_base, hub_data, hub_prs, hub_catcher, hub_push
+from hub_base import Refused
+proposal = ROOT / "made-up-proposal.md"
+proposal.write_text("- [x] 1. A made-up item\n")
+hub_data.open_only = lambda store, name, what: proposal
+held_record = hub_data.kit.record_of
+
+
+def waiting_now():
+    hub_data.kit.record_of = lambda store: {"left": [{"waiting": "a session"}], "proposals": []}
+    try:
+        return hub_data.waiting_session("tidepool", {})
+    finally:
+        hub_data.kit.record_of = held_record
+
+
+held_value = hub_data.settings.value
+hub_data.settings.value = lambda key: "bypassPermissions" if key == "default_mode" else held_value(key)
+hub_data.tmux = lambda *a, **k: subprocess.CompletedProcess(a, 1, "", "the in-process check starts nothing")
+
+
+def confirm_asked(fn):
+    try:
+        fn()
+    except Refused as refused:
+        return refused.more.get("confirm") == "skip-permissions", str(refused)
+    return False, "no refusal"
+
+
+lost_sid = "c0ffee01"
+(LAB.state / "sessions").mkdir(parents=True, exist_ok=True)
+(LAB.state / "sessions" / f"{lost_sid}.json").write_text(json.dumps({"id": lost_sid, "project": "tidepool", "repo": str(LAB.home / "projects" / "tidepool"), "folder": str(LAB.home / "projects" / "tidepool"),
+                                                                       "title": "tidepool · Lost", "kind": "claude", "created": time.time(), "task": "", "mode": "bypassPermissions", "model": "", "effort": ""}))
+hub_data.write_alive({"alive": {}, "lost": {lost_sid: {"at": time.time()}}})
+routes = (("dream/apply (apply_dream, the hub's default mode)", lambda: hub_data.apply_dream("tidepool", {"file": "made-up-proposal.md"})),
+          ("dream/session (waiting_session)", waiting_now),
+          ("a pull request's new session (hub_prs._start_new)", lambda: hub_prs._start_new({"project": "tidepool", "number": 7, "id": "made-up", "sessions": []}, {"how": "author"}, "Made-up words")),
+          ("lost/resume (a session saved in Skip permissions)", lambda: hub_data.resume_lost({})),
+          ("catcher/run", lambda: hub_catcher.start({})))
+for confirmed in (False, True):
+    token_ctx = hub_base.CALLER.set({"kind": "app", "device": {"id": "0123456789abcdef", "name": "iPhone"}, "confirm": confirmed})
+    try:
+        for label, fn in routes:
+            asked, said = confirm_asked(fn)
+            if confirmed:
+                check(f"…{label} with the confirm: past the rule (it fails later, at the stand-in tmux)", not asked, said)
+            else:
+                check(f"from the app without the confirm, {label}: 409 confirm", asked, said)
+    finally:
+        hub_base.CALLER.reset(token_ctx)
+for label, fn in routes[:3]:
+    asked, said = confirm_asked(fn)
+    check(f"…from a browser, {label}: no confirm asked", not asked, said)
+
+# the stream checks its device once it is registered, and every PING however busy the feed (review of H1)
+hub_push.PING = 0.4
+
+
+class Writer:
+    def __init__(self):
+        self.out = b""
+
+    def write(self, data):
+        self.out += data
+
+    async def drain(self):
+        return None
+
+
+async def one_stream(paired_now, feed=False, seconds=3.0):
+    reader = asyncio.StreamReader()
+    writer = Writer()
+    hub_push._still_paired = paired_now
+    hub_push._latest, hub_push._seq, hub_push._writes, hub_push._latest_gen, hub_push._latest_at = {"sessions": []}, 1, 0, 0, time.monotonic()
+    hub_push._wake = asyncio.Event()
+    task = asyncio.ensure_future(hub_push.stream(reader, writer, "", device="0123456789abcdef"))
+    end = time.monotonic() + seconds
+    while time.monotonic() < end and not task.done():
+        if feed:
+            for st in list(hub_push._streams):
+                st["queue"].put_nowait(hub_push._event("diff", {"seq": 2, "ops": []}))
+        await asyncio.sleep(0.05)
+    reader.feed_eof()
+    await asyncio.wait_for(task, 3)
+    return writer.out.decode()
+
+
+out = asyncio.get_event_loop().run_until_complete(one_stream(lambda did: False, seconds=1.0))
+check("a stream whose device is removed between admission and registering: bye before any state", "event: bye" in out and "event: full" not in out, out[-300:])
+flips = {"at": time.monotonic() + 0.6}
+out = asyncio.get_event_loop().run_until_complete(one_stream(lambda did: time.monotonic() < flips["at"], feed=True, seconds=3.0))
+check("a busy stream (a diff every 50 ms, never a ping) still checks its device each PING: bye once it is gone", "event: bye" in out and out.rstrip().endswith('data: {"why":"removed"}'), out[-300:])
+
 if "--keep" not in ARGV:
     subprocess.run(["chflags", "-R", "nouchg", str(ROOT)], capture_output=True)  # the kit locks each store's ORG.md (uchg)
     shutil.rmtree(ROOT, ignore_errors=True)
