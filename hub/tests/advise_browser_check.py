@@ -451,6 +451,7 @@ try:
     check("the request is folded, its summary the outcome's first line", c.js("!document.querySelector('.ns-req').open") and text(c, ".ns-sumline").startswith("Outcome: A page in Settings"), text(c, ".ns-sumline"))
     check("the foot: the summary and Start", text(c, ".ns-summary") == "One session · a goal · Opus 5.5 · High · Plan · its own worktree" and text(c, "[data-key=ns-start]").startswith("Start"), text(c, ".ns-foot"))
     check("the cost and time of this advice", re.search(r"This advice cost 3¢ of your plan and took \d+ s\.", text(c, ".ns-spent")) is not None, text(c, ".ns-spent"))
+    check("the orchestrator-free run at 1440: every step's title on one line across", c.js("(() => { const run = document.querySelector('.ns-run'); if (getComputedStyle(run).flexDirection !== 'row') return true; const ys = [...run.querySelectorAll('.ns-step:not(.ns-out) .ns-stepbtn > b')].map(b => Math.round(b.getBoundingClientRect().top)); return ys.every(y => y === ys[0]); })()"))
     check("the finish line: its command in mono, no backticks, in the step and the sentence under the picture",
           text(c, "[data-step=work] .ns-line code.ns-code") == "npm run test:settings" and "`" not in text(c, ".ns-run") and text(c, ".ns-runsay code.ns-code") == "npm run test:settings" and "`" not in text(c, ".ns-runsay"),
           [text(c, "[data-step=work]"), text(c, ".ns-runsay")])
@@ -505,6 +506,8 @@ try:
     check("…a role chip rewrites the team step", c.wait("(document.querySelector('[data-step=team] b')?.textContent || '') !== 'No roles chosen yet'", 3), text(c, "[data-step=team]"))
     c.click("[data-part=roles] .ns-chip:nth-child(2)")
     c.click("[data-part=roles] .ns-chip:nth-child(3)")
+    check("with an orchestrator at 1440: every step's title on one line across (the marks take a drawing's slot)", c.js("(() => { const run = document.querySelector('.ns-run'); if (getComputedStyle(run).flexDirection !== 'row') return false; const ys = [...run.querySelectorAll('.ns-step:not(.ns-out) .ns-stepbtn > b')].map(b => Math.round(b.getBoundingClientRect().top)); return ys.every(y => y === ys[0]); })()"),
+          c.js("[...document.querySelectorAll('.ns-step .ns-stepbtn > b')].map(b => Math.round(b.getBoundingClientRect().top))"))
     check("three roles: step 4 names all three", c.wait("!(document.querySelector('[data-step=team] b')?.textContent || '').includes('more') && (document.querySelector('[data-step=team] b')?.textContent || '').split(', ').length === 3", 3), text(c, "[data-step=team] b"))
     shot(c, "setup-changed-orch-1440")
     c.click("[data-key=ns-more-ask]")
@@ -602,6 +605,18 @@ try:
     check("390: You wrote is cut, so Show all is there", c.js("(() => { const p = document.querySelector('.ns-said'), b = document.querySelector('[data-key=ns-showall]'); return p.scrollHeight > p.clientHeight + 1 && !b.hidden; })()"), text(c, ".ns-wroteline"))
     check("390: the Until field has a row of its own", c.js("(() => { const f = document.querySelector('#ns-until'), r = f.parentNode; return f.getBoundingClientRect().width >= r.getBoundingClientRect().width - 2; })()"))
     br.close(c)
+    # The Until field: a row of its own whenever its part's body is under 560 px (the body's width, not the window's)
+    UNTIL_ROW = "(() => { const f = document.querySelector('#ns-until'), r = f.parentNode, body = f.closest('.ns-partbody'); const own = f.getBoundingClientRect().width >= r.getBoundingClientRect().width - 2; return [Math.round(body.clientWidth), own]; })()"
+    for width in (1440, 900):
+        c = look("#/p/lantern-app/new", SETUP_READY, width=width)
+        body, own = c.js(UNTIL_ROW) or [0, None]
+        check(f"{width}: the Until field has a row of its own exactly when its part is under 560 px ({body} px)", own == (body < 560) and (width != 900 or body < 560), [body, own])
+        br.close(c)
+    c = look("#/p/lantern-app/new", SETUP_READY, width=900)
+    type_in(c, "#ns-until", "The alerts page saves a choice")
+    check("a finish line in words is quoted in the sentence under the picture, not mono", c.wait("(document.querySelector('.ns-runsay')?.innerText || '').includes('Claude works until “The alerts page saves a choice”, ')", 3)
+          and not c.js("!!document.querySelector('.ns-runsay code')"), text(c, ".ns-runsay"))
+    br.close(c)
     c = look("#/p/lantern-app/new", SETUP_READY)
     c.click("[data-key=ns-more-where]")
     check("More on Where links to that technique in the Playbook", c.wait("document.querySelector('[data-key=ns-playbook-where]')?.getAttribute('href') === '#/brief/playbook/worktree'", 3), c.js("document.querySelector('[data-key=ns-playbook-where]')?.getAttribute('href')"))
@@ -644,7 +659,7 @@ try:
     type_in(c, "#ns-task", LONG_WORDS)
     c.click("[data-key=ns-suggest]")
     wait_setup(c)
-    check("long words: You wrote is two lines, with Show all", c.js("(() => { const p = document.querySelector('.ns-said'); return p.getBoundingClientRect().height <= parseFloat(getComputedStyle(p).lineHeight) * 2 + 2; })()") and c.js("!document.querySelector('[data-key=ns-showall]').hidden"))
+    check("long words: You wrote is two lines, with Show all", c.js("(() => { const p = document.querySelector('.ns-said'); return p.getBoundingClientRect().height <= parseFloat(getComputedStyle(p).lineHeight) * 2 + 2; })()") and c.wait("!document.querySelector('[data-key=ns-showall]').hidden", 3))
     check("long names: a chip is at most 22ch, the whole name in its title", c.js("[...document.querySelectorAll('.ns-chip:not(.ns-add)')].every(b => b.title && b.getBoundingClientRect().width <= parseFloat(getComputedStyle(b).fontSize) * 22 + 2)"))
     check("…the team step names two roles, then and 2 more", "and 2 more" in text(c, "[data-step=team] b"), text(c, "[data-step=team]"))
     check("…its marks: one row of three, 20 px each", c.js("(() => { const m = [...document.querySelectorAll('[data-step=team] .ns-marks.row .mark')]; const t = m.map(x => x.getBoundingClientRect()); return m.length === 3 && t.every(r => Math.round(r.width) === 20 && Math.abs(r.top - t[0].top) < 1); })()"))

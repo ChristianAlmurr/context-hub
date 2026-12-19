@@ -126,7 +126,7 @@ p.ns-faint { margin: 4px 0 0; font-size: calc(12 * var(--tp)); line-height: calc
 .ns-step .br-draw .f, .ns-step .br-draw .h { fill: var(--ink); }
 .ns-step.you .br-draw { stroke: var(--trouble); }
 .ns-step.you .br-draw .f, .ns-step.you .br-draw .h { fill: var(--trouble); }
-.ns-marks { display: flex; flex-wrap: wrap; align-items: center; align-content: center; gap: 2px; height: auto !important; min-width: 0; }
+.ns-marks { display: flex; flex-wrap: wrap; align-items: center; align-content: center; gap: 2px; min-width: 0; }  /* in a step it takes a drawing's slot, so every title lines up */
 /* the team: one row of 20 px marks, at most three, in the slot a drawing takes (12 px on a phone), so every title lines up */
 .ns-stepbtn > .ns-marks.row { flex-wrap: nowrap; width: 64px; height: 26px !important; overflow: hidden; }
 .ns-marks.row > .mark { flex: none; width: 20px !important; height: 20px !important; }
@@ -200,7 +200,8 @@ div.ns-why > p { margin: 0; }
 .ns-in { flex: 1; min-width: 160px; min-height: 32px; border: 0; padding: 4px 10px; background: var(--field); color: var(--ink); box-shadow: inset 0 0 0 1px var(--line2); font-size: calc(13 * var(--tp)); }
 .ns-in:focus { outline: none; box-shadow: inset 0 0 0 1px var(--accent-ink); }
 .ns-in.short { flex: 0 1 120px; min-width: 80px; font-family: var(--mono); }
-@media (max-width: 560px) { .ns-askfield > #ns-until { flex-basis: 100%; } }  /* the finish line gets a row of its own */
+.ns-partbody { container-type: inline-size; }
+@container (max-width: 559px) { .ns-askfield > #ns-until { flex-basis: 100%; } }  /* a part body under 560 px: the finish line gets a row of its own */
 .ns-stop { margin-top: 0; }
 .ns-sugg { margin: 0 !important; }
 .ns-partsec > .ns-quiet { margin-top: 12px; }

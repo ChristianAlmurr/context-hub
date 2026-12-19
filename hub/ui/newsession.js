@@ -308,6 +308,8 @@
     const runBox = h("ol", { class: "ns-run", "aria-labelledby": "ns-run-h" }), runSay = h("p", { class: "ns-note ns-runsay", "aria-live": "polite" });
     const stepsOf = () => {
       const out = [], orch = orchNow(), ask = w.askNow, roleIds = wished();
+      // In the sentence under the picture a finish line in words is quoted; a command stays mono, unquoted.
+      const untilSaid = () => { const d = firstOf(w.done); return !d ? "it is done" : d.includes("`") ? d : `“${d}”`; };
       const until = ask === "goal" ? `Until: ${firstOf(w.done) || "it is done"}` : "", every = ask === "loop" ? (tidy((askTech("loop") || {}).text) ? `Every ${intervalWords((askTech("loop") || {}).text)}, until you stop it` : "On a timer, until you stop it") : "";
       if (w.worktree && first.can_tree) out.push({ id: "tree", kind: "The hub", title: "A copy of the project", line: "Its own worktree, on a new branch", draw: "lanes", part: "where", say: "the hub makes a copy of the project" });
       if (orch) {
@@ -316,13 +318,13 @@
         const names = roleIds.map(roleName), title = !names.length ? "No roles chosen yet" : names.length <= 3 ? names.join(", ") : `${names.slice(0, 2).join(", ")} and ${names.length - 2} more`;
         out.push({ id: "team", kind: "The team", title, none: !names.length, line: names.length ? "As the plan says. It may stop for you" : "Choose at least one role, or start with one session", line3: names.length ? until || every : "",
           mark: roleIds.length ? roleIds.slice(0, 3) : ["orchestrator"], row: roleIds.length > 0, part: names.length && (until || every) ? "ask" : "roles",
-          say: !names.length ? "no roles are chosen yet" : until ? `the team works until ${firstOf(w.done) || "it is done"}` : "the team works as the plan says" });
+          say: !names.length ? "no roles are chosen yet" : until ? `the team works until ${untilSaid()}` : "the team works as the plan says" });
       } else {
         if (w.mode === "plan") out.push({ id: "gate", kind: "You", you: true, title: "You approve the plan", line: "Nothing changes until you say yes", draw: "gate", part: "mode", say: "you approve a plan" });
         const a = own(ASK, ask), other = !a ? askTech(ask) || otherStarter() : null;
         const line = ask === "goal" ? until : ask === "loop" ? every : a ? a.line : firstOf((other || {}).what);
         out.push({ id: "work", kind: "Claude", title: a ? a.title : (other || {}).name || "Claude does it", line, line3: w.mode !== "plan" ? own(MODE_STEP, w.mode) || "" : "", draw: a ? a.draw : (other || {}).draw || "once", part: "ask",
-          say: ask === "goal" ? `Claude works until ${firstOf(w.done) || "it is done"}` : ask === "loop" ? (tidy((askTech("loop") || {}).text) ? `Claude repeats it every ${intervalWords((askTech("loop") || {}).text)}` : "Claude repeats it on a timer") : ask === "workflow" ? "Claude splits it up" : a ? "Claude does it" : `Claude uses ${(other || {}).name || "it"}` });
+          say: ask === "goal" ? `Claude works until ${untilSaid()}` : ask === "loop" ? (tidy((askTech("loop") || {}).text) ? `Claude repeats it every ${intervalWords((askTech("loop") || {}).text)}` : "Claude repeats it on a timer") : ask === "workflow" ? "Claude splits it up" : a ? "Claude does it" : `Claude uses ${(other || {}).name || "it"}` });
       }
       out.push({ id: "report", kind: "Claude", title: "Claude reports", line: firstOf(w.report) || "What it did, and what it couldn’t check", draw: "line", part: "request", say: "Claude reports" });
       const next = later();
