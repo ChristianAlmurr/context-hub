@@ -205,6 +205,7 @@ SHOTS.mkdir(parents=True, exist_ok=True)
 VIS = "(sel) => { const e = document.querySelector(sel); return !!e && !e.closest('[hidden]') && e.getClientRects().length > 0; }"
 # Any update banner shown (Home's one-time "Updated. See what's new" line is another thing, and allowed).
 NO_BANNER = "![...document.querySelectorAll('.banner.update:not(.news)')].some((b) => !b.hidden && b.getClientRects().length)"
+RELOADS = "[...document.querySelectorAll('button')].filter((b) => !b.closest('[hidden]') && b.getClientRects().length && b.textContent.trim() === 'Reload').length"
 UPDATES = """[...document.querySelectorAll('.banner.update button, .side-update button, [data-key=update-now]')].filter((b) => !b.closest('[hidden]') && b.getClientRects().length && /^(Update|Update now|Try again)$/.test(b.textContent.trim())).length"""
 
 
@@ -342,6 +343,19 @@ try:
     LAB.stop(); LAB.start()  # what launchd does for an installed hub
     check("once the hub restarted: the line says Updated, Reload to use it, with Reload", c.wait("/Reload to use it/.test(document.querySelector('.side-update').innerText) && document.querySelector('.su-go').textContent === 'Reload'", 25),
           c.js("document.querySelector('.side-update').innerText"))
+    check("and it is the one Reload on the page: the hub-wide reload banner stays away for a change that came from Update", c.js(RELOADS) == 1 and c.js("document.querySelector('.banner.stale').hidden"), (c.js(RELOADS), c.js("document.querySelector('.banner.stale').hidden")))
+    br.close(c)
+
+    # a change that didn't come from Update (update.sh in a terminal): the reload banner says it, and the line stays out
+    u = seed("main")
+    c = br.tab()
+    look(c, "#/sessions", "!!document.querySelector('.side-update .su-go')")
+    ran = subprocess.run(["/bin/sh", str(INSTALL / "update.sh")], cwd=INSTALL, env={**LAB.env(), "GIT_CONFIG_NOSYSTEM": "1"}, capture_output=True, text=True, timeout=300)
+    LAB.stop(); LAB.start()
+    shown = c.wait("!document.querySelector('.banner.stale').hidden", 25)
+    time.sleep(1.6)
+    check("update.sh run in a terminal: the reload banner offers Reload, the side line doesn't, one Reload in all", ran.returncode == 0 and shown and c.js(RELOADS) == 1 and not vis(c, ".side-update"),
+          (ran.returncode, ran.stderr[-300:], shown, c.js(RELOADS), c.js("document.querySelector('.side-update').innerText")))
     shot(c, "reload-offer")
     br.close(c)
 

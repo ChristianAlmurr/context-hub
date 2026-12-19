@@ -409,6 +409,9 @@ banner.after(staleBanner);
 // updating, stopped, and how it ended (reload, or restart the hub). No banner says any of it (the owner's choice).
 let hubVersion = null;
 let updateNow = null, updateNewest = "", updateAsking = false, updateFailed = false;
+// This page saw an update run (pressed here or in another tab): the restart into the new version is then the side
+// line's to say ("Updated. Reload to use it"), and the hub-wide reload banner stays for changes that came otherwise.
+let updateSeenRunning = false;
 const laterKey = () => { try { return localStorage.getItem("hub.updateLater") || ""; } catch (e) { return ""; } };
 const newChanges = (n) => `${n} ${n === 1 ? "change" : "changes"}`;
 // An update one press takes: the copy is behind, and nothing of its own is in the way.
@@ -423,6 +426,7 @@ const paintUpdate = (u, asked) => {
   const run = u.run || null;
   if (asked) { try { localStorage.removeItem("hub.updateLater"); } catch (e) {} }
   const going = updateGoing(u), failed = !asked && run && run.state === "failed";
+  if (going) updateSeenRunning = true;
   if (!going && updatePoll) { clearInterval(updatePoll); updatePoll = null; }
   if (going && !updatePoll) updatePoll = setInterval(pollUpdate, 1500);
   updateFailed = !!failed;
@@ -447,7 +451,7 @@ const footState = () => {
   const u = updateNow;
   if (!u) return null;
   const run = u.run || null, n = u.behind || 0;
-  if (hub.stale) return { kind: "done", title: "Updated", sub: "Reload to use it", go: ["Reload", () => location.reload()] };
+  if (hub.stale) return updateSeenRunning ? { kind: "done", title: "Updated", sub: "Reload to use it", go: ["Reload", () => location.reload()] } : null;  // else the reload banner says it
   if (updateGoing(u)) return { kind: "going", title: "Updating…", sub: n ? newChanges(n) : "" };
   if (updateFailed) return { kind: "stopped", title: "The update stopped", see: "See why", go: ["Try again", startUpdate] };
   const hidden = laterKey() === updateNewest;
@@ -482,6 +486,11 @@ const paintFoot = () => {
   }
   const said = `${st.title}${st.sub ? `, ${st.sub}` : ""}`;
   const mark = st.kind === "going" ? h("span", { class: "su-orb", "aria-hidden": "true" }, orbOf("update", "working", 12)) : h("i", { class: "su-mark", "aria-hidden": "true" });
+  if (rail && st.kind === "done" && st.go) {  // Reload is the one thing to do: the mark does it
+    fill(updateFoot, h("button", { type: "button", class: "nav rail-item su-rail", "data-key": "foot-update", "data-label": `${said}`, "aria-label": `${said}. ${st.go[0]}`, onclick: st.go[1] },
+      slot(uiIcon("download"), h("span", { class: "rail-count su-dot", "aria-hidden": "true" }))));
+    return;
+  }
   if (rail) {
     fill(updateFoot, h("a", { class: "nav rail-item su-rail", href: "#/settings/about", "data-key": "foot-update", "data-label": said, "aria-label": `${said}. Open Settings, About` },
       slot(st.kind === "going" ? mark : uiIcon("download"), st.kind === "going" ? null : h("span", { class: "rail-count su-dot", "aria-hidden": "true" }))));
@@ -1967,7 +1976,7 @@ const takeState = async (state) => {
   setDown(false);
   // A page loaded from an earlier build of the hub shows things the new one no longer accepts: say so, once, and offer to reload.
   if (!hub.version) hub.version = state.version;
-  else if (state.version && state.version !== hub.version && !hub.stale) { hub.stale = true; staleBanner.hidden = false; say("Context Hub was updated. Reload to use the new version."); paintFoot(); aboutChanged(); }
+  else if (state.version && state.version !== hub.version && !hub.stale) { hub.stale = true; staleBanner.hidden = updateSeenRunning; say("Context Hub was updated. Reload to use the new version."); paintFoot(); aboutChanged(); }
   if (peekOpen) peekOpen.draw();
   if (held()) { owed = true; return; }
   await settle();

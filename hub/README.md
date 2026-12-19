@@ -507,7 +507,8 @@ the same on every page, Home and Settings › About included (in the rail, one m
 of the menu, whose button carries a dot while the menu is shut, rose when the update stopped): "New version available"
 with the count, **Later** and **Update**; "Update by hand" with **See how**; "Updating…" with the working orb, in place of
 its buttons, keeping the focus; "The update stopped" with **See why** and **Try again**; and how it ended, "Updated.
-Reload to use it" with **Reload** once the hub restarted, or "Updated. Restart the hub to run it" with **See how** when it
+Reload to use it" with **Reload** once the hub restarted (the one Reload then: the hub-wide "Context Hub was updated"
+banner stays for a change that didn't come from Update, such as update.sh in a terminal, and then the line stays out), or "Updated. Restart the hub to run it" with **See how** when it
 can't restart itself. **Later** says once that it is hidden until a newer version, and moves the focus to Settings.
 Settings › About › Updates says the state in words: up to date and when it checked, the new changes and the newest date
 (**See changes** opens them in place), by hand in one sentence (what is in the way, what to do) with the command and
