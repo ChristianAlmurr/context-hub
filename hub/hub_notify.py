@@ -145,6 +145,8 @@ def register(did, body):
     app = str(body.get("app") or "")[:40]
     with _lock:
         d = _load()["devices"].setdefault(did, {"prefs": dict(DEFAULT_PREFS), "registered_at": clock()})
+        if (d.get("apns") or {}).get("token") != token:
+            d["last_error"] = None  # a new token, or one given back after Apple refused the old: that error is past
         d["apns"], d["app"] = {"token": token, "env": env}, app
         d.setdefault("registered_at", clock())
         _save()
@@ -674,7 +676,8 @@ def view() -> dict:
         pass
     with _lock:
         devices = [{"id": did, "name": names[did], "prefs": prefs_of(did), "registered_at": d.get("registered_at"), "last_sent": d.get("last_sent"),
-                    "last_error": d.get("last_error"), "notices": bool((d.get("apns") or {}).get("token"))}
+                    "last_error": {**d["last_error"], "words": apns.words(d["last_error"].get("status") or 0, d["last_error"].get("reason") or "")} if isinstance(d.get("last_error"), dict) else None,
+                    "notices": bool((d.get("apns") or {}).get("token"))}
                    for did, d in _load()["devices"].items() if did in names and did not in _suppressed]
     out = {"ready": apns.ready(), "devices": sorted(devices, key=lambda x: x["name"].lower())}
     if not out["ready"]:

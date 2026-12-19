@@ -306,6 +306,12 @@ notify.UNDO_LIFE = 10.5
 fresh()
 notify.drop_token(PHONE, TOKEN)
 check("Apple says the token is dead: it leaves the registry", "apns" not in notify._entry(PHONE))
+notify._entry(PHONE)["last_error"] = {"at": now[0], "status": 410, "reason": "Unregistered"}
+notify.register(PHONE, {"token": TOKEN, "env": "sandbox"})
+check("…the app registers again: Settings no longer shows the old refusal", notify._entry(PHONE).get("last_error") is None)
+notify._entry(PHONE)["last_error"] = {"at": now[0], "status": 400, "reason": "BadDeviceToken"}
+notify.register(PHONE, {"token": TOKEN, "env": "sandbox"})
+check("…the same token again keeps it (nothing changed)", (notify._entry(PHONE).get("last_error") or {}).get("reason") == "BadDeviceToken")
 
 # the Live Activity
 fresh()
