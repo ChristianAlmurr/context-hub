@@ -126,7 +126,7 @@ def verifies(jwt):
 TOKEN = "ab" * 32
 JOB = {"device": "0123456789abcdef", "kind": "question", "sid": "deadbeef", "token": TOKEN, "env": "production", "push_type": "alert", "priority": 10,
        "expiry": time.time() + 3600, "collapse": "n-deadbeef",
-       "payload": {"aps": {"alert": {"title": "tidepool", "body": "tidepool needs you"}, "interruption-level": "time-sensitive"}, "ch": {"v": 1, "kind": "question", "sid": "deadbeef"}}}
+       "payload": {"aps": {"alert": {"title": "tidepool", "body": "A session needs you"}, "interruption-level": "time-sensitive"}, "ch": {"v": 1, "kind": "question", "sid": "deadbeef"}}}
 log = io.StringIO()
 try:
     with contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):

@@ -516,18 +516,18 @@ the hub runs per row) and 1.65% so over 10 minutes; a hook's `needs` is a queued
 
 ### 8.4 The payload, and the text that never goes through Apple
 
-Default (owner: "<project> needs you", no session text):
+Default (title: the project; body: "A session needs you", no session text):
 
 ```json
-{"aps": {"alert": {"title": "tidepool", "body": "tidepool needs you"}, "sound": "default",
+{"aps": {"alert": {"title": "tidepool", "body": "A session needs you"}, "sound": "default",
          "interruption-level": "time-sensitive", "relevance-score": 1.0, "thread-id": "s-1a2b3c4d",
          "category": "CH_QUESTION", "mutable-content": 1, "badge": 2},
  "ch": {"v": 1, "kind": "question", "sid": "1a2b3c4d", "project": "tidepool", "ref": "Zk3…", "answerable": true,
         "counts": {"needs": 2, "working": 3}, "at": 1766153300}}
 ```
 
-Bodies by kind: "tidepool needs you" (question, permission, plan, gate, look), "tidepool stopped with an error",
-"tidepool finished", "Dream Catcher · 3 wait for you", "#12 waits for you". Project names and PR numbers do go
+Bodies by kind: "A session needs you" (question, permission, plan, gate, look), "A session stopped with an error",
+"A session finished", "Dream Catcher · 3 wait for you", "#12 waits for you". Project names and PR numbers do go
 through Apple; nothing Claude or the person wrote does.
 
 **"Show what Claude asks in notices"** (`prefs.text`, off by default) is done on the phone: the Notification Service
@@ -566,7 +566,7 @@ Live Activity can't fetch, so its text goes in its payload, through Apple, which
   button opens the session or the answer sheet (D10).
 - Started by the app (`Activity.request(…, pushType: .token)`) while it is open and something works or waits; it
   registers the activity's token with `POST push/activity/<id>`. Started by the hub with the push-to-start token when
-  the app isn't open (`event: start`, `attributes-type`, `attributes`, and an `alert` "tidepool needs you").
+  the app isn't open (`event: start`, `attributes-type`, `attributes`, and an `alert` "A session needs you").
 - Updates (`apns-push-type: liveactivity`, topic `<bundle id>.push-type.liveactivity`, `event: update`,
   `timestamp`, `stale-date` +15 min) only when the counts, the top session, its kind or its `ask.sign` change (a step
   line alone never triggers one; it rides along with the next update): priority 10 when

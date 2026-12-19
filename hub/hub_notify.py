@@ -324,8 +324,8 @@ def _counts(rows) -> dict:
     return {"needs": sum(1 for r in rows if r.get("state") == "needs"), "working": sum(1 for r in rows if r.get("state") == "working")}
 
 
-BODY = {"question": "{p} needs you", "permission": "{p} needs you", "plan": "{p} needs you", "gate": "{p} needs you", "look": "{p} needs you",
-        "error": "{p} stopped with an error", "finished": "{p} finished"}
+BODY = {"question": "A session needs you", "permission": "A session needs you", "plan": "A session needs you", "gate": "A session needs you", "look": "A session needs you",
+        "error": "A session stopped with an error", "finished": "A session finished"}
 
 
 def payload(kind, project, sid, ref, answerable, counts, level, now, body=None, thread=None):
@@ -587,7 +587,7 @@ def _activity(rows, counts, now, prime):
         elif a.get("start_token") and st.get("ended", True) and not app_open(did) and not prime:
             top = content.get("top") or {}
             project = top.get("project") or "Context Hub"
-            alert = {"title": project, "body": f"{project} needs you" if counts["needs"] else f"{project} is working"}
+            alert = {"title": project, "body": "A session needs you" if counts["needs"] else "A session is working"}
             aps = {"timestamp": int(now), "event": "start", "content-state": content, "attributes-type": "HubActivityAttributes",
                    "attributes": {"hub": _hub_name()}, "alert": alert, "stale-date": int(now + LA_STALE)}
             apns.enqueue(_la_job(did, a["start_token"], a.get("env", "production"), aps, 10, now, "activity-start"))

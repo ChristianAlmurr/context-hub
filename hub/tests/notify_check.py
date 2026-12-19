@@ -143,7 +143,7 @@ job = got[0] if got else {}
 p = job.get("payload", {})
 check("…held 2 s: one notice", len(got) == 1, got)
 check("…its headers: alert, priority 10, collapse n-<sid>, expiry 1 h", job.get("priority") == 10 and job.get("collapse") == "n-s1" and job.get("expiry") == now[0] + 3600 and job.get("env") == "sandbox", job)
-check("…its payload as §8.4: the project's name and nothing Claude wrote", p.get("aps", {}).get("alert") == {"title": "tidepool", "body": "tidepool needs you"}
+check("…its payload as §8.4: the project's name and nothing Claude wrote", p.get("aps", {}).get("alert") == {"title": "tidepool", "body": "A session needs you"}
       and p["aps"].get("interruption-level") == "time-sensitive" and p["aps"].get("sound") == "default" and p["aps"].get("category") == "CH_QUESTION"
       and p["aps"].get("thread-id") == "s-s1" and p["aps"].get("mutable-content") == 1 and p["aps"].get("badge") == 1
       and p.get("ch", {}).get("kind") == "question" and p["ch"].get("answerable") is True and p["ch"].get("counts") == {"needs": 1, "working": 0}, p)
@@ -224,7 +224,7 @@ check("a role's gate: CH_ANSWER", kinds.get("g", ("",))[:2] == ("gate", "CH_ANSW
 check("a menu Claude shows (first-run): look, CH_LOOK", kinds.get("m", ("",))[:2] == ("look", "CH_LOOK"), kinds.get("m"))
 check("a review is a question, never answerable", kinds.get("r", ("",))[0] == "question" and not next(a for a in alerts() if a["payload"]["ch"]["sid"] == "r")["payload"]["ch"]["answerable"])
 err = next((a for a in alerts() if a["payload"]["ch"]["sid"] == "e"), None)
-check("an error: active, e-<sid>, 6 h, \"<project> stopped with an error\"", kinds.get("e") == ("error", "CH_LOOK", "active", "e-e", 21600) and err["payload"]["aps"]["alert"]["body"] == "tidepool stopped with an error", kinds.get("e"))
+check("an error: active, e-<sid>, 6 h, \"A session stopped with an error\"", kinds.get("e") == ("error", "CH_LOOK", "active", "e-e", 21600) and err["payload"]["aps"]["alert"]["body"] == "A session stopped with an error", kinds.get("e"))
 check("finished is off by default: no notice", "f" not in kinds, kinds)
 look(*rows)
 check("an error once per turn: looked at again, no second", sum(1 for a in alerts() if a["payload"]["ch"]["sid"] == "e") == 1)
@@ -363,8 +363,8 @@ look(row("c", "ended"))
 at(1)
 look(row("c", "needs", sign="z"))
 st = [j for j in la() if j["payload"]["aps"].get("event") == "start"]
-check("the app not open: started with the push-to-start token (attributes-type, attributes, an alert \"<project> needs you\")",
-      st and st[0]["payload"]["aps"]["attributes-type"] == "HubActivityAttributes" and st[0]["payload"]["aps"]["alert"]["body"] == "tidepool needs you" and st[0]["token"] == OTHER_TOKEN, st)
+check("the app not open: started with the push-to-start token (attributes-type, attributes, an alert \"A session needs you\")",
+      st and st[0]["payload"]["aps"]["attributes-type"] == "HubActivityAttributes" and st[0]["payload"]["aps"]["alert"]["body"] == "A session needs you" and st[0]["token"] == OTHER_TOKEN, st)
 notify.app_open = lambda did: True
 fresh()
 notify.set_activity_start(PHONE, {"start_token": OTHER_TOKEN})
