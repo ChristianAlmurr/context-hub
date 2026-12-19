@@ -77,7 +77,8 @@ In this order, after `identified()`:
    - malformed, unknown id, wrong secret, or a device whose kind isn't `app` → `401 {"error": "This iPhone was
      removed from your hub.", "removed": true}`
    - more than 20 failed bearers in a minute from anywhere → `429` for a minute (a 256-bit secret makes guessing moot;
-     this keeps the log quiet).
+     this keeps the log quiet). A well-formed bearer whose id was an app device this server removed still gets
+     `401 removed`, limiter or not (H2), so a removed phone always learns it was removed.
 5. The prefix is stripped (`parts = ["api", *parts[3:]]`), the request is marked `app` with its device, and it goes
    on through the existing code: the preview-listener guard, the `hub_access.gate` (which returns the app's device,
    so "Changes only from paired devices" passes exactly as for a paired browser), the app rules (§2.6), then the

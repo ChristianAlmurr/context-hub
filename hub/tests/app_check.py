@@ -483,6 +483,11 @@ try:
     s, _, b = A("GET", "state", token="0123456789abcdef." + "B" * 43)
     s2, _, _ = A("GET", "state", token=token)
     check("past 20 bearers that don't fit in a minute: 429; the paired app still gets in", s == 429 and "again_at" in b and s2 == 200, (s, b, s2))
+    s, _, _ = call("DELETE", f"/api/access/devices/{did}", None, browser(True, cookie))
+    s2, _, b2 = A("GET", "state", token=token)
+    s3, _, b3 = A("GET", "state", token="fedcba9876543210." + "C" * 43)
+    check("…a phone removed while the limiter says 429 still learns it was removed (401 removed); a bearer never paired still gets 429",
+          s == 200 and s2 == 401 and b2.get("removed") is True and s3 == 429, (s, s2, b2, s3))
 finally:
     if serve.poll() is None:
         os.killpg(serve.pid, signal.SIGTERM)

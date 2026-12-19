@@ -42,6 +42,16 @@ _lock = threading.Lock()
 _fails = collections.deque()   # monotonic times of bearers that didn't fit, the last minute's
 _blocked_until = 0.0           # monotonic; wall time for the answer is worked out from it
 _name = None
+_gone = set()  # ids of app devices removed while this server runs (hub_access.on_removed); an undo takes one back out
+
+
+def _removed(ids, undone):
+    with _lock:
+        (_gone.difference_update if undone else _gone.update)(ids)
+
+
+if _removed not in hub_access.on_removed:
+    hub_access.on_removed.append(_removed)
 
 
 def is_app(parts) -> bool:
@@ -85,6 +95,8 @@ def admit(method, parts, headers):
     device = hub_access.app_device(headers) if raw else None
     if device:
         return device, None
+    if raw and raw.partition(".")[0] in _gone:  # a phone that was removed always learns so, however busy the limiter is
+        return None, ("401 Unauthorized", dict(REMOVED))
     if _failed():
         again = time.time() + max(0.0, _blocked_until - time.monotonic())
         return None, ("429 Too Many Requests", {"error": "Too many requests with a token that doesn't fit. Try again in a minute.", "again_at": again})

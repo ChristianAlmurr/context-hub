@@ -2559,7 +2559,8 @@ Then `hub_app.admit` refuses any `Origin` (the hub's own and `null` too), any `S
 `{"error": "Wrong origin.", "app": "origin"}`, which shuts out every page in every browser, the hub's own and a
 sandboxed artifact included; and every route but `hello` and the pairing's start, finish, cancel, poll and a
 removal's Undo needs `Authorization: Bearer <id>.<secret>` (none: 401 `unpaired`; anything that doesn't fit: 401
-`removed`; past 20 of those in a minute, 429 for a minute while a valid bearer still gets in). On the alias these
+`removed`; past 20 of those in a minute, 429 for a minute while a valid bearer still gets in, and a removed phone's
+bearer still gets 401 `removed`). On the alias these
 stand in for the write's Origin check; on `/api` nothing changed.
 
 - **The token** is a paired device of kind `app`, made by the same pairing as a browser (the Mac's dialog says to
