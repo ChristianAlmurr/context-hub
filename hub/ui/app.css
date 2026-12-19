@@ -4821,6 +4821,8 @@ a.crew-what { color: inherit; text-decoration: none; }
 .su-acts .su-go { min-height: 28px; padding: 0 10px; font-size: calc(13 * var(--tp)); }
 .su-sub:focus { outline: none; }
 body.rail .side-update { padding: 0; margin: 0 0 2px; background: none; box-shadow: none; }
+.side-update.stopped { box-shadow: inset 2px 0 0 var(--trouble); }
+.side-update.stopped .su-mark, .side-update.stopped .su-dot { background: var(--trouble); }
 .su-rail { position: relative; }
 .su-rail .su-dot { background: var(--accent-ink); }
 @media (hover: hover) { .su-acts .su-later:hover { color: var(--ink); } }
@@ -4828,7 +4830,8 @@ body.rail .side-update { padding: 0; margin: 0 0 2px; background: none; box-shad
   .side-update { padding: 8px 0 8px 12px; font-size: calc(14 * var(--tp)); }
   .su-acts { gap: 0; }
   .su-acts .su-later, .su-acts .su-go { min-height: 44px; min-width: 44px; padding: 0 16px; justify-content: center; }
-  .su-acts .su-later { display: inline-flex; align-items: center; }
+  .su-acts .su-later, .su-why { display: inline-flex; align-items: center; }
+  .su-why { min-height: 44px; }
 }
 @media (prefers-reduced-motion: reduce) { .side-update { animation: none; } }
 /* Settings › About › Updates: the state in words; the command to update by hand; the changes, opened in place. */

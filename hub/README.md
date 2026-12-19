@@ -505,8 +505,10 @@ projects'.
 can take shows everywhere, and only once per screen: the banner on Home and Settings, Update now in Settings › About, and
 elsewhere a quiet line at the sidebar's foot above Settings, "New version available", with the count, **Later** and
 **Update** (in the rail, one mark that opens About; on a phone, the foot of the menu, whose button carries a mark). The
-line says "Updating…" in place while update.sh runs (its button keeps the focus), and the reload offer follows. One that
-stopped shows on every page but About, which says it itself with **Try again**. Settings › About › Updates says the state
+line says "Updating…" in place while update.sh runs (its button keeps the focus), and the reload offer follows. Nothing
+is added to the phone's top bar but a dot on the menu button while the menu is shut, and no banner on other pages. One
+that stopped says so in the same places: the banner on Home and Settings, the foot's line elsewhere ("See why", **Try
+again**), and About in full. Settings › About › Updates says the state
 in words: up to date and when it checked, the new changes and the newest date (**See changes** opens them in place),
 "Update by hand" with why, the command and **Copy**, that the repository couldn't be reached, or Checking…; **Check for
 updates now** brings Update now beside it without a reload. The Keyboard sheet's link says "Update available" and leads

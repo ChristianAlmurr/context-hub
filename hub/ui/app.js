@@ -428,11 +428,11 @@ const onAbout = () => { const r = route(); return r.name === "settings" && r.tab
 let updatePoll = null;
 const updateFix = h("span", { class: "update-fix", hidden: true });
 updateText.after(updateFix);
-let updateSays = false, updateStopped = false;
-// Home and Settings carry it, except About, which says it all itself. One that stopped shows wherever you are.
+let updateSays = false, updateFailed = false;
+// Home and Settings carry it, except About, which says it all itself. Every other page has the line at the foot of
+// the side navigation instead (the owner's choice: no banner there), and so does an update that stopped.
 const placeUpdate = () => {
-  const r = route();
-  updateBanner.hidden = !updateSays || onAbout() || (!updateStopped && !["now", "settings"].includes(r.name));
+  updateBanner.hidden = !updateSays || onAbout() || !["now", "settings"].includes(route().name);
   paintFoot();
 };
 window.addEventListener("hashchange", placeUpdate);
@@ -445,7 +445,7 @@ const paintUpdate = (u, asked) => {
   if (!going && updatePoll) { clearInterval(updatePoll); updatePoll = null; }
   if (going && !updatePoll) updatePoll = setInterval(pollUpdate, 1500);
   const newest = failed ? `failed:${run.said}` : `${u.state}:${u.remote || (u.commits && u.commits[0] ? u.commits[0].commit : "")}`;
-  updateNewest = newest;
+  updateNewest = newest; updateFailed = !!failed;
   const show = going || failed || restart || kit || u.state === "available" || u.state === "by hand" || (asked && u.state === "offline");
   aboutChanged();
   if (!show || (!going && laterKey() === newest)) { updateSays = false; placeUpdate(); return; }
@@ -467,7 +467,7 @@ const paintUpdate = (u, asked) => {
   updateGo.textContent = failed ? "Try again" : restart ? "Restart the hub" : kit ? "Finish the update" : "Update";
   updateGo.hidden = going || left || !(restart || kit || updateTakes(u));
   updateLater.hidden = going;
-  updateSays = true; updateStopped = !!failed; placeUpdate();
+  updateSays = true; placeUpdate();
 };
 // Off the default branch, one press moves the copy there and leaves the branch it was on as it was (update.sh).
 const moveWords = (m) => m.from ? `It moves this copy from ${m.from} to ${m.to}; ${m.from} stays as it is.` : `It moves this copy from a detached HEAD to ${m.to}.`;
@@ -484,36 +484,41 @@ setInterval(pollUpdate, 30 * 60 * 1000);
 // a press. In the rail it is one mark that opens Settings › About. On a phone it sits at the foot of the menu, and
 // the menu button carries a mark while it waits there.
 const updateFoot = h("div", { class: "side-update", hidden: true });
-let footPressed = false;
 const footShown = () => {
   const u = updateNow;
   if (!u || hub.stale || onAbout() || !updateBanner.hidden) return false;
-  if (updateGoing(u)) return footPressed || !["now", "settings"].includes(route().name);
-  return updateTakes(u) && laterKey() !== updateNewest;
+  if (updateGoing(u)) return true;
+  return (updateFailed || updateTakes(u)) && laterKey() !== updateNewest;
 };
 const footUpdate = async () => {
-  footPressed = true;
-  try { await api("/api/update/apply", {}); } catch (error) { footPressed = false; explain(error); }
+  try { await api("/api/update/apply", {}); } catch (error) { explain(error); }
   await pollUpdate();
 };
 const paintFoot = () => {
-  if (held() && updateFoot.contains(document.activeElement)) { setTimeout(paintFoot, 300); return; }
+  if (held() && (updateFoot.contains(document.activeElement) || updateFoot.querySelector(":active"))) { setTimeout(paintFoot, 300); return; }  // a press here (focused or not) ends first
   const show = footShown(), u = updateNow || {}, going = updateGoing(u), n = u.behind || 0, rail = railed();
   const had = updateFoot.contains(document.activeElement);
   drawStateCounts();
-  if (!differs(updateFoot, show, going, n, u.newest, u.move, rail, phone.matches)) return;
+  const failed = updateFailed && !going;
+  if (!differs(updateFoot, show, going, failed, n, u.newest, u.move, rail, phone.matches)) return;
   updateFoot.hidden = !show;
   if (!show) {
     fill(updateFoot);
-    if (!going) footPressed = false;
     // The focus was here: it goes to what says the next thing, the banner's button or the reload offer.
     if (had) { const next = [staleBanner, updateBanner].find((b) => !b.hidden); const to = next && next.querySelector("button:not([hidden])"); (to || view).focus({ preventScroll: true }); }
     return;
   }
-  const sub = going ? `Updating ${newChanges(n)}…` : newChanges(n);
+  const sub = going ? `Updating ${newChanges(n)}…` : newChanges(n), title = failed ? "The update stopped" : "New version available";
+  updateFoot.classList.toggle("stopped", failed);
   if (rail) {
-    fill(updateFoot, h("a", { class: "nav rail-item su-rail", href: "#/settings/about", "data-key": "foot-update", "data-label": `New version available, ${sub}`, "aria-label": `New version available, ${sub}. Open Settings, About` },
+    fill(updateFoot, h("a", { class: "nav rail-item su-rail", href: "#/settings/about", "data-key": "foot-update", "data-label": failed ? title : `${title}, ${sub}`, "aria-label": `${failed ? title : `${title}, ${sub}`}. Open Settings, About` },
       slot(uiIcon("download"), h("span", { class: "rail-count su-dot", "aria-hidden": "true" }))));
+    return;
+  }
+  if (failed) {  // why is in Settings › About, in full; here, where to read it and the second try
+    fill(updateFoot, h("span", { class: "su-title" }, h("i", { class: "su-mark", "aria-hidden": "true" }), title),
+      h("div", { class: "su-row" }, h("span", { class: "su-sub", role: "status" }, h("a", { class: "retry su-why", href: "#/settings/about", "data-key": "foot-why", onclick: closeSide }, "See why")),
+        h("span", { class: "su-acts" }, h("button", { type: "button", class: "btn primary su-go", "data-key": "foot-update", onclick: once("Starting…", footUpdate) }, "Try again"))));
     return;
   }
   fill(updateFoot,
@@ -834,6 +839,7 @@ function setSide(open) {
   const was = sideOpen(), inside = side.contains(document.activeElement);
   document.body.classList.toggle("side-open", open);
   syncSide();
+  drawStateCounts();  // the menu button's mark for a new version shows only while the menu is shut
   if (open && !was) { const first = side.querySelector("a, button"); if (first) first.focus({ preventScroll: true }); }
   if (!open && was && inside) { const button = top_.querySelector(".menu-btn"); if (button) button.focus({ preventScroll: true }); }
 }
@@ -2704,7 +2710,7 @@ const menuCounts = () => {
 };
 // A new version waiting at the foot of the menu marks the button too, in the accent, when nothing else does.
 const markMenu = (button) => {
-  const m = menuCounts(), update = phone.matches && footShown() && !updateGoing(updateNow);
+  const m = menuCounts(), update = phone.matches && !sideOpen() && footShown() && !updateGoing(updateNow);
   const kind = m && m.kind ? m.kind : update ? "update" : "";
   button.setAttribute("aria-label", `${m ? m.label : "Menu"}${update ? ", new version available" : ""}`);
   const had = button.querySelector(".menu-hot");
