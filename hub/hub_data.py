@@ -1591,6 +1591,9 @@ def start_sessions(body: dict, ask=False) -> dict:
                                                        **({"orch": True} if orch else {}), **({"role": started["role"]} if run_as else {}), **({"prs_ask": ask if isinstance(ask, str) else True} if ask and kind == "claude" else {}),
                                                        **({"tree": {**origin, "branch": f"hub/{Path(folder).name}", **({"placed": True} if Path(folder).parent != Path(repo) / ".claude" / "worktrees" else {})}} if isolate else {})}))
         made.append(sid)
+    if made and kind == "claude" and (mode == "bypassPermissions" or hubwide):  # from the iPhone app: who chose it, in the action log
+        import hub_app
+        hub_app.note_skip(project)
     return {"ids": made, **({"missing": missing, "outside": outside, "dropped": started.get("dropped") or []} if orch else {}), **({"missing": missing, "role": started["role"]} if run_as else {})}
 
 
@@ -2764,6 +2767,9 @@ def set_mode(sid: str, body: dict):
     def landed():
         meta["mode"] = wanted
         (META / f"{sid}.json").write_text(json.dumps(meta))
+        if wanted == "bypassPermissions":  # from the iPhone app: who chose it, in the action log
+            import hub_app
+            hub_app.note_skip(meta.get("project", ""))
         return {"mode": wanted}
 
     # Shift+Tab steps through the modes and the footer says where it landed. The steps stop when the round is back where

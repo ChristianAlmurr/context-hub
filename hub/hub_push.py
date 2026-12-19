@@ -11,6 +11,10 @@ from the loop's state while it is fresh.
 Nobody watching (no stream open, no poll lately), the loop does nothing. Only hidden pages watching (a tab in the
 background: its stream and polls say `bg=1`), it keeps a slow lane: a hook's write still shows within a couple of seconds,
 but a printing pane recomputes every QUIET_BG seconds at most and the projects every PROJECTS_BG.
+
+A stream the iPhone app opened (through /api/app/v1, hub_app.py) knows its device: on every ping it checks the device
+is still paired, and a removal (hub_access.on_removed) tells it at once; either way it gets `event: bye` {why:
+"removed"} and is closed.
 """
 import asyncio, json, os, sys, threading, time
 
@@ -295,25 +299,50 @@ async def _run():
             await asyncio.sleep(1)
 
 
+BYE = object()  # put on an app stream's queue when its device is removed: `bye`, then the stream ends
+
+
+def _removed(ids, undone):
+    """hub_access.on_removed, in a request's thread: every open stream of a removed device is told to go."""
+    if undone or _loop is None:
+        return
+    for stream in list(_streams):
+        if stream.get("device") in ids:
+            _loop.call_soon_threadsafe(stream["queue"].put_nowait, BYE)
+
+
+def _still_paired(did) -> bool:
+    import hub_access
+    try:
+        return hub_access.paired(did)
+    except Exception as error:  # a file that can't be read never ends a stream
+        print(f"error: paired devices: {type(error).__name__}", flush=True)
+        return True
+
+
 def start():
     """Called once from the server's main(): the loop, and the screen cache in front of hub.pane_of."""
     global _wake, _loop
+    import hub_access
     _loop = asyncio.get_event_loop()
     _wake = asyncio.Event()
     hub.pane_of = _pane
     status.processes, status.commands_of = _cached_ps("processes"), _cached_ps("commands_of")
+    if _removed not in hub_access.on_removed:
+        hub_access.on_removed.append(_removed)
     return asyncio.ensure_future(_run())
 
 
-async def stream(reader, writer, security: str, bg: bool = False):
-    """GET /api/stream: the whole state once, then what changes, as Server-Sent Events, until the page goes."""
+async def stream(reader, writer, security: str, bg: bool = False, device: str = None):
+    """GET /api/stream: the whole state once, then what changes, as Server-Sent Events, until the page goes.
+    `device`: the app device's id, for a stream through /api/app/v1 (None for a browser's)."""
     if len(_streams) >= STREAMS:
         writer.write(f"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n{security}\r\n".encode())
         await writer.drain()
         return
     writer.write(f"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\nX-Accel-Buffering: no\r\n{security}\r\n".encode())
     writer.write(b"retry: 2000\n\n")  # how long the browser waits before it reconnects on its own
-    me = {"queue": asyncio.Queue(), "synced": False, "behind": False, "bg": bg}
+    me = {"queue": asyncio.Queue(), "synced": False, "behind": False, "bg": bg, "device": device}
     with _lock:
         ready = _latest is not None and _latest_gen == _writes and time.monotonic() - _latest_at < (REFRESH_BG if bg and not in_view() else REFRESH)
     if ready and _seq:
@@ -331,10 +360,17 @@ async def stream(reader, writer, security: str, bg: bool = False):
                 getting.cancel()
                 if gone.done():
                     break
-                message = _event("ping", {"seq": _seq})
+                if device and not await asyncio.get_event_loop().run_in_executor(None, _still_paired, device):
+                    message = BYE
+                else:
+                    message = _event("ping", {"seq": _seq})
             else:
                 message = getting.result()
             if message is None:  # fell too far behind
+                break
+            if message is BYE:  # its device was removed
+                writer.write(_event("bye", {"why": "removed"}))
+                await asyncio.wait_for(writer.drain(), PING * 2)
                 break
             writer.write(message)
             await asyncio.wait_for(writer.drain(), PING * 2)  # a page that stops reading is gone too

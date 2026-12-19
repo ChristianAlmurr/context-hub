@@ -577,7 +577,8 @@
   // Esc in a confirm is its Keep: the confirm closes, the focus goes back to the button, the page stays.
   const escKeeps = (keep) => (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); keep.click(); } };
   const device = (x, canEdit, count) => {
-    const facts = `Paired ${dayTime(x.paired_at)} · ${usedWords(x)}`;
+    // The iPhone app's token (hub_app.py) is a paired device too: its kind is said first, under its name.
+    const facts = `${x.kind === "app" ? `${/iPad$/.test(x.claim || "") ? "iPad" : "iPhone"} app · ` : ""}Paired ${dayTime(x.paired_at)} · ${usedWords(x)}`;
     const el = hk("div", { class: "pd-dev", "data-key": `pd-dev:${x.id}` });
     if (A.rename && A.rename.id === x.id) {
       const field = hk("input", { class: "inp pd-name-field", type: "text", maxLength: 40, value: A.rename.value, "aria-label": `New name for ${x.name}`, "data-key": "pd-rename-field" });

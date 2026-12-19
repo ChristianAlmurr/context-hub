@@ -13,8 +13,14 @@ aren't the person's decisions or have their own proof: the pairing routes themse
 removal), and the page's own bookkeeping that changes nothing anyone decided (read marks, "seen" notes, trying a
 pattern). The hooks' and sessions' own question, GET /api/orch/<sid>/person?token=, is a GET and so was never refused.
 
+The iPhone app (hub_app.py, /api/app/v1) is paired the same way and becomes a device of kind "app": its credential,
+the same `<id>.<secret>`, comes back once in the body of the pairing's last answer (never as a cookie) and is sent as
+`Authorization: Bearer <id>.<secret>`. The two never cross: a browser's request is matched by its cookies against
+devices of kind "browser" only, an app's by its bearer against devices of kind "app" only.
+
 Kept, in <state>/access/ (a protected place for orchestrator sessions, hub_shell.NAMES):
-  devices.json    {on, devices: [{id, name, claim, salt, hash, paired_at, used_at, renewed}], seen}, 0600, written whole.
+  devices.json    {on, devices: [{id, name, claim, kind, salt, hash, paired_at, used_at, renewed}], seen}, 0600, written
+                  whole. `kind` is "browser" or "app" ("browser" when absent: every record from before the app).
                   The secret itself is never kept: a salted SHA-256 of it, compared in constant time.
   attempts.jsonl  one line when a request for a code starts and one when it ends (ran out, cancelled, refused at the
                   Mac, three wrong codes, too many, the hub restarted, or paired), with the browser's own short name;
@@ -141,7 +147,7 @@ def _clean_rec(raw):
                     and re.fullmatch(r"[0-9a-f]{64}", d["hash"]) and isinstance(d.get("name", ""), str) and isinstance(d.get("claim", ""), str)):
                 raise TypeError("not a device")
             out["devices"].append({"id": d["id"], "name": (d.get("name") or "A browser")[:NAME_MOST], "claim": (d.get("claim") or "")[:NAME_MOST],
-                                   "salt": d["salt"], "hash": d["hash"], "paired_at": _num(d.get("paired_at", 0)), "used_at": _num(d.get("used_at", 0)),
+                                   "kind": "app" if d.get("kind") == "app" else "browser", "salt": d["salt"], "hash": d["hash"], "paired_at": _num(d.get("paired_at", 0)), "used_at": _num(d.get("used_at", 0)),
                                    "renewed": _num(d.get("renewed", 0))})
         except (TypeError, ValueError):
             out["dropped"] += 1
@@ -334,6 +340,8 @@ def short_ua(ua: str) -> str:
     low = ua.lower()
     if not ua.strip():
         return "Something unnamed"
+    if low.startswith("contexthub-ios/"):  # the iPhone app's own: ContextHub-iOS/<version> (iPhone; iOS <x>)
+        return "Context Hub app on iPad" if "(ipad" in low else "Context Hub app on iPhone"
     browser = ("Edge" if "edg/" in low else "Firefox" if "firefox/" in low or "fxios" in low else "Chrome" if "chrome/" in low or "crios" in low or "chromium" in low
                else "Safari" if "safari/" in low or ("applewebkit" in low and "mobile/" in low) else "")
     system = ("iPhone" if "iphone" in low else "iPad" if "ipad" in low else "Android" if "android" in low else "Mac" if "macintosh" in low or "mac os x" in low
@@ -380,27 +388,55 @@ def _cookies(headers):
     return out[:8]
 
 
-def _match(raw):
+def _match(raw, kind="browser"):
+    """The paired device of that kind whose credential this is, or None. A browser's cookie never matches an app device,
+    nor an app's bearer a browser."""
     did, _, secret = raw.partition(".")
     if not (_ID.fullmatch(did) and _SECRET.fullmatch(secret)):
         return None
-    found = next((d for d in _rec["devices"] if d["id"] == did), None)
+    found = next((d for d in _rec["devices"] if d["id"] == did and d.get("kind", "browser") == kind), None)
     want = found["hash"] if found else "0" * 64
     got = _digest(found["salt"] if found else "x", secret)
     return found if hmac.compare_digest(got, want) and found else None
 
 
-def device_of(headers, write=False):
+def bearer(headers):
+    """The app's credential from `Authorization: Bearer <id>.<secret>`: "" when there is no Authorization header, None
+    when there is one that isn't a bearer of that shape."""
+    value = str(headers.get("authorization", ""))
+    if not value:
+        return ""
+    scheme, _, raw = value.strip().partition(" ")
+    raw = raw.strip()
+    if scheme.lower() != "bearer" or not raw:
+        return None
+    did, _, secret = raw.partition(".")
+    return raw if _ID.fullmatch(did) and _SECRET.fullmatch(secret) else None
+
+
+def app_device(headers):
+    """hub_app.admit's question: the app device this request's bearer belongs to, or None. Marks nothing."""
+    raw = bearer(headers)
+    if not raw:
+        return None
+    with _lock:
+        _load()
+        found = _match(raw, "app")
+        return dict(found) if found else None
+
+
+def device_of(headers, write=False, app=False):
     """(the paired device this request comes from, or None; a Set-Cookie line when the cookie is due its renewal).
-    Any of the request's hub_device values that is valid counts. A write marks the device used at once; a read, once
-    a minute at most."""
+    A browser's request (`app` false): any of its hub_device cookies that is valid for a browser device counts. The
+    app's (`app` true, a request hub_app.admit let in): its bearer, for an app device only, and never a Set-Cookie. A
+    write marks the device used at once; a read, once a minute at most."""
     with _lock:
         _load()
         if not _rec["devices"]:
             return None, ""
         raw, found = "", None
-        for value in _cookies(headers):
-            found = _match(value)
+        for value in ([bearer(headers) or ""] if app else _cookies(headers)):
+            found = _match(value, "app" if app else "browser")
             if found:
                 raw = value
                 break
@@ -409,7 +445,7 @@ def device_of(headers, write=False):
         now, renew, dirty = _now(), "", False
         if write or now - found["used_at"] > USED_EVERY:
             found["used_at"], dirty = now, True
-        if now - found["renewed"] > RENEW_EVERY:
+        if not app and now - found["renewed"] > RENEW_EVERY:
             found["renewed"], renew, dirty = now, _cookie_header(raw), True
         if dirty:
             _look()
@@ -435,9 +471,10 @@ def refuses(method, parts, device):
     return None
 
 
-def gate(method, parts, headers):
-    """server.py's one call per API request: (the paired device or None, a renewal Set-Cookie line, the refusal or None)."""
-    device, renew = device_of(headers, write=method not in ("GET", "HEAD") and not _bookkeeping(method, parts))
+def gate(method, parts, headers, app=False):
+    """server.py's one call per API request: (the paired device or None, a renewal Set-Cookie line, the refusal or None).
+    `app`: the request came through /api/app/v1 and hub_app.admit let it in, so its device is its bearer's."""
+    device, renew = device_of(headers, write=method not in ("GET", "HEAD") and not _bookkeeping(method, parts), app=app)
     return device, renew, refuses(method, parts, device)
 
 
@@ -522,9 +559,12 @@ def _starts_since(at):
 
 
 def _dialog_words(entry):
+    """The Mac's dialog. Where to type the code follows who asked: the hub's page in a browser, or the app on a phone."""
     code = entry["code"]
+    where = (f"the Context Hub app on that {'iPad' if entry['claim'].endswith('iPad') else 'iPhone'}" if entry.get("app")
+             else "the hub's page in that browser")
     return {"title": "Context Hub pairing code", "code": f"{code[:3]} {code[3:]}",
-            "sentence": f"“{entry['claim']}” asked for it at {_hhmm(entry['at'])}: type it only into the hub's page in that browser, never into a session, a terminal or a chat.",
+            "sentence": f"“{entry['claim']}” asked for it at {_hhmm(entry['at'])}: type it only into {where}, never into a session, a terminal or a chat.",
             "small": f"If you didn't just ask to pair, press Not me. It works until {_hhmm(entry['until'])}.", "buttons": ["Not me", "Done"]}
 
 
@@ -636,8 +676,9 @@ def _dialog_up():
     return any(e.get("proc") is not None and e["proc"].poll() is None for e in _pending.values())
 
 
-def start(body, ua):
-    """POST /api/access/pair/start: a code on the Mac's screen, bound to a pairing id the page gets (never the code)."""
+def start(body, ua, app=False):
+    """POST /api/access/pair/start: a code on the Mac's screen, bound to a pairing id the page gets (never the code).
+    `app`: asked for through /api/app/v1, so the dialog says to type it into the app."""
     global _cool_until
     _sweep()
     now = _now()
@@ -664,7 +705,8 @@ def start(body, ua):
         _end(old, "replaced")
     pairing = secrets.token_urlsafe(18)
     most = 1 if _streak()[0] >= LOCK_AFTER else WRONG_LIMIT  # after a run that went nowhere, a code takes one wrong try
-    entry = {"id": pairing, "ref": secrets.token_hex(6), "kind": "mac", "code": _code(), "at": now, "until": now + CODE_LIFE, "wrong": 0, "most": most, "claim": claim, "proc": None}
+    entry = {"id": pairing, "ref": secrets.token_hex(6), "kind": "mac", "code": _code(), "at": now, "until": now + CODE_LIFE, "wrong": 0, "most": most, "claim": claim, "proc": None,
+             **({"app": True} if app else {})}
     if not _show(entry):
         raise _Refusal("The Mac couldn't show the code: its screen is locked or nobody is logged in at it. Unlock it and try again.", "503 Service Unavailable", nodialog=True)
     entry["shown"] = True
@@ -697,8 +739,10 @@ def _again_words():
     return f"You can ask for a new code at {_when(at)}." if at > _now() else "You can ask for a new code now."
 
 
-def finish(body, ua, device):
-    """POST /api/access/pair/finish {pairing?, code, name?}: the right code makes this browser a paired device."""
+def finish(body, ua, device, app=False):
+    """POST /api/access/pair/finish {pairing?, code, name?}: the right code makes this browser a paired device.
+    `app` (the request came through /api/app/v1; its body says {"as": "app"}, and over /api that field means nothing):
+    a device of kind "app", whose credential is in the answer, once, as `token`, with no cookie."""
     global _cool_until
     _sweep()
     code = re.sub(r"\D", "", str(body.get("code") or ""))[:6]
@@ -735,13 +779,16 @@ def finish(body, ua, device):
     did, secret, salt, now = secrets.token_hex(8), secrets.token_urlsafe(32), secrets.token_hex(16), _now()
     _look()
     first = not _rec["devices"]
-    _rec["devices"].append({"id": did, "name": name, "claim": short_ua(ua), "salt": salt, "hash": _digest(salt, secret), "paired_at": now, "used_at": now, "renewed": now})
+    _rec["devices"].append({"id": did, "name": name, "claim": short_ua(ua), "kind": "app" if app else "browser", "salt": salt, "hash": _digest(salt, secret),
+                            "paired_at": now, "used_at": now, "renewed": now})
     if first:
         _rec["on"] = True
     if _rec.get("damaged") and _rec["damaged"]["what"] != "records":
         _rec["damaged"] = None  # paired again: the loud line has done its work
     _save()
     _end(entry, "paired", name)
+    if app:  # the only place the app's secret ever is: this answer
+        return {"ok": True, "token": f"{did}.{secret}", "device": _public(_rec["devices"][-1], did), "on": _rec["on"], "first": first}, ""
     return {"ok": True, "device": _public(_rec["devices"][-1], did), "on": _rec["on"], "first": first}, _cookie_header(f"{did}.{secret}")
 
 
@@ -783,7 +830,8 @@ def poll(key):
 
 # ── the list ──
 def _public(d, this_id=None):
-    return {"id": d["id"], "name": d["name"], "claim": d.get("claim") or "", "paired_at": d["paired_at"], "used_at": d["used_at"], "this": d["id"] == this_id}
+    return {"id": d["id"], "name": d["name"], "claim": d.get("claim") or "", "kind": d.get("kind", "browser"), "paired_at": d["paired_at"], "used_at": d["used_at"],
+            "this": d["id"] == this_id}
 
 
 def _signals():
@@ -834,6 +882,27 @@ def rename(device, did, body):
     return view(device)
 
 
+# Called with (the ids, whether this is an undo) after devices are removed and after an undo brings them back, inside
+# the lock: hub_push closes the removed app's streams (and later the push sender stops at once). A hook that fails
+# never stops the removal.
+on_removed = []
+
+
+def _tell(ids, undone):
+    for hook in list(on_removed):
+        try:
+            hook(set(ids), undone)
+        except Exception as error:
+            print(f"error: a removal hook: {type(error).__name__}", flush=True)
+
+
+def paired(did) -> bool:
+    """Whether a device with this id is paired now (a stream checks its device on every ping)."""
+    with _lock:
+        _load()
+        return any(d["id"] == did for d in _rec["devices"])
+
+
 def _remove(device, ids):
     _look()
     gone = [dict(d) for d in _rec["devices"] if d["id"] in ids]
@@ -846,6 +915,7 @@ def _remove(device, ids):
     _save()
     token = secrets.token_urlsafe(18)
     _undo[token] = {"until": _now() + UNDO_LIFE, "devices": gone, "on": was_on}
+    _tell({g["id"] for g in gone}, False)
     return {**view(device if device and device["id"] not in ids else None), "undo": token, "undo_until": _now() + UNDO_LIFE,
             "removed": [g["name"] for g in gone], "this": bool(device and device["id"] in ids), "off": was_on and not _rec["on"]}
 
@@ -866,6 +936,7 @@ def undo(body):
     if held["on"] and _rec["devices"]:
         _rec["on"] = True
     _save()
+    _tell({d["id"] for d in held["devices"]}, True)
     return {"restored": sorted(d["id"] for d in held["devices"]), "on": _rec["on"]}
 
 
@@ -886,8 +957,8 @@ def seen(device, body):
 
 
 # ── /api/access ──
-def route(method, parts, query, body, headers, device):
-    """Everything under /api/access. Returns (answer, a Set-Cookie line or "")."""
+def route(method, parts, query, body, headers, device, app=False):
+    """Everything under /api/access. Returns (answer, a Set-Cookie line or ""). `app`: through /api/app/v1."""
     with _lock:
         _load()
         ua = str(headers.get("user-agent", ""))
@@ -898,14 +969,14 @@ def route(method, parts, query, body, headers, device):
                 return poll(parts[2]), ""
             return None, ""
         if method == "POST" and parts == ["pair", "start"]:
-            return start(body, ua), ""
+            return start(body, ua, app=app), ""
         if method == "POST" and parts == ["pair", "finish"]:
-            return finish(body, ua, device)
+            return finish(body, ua, device, app=app)
         if method == "POST" and parts == ["pair", "cancel"]:
             return cancel(body), ""
         if method == "POST" and len(parts) == 3 and parts[0] == "devices" and parts[2] == "undo":
             done = undo(body)
-            again, _ = device_of(headers)  # this browser may be one the undo brought back
+            again, _ = device_of(headers, app=app)  # this browser (or app) may be one the undo brought back
             return {**view(again), **done}, ""
         if not device:  # everything else here is a paired browser's (server.py already refused the rest)
             raise _Refusal(REFUSAL["error"], "403 Forbidden", unpaired=True)

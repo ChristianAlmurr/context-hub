@@ -1179,7 +1179,7 @@ def _goto(target: str, row: int) -> dict:
     for _ in range(4):
         dialog = _now(target)
         if not dialog:
-            raise Refused(GONE_CHOICE)
+            raise Refused(GONE_CHOICE, gone=True)
         if dialog.get("cursor") == row:
             return dialog
         if dialog.get("cursor") is None:
@@ -1218,7 +1218,7 @@ def _write_into(target: str, sid: str, option: dict, text: str):
         time.sleep(SETTLE)
         dialog = _now(target)
         if not dialog:
-            raise Refused(GONE_CHOICE)
+            raise Refused(GONE_CHOICE, gone=True)
         shown = _row_of(dialog, option["n"]) or {}
         value = shown.get("value") if shown.get("value") is not None else re.sub(r"^(Yes|No), ", "", shown.get("label", ""))
         if (not text and not shown.get("value")) or (text and _same_words(value, text)):
@@ -1242,7 +1242,7 @@ def _set_picks(target: str, sid: str, dialog: dict, picks: set, text):
         time.sleep(SETTLE)
         dialog = _now(target)
         if not dialog or not dialog.get("multi"):
-            raise Refused(GONE_CHOICE)
+            raise Refused(GONE_CHOICE, gone=True)
     else:
         raise Refused("The ticks didn't take. Answer it in the terminal.")
     typed = next((o for o in dialog["options"] if o.get("text") == "type"), None)
@@ -1278,7 +1278,7 @@ def _step(target: str, dialog: dict, step: int) -> dict:
         time.sleep(SETTLE)
         dialog = _now(target)
         if not dialog:
-            raise Refused(GONE_CHOICE)
+            raise Refused(GONE_CHOICE, gone=True)
     raise Refused("That question didn't open. Move to it in the terminal.")
 
 
@@ -1301,7 +1301,7 @@ def answer(sid: str, body: dict):
     dialog = _now(target) if asked or text is not None else None
     # `seen` is the sign of the question the person was looking at ("" for none): another one now on screen is never answered.
     if "seen" in body and sign_of(dialog) != body["seen"]:
-        raise Refused(MOVED_ON)
+        raise Refused(MOVED_ON, moved=True)
     if asked and dialog:
         if "step" in body:
             step = body["step"]
@@ -1351,7 +1351,7 @@ def answer(sid: str, body: dict):
         _choose(target, dialog, option)
         return {"ok": True, "sent": option["label"]}
     if asked and not dialog and any(key in body for key in ("picks", "step", "row", "next")):
-        raise Refused(GONE_CHOICE)
+        raise Refused(GONE_CHOICE, gone=True)
     if choice is not None:
         if not isinstance(choice, int) or isinstance(choice, bool) or not 1 <= choice <= 99:
             raise Refused("Choose one of the numbered options.")
