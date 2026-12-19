@@ -460,7 +460,7 @@ are open to the signed-in person, as for any browser on the tailnet); its sandbo
 |---|---|
 | `POST push/register` | `{"token": "<hex APNs device token>", "env": "production"|"sandbox", "app": "1.0 (42)"}` → `{"ok": true, "prefs": {…}}`. A new token replaces the old one |
 | `DELETE push/register` | → `{"ok": true}` (notices off in iOS, or signing out) |
-| `GET push/prefs` · `PUT push/prefs` | `{"needs": true, "finished": false, "error": true, "catcher": true, "prs": true, "activity": true, "text": false, "quiet": {"from": "22:30", "to": "07:30"} or null}` (spec §4.9, owner's defaults) |
+| `GET push/prefs` · `PUT push/prefs` | `{"needs": true, "finished": false, "error": true, "catcher": true, "prs": true, "activity": true, "activity_text": true, "text": false, "quiet": {"from": "22:30", "to": "07:30"} or null}` (spec §4.9, owner's defaults) |
 | `POST push/activity` | `{"start_token": "<hex>", "env": …}`: the Live Activity's push-to-start token |
 | `POST push/activity/<activity id>` · `DELETE push/activity/<activity id>` | `{"token": "<hex>"}`: one running activity's update token |
 | `GET push/notice/<ref>` | §8.4 (the NSE) |
@@ -532,20 +532,30 @@ ready". `options` only when answerable. The ref works for the device it was sent
 fails within 5 s (Tailscale not connected), the notice stays as Apple brought it. For the options the extension
 registers a category `CH_Q.<sign 8>` with one action per option (authentication required, not foreground); the app,
 woken in the background, sends `POST sessions/<sid>/answer {"choice": n, "seen": "<sign>"}`. If the hub answers
-"The question changed…", the app posts a local notice saying so. Spec §5.1's notice text moves to this route; the
-Live Activity can't fetch (§8.5).
+"The question changed…", the app posts a local notice saying so. Spec §5.1's notice text moves to this route. The
+Live Activity can't fetch, so its text goes in its payload, through Apple, which the owner accepted for it (D38,
+§8.5); notices keep the "needs you"-only default.
 
 ### 8.5 The Live Activity (one for the hub, D17)
 
 - Attributes type `HubActivityAttributes {hub: String}`; content state (≤ 4 KB):
-  `{"v": 1, "needs": 2, "working": 3, "top": {"sid": "1a2b3c4d", "project": "tidepool", "kind": "question", "since":
-  1766153180}, "calm": false}`. `kind` is one of the notice kinds or `working`. No session names, no question, no
-  step text: an activity can't fetch over Tailscale, so whatever it shows goes through Apple (see plan §Flags, F5).
+  `{"v": 1, "needs": 2, "working": 3, "top": {"sid": "1a2b3c4d", "project": "tidepool", "session": "Notifications
+  page", "kind": "question", "line": "Which layout should the settings page use?", "since": 1766153180}, "calm":
+  false}`. `kind` is one of the notice kinds or `working`.
+- **Text in the activity (D38, owner's decision of 19 Dec)**: `session` is the session's name (≤ 60 characters) and
+  `line` what it waits on or does: the question (question, gate; ≤ 160), "Asks to run: <command>" (permission;
+  ≤ 160), "Claude's plan is ready" (plan), "Stopped with an error", or the current step while working (≤ 80). This
+  text passes through Apple, which the owner accepted for the Live Activity only. It is on by default, under its own
+  switch `prefs.activity_text` ("Show names and questions in the Live Activity"); off, `session` and `line` are left
+  out and the activity shows project, kind and counts. Notices are unaffected: `prefs.text` stays off by default and
+  their text is still fetched by the NSE, never put in an alert's payload. The activity offers no answer: its one
+  button opens the session or the answer sheet (D10).
 - Started by the app (`Activity.request(…, pushType: .token)`) while it is open and something works or waits; it
   registers the activity's token with `POST push/activity/<id>`. Started by the hub with the push-to-start token when
   the app isn't open (`event: start`, `attributes-type`, `attributes`, and an `alert` "tidepool needs you").
 - Updates (`apns-push-type: liveactivity`, topic `<bundle id>.push-type.liveactivity`, `event: update`,
-  `timestamp`, `stale-date` +15 min) only when the counts, the top session or its kind change: priority 10 when
+  `timestamp`, `stale-date` +15 min) only when the counts, the top session, its kind or its `ask.sign` change (a step
+  line alone never triggers one; it rides along with the next update): priority 10 when
   something new needs you, 5 otherwise, at most one routine update per 15 s.
 - When nothing works or waits: `event: end` with `dismissal-date` 15 minutes on. iOS ends an activity after 8 hours;
   if sessions still run the hub starts a new one with the start token.

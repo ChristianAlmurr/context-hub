@@ -82,7 +82,7 @@ Tests (all offline, lab 8880, Serve stand-in 8882):
 - `app_contract_check.py`: builds a throwaway project with fixture sessions (a transcript with text, steps, media, an
   `AskUserQuestion`; the `.ansi` screens in `tests/screens/` for peeks), calls every route of `api.md` §4 through the
   alias, and checks the pinned fields and their types. `--write <dir>` saves each answer as the app's fixtures
-  (`ios/Fixtures/hub/*.json`), plus scripted SSE sequences (`full`, `diff`s, `ping`, `bye`).
+  (into the app repo: `~/projects/context-hub-ios/Fixtures/hub/*.json`), plus scripted SSE sequences (`full`, `diff`s, `ping`, `bye`).
 
 Exit criteria: every check above passes; `server.py --check` passes on the lab config; a curl session through the
 Serve stand-in pairs, reads `state`, follows `stream`, sends `answer` to a fixture and is cut off by a removal; the
@@ -143,7 +143,9 @@ Tests (lab 8884, APNs stand-in 8886):
   passive; a muted project sends nothing; a removed device gets nothing from that moment, an undone one again;
   withdraw on answer elsewhere and on mark read; the payload never holds `asking`, `text`, a title or a command;
   `push/notice/<ref>` gives the text only to its own device, only within the hour, and `current: false` once the
-  question is gone; the Live Activity sends no more than one routine update per 15 s and one `end` when all is quiet.
+  question is gone; the Live Activity sends no more than one routine update per 15 s and one `end` when all is quiet;
+  its content carries the session's name and the question (or command) only while `activity_text` is on (the
+  default, D38), and never more than the caps of `api.md` §8.5; with it off, project, kind and counts only.
 - **Loop cost**: with 12 fixture sessions and nobody watching but a registered phone, the loop's CPU time over 10
   minutes stays under 2% of one core on average (`time.thread_time` sampled), and a hook's `needs` event becomes a
   queued notice within 3 s.
@@ -197,8 +199,11 @@ shows the type's icon.
 
 ## The app: shared ground for I1 to I6
 
-- **Where it lives**: `ios/` in this repo (proposed; see the owner question), so a change of shape and the app's
-  fixtures move in one pull request. `ios/project.yml` (xcodegen, as hq-ios), Xcode 27.3 on the mini, iOS 27.0
+- **Where it lives** (owner, 19 Dec): its own private repo, `~/projects/context-hub-ios` (GitHub
+  `ChristianAlmurr/context-hub-ios`). The hub repo keeps only the contract (`docs/design/ios/api.md`) and the checks
+  that write the fixtures; `app_contract_check.py --write ~/projects/context-hub-ios/Fixtures/hub` and
+  `app_words_golden.py` write into the app repo, and a fixture change lands there as its own commit naming the hub
+  commit it came from (`Fixtures/hub/SOURCE`). `context-hub-ios/project.yml` (xcodegen, as hq-ios), Xcode 27.3 on the mini, iOS 27.0
   deployment target, Swift 6 language mode with strict concurrency, zero warnings (`bin/ci.sh` fails on one, as
   hq-ios's does), no third-party code.
 - **Targets**: `ContextHub` (the app), `CHKit` sources compiled into each target (no framework, as HQKit:
@@ -215,16 +220,16 @@ shows the type's icon.
   Group, for widgets).
 - **The hub's words.** Headlines, cue words, status sentences and the setup's steps are made in `hub/ui/*.js` today,
   not on the server. The app ports them, and `hub/tests/app_words_golden.py` (I2) runs the page's own functions in
-  headless Chrome over the contract fixtures and writes `ios/Fixtures/words.json`; a Swift test checks the port gives
+  headless Chrome over the contract fixtures and writes `context-hub-ios/Fixtures/words.json`; a Swift test checks the port gives
   the same strings. A web change to the words then fails the app's test, not the owner's eye.
-- **MockHub** (`CHKit/Mock/`): a `URLProtocol` that answers from `ios/Fixtures/hub/*.json` and plays scripted SSE
+- **MockHub** (`CHKit/Mock/`): a `URLProtocol` that answers from `context-hub-ios/Fixtures/hub/*.json` and plays scripted SSE
   sequences with timings; it backs every SwiftUI preview, the unit tests and the UI tests, so none of them needs the
   Mac. An end-to-end lane (the simulator through the Serve stand-in on 8894 to a lab hub on 8892) runs pairing, the
   stream and the record; answering real dialogs end to end stays with the hub's `questions_check.py` (real Claude,
   with the owner's yes).
-- **CI and shipping**: `ios/bin/ci.sh` as hq-ios's (motion lint, the logic that needs no simulator, xcodegen, a clean
+- **CI and shipping**: `context-hub-ios/bin/ci.sh` as hq-ios's (motion lint, the logic that needs no simulator, xcodegen, a clean
   build that fails on a warning, unit tests, UI tests with screenshots, the `xctest-resume` helper hq-ios needs on
-  macOS 27.2) and `ios/bin/ship-ios.sh` as hq-ios's `bin/ship-ios.sh` (archive, sign with automatic signing and the
+  macOS 27.2) and `context-hub-ios/bin/ship-ios.sh` as hq-ios's `bin/ship-ios.sh` (archive, sign with automatic signing and the
   owner's App Store Connect key read where hq-ios reads it, upload to TestFlight, internal group). No agent reads the
   key or the keys file; the script does, on the owner's run. Debug builds allow `http://127.0.0.1` (ATS local
   networking) for the stand-in; Release builds don't.
@@ -242,7 +247,7 @@ schedule, the error mapping of each row of §4.8, lenient decoding of every fixt
 re-check); UI tests on MockHub for pairing's states and the link banner; the end-to-end lane pairs with the lab hub
 through the stand-in (the code read from the `HUB_PAIR_SHOW` stand-in's file).
 
-Exit: `ios/bin/ci.sh` green with zero warnings; a TestFlight build installed on the owner's phone pairs with his real
+Exit: `context-hub-ios/bin/ci.sh` green with zero warnings; a TestFlight build installed on the owner's phone pairs with his real
 hub (the owner types the code) and shows the live session count; removing it on the Mac turns it to the removed screen.
 
 Runs beside: H1 (until H1's fixtures land, hand-written ones), H2.
@@ -288,7 +293,7 @@ widget and Live Activity previews from fixtures.
 
 Exit: on the owner's phone, from his hub: a question notice, answered from its button with "Show what Claude asks"
 on, and only "Answer" with it off; a permission notice offers only "Look"; a notice withdrawn when answered on the
-Mac; the Live Activity follows two sessions and ends when all is quiet; `POST push/test` arrives.
+Mac; the Live Activity follows two sessions, shows the waiting session's name and question, and ends when all is quiet; `POST push/test` arrives.
 
 Runs beside: I4, I5.
 
@@ -360,6 +365,9 @@ I1 (mocks) ──┴── I2 ─────┼───┼── I3 ──┐
 - H2 and H3 at once after H1 (they meet only in `server.py`'s route table: H2 merges first).
 - I3 needs H2 and a real phone; I4 needs H3's progress for its last step; I6 needs H3's ids and posters.
 - I4 and I5 at once after I2 (separate modules; `CHKit` changes go through one owner per phase to avoid clashes).
+- Two repos: hub phases commit in this repo (the H1 builder in `~/projects/ctx-ios-hub`, branch `feat/ios-hub`);
+  app phases commit in `~/projects/context-hub-ios`. A hub change that alters a pinned field lands first, then its
+  fixtures are written into the app repo in a commit naming the hub commit; the app's CI never reaches the Mac's hub.
 
 ## Flags: what the design asks that the hub can't do cleanly, and the smallest change
 
@@ -369,14 +377,14 @@ I1 (mocks) ──┴── I2 ─────┼───┼── I3 ──┐
 | F2 | spec §9.1 "the link-preview route insists on a same-origin header" | It refuses only a `Sec-Fetch-Site` that is present and not same-origin; the app sends none | None |
 | F3 | spec §9.3 dialog kinds in the notice | A row has `state` and `asking` but not the dialog's kind or sign | `ask: {kind, sign, answerable}` on `needs` rows, from the screen the loop already captured (H2) |
 | F4 | spec §5 notices at all | The state loop does nothing when no page watches, so nothing would notice a change | A registered phone counts as a hidden page: the slow lane (H2), with a measured CPU budget |
-| F5 | spec §5.1 notice text, §5.2 the Live Activity's question | Owner: no session text through Apple by default. A notice can fetch its text over Tailscale (the NSE); a Live Activity can't fetch at all | Notice text via `push/notice/<ref>` (H2, I3); the Live Activity shows project, kind and counts only. See the owner question |
+| F5 | spec §5.1 notice text, §5.2 the Live Activity's question | Owner: no session text through Apple by default. A notice can fetch its text over Tailscale (the NSE); a Live Activity can't fetch at all | Notice text via `push/notice/<ref>` (H2, I3). The Live Activity carries the session's name and the question in its payload, through Apple, which the owner accepted for it (D38), under its own switch, on by default |
 | F6 | spec §4.1 QR with address and code | The hub has no QR encoder | `hub/hub_qr.py`, stdlib (H2) |
 | F7 | Headline, cues, status sentences, setup steps "in the hub's words" | They are composed in `hub/ui/*.js`, not served | Port to Swift with `app_words_golden.py` as the guard (I2); moving them server-side would touch the web for no browser gain |
 | F8 | spec §4.11 New project "resumes from progress" | `POST projects` holds the whole create in one request; a phone that loses the answer can't learn the end | `progress.last` kept 10 minutes, `progress.plan` and `done` (H3) |
 | F9 | spec §4.4 "The question changed…" | The refusal is a sentence only | `moved: true` and `gone: true` flags on the existing refusals (H1) |
 | F10 | spec §4.15 video, PDF pages, sizes, "Show in chat" | No poster, duration, pages, sizes or item ids | H3 as listed; video plays through a resource loader so `/file` needs no ticket |
 | F11 | spec §4.1 the Mac dialog's words | It tells the person to type the code "into the hub's page in that browser" | Words by the requester's kind (H1) |
-| F12 | D37 Skip permissions "never the default" | The web lets `default_mode` be Skip permissions, and "last used" can carry it | For the app: the hub refuses that default from the app and needs `confirm` when a start would resolve to it (H1). The web is left as it is (browsers unchanged); making the web match is the owner's call, not in this build |
+| F12 | D37 Skip permissions "never the default" | The web lets `default_mode` be Skip permissions, and "last used" can carry it | For the app: the hub refuses that default from the app and needs `confirm` when a start would resolve to it (H1). The web is left as it is (owner, 19 Dec: browsers unchanged) |
 | F13 | spec §4.9 Notices "Pull requests (on)", "Quiet between" | Per-phone, not the hub's own notify settings | Kept per device in `<state>/push/devices.json` (H2); the web's own notification settings stay the browser's |
 
 ## Owner steps (things only he can do; no agent touches them)
@@ -397,4 +405,7 @@ I1 (mocks) ──┴── I2 ─────┼───┼── I3 ──┐
 - Uploads stay as the page does them (a file, and its path in the message): no hub change.
 - Video plays through a resource loader with the bearer: no signed media URLs.
 - Skip permissions on the phone (D37): offered where the web offers it, never suggested, never the default, only
-  after the confirm, and the confirm is checked by the hub for app callers.
+  after the confirm, and the confirm is checked by the hub for app callers. The web's own default stays as it is.
+- The app lives in its own private repo, `~/projects/context-hub-ios`; this repo keeps the contract (owner).
+- The Live Activity shows session names and questions, through Apple (D38, owner); notices stay "needs you" only by
+  default.
