@@ -39,6 +39,11 @@ PROBE_BG, QUIET_BG, REFRESH_BG, PROJECTS_BG = 2.0, 10.0, 20.0, 60.0
 # A recompute costs more with many agents (each one's files are read): what only redraws (a spinner, a hook's tick) waits
 # DUTY times as long as the last recompute took, so the loop stays near 1/(DUTY+1) of a core however busy the sessions are.
 DUTY = 6
+# The phone's lane, while only a registered iPhone watches (no page open, no poll): a hook's or Claude's own status write
+# and a pane's output still count as in the slow lane, but the look-again-anyway and the projects come only every 5
+# minutes, as nothing on a phone's notices needs them (measured: 12 idle sessions cost 6% of a core at 20 s, well under
+# 2% at 300 s; tests/notify_cost_check.py).
+REFRESH_PHONE = PROJECTS_PHONE = 300.0
 
 _wake, _loop = None, None  # an asyncio.Event set by kick(), and the server's event loop
 _lock = threading.Lock()
@@ -207,10 +212,33 @@ def _publish(state: dict, gen: int):
             full = full or _event("full", {"seq": _seq, "state": state})
             stream["synced"] = True
             _send(stream, full)
+    try:  # notices for the iPhone (hub_notify.py): it compares and queues; Apple is the sender thread's
+        import hub_notify
+        hub_notify.observe(state)
+    except Exception as error:
+        print(f"error: notices: {type(error).__name__}: {error}", file=sys.stderr, flush=True)
+
+
+def _phone() -> bool:
+    """A registered iPhone with notices on counts as a hidden page: the slow lane runs for it (hub_notify.py)."""
+    try:
+        import hub_notify
+        return hub_notify.listening()
+    except Exception:
+        return False
 
 
 def watched() -> bool:
-    return bool(_streams) or time.monotonic() - _polled < WATCHED
+    return bool(_streams) or time.monotonic() - _polled < WATCHED or _phone()
+
+
+def _notice_due():
+    """Seconds until a held notice is due (hub_notify), or None."""
+    try:
+        import hub_notify
+        return hub_notify.due_in()
+    except Exception:
+        return None
 
 
 def in_view() -> bool:
@@ -263,7 +291,12 @@ async def _run():
     while True:
         near = in_view()
         probe, quiet, refresh, projects = (PROBE, QUIET, REFRESH, PROJECTS) if near else (PROBE_BG, QUIET_BG, REFRESH_BG, PROJECTS_BG)
+        if not near and not _streams and time.monotonic() - _polled >= WATCHED:  # nobody but a registered phone, if anyone
+            refresh, projects = REFRESH_PHONE, PROJECTS_PHONE
         quiet = max(quiet, DUTY * cost)
+        due = _notice_due()
+        if due is not None:
+            probe = min(probe, max(0.05, due + 0.02))  # a notice held for its 2 s, or a Live Activity update held for its 15 s, is looked at again then
         try:
             await asyncio.wait_for(_wake.wait(), probe)
         except asyncio.TimeoutError:
@@ -288,7 +321,8 @@ async def _run():
             files = marks is None or (now[1][:2] != marks[1][:2] and since > DUTY * cost)  # a hook or the hub wrote: a state may have changed
             # Claude's status files are every Claude's on this Mac, the hub's or not, so they count as a busy pane does.
             screens = marks is not None and (now[0] != marks[0] or now[3] or now[1][2] != marks[1][2]) and (since > quiet or (now[2] and near))
-            if not ((woken and (near or any(not s["synced"] for s in _streams))) or write or files or screens or since > refresh):
+            due = _notice_due()
+            if not ((woken and (near or any(not s["synced"] for s in _streams))) or write or files or screens or since > refresh or (due is not None and due <= 0)):
                 continue
             marks = now
             state, gen, cost = await loop.run_in_executor(None, _timed_sessions)
@@ -330,6 +364,9 @@ def start():
     status.processes, status.commands_of = _cached_ps("processes"), _cached_ps("commands_of")
     if _removed not in hub_access.on_removed:
         hub_access.on_removed.append(_removed)
+    import hub_notify
+    hub_notify.start()
+    hub_notify.app_open = lambda did: any(s.get("device") == did and not s.get("bg") for s in list(_streams))
     return asyncio.ensure_future(_run())
 
 

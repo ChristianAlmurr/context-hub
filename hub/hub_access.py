@@ -896,11 +896,19 @@ def _tell(ids, undone):
             print(f"error: a removal hook: {type(error).__name__}", flush=True)
 
 
-def paired(did) -> bool:
-    """Whether a device with this id is paired now (a stream checks its device on every ping)."""
+def paired(did, kind=None) -> bool:
+    """Whether a device with this id (and of this kind, when given) is paired now (a stream checks its device on every
+    ping; the push sender checks it before each send)."""
     with _lock:
         _load()
-        return any(d["id"] == did for d in _rec["devices"])
+        return any(d["id"] == did and (kind is None or d.get("kind", "browser") == kind) for d in _rec["devices"])
+
+
+def app_devices() -> list:
+    """The paired devices of kind app: {id, name}, for Settings' notices (hub_notify.view)."""
+    with _lock:
+        _load()
+        return [{"id": d["id"], "name": d["name"]} for d in _rec["devices"] if d.get("kind", "browser") == "app"]
 
 
 def _remove(device, ids):

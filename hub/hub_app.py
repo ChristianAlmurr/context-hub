@@ -203,6 +203,13 @@ def _features() -> dict:
             "templates": on("hub_templates"), "learn": on("hub_learn"), "catcher": True}
 
 
+def _push() -> dict:
+    import hub_apns
+    cfg = hub_apns.block()
+    topic = cfg.get("topic") if isinstance(cfg, dict) and isinstance(cfg.get("topic"), str) else TOPIC
+    return {"ready": hub_apns.ready(), "topic": topic}
+
+
 def hello(device) -> dict:
     """GET /api/app/v1/hello (open, read-only): that this is a Context Hub, which app versions it speaks, and with a
     valid bearer which device the phone is to it."""
@@ -212,7 +219,7 @@ def hello(device) -> dict:
     except (OSError, ValueError, AttributeError):
         origin = ""
     out = {"hub": "context-hub", "api": list(VERSIONS), "name": _mac_name(), "version": hub_update.version() or {}, "build": hub_data.version(),
-           "origin": origin, "features": _features(), "push": {"ready": False, "topic": TOPIC}}
+           "origin": origin, "features": _features(), "push": _push()}
     if device:
         out["device"] = {"id": device["id"], "name": device["name"]}
         out["paired"] = True

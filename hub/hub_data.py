@@ -80,6 +80,10 @@ def prepare():
     roles_deny += [rule for path in dict.fromkeys((str(STATE), os.path.realpath(STATE))) for rule in (
         f"Read(/{path}/roles-key)", f"Edit(/{path}/roles-key)", f"Edit(/{path}/roles-ledger.json)",
         f"Read(/{path}/orch-key)", f"Edit(/{path}/orch-key)", f"Edit(/{path}/orch-ledger/**)", f"Edit(/{path}/access/**)")]  # access: paired devices
+    # Push to the iPhone (hub_apns.py): its registry is the hub's, and the APNs key the config names is never read by a session.
+    roles_deny += [f"Edit(/{path}/push/**)" for path in dict.fromkeys((str(STATE), os.path.realpath(STATE)))]
+    import hub_apns
+    roles_deny += [rule for key in hub_apns.key_paths() for rule in (f"Read(/{key})", f"Edit(/{key})")]
     titles["permissions"]["deny"] = roles_deny
     text = json.dumps({**titles, **tree, "hooks": {name: hook for name in names}})
     if not HOOKS.exists() or HOOKS.read_text() != text:  # running sessions read this file, so it is never seen half written
@@ -2920,7 +2924,7 @@ def sessions_state() -> list:
         row.update(state="ended", phone=None, connected=False, alive=name in panes, why="", asks=False)
         if meta.get("isolate") and meta.get("folder"):  # its own worktree, on the branch make_worktree named after the folder
             row["branch"] = f"hub/{Path(meta['folder']).name}"
-        pane_pid, claude_pid, transcript = int(panes.get(name, 0) or 0), 0, None
+        pane_pid, claude_pid, transcript, decided_ask = int(panes.get(name, 0) or 0), 0, None, None
         # One look at the screen per session: the mode in its footer, a first-run question, whether Claude says it works.
         screen = pane_of(name) if row["alive"] and meta["kind"] == "claude" else ""
         if meta["kind"] == "claude":
@@ -2944,6 +2948,8 @@ def sessions_state() -> list:
             if decided.get("resolved") is not None:
                 status.resolve_needs(meta["id"], decided["resolved"], str(info.get("status") or ""))
             row.update(state=decided["state"], why=decided["why"], asks=decided["asks"])
+            if decided["state"] == "needs":
+                decided_ask = status.ask_of(meta["id"], decided)
             row["live"] = {key: decided.get(key) for key in ("thinking", "retry", "background", "held")}  # for the orb, read by enrich
             if decided["error"]:
                 row["error"] = decided["error"]
@@ -2980,6 +2986,12 @@ def sessions_state() -> list:
                 print(f"error: orchestrator {meta['id']}: {type(error).__name__}: {error}", flush=True)
         if row["state"] != "error":
             row.pop("error", None)
+        if row["state"] == "needs" and meta["kind"] == "claude":  # what waits, its sign, and whether a notice may answer it (api.md §8.3)
+            waiting = ((row.get("orch") or {}).get("needs") or [{}])[0]
+            if decided_ask is not None:
+                row["ask"] = decided_ask
+            elif waiting.get("kind") in ("plan", "gate"):  # an orchestrator's plan or a role's gate (hub_orch.overlay)
+                row["ask"] = {"kind": waiting["kind"], "sign": status.sign_of({"kind": waiting["kind"], "question": waiting.get("asking"), "step": waiting.get("gate") or waiting.get("version")}), "answerable": False}
         status.enrich(row, meta, transcript, pane_pid, claude_pid, children)
         if meta["kind"] == "claude" and hub_setting("feature_title_sync", True) is not False:
             sync_title(meta, digest.get("title", ""), row)
