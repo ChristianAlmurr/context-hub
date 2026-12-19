@@ -1551,6 +1551,9 @@ def start_sessions(body: dict, ask=False) -> dict:
             raise Refused("The orchestrator is switched off in Settings › Features.")
         if hubwide or kind != "claude" or agent or len(tasks) != 1:
             raise Refused("An orchestrator is one Claude session in a project, without Run as.")
+    if kind == "claude" and (mode == "bypassPermissions" or hubwide):
+        import hub_app
+        hub_app.confirm_skip()  # from the iPhone app, whatever route started it: only with the person's yes (D37)
     made, missing = [], []
     for index, task in enumerate(tasks):
         sid = secrets.token_hex(4)
@@ -2292,6 +2295,10 @@ def resume_session(sid: str, ask=False):
         if (RECORDS / sid / "transcript" / "subagents").is_dir():
             shutil.copytree(RECORDS / sid / "transcript" / "subagents", home.with_suffix("") / "subagents", dirs_exist_ok=True)
     hubwide, catching = meta.get("project") == HUB_PROJECT, bool(meta.get("catcher"))
+    skips = resume_skips(meta)
+    if skips:
+        import hub_app
+        hub_app.confirm_skip()  # from the iPhone app: a session saved in Skip permissions resumes in it, so it needs the yes too (D37)
     name = claude_name(meta.get("project", ""), meta["title"])
     code = meta.get("code") is True  # Claude refuses to resume a Code Mode session without it
     import hub_orch
@@ -2311,7 +2318,16 @@ def resume_session(sid: str, ask=False):
     if result.returncode != 0:
         raise Refused("The session didn't start: " + result.stderr.strip()[:200])
     update_meta(sid, lambda m: (m.pop("closed", None), m.pop("closing", None), m.update(resumed=time.time(), **({"prs_ask": ask if isinstance(ask, str) else True} if ask and not hubwide and not catching else {}))))
+    if skips:
+        import hub_app
+        hub_app.note_skip(meta.get("project", ""))
     return {"ok": True}
+
+
+def resume_skips(meta: dict) -> bool:
+    """Whether a resume runs with permissions skipped: a hub-wide session or the Dream Catcher always does, any other in
+    the mode it was saved in."""
+    return meta.get("kind") == "claude" and (meta.get("project") == HUB_PROJECT or bool(meta.get("catcher")) or meta.get("mode") == "bypassPermissions")
 
 
 PASTED = re.compile(r"</?pasted_content[^>]*>")
@@ -3076,6 +3092,14 @@ def resume_lost(body: dict):
     with _alive_lock:
         lost = read_alive()["lost"]
     wanted = body.get("ids") if isinstance(body, dict) and isinstance(body.get("ids"), list) else list(lost)
+    for sid in [s for s in wanted if isinstance(s, str) and s in lost]:  # from the iPhone app: one in Skip permissions needs the yes, before any resumes
+        try:
+            meta = session_meta(sid)
+        except (Refused, OSError, ValueError):
+            continue
+        if resume_skips(meta):
+            import hub_app
+            hub_app.confirm_skip()
     done, failed = [], {}
     for sid in [s for s in wanted if isinstance(s, str) and s in lost]:
         try:

@@ -2574,11 +2574,15 @@ stand in for the write's Origin check; on `/api` nothing changed.
   setup, join, recover or rotate, nothing that opens on the Mac. **Skip permissions** from the app needs
   `"confirm": "skip-permissions"` in the request, on the mode the start would resolve to (the given one, else the
   hub's default; a hub-wide session always skips permissions, so it needs it too): without it, 409 `{"confirm":
-  "skip-permissions"}`. The app can't make it the default (`PUT settings {"default_mode": "bypassPermissions"}` is
-  409). A start or mode change that passes writes "Skip permissions, from “<device>”" to the action log
+  "skip-permissions"}`. That rule sits where the mode is decided (`hub_app.confirm_skip`, called by
+  `hub_data.start_sessions` and `resume_session` and by `hub_catcher.start`), so every route that starts or resumes a
+  session with permissions skipped needs it: a dream's apply and waiting session, a pull request's new session, a
+  resume or `lost/resume` of a session saved in Skip permissions, the Dream Catcher. The app can't make it the default (`PUT settings {"default_mode": "bypassPermissions"}` is
+  409). A start, resume or mode change that passes writes "Skip permissions, from “<device>”" to the action log
   (`person-actions.jsonl`). Browsers need no confirm, as before.
 - **A removal** (Paired devices, on any paired device) takes effect at the next request (401 `removed`); an open
-  stream of that device gets `event: bye` `{"why": "removed"}` and is closed at once, and every ping checks again.
+  stream of that device gets `event: bye` `{"why": "removed"}` and is closed at once; a stream checks again right after
+  it registers and every 10 seconds, however busy its feed.
   Undo within 10 seconds brings the same token back. `hub_access.on_removed` is where the push sender listens too.
 - **An older hub** reading a `devices.json` with app devices keeps them as browser devices, so on that hub an app's
   secret would work as a cookie. The owner runs one hub; noted, not guarded.

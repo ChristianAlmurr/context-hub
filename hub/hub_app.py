@@ -141,12 +141,25 @@ def refuses(method, parts, body=None):
         if body.get("kind") == "shell":
             return _desk("A shell is opened on the Mac.")
         if start_mode(body) == SKIP and not confirmed:
-            return "409 Conflict", {"error": "Skip permissions needs your yes on the iPhone first.", "confirm": CONFIRM}
+            return "409 Conflict", {"error": SKIP_NEEDS, "confirm": CONFIRM}
     if method == "POST" and len(rest) == 3 and rest[0] == "sessions" and rest[2] == "mode" and body.get("mode") == SKIP and not confirmed:
-        return "409 Conflict", {"error": "Skip permissions needs your yes on the iPhone first.", "confirm": CONFIRM}
+        return "409 Conflict", {"error": SKIP_NEEDS, "confirm": CONFIRM}
     if method == "PUT" and rest == ["settings"] and body.get("default_mode") == SKIP:
         return "409 Conflict", {"error": "Skip permissions can't be the default from the iPhone. Choose it for each session.", "name": "default_mode"}
     return None
+
+
+SKIP_NEEDS = "Skip permissions needs your yes on the iPhone first."
+
+
+def confirm_skip(project: str = ""):
+    """Where a session is about to start or resume with permissions skipped (hub_data.start_sessions, resume_session,
+    resume_lost, hub_catcher.start): from the app only with "confirm": "skip-permissions" in its request (D37), so no
+    route can start one without it (a dream's apply, a pull request's new session, a resume of a session saved in Skip
+    permissions, the Dream Catcher). A browser, and the hub's own loops, pass as before."""
+    caller = base.CALLER.get()
+    if caller and caller.get("kind") == "app" and not caller.get("confirm"):
+        raise base.Refused(SKIP_NEEDS, confirm=CONFIRM)
 
 
 def caller_name() -> str:

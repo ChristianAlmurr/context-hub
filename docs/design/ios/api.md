@@ -210,8 +210,16 @@ suggested, never the default, and never without the confirm:
     `409 {"error": "Skip permissions needs your yes on the iPhone first.", "confirm": "skip-permissions"}`.
   - `PUT settings {"default_mode": "bypassPermissions"}` from the app is refused: `409 {"error": "Skip permissions
     can't be the default from the iPhone. Choose it for each session.", "name": "default_mode"}`.
-  - A start or mode change that passes is written to the project's action log as "Skip permissions, from “iPhone”"
-    (`hub.record_action`), so the Mac shows who chose it.
+  - (H2, after the review of H1) **Enforced where the mode is decided, not per route**: `hub_data.start_sessions` and
+    `hub_data.resume_session` call `hub_app.confirm_skip()` when the session would run with permissions skipped, and
+    refuse an app caller with the same 409 unless its request carried `"confirm": "skip-permissions"` (the server
+    puts `confirm` on the caller it hands the executor). So every route that starts or resumes one needs it: a dream's
+    apply and its waiting session (`dream/apply`, `dream/session`, which start with the hub's default mode), a pull
+    request's "send to a new session", `sessions/<id>/resume` and `lost/resume` of a session saved in Skip
+    permissions (or a hub-wide one), and `catcher/run` (the Dream Catcher's session always skips permissions;
+    `hub_catcher.start`).
+  - A start, resume or mode change that passes is written to the project's action log as "Skip permissions, from
+    “iPhone”" (`hub.record_action`), so the Mac shows who chose it.
   - Notices, widgets and the Live Activity never carry a mode change at all.
 - **The confirm on the phone** (exact words; `spec.md` §4.4 had them): an alert, title "Skip permissions?", message
   "Claude will run every command without asking, on your Mac.", buttons "Cancel" (the default, bold) and "Skip

@@ -430,6 +430,33 @@ try:
     check("…and the browser's starts and changes add no line naming a device", len(skip_rows()) == 1, skip_rows())
     call("PUT", "/api/settings", {"default_mode": ""}, browser(True, cookie))
 
+    # Skip permissions wherever the mode is decided, not only on POST sessions (review of H1): a resume in the saved mode, the Dream Catcher
+    def ended_session(mode):
+        sid, folder = os.urandom(4).hex(), LAB.home / "projects" / "tidepool"
+        claude_id = "0f0e0d0c-0b0a-4909-8807-%012x" % int(sid, 16)
+        transcript = LAB.home / ".claude" / "projects" / "-tidepool" / f"{claude_id}.jsonl"
+        transcript.parent.mkdir(parents=True, exist_ok=True)
+        transcript.write_text(json.dumps({"type": "user", "message": {"role": "user", "content": "made up"}}) + "\n")
+        (LAB.state / "events").mkdir(parents=True, exist_ok=True)
+        (LAB.state / "events" / f"{sid}.json").write_text(json.dumps({"transcript": str(transcript), "at": time.time() - 900}))
+        (LAB.state / "sessions" / f"{sid}.json").write_text(json.dumps({"id": sid, "project": "tidepool", "repo": str(folder), "folder": str(folder), "title": f"tidepool · Saved {mode or 'default'}",
+                                                                          "kind": "claude", "created": time.time() - 900, "task": "", "mode": mode, "model": "", "effort": "", "claude_session": claude_id}))
+        return sid
+    before = len(skip_rows())
+    saved = ended_session("bypassPermissions")
+    s, _, b = A("POST", f"sessions/{saved}/resume", {}, token=token)
+    check("a resume of a session saved in Skip permissions, from the app without the confirm: 409 confirm", s == 409 and b == {"error": "Skip permissions needs your yes on the iPhone first.", "confirm": "skip-permissions"}, (s, b))
+    s, _, b = A("POST", f"sessions/{saved}/resume", {"confirm": "skip-permissions"}, token=token)
+    check("…with the confirm it resumes, and the action log names the device", s == 200 and len(skip_rows()) == before + 1 and skip_rows()[-1]["what"] == "Skip permissions, from “iPhone”", (s, b, skip_rows()[-1:]))
+    s, _, b = A("POST", f"sessions/{ended_session('auto')}/resume", {}, token=token)
+    check("…a session saved in another mode resumes from the app with no confirm", s == 200, (s, b))
+    s, _, b = call("POST", f"/api/sessions/{ended_session('bypassPermissions')}/resume", {}, browser(True, cookie))
+    check("…a paired browser's resume of one saved in Skip permissions: as today, no confirm, no line", s == 200 and len(skip_rows()) == before + 1, (s, b))
+    s, _, b = A("POST", "catcher/run", {}, token=token)
+    check("the Dream Catcher (its session always skips permissions) from the app without the confirm: 409 confirm", s == 409 and b.get("confirm") == "skip-permissions", (s, b))
+    s, _, b = call("POST", "/api/catcher/run", {}, browser(True, cookie))
+    check("…from a paired browser: no confirm asked", not (isinstance(b, dict) and b.get("confirm")), (s, b))
+
     # WebSocket upgrades on the alias
     key = "dGhlIHNhbXBsZSBub25jZQ=="
     up = raw_head(SERVE, f"GET /api/app/v1/ws/term/{started_sid} HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {token}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n")

@@ -689,6 +689,7 @@ async def handle(reader, writer):
             if refusal:
                 return await respond(writer, "403 Forbidden", refusal)
         if app:
+            app["confirm"] = body.get("confirm") == hub_app.CONFIRM  # the person's yes, for wherever a start decides its mode (hub_app.confirm_skip)
             refusal = await loop.run_in_executor(None, hub_app.refuses, method, parts, body)  # and those its body decides: Skip permissions (D37)
             if refusal:
                 return await respond(writer, refusal[0], refusal[1])
