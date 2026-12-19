@@ -149,6 +149,13 @@ def whole(repo):
     return {str(p.relative_to(repo)): (os.readlink(p) if p.is_symlink() else p.read_bytes() if p.is_file() else "folder", p.lstat().st_mode) for p in sorted(Path(repo).rglob("*")) if p.name != "index"}
 
 
+def _creating_held():
+    if hub._creating.acquire(blocking=False):
+        hub._creating.release()
+        return False
+    return True
+
+
 def blocked_folder():
     """A repo of the person's with a file named scripts, where the kit needs a folder: its install then fails for real."""
     own = hub.PROJECTS / BLOCKED
@@ -189,7 +196,10 @@ try:
     # A create that fails part way takes back what it made: run in this process, with the kit's install made to fail after it ran.
     real_install = hub.kit.install
     try:
+        during = []
+
         def failing(name, repos):
+            during.append(hub.create_progress())  # how far it says it is, while the kit installs
             done = real_install(name, repos)
             return subprocess.CompletedProcess(done.args, 1, done.stdout, "The kit stopped (made to, by this test).")
         hub.kit.install = failing
@@ -199,6 +209,15 @@ try:
         except hub.Refused as refused:
             check("a failed install is refused, in the kit's words", "made to, by this test" in str(refused), str(refused))
         check("and nothing it made is left: no store, no folder, no name", not (HOME / "agent-memory" / NAME).exists() and not (hub.PROJECTS / NAME).exists() and not (hub.PROFILES / f"{NAME}.json").exists())
+        mid = during[0] if during else {}
+        check("while it runs, progress says its name, its step, its plan and the steps done", mid.get("name") == NAME and mid.get("step") == "memory" and mid.get("done") == ["folder"]
+              and [line["key"] for line in mid.get("plan", [])] == ["folder", "memory", "commit"] and mid["plan"] == hub.create_plan(NAME, []), mid)
+        ended = hub.create_progress()
+        last = ended.get("last") or {}
+        check("once it has ended, progress says how: not made, put back, in the hub's words, with the plan and how far it got", ended["name"] == "" and ended["step"] == "" and ended["plan"] == [] and last.get("name") == NAME and last.get("display") == DISPLAY
+              and last.get("ok") is False and "made to, by this test" in last.get("error", "") and "Everything is back as it was." in last.get("plain", "") and last.get("plan") == mid.get("plan") and last.get("done") == ["folder"], ended)
+        hub._last["at"] -= hub.LAST_FOR + 1
+        check("how the last create ended is kept ten minutes, then forgotten", hub.create_progress()["last"] is None)
         own = blocked_folder()
         (own / "scripts").unlink(); (own / "CLAUDE.md").write_text("# Mine\n"); (own / ".claude").mkdir(); (own / ".claude" / "settings.json").write_text('{"permissions": {"allow": ["Bash(ls:*)"]}}')
         was = whole(own)
@@ -216,7 +235,8 @@ try:
         except hub.Refused:
             check("a folder that was no git repository is none again", whole(plain) == was, sorted(whole(plain))[:8])
         shutil.rmtree(plain)
-        check("and nothing is left running or half done: the next create can start", hub.create_progress() == {"name": "", "step": ""})
+        now = hub.create_progress()
+        check("and nothing is left running or half done: the next create can start", now["name"] == "" and now["step"] == "" and now["plan"] == [] and now["done"] == [] and not _creating_held(), now)
     finally:
         hub.kit.install = real_install
 
@@ -227,6 +247,8 @@ try:
     hub.ENV.update(given)
     try:
         hub.create_project({"name": BLOCKED})
+        last = hub.create_progress()["last"] or {}
+        check("a create that worked is said as made, with every step done and its new folder", last.get("ok") is True and last.get("name") == BLOCKED and last.get("done") == ["folder", "memory", "commit"] and last.get("fresh") == str(hub.PROJECTS / BLOCKED), last)
         held = git(hub.PROJECTS / BLOCKED, "ls-files").splitlines()
         check("with .claude/ ignored by your git, a new project is still made, and the rest of the kit committed", "scripts/memwrite.py" in held and "CLAUDE.md" in held and not any(f.startswith(".claude") for f in held), held[:5])
         (hub.PROJECTS / BLOCKED / ".claude/commands/dream.md").open("a").write("more\n")
@@ -237,7 +259,7 @@ try:
         remove_project(BLOCKED)
 
     # ── the page ──
-    chrome = subprocess.Popen([CHROME, "--headless=new", "--disable-gpu", f"--user-data-dir={profile}", f"--remote-debugging-port={PORT}", "--window-size=1440,900", "about:blank"],
+    chrome = subprocess.Popen([CHROME, "--headless=new", "--disable-gpu", "--use-mock-keychain", f"--user-data-dir={profile}", f"--remote-debugging-port={PORT}", "--window-size=1440,900", "about:blank"],
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     page = None
     for _ in range(40):
@@ -382,6 +404,10 @@ try:
     first = blocked_folder()
     (first / "scripts").unlink(); (first / "scripts").mkdir(); (first / "scripts" / "own.sh").write_text("echo mine\n")
     api("POST", "/api/projects", {"name": BLOCKED, "folders": [BLOCKED]})
+    status, progress = api("GET", "/api/projects/progress")
+    last = progress.get("last") or {}
+    check("GET /api/projects/progress says how the last create ended, with its plan", status == 200 and progress.get("step") == "" and last.get("ok") is True and last.get("name") == BLOCKED
+          and last.get("plan") == hub.create_plan(BLOCKED, [BLOCKED]) and last.get("done") == ["folder", "memory"], progress)
     status, said = api("POST", f"/api/p/{BLOCKED}/commit-kit", {"repo": str(first)})
     held = git(first, "show", "--name-only", "--format=", "HEAD").splitlines()
     check("Commit the kit commits the kit and leaves your own script alone", status == 200 and "scripts/memwrite.py" in held and "scripts/own.sh" not in held and "?? scripts/own.sh" in git(first, "status", "--short"), (status, said, git(first, "status", "--short")))
@@ -393,6 +419,7 @@ try:
     row = c.js(f"(() => {{ const b = [...document.querySelectorAll('.folder input')].find(b => b.value === {json.dumps(PLAIN)}); b.click(); return b.closest('label').textContent; }})()")
     listed = c.js("[...document.querySelectorAll('.plan .plan-text')].map(t => t.firstChild.textContent)")
     check("a folder that is no git repository is in the list and says so, and the plan says Create makes it one", "not a git repository yet" in (row or "") and any("a git repository. Your files stay" in t for t in listed), (row, listed))
+    check("…in the hub's words too (create_plan), line for line", listed == [line["text"] for line in hub.create_plan(hub.slug_of(PLAIN), [PLAIN])], (listed, hub.create_plan(hub.slug_of(PLAIN), [PLAIN])))
     c.js("document.querySelector('form .actions button.primary').click()")
     check("Create uses that very folder", waited(lambda: c.js("location.hash") == f"#/p/{NAME}04", 30) and (hub.PROJECTS / PLAIN / ".git").exists() and (hub.PROJECTS / PLAIN / "note.txt").read_text() == "mine\n" and "note.txt" in git(hub.PROJECTS / PLAIN, "status", "--short") and (hub.PROJECTS / PLAIN / "memory").is_symlink(), c.js("location.hash"))
 
@@ -410,6 +437,7 @@ try:
     check("nothing is promised before there is a name", c.js("!document.querySelector('.plan-box').offsetParent"))
     c.type_name("Hub Test Never Made")
     check("then what Create will do is listed: folder, memory, kit", [t.split(" ")[0] for _, t in plan()] == ["Make", "Make", "Add"] and "commit it" in plan()[2][1], plan())
+    check("…the same lines the hub gives a phone (create_plan)", [t for _, t in plan()] == [line["text"] for line in hub.create_plan("hub-test-never-made", [])], (plan(), hub.create_plan("hub-test-never-made", [])))
     check("the code map is off, says what it does and what it downloads", c.js("!document.querySelector('.map-check input').checked") and any(w in (c.js("document.querySelector('#map-note').textContent") or "") for w in ("Downloads 18 MB", "is installed", "needs Python")), c.js("document.querySelector('#map-note').textContent"))
     pick("have")
     check("Existing folders shows the list", c.js("!!document.querySelector('.folder-list').offsetParent"))
@@ -426,6 +454,7 @@ try:
     pick("have")
     check("and it is there when you come back", c.js("document.querySelectorAll('.folder input:checked').length") == 1 and c.js("document.querySelector('input[name=project-name]').value") == MINE[:40])
     check("and the list names the files of yours that are added to, and that you commit", "CLAUDE.md and entries to .claude/settings.json" in plan()[3][1] and "you commit it" in plan()[3][1] and "link named memory" in plan()[2][1] and plan()[0][1].startswith(f"Use {MINE}"), plan())
+    check("…the same lines the hub gives a phone (create_plan)", [t for _, t in plan()] == [line["text"] for line in hub.create_plan(hub.slug_of(MINE), [MINE])], (plan(), hub.create_plan(hub.slug_of(MINE), [MINE])))
     c.js("document.querySelector('.more-setup').open = true")
     write = lambda label, text: c.js(f"(() => {{ const t = [...document.querySelectorAll('.more-setup label')].find(l => l.textContent.startsWith({json.dumps(label)})).querySelector('textarea'); t.value = {json.dumps(text)}; t.dispatchEvent(new Event('input')); }})()")
     write("What matters", "Look for slow queries. Ignore styling."); write("My principles", "- Ask before deleting data.")

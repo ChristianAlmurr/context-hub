@@ -325,11 +325,50 @@ def slug_of(text: str) -> str:
 
 
 _creating = threading.Lock()  # one New project at a time: two presses of the same name must not both make it
-_step = {"name": "", "step": ""}  # how far the create that runs now has got, for the page: folder, memory, commit
+_step = {"name": "", "step": "", "plan": []}  # how far the create that runs now has got, for the page: folder, memory, commit
+_last = {}  # how the last create ended, kept LAST_FOR seconds: a phone that lost the long POST's answer still learns it
+LAST_FOR = 600
+STEP_ORDER = ("folder", "memory", "commit")
+
+
+def create_plan(name: str, chosen: list) -> list:
+    """What a create of `name` in the folders `chosen` will do, line by line, each with the step of the progress it is
+    part of: the page's own list (ui/app.js pageNew, steps()) for the parts the hub does, in the same words, so a
+    phone that shows it says what the desk says. The lines the page adds after these (Steering, principles, the map)
+    are the page's own saves, made after the create: the hub never knows of them."""
+    root, stores_at = pasteable(PROJECTS), pasteable(STORES)
+    at = f"{root}/{name}"
+    there = not chosen and (PROJECTS / name).exists()
+    fresh = not chosen and not there
+    plain = [f for f in chosen if (PROJECTS / f).is_dir() and not (PROJECTS / f / ".git").exists()]
+    lines = [("folder", f"Use {', '.join(chosen)}, where {'they are' if len(chosen) > 1 else 'it is'}" if chosen else
+              f"Use {at}, which is already there, if you say so" if there else f"Make the folder {at}, a new git repository")]
+    if plain:
+        lines.append(("folder", f"Make {', '.join(plain)} a git repository. Your files stay, uncommitted"))
+    lines.append(("memory", f"Make its memory, {stores_at}/{name}{', and start a dream by itself when one is due, which uses your Claude plan' if kit.SCHEDULES else ''}"))
+    if fresh:
+        lines.append(("commit", "Add the memory kit to the folder: CLAUDE.md, scripts/ and .claude/, and commit it"))
+    else:
+        lines.append(("memory", f"Add the memory kit to {'each folder' if len(chosen) > 1 else 'the folder'}: scripts/, .claude/, a link named memory, and a git hook that gives new worktrees that link"))
+        lines.append(("memory", "Add a section to CLAUDE.md and entries to .claude/settings.json. What is there stays, and you commit it"))
+    return [{"key": key, "text": text} for key, text in lines]
 
 
 def create_progress() -> dict:
-    return dict(_step)
+    """GET /api/projects/progress: the create that runs now (`name`, its `step`, its `plan` and the steps `done`), and
+    `last`, how the one before ended (its outcome, or the refusal in the hub's words with what came with it), for
+    LAST_FOR seconds. The page asks it every 250 ms while its own create runs and reads only name and step."""
+    now = dict(_step, plan=list(_step["plan"]))
+    step = now["step"]
+    now["done"] = list(STEP_ORDER[:STEP_ORDER.index(step)]) if step in STEP_ORDER else []
+    last = dict(_last)
+    now["last"] = last if last and time.time() - last.get("at", 0) < LAST_FOR else None
+    return now
+
+
+def _create_ended(name: str, display: str, plan: list, done: list, **outcome):
+    _last.clear()
+    _last.update({"name": name, "display": display, "at": time.time(), "plan": plan, "done": done, **outcome})
 
 
 def create_project(body: dict):
@@ -345,12 +384,22 @@ def create_project(body: dict):
     name = slug_of(display)
     if not NAME.match(name):
         raise Refused("Use at least one letter or number.")
+    chosen = [str(f) for f in body.get("folders", [])]
     with _creating:
+        plan = create_plan(name, chosen)
         try:
-            _step.update(name=name, step="folder")
-            return _create(name, display, [str(f) for f in body.get("folders", [])], body.get("use_existing") is True)
+            _step.update(name=name, step="folder", plan=plan)
+            made = _create(name, display, chosen, body.get("use_existing") is True)
+        except Refused as refused:
+            _create_ended(name, display, plan, create_progress()["done"], ok=False, error=str(refused), **refused.more)
+            raise
+        except Exception:
+            _create_ended(name, display, plan, create_progress()["done"], ok=False, error="Something went wrong.")
+            raise
         finally:
-            _step.update(name="", step="")
+            _step.update(name="", step="", plan=[])
+        _create_ended(name, display, plan, [key for key in STEP_ORDER if any(line["key"] == key for line in plan)], ok=True, fresh=made.get("fresh"))
+        return made
 
 
 def _create(name: str, display: str, chosen: list, use_existing: bool):
