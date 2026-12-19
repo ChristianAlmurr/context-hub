@@ -136,8 +136,11 @@ bearer, nor the other way round.
 | `POST access/pair/finish` `{pairing?, code, name, as: "app"}` | `hub_access.finish` (+) | §2.5 |
 | `POST access/pair/cancel` `{pairing}` | `hub_access.cancel` | |
 | `GET access/pair/poll/<pairing>` | `hub_access.poll` | never the code |
+| `POST access/devices/<id>/undo` `{token}` | `hub_access.undo` | (H1) the removal's undo token is its proof, as on `/api` |
 
-These are already exempt from "Changes only from paired devices" (`hub_access.OPEN`); each has its own proof.
+These are already exempt from "Changes only from paired devices" (`hub_access.OPEN`); each has its own proof. (H1) On the
+alias every `finish` makes an app device, with or without `as`; a valid bearer on an open route is named (`hello`'s
+`device`), an invalid one is ignored there.
 
 ### 2.5 Pairing, request by request
 
@@ -198,6 +201,8 @@ suggested, never the default, and never without the confirm:
   permissions · set on the Mac" and the phone still starts with `auto` unless the person chooses again.
 - **Enforced on the hub for app callers** (`hub_app.refuses`, using the resolved mode, so a default or a role can't
   smuggle it in):
+  - (H1) A hub-wide session (`project: "@hub"`) always runs with permissions skipped (`hub_data.hub_flags`), so from the
+    app its start resolves to `bypassPermissions` and needs the confirm too.
   - `POST sessions/<id>/mode {"mode": "bypassPermissions"}` and `POST sessions {…}` whose resolved mode is
     `bypassPermissions` (given, or from the hub's `default_mode` when `mode` is empty) are refused unless the body
     carries `"confirm": "skip-permissions"`:
@@ -250,7 +255,8 @@ alias. Request bodies are the ones the page sends today; the contract check pins
 | `GET stream` | `hub_push.stream` (+ device binding, `bye`) | §5 |
 | `GET home` | `hub.platform` | the hub-wide Home facts (lost sessions, what happened) |
 
-A session row (pinned fields): `id, project, title, kind, created, mode, model, effort, pinned, isolate, branch,
+(H1, measured) `asking` is on `needs` rows only, and `branch, error, decisive, tree, orch, role, resumable` only when they
+apply: `app_contract_check.py` checks them typed-if-present. A session row (pinned fields): `id, project, title, kind, created, mode, model, effort, pinned, isolate, branch,
 alive, state` (`working | needs | finished | error | ended | closing | closed | …`), `orb, activity, asking`
 (≤ 200 chars), `asks, error, turn, decisive, tree, orch, role, resumable`, and its pull request part when PRs are
 on. (+) H2 adds to a `needs` row: `"ask": {"kind": "question|choice|review|permission|plan|menu|first-run|gate",
@@ -261,7 +267,7 @@ hub's own words from the row, never dropped.
 
 | Route | Handler | Request → response (pinned) |
 |---|---|---|
-| `GET sessions/<id>/record?n=60&have=<sign>` | `hub.session_record` | `{title, note, closedAt, closeResult, created, folder, kept, running, items[], earlier, sign}` or `{same: true, sign}`. Item: `{kind: you|claude|tools|ask, text, at, media?[]}`; tools: `{steps[{k, what}], count, errors}`. (+) H3: every item `id`, every step `n`, Edit/Write/MultiEdit steps `path` |
+| `GET sessions/<id>/record?n=60&have=<sign>` | `hub.session_record` | `{title, note, closedAt, closeResult, created, folder, kept, running[] (H1: a list, the servers still running), items[], earlier, sign}` or `{same: true, sign}`. Item: `{kind: you|claude|tools|ask, text, at, media?[]}`; tools: `{steps[{k, what}], count, errors}`. (+) H3: every item `id`, every step `n`, Edit/Write/MultiEdit steps `path` |
 | `GET sessions/<id>/peek` | `hub_status.peek` | `{id, title, state, orb, activity, turn, error, asking, text, at, live, typed, menu, options[], dialog}`; dialog `{kind, question, detail?, multi, options[{n, label, description?, checked?, text?, value?, row?, apart?}], steps?[], step?, next?, rows?[], review?[], warning?, sign}` |
 | `POST sessions/<id>/answer` | `hub_status.answer` | `{choice}` · `{choice, text}` · `{picks[], text?, next?}` · `{step}` · `{row}` · `{text}`, each with `seen: <dialog.sign>` (`""` when answering no dialog) → `{ok, sent?}` |
 | `POST sessions/<id>/key` | `hub_status.press` | `{key: esc|enter|up|down|left|right|tab|btab|space|ctrl-c}`: a menu Claude shows, answered with its keys (the hub's phone path) |
