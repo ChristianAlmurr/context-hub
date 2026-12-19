@@ -203,6 +203,8 @@ br = kit.Browser(LAB.cdp, LAB.origin, kit.LOGIN)
 SHOTS.mkdir(parents=True, exist_ok=True)
 
 VIS = "(sel) => { const e = document.querySelector(sel); return !!e && !e.closest('[hidden]') && e.getClientRects().length > 0; }"
+# Any update banner shown (Home's one-time "Updated. See what's new" line is another thing, and allowed).
+NO_BANNER = "![...document.querySelectorAll('.banner.update:not(.news)')].some((b) => !b.hidden && b.getClientRects().length)"
 UPDATES = """[...document.querySelectorAll('.banner.update button, .side-update button, [data-key=update-now]')].filter((b) => !b.closest('[hidden]') && b.getClientRects().length && /^(Update|Update now|Try again)$/.test(b.textContent.trim())).length"""
 
 
@@ -236,7 +238,7 @@ try:
             for page in PAGES:
                 look(c, page, "!!document.querySelector('.upd-state')" if page.endswith("about") else "!!document.querySelector('#view')")
                 time.sleep(0.4)
-                banner, foot, about, n = c.js("!!document.querySelector('.banner.update')"), vis(c, ".side-update .su-go"), vis(c, "[data-key=update-now]"), c.js(UPDATES)
+                banner, foot, about, n = not c.js(NO_BANNER), vis(c, ".side-update .su-go"), vis(c, "[data-key=update-now]"), c.js(UPDATES)
                 want = foot and not banner and (about and n == 2 if page.endswith("about") else not about and n == 1)
                 if not want or c.js("document.documentElement.scrollWidth > document.documentElement.clientWidth + 1"):
                     wrong.append([page, banner, foot, about, n])
@@ -291,7 +293,7 @@ try:
             shot(c, f"phone-{width}{'-light' if light else ''}")
             look(c, "#/", "!!document.querySelector('.menu-btn')")
             time.sleep(0.4)
-            check(f"phone {width}{' light' if light else ''}: on Home the same dot, and no banner", c.js("!!document.querySelector('.menu-btn .menu-hot.c-update')") and not c.js("!!document.querySelector('.banner.update')"))
+            check(f"phone {width}{' light' if light else ''}: on Home the same dot, and no banner", c.js("!!document.querySelector('.menu-btn .menu-hot.c-update')") and c.js(NO_BANNER))
             br.close(c)
 
     c = br.tab(reduce=True)
@@ -409,10 +411,10 @@ try:
     c = br.tab()
     look(c, "#/sessions", "!!document.querySelector('.side-update:not([hidden])')")
     check("a stopped update is said at the side navigation's foot, with See why and Try again, and no banner", "The update stopped" in (c.js("document.querySelector('.side-update').innerText") or "")
-          and c.js("document.querySelector('.su-why').getAttribute('href')") == "#/settings/about" and not vis(c, ".banner.update") and c.js(UPDATES) == 1, c.js("document.querySelector('.side-update').innerText"))
+          and c.js("document.querySelector('.su-see').getAttribute('href')") == "#/settings/about" and not vis(c, ".banner.update") and c.js(UPDATES) == 1, c.js("document.querySelector('.side-update').innerText"))
     shot(c, "failed-foot")
     look(c, "#/", "!!document.querySelector('.side-update:not([hidden])')")
-    check("on Home too, the same line, and no banner", "The update stopped" in (c.js("document.querySelector('.side-update').innerText") or "") and not c.js("!!document.querySelector('.banner.update')"))
+    check("on Home too, the same line, and no banner", "The update stopped" in (c.js("document.querySelector('.side-update').innerText") or "") and c.js(NO_BANNER))
     look(c, "#/settings/about", "!!document.querySelector('[data-key=update-now]')")
     check("About says it stopped and why, with Try again", "The update stopped" in c.js("document.querySelector('.upd-state').textContent") and c.js("document.querySelector('[data-key=update-now]').textContent") == "Try again")
     m = br.tab(390, 844, mobile=True)
