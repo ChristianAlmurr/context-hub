@@ -211,6 +211,23 @@ that nothing risky happens by a slip of the thumb. Designer: the Mode sheet of �
 session's Mode chip lists it only in "set it up myself"; Settings › New sessions drops it from the
 default's list.
 
+**D38. The Live Activity shows the session's name and its question; notices still don't (changed: §5.2
+as drawn holds; Open 2 answered for notices).** The owner accepts that the Live Activity's text passes
+through Apple: a Live Activity can't fetch from the Mac, so its words have to travel in its push. It shows
+the waiting session's name and the question (or "Asks to run: <command>", "Claude's plan is ready", the
+current step while working), under its own switch in Notices and Live Activity, "Show names and questions
+in the Live Activity", on by default. Notices keep the owner's default: "<project> needs you" only, with
+"Show what Claude asks in notices" off; turned on, the phone fetches that text from the Mac over Tailscale,
+never through Apple. Why: the owner's choice; the activity is glanced at while work runs and is useless
+without the question, while a notice's text can be fetched privately. Designer: §5.2 stays as drawn;
+Settings › Notices and Live Activity gains the second switch.
+
+**D39. The web's own Skip permissions default stays as it is.** The phone's rules (D37) are for the phone;
+the web hub may still have Skip permissions as its default mode. (by the owner)
+
+**D40. The app lives in its own private repo, `~/projects/context-hub-ios`.** The hub repo keeps the
+contract (`api.md`) and the checks that write the app's fixtures into that repo. (by the owner)
+
 ## Desk-only (9), each with its reason
 
 Raw terminal; scratch terminal; tabs, splits, boards and pane layouts; keyboard settings and
@@ -223,7 +240,7 @@ Map and the Code map graph; "Open in Finder" and fixes that are Mac terminal com
 1. **Push needs a new hub part and an Apple developer key on the Mac.** The hub has no push
    today. Is a small sender on the Mac acceptable, or should a relay you run elsewhere hold the
    key? This decides what a notice's text may contain once it leaves the tailnet.
-2. **How much text may a notice carry?** The question and the command are session content going
+2. **Decided (D38): notices "needs you" only by default; the Live Activity shows names and questions.** Was: **How much text may a notice carry?** The question and the command are session content going
    through Apple's servers. Options: full text (designed), or "tidepool needs you" only, with the
    text fetched on the phone over Tailscale.
 3. **Answer a plain question straight from a notice button?** Designed as yes for questions only.
