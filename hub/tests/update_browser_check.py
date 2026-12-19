@@ -145,7 +145,11 @@ def place(state):
 def update_now(seconds=20, test=lambda u: u.get("state") and not u.get("checking")):
     end = time.time() + seconds
     while time.time() < end:
-        s, u = api("GET", "/api/update")
+        try:
+            s, u = api("GET", "/api/update")
+        except OSError:  # the hub just started, or restarts: ask again
+            time.sleep(0.3)
+            continue
         if s == 200 and test(u):
             return u
         time.sleep(0.3)
