@@ -2550,6 +2550,45 @@ growing wait and its year's bound, the terminal's socket, a dev server behind th
 in the page on a lab (`--seed none` or `--seed paired` leaves a gallery; `--clear`), with the shared checks of
 `tests/browser_kit.py` at every width and in both themes.
 
+### The iPhone app
+
+The app (its own repo; the contract is `docs/design/ios/api.md`) talks to the hub through **`/api/app/v1/<rest>`**, an
+alias of `/api/<rest>`: the same guards and the same handlers, on the canonical path. It works only behind Tailscale
+Serve with the phone's Tailscale signed in as the owner: `identified()` runs first for the alias as for everything.
+Then `hub_app.admit` refuses any `Origin` (the hub's own and `null` too), any `Sec-Fetch-*` and any `Cookie` with 403
+`{"error": "Wrong origin.", "app": "origin"}`, which shuts out every page in every browser, the hub's own and a
+sandboxed artifact included; and every route but `hello` and the pairing's start, finish, cancel, poll and a
+removal's Undo needs `Authorization: Bearer <id>.<secret>` (none: 401 `unpaired`; anything that doesn't fit: 401
+`removed`; past 20 of those in a minute, 429 for a minute while a valid bearer still gets in). On the alias these
+stand in for the write's Origin check; on `/api` nothing changed.
+
+- **The token** is a paired device of kind `app`, made by the same pairing as a browser (the Mac's dialog says to
+  type the code into the Context Hub app on that iPhone). `POST /api/app/v1/access/pair/finish {…, "as": "app"}`
+  answers with the credential once, as `token`, and sets no cookie; over `/api` the field means nothing and a browser
+  gets its cookie. The hub keeps only the salted hash, as for a browser; the secret is never written anywhere.
+  A browser's cookie is matched against browser devices only and a bearer against app devices only, so neither
+  works as the other. Settings › Access lists the app as "iPhone app" under its name.
+- **Its rights** are a paired browser's, so it passes "Changes only from paired devices", minus a few rules
+  (`hub_app.refuses`, 403 with `desk: true`): no terminal, no shell, no WebSocket (404), no role text writes, no sync
+  setup, join, recover or rotate, nothing that opens on the Mac. **Skip permissions** from the app needs
+  `"confirm": "skip-permissions"` in the request, on the mode the start would resolve to (the given one, else the
+  hub's default; a hub-wide session always skips permissions, so it needs it too): without it, 409 `{"confirm":
+  "skip-permissions"}`. The app can't make it the default (`PUT settings {"default_mode": "bypassPermissions"}` is
+  409). A start or mode change that passes writes "Skip permissions, from “<device>”" to the action log
+  (`person-actions.jsonl`). Browsers need no confirm, as before.
+- **A removal** (Paired devices, on any paired device) takes effect at the next request (401 `removed`); an open
+  stream of that device gets `event: bye` `{"why": "removed"}` and is closed at once, and every ping checks again.
+  Undo within 10 seconds brings the same token back. `hub_access.on_removed` is where the push sender listens too.
+- **An older hub** reading a `devices.json` with app devices keeps them as browser devices, so on that hub an app's
+  secret would work as a cookie. The owner runs one hub; noted, not guarded.
+- The preview listener drops a bearer in the token's shape, as it drops the hub's cookies.
+
+`tests/app_check.py` replays a fixed list of browser requests against a lab on `main` 3d1da8c and one on this tree
+(identical status and refusal bodies), then checks the alias through `tests/serve_standin.py` (a stand-in for
+Tailscale Serve: it drops any `Tailscale-User-*` a client sends, sets the lab's login and Host, and passes the rest on
+unbuffered). `tests/app_contract_check.py` calls every route of api.md §4 through the alias on made-up sessions and
+checks the fields the app reads; `--write` saves the answers and the stream as the app's fixtures.
+
 **Repos the hub never runs git or jj in.** `NO_VCS` in `hub_base.py` is the config's `"no_vcs"` list: repos that
 aren't only yours, such as a partner's repo where the kit's files stay untracked on purpose, or a shared company
 monorepo (each a path from the home folder, or a whole path). Every git call the hub makes goes through `run` in `hub_base.py` or `git` in `hub_diff.py`, and both refuse
