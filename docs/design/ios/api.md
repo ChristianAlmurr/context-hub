@@ -486,6 +486,10 @@ apps, checked at send time.
 
 The hub's loop runs only while something watches. (+) A registered phone with notices on counts as a hidden page:
 the slow lane (`PROBE_BG` 2 s; a hook's write still shows within a couple of seconds; screens every 10 s at most).
+(H2, measured) With only the phone watching (no stream, no poll), the look-again-anyway and the projects come every
+5 minutes instead of 20 s and 60 s: 12 idle lab sessions cost about 6% of a core at 20 s (mostly the git and tmux
+the hub runs per row) and 1.65% so over 10 minutes; a hook's `needs` is a queued notice in about 2.2 s either way
+(`tests/notify_cost_check.py`).
 
 | Event | Fires when | Kind · level · collapse id · expiry | Actions (category) |
 |---|---|---|---|

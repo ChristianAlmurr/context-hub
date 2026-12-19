@@ -41,8 +41,8 @@ PROBE_BG, QUIET_BG, REFRESH_BG, PROJECTS_BG = 2.0, 10.0, 20.0, 60.0
 DUTY = 6
 # The phone's lane, while only a registered iPhone watches (no page open, no poll): a hook's or Claude's own status write
 # and a pane's output still count as in the slow lane, but the look-again-anyway and the projects come only every 5
-# minutes, as nothing on a phone's notices needs them (measured: 12 idle sessions cost 6% of a core at 20 s, well under
-# 2% at 300 s; tests/notify_cost_check.py).
+# minutes, as nothing on a phone's notices needs them (measured: 12 idle lab sessions cost 6% of a core at 20 s, 1.65%
+# at 300 s over 10 minutes, children included; tests/notify_cost_check.py).
 REFRESH_PHONE = PROJECTS_PHONE = 300.0
 
 _wake, _loop = None, None  # an asyncio.Event set by kick(), and the server's event loop

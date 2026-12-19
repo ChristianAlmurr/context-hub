@@ -2588,6 +2588,52 @@ stand in for the write's Origin check; on `/api` nothing changed.
   secret would work as a cookie. The owner runs one hub; noted, not guarded.
 - The preview listener drops a bearer in the token's shape, as it drops the hub's cookies.
 
+**Notices and the Live Activity on the iPhone** (`hub_apns.py`, `hub_notify.py`; api.md §8). The hub sends them
+itself, from this Mac straight to Apple, as `~/projects/dashboard/bin/push.py` does: an ES256 provider token signed by
+`/usr/bin/openssl` with the APNs key, and `curl --http2` with the address, headers and body on stdin (so `ps` shows
+none of them). The hub never opens the key and never writes `config.json`.
+
+*Owner steps, once.* Keep the APNs key (the `.p8` file from the Apple Developer account) where it already lives, outside
+any repo, store or the hub's folder, readable by you only (`chmod 600`). Then add this block to
+`~/.config/agent-hub/config.json`, with the key's own 10-character id and its full path:
+
+```json
+"apns": {
+  "team": "K473AV4NLD",
+  "key_id": "<the key's 10-character id>",
+  "key": "/full/path/to/AuthKey_<key id>.p8",
+  "topic": "com.christianalmurr.contexthub"
+}
+```
+
+(or `"sign": ["/full/path/to/a/command", …]` in place of `"key"`: a command that reads the token's signing input on
+stdin and writes the DER signature on stdout, for a key kept in the Keychain). Run `python3 hub/server.py --check`: it
+says what is wrong with the block (a field missing, the key not there, readable by others, inside a repo) and never
+prints anything from the key. Restart the hub. Settings › Notifications & sound › On your iPhone then says "Ready",
+and "Send a test notice" sends one passive notice to each phone that turned notices on.
+
+- **Who gets them**: an iPhone paired as the app (Settings › Access › An iPhone) that registered its token
+  (`POST push/register`). The registry is `<state>/push/devices.json` (0600 in a 0700 folder no session may write); the
+  sender checks at send time that the device is still paired. A removal stops everything for it at once, ends its
+  Live Activity and drops its registration once the 10-second undo has passed.
+- **What becomes a notice** (§8.3): a session that needs you (held 2 s, so a flapping state sends nothing), an error, a
+  finish (off by default), the Dream Catcher with something waiting, a pull request that waits for you; one alert per
+  session per 20 s unless the kind changes, nothing from Settings' Quiet projects, everything quiet inside the phone's
+  quiet hours; withdrawn when the session moves on or is marked read.
+- **What Apple carries**: the project's name and the kind, never what Claude or you wrote. The phone fetches the words
+  over Tailscale (`GET push/notice/<ref>`, its own device, for an hour). The Live Activity carries the session's name and
+  what it waits on (D38) while "Show names and questions in the Live Activity" is on, its default.
+- **Cost**: a phone that registered counts as a hidden page, so the state loop keeps its slow lane; with only the
+  phone watching it looks again anyway and refreshes the projects every 5 minutes, and still reacts within a couple of
+  seconds to a hook, a status file or a pane's output. `tests/notify_cost_check.py` measures it.
+- **Record**: `<state>/push/sent.jsonl` (when, device, kind, session, status, Apple's reason, the token's first 8
+  characters; never a title, a body, the token or a key path), trimmed past 2000 lines.
+- **Stand-ins**: `HUB_PUSH_DRY=1` runs the whole path and writes `<state>/push/dry.jsonl`; `HUB_APNS_URL` sends to a
+  loopback stand-in, on a second instance only. `tests/apns_check.py` and `tests/notify_check.py` run offline.
+- **Pair an iPhone** (Settings › Access): a paired browser shows the code with a QR of
+  `contexthub://pair?hub=<origin>&code=<code>&until=<time>` (`hub_qr.py`, a stdlib encoder); a browser that isn't
+  paired shows the hub's address only (`GET /api/access/qr`), and the app asks the Mac for the code.
+
 `tests/app_check.py` replays a fixed list of browser requests against a lab on `main` 3d1da8c and one on this tree
 (identical status and refusal bodies), then checks the alias through `tests/serve_standin.py` (a stand-in for
 Tailscale Serve: it drops any `Tailscale-User-*` a client sends, sets the lab's login and Host, and passes the rest on
