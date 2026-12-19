@@ -74,15 +74,21 @@ def behind_itself(head: str) -> bool:
     return bool(_boot and _boot["head"] and head and head != _boot["head"] and out("diff", "--name-only", _boot["head"], head, "--", "hub/*.py", "hub/ui"))
 
 
+def git_dir() -> Path:
+    """Where this clone keeps its notes: .git itself, or for a worktree (where .git is a file) the folder git names."""
+    found = out("rev-parse", "--absolute-git-dir")
+    return Path(found) if found else ROOT / ".git"
+
+
 def kit_left() -> str:
     """What update.sh could not finish in the repos, in its words; or that a pull by hand brought a newer kit than they
     have. "" when all is well, or when no update.sh that keeps these notes has run."""
     try:
-        return ". ".join(line.strip().rstrip(".") for line in (ROOT / ".git" / "context-hub-kit-left").read_text().splitlines() if line.strip())[:1000]
+        return ". ".join(line.strip().rstrip(".") for line in (git_dir() / "context-hub-kit-left").read_text().splitlines() if line.strip())[:1000]
     except OSError:
         pass
     try:
-        was = (ROOT / ".git" / "context-hub-kit").read_text().strip()
+        was = (git_dir() / "context-hub-kit").read_text().strip()
     except OSError:
         return ""
     return "The files here are newer than the copies in your projects." if re.match(r"^[0-9a-f]{40,64}$", was) and out("diff", "--name-only", was, "HEAD", "--", "agent-memory-kit") else ""

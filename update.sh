@@ -29,7 +29,7 @@ fi
 fail() { printf 'update.sh: %s\n' "$*" >&2; [ -z "$other" ] || printf '%s\n' "$other" >&2; exit 1; }
 g() { GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=/usr/bin/false GIT_SSH_COMMAND='ssh -o BatchMode=yes -o ConnectTimeout=10' git -C "$here" "$@"; }
 
-[ -d "$here/.git" ] || fail "$here is not a git clone, so there is nothing to update from. Download a new copy instead."
+[ -e "$here/.git" ] && gitdir=$(g rev-parse --absolute-git-dir 2>/dev/null) || fail "$here is not a git clone, so there is nothing to update from. Download a new copy instead."
 before=$(g rev-parse HEAD)
 if [ "${1:-}" != --finish ]; then
   g remote get-url origin >/dev/null 2>&1 || fail "this clone has no origin to update from."
@@ -88,7 +88,7 @@ head=$(g rev-parse HEAD)
 # What is left to do is read from two notes, not from whether this run fetched anything: which commit's kit was last
 # copied into your repos (kept in this clone's .git), and which commit the running hub started from (it writes that
 # itself). With no note, as after an update by an older update.sh, the step is done once more; both do no harm twice.
-synced=$here/.git/context-hub-kit
+synced=$gitdir/context-hub-kit
 kit_was=$(cat "$synced" 2>/dev/null)
 g cat-file -e "$kit_was^{commit}" 2>/dev/null || kit_was=
 started=$(/usr/bin/python3 -c 'import json, os

@@ -183,6 +183,9 @@ try:
     check("main checked out in another worktree: by hand, that worktree named, no Update", found["state"] == "by hand" and str(other) in found["why"] and "move" not in found, found)
     check("update.sh refuses it, naming that worktree, and moves nothing", ran.returncode == 1 and str(other) in ran.stderr and "another worktree" in ran.stderr and refs(eleven) == was and on(eleven) == "sync", ran.stderr)
     check("that worktree itself, on main, is simply behind: available", look(other)["state"] == "available")
+    # a hub that runs from a worktree (.git is a file there, not a folder) updates like any clone
+    ran = update(other)
+    check("update.sh in a worktree moves it forward, though its .git is a file", (other / ".git").is_file() and ran.returncode == 0 and git(other, "rev-parse", "HEAD") == tip, ran.stdout[-300:] + ran.stderr[-300:])
 
     eight = clone_at("sync-offline")
     git(eight, "remote", "set-url", "origin", str(place / "nowhere.git"))
