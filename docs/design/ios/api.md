@@ -307,6 +307,8 @@ ended." The two flags are additive; the sentence stays the hub's.
 | `GET p/<name>/dreams` · `/dream?file=` | `hub.dreams_of`, `read_dream` |
 | `POST p/<name>/dream/{tick, fact, done, approve, reject, apply, dismiss, forget, release, yours, session, withdraw, run, fix}` | the `hub.*` named in `server.route` |
 | `POST p/<name>/{schedule, profile, start, commit-kit, map, map/retry}` · `POST p/<name>/worktrees/{remove, branch, clean}` | as named in `server.route` |
+
+H4, built: `GET p/<name>/home` gives each `repos[]` a `url` (its origin remote as https, `git@` turned into https, no name or token kept), left out when there is no remote or it is a folder on disk. Home's `GET home` doesn't, so it runs no extra git per project. The project profile, and so each `state.projects[]`, has `site`: an https address with a host, at most 200 characters, or `null`. `POST p/<name>/profile {site}` sets it (`""` or `null` takes it away; anything else is refused in words); a field the body leaves out (display, icon or site) keeps what was saved.
 | `POST groups` | `hub.set_groups` (reorder, hide, colour) |
 | `GET catcher` · `POST catcher/{run, accept, decide, auto}` | `hub_catcher` |
 

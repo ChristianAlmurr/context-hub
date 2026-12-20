@@ -3220,7 +3220,21 @@ def profile_of(name: str) -> dict:
         data = json.loads(path.read_text())
     except (OSError, ValueError):
         data = {}
-    return {"display": data.get("display") or (HOME_DISPLAY if name == home_store() else name), "icon": data.get("icon"), "start": start_of(name)}
+    return {"display": data.get("display") or (HOME_DISPLAY if name == home_store() else name), "icon": data.get("icon"), "site": site_of(data.get("site")), "start": start_of(name)}
+
+
+SITE_MOST = 200
+
+
+def site_of(value):
+    """A project's website as the profile keeps it: an https address with a host, or None. Anything else reads as none."""
+    text = str(value or "").strip()
+    if not text or len(text) > SITE_MOST or any(c.isspace() or ord(c) < 32 for c in text):
+        return None
+    match = re.match(r"^https://([^/?#@\s]+)([/?#].*)?$", text, re.I)
+    if not match or not re.match(r"^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:\d{1,5})?$", match[1]) or "." not in match[1].split(":")[0]:
+        return None
+    return "https://" + match[1].lower() + (match[2] or "")
 
 
 # What a project's sessions last started with (mode, model, effort, Code Mode), kept here so every device agrees.
@@ -3255,10 +3269,29 @@ def set_start(name: str, body: dict):
 
 
 def set_profile(name: str, body: dict):
+    """Saves what the body gives. A field it leaves out keeps what was there, so a client that knows only the name and
+    icon doesn't wipe the website; "site": "" or null takes the website away."""
     store_of(name)
-    display = " ".join(str(body.get("display", "")).split())[:40] or name
-    icon = body.get("icon")
-    if icon is not None:
+    try:
+        had = json.loads((PROFILES / f"{name}.json").read_text())
+    except (OSError, ValueError):
+        had = {}
+    had = had if isinstance(had, dict) else {}
+    display = " ".join(str(body.get("display", had.get("display") or "")).split())[:40] or name
+    site = had.get("site")
+    if "site" in body:
+        raw = body.get("site")
+        if raw is not None and not isinstance(raw, str):
+            raise Refused("That isn't a web address.")
+        site = None
+        if (raw or "").strip():
+            site = site_of(raw)
+            if site is None:
+                raise Refused("Use a web address that starts with https://, at most 200 characters.")
+    icon = body.get("icon") if "icon" in body else had.get("icon")
+    if "icon" in body and icon is not None:
+        if not isinstance(icon, dict):
+            raise Refused("That isn't an icon.")
         kind, value, color = icon.get("kind"), str(icon.get("value", "")), str(icon.get("color", "#7c7aff"))
         if kind == "glyph" and not re.match(r"^[a-z-]{1,24}$", value):
             raise Refused("That isn't an icon.")
@@ -3267,7 +3300,13 @@ def set_profile(name: str, body: dict):
         if kind not in ("glyph", "emoji", "image", "letter") or not re.match(r"^#[0-9a-fA-F]{6}$", color):
             raise Refused("That isn't an icon.")
         icon = {"kind": kind, "value": value, "color": color}
-    (PROFILES / f"{name}.json").write_text(json.dumps({"display": display, "icon": icon}))
+    PROFILES.mkdir(parents=True, exist_ok=True)
+    kept = {"display": display, "icon": icon}
+    if site:
+        kept["site"] = site
+    spare = PROFILES / f".{name}.{secrets.token_hex(4)}.tmp"
+    spare.write_text(json.dumps(kept))
+    os.replace(spare, PROFILES / f"{name}.json")
     return {"ok": True}
 
 
@@ -3345,9 +3384,21 @@ def day_of(name: str, day: str) -> dict:
     return {"day": day, "activity": activity[:200], "more": max(0, len(activity) - 200)}
 
 
-def home_of(name: str) -> dict:
+def repo_web_url(repo) -> str:
+    """The repository's https address from its origin remote, or None. Only a project's own page asks: Home's
+    platform() reads every project and must not run one more git for each."""
+    import hub_overview  # hub_overview imports this module
+    return hub_overview.web_url(run("git", "-C", repo, "remote", "get-url", "origin").stdout)
+
+
+def home_of(name: str, web: bool = False) -> dict:
     store = store_of(name)
     repos = [repo_overview(r) for r in repos_of(store)]
+    if web:
+        for repo in repos:
+            url = repo_web_url(repo["path"])
+            if url:
+                repo["url"] = url
     activity = [{"kind": "commit", "text": c["text"], "who": r["name"], "at": c["at"]} for r in repos for c in r["commits"]]
     activity += memory_activity(store)
     activity.sort(key=lambda a: a["at"], reverse=True)

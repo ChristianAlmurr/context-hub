@@ -245,6 +245,7 @@ cfg["settings"] = {"theme": "dark"}
 LAB.config.write_text(json.dumps(cfg))
 (FOLDER / "shot.png").write_bytes(png(48, 32))
 (FOLDER / "notes.md").write_text("# Notes\nA made-up file.\n")
+subprocess.run(["git", "-C", str(FOLDER), "remote", "add", "origin", "git@github.com:tidepool-labs/tidepool.git"], check=True)  # made up: only its address is read
 shutil.copy(HERE / "screens" / "clip.mov", FOLDER / "clip.mov")  # 2 s, 64x48 (tests/make_clip.swift)
 (FOLDER / "spec.pdf").write_bytes(b"%PDF-1.1\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R 4 0 R]/Count 2>>endobj\n"
                                   b"3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 400]>>endobj\n4 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 400]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n")
@@ -274,8 +275,12 @@ try:
     hit("hello_paired", "GET", "hello", pin={**HELLO, "device": {"id": S, "name": S}, "paired": B})
     time.sleep(2.5)  # the pane is drawn and read
 
-    # §4.1 the whole state
+    # §4.1 the whole state, with a website on tidepool's profile (H4)
+    hit("project_profile", "POST", "p/tidepool/profile", {"site": "https://tidepool.example.com"}, pin={"ok": B})
+    hit("project_profile_bad_site", "POST", "p/tidepool/profile", {"site": "http://tidepool.example.com"}, ok=(409,))
     s, state, _ = hit("state", "GET", "state", pin=STATE)
+    tidepool = next((p for p in (state or {}).get("projects", []) if p.get("name") == "tidepool"), {})
+    check("…the profile's website reaches state.projects[], and the name is kept (H4)", tidepool.get("site") == "https://tidepool.example.com" and tidepool.get("display") == "tidepool", {k: tidepool.get(k) for k in ("display", "site", "icon")})
     rows = {r["id"]: r for r in (state or {}).get("sessions", [])}
     check("the waiting session is a needs row with what it asks", rows.get(SIDS["ask"], {}).get("state") == "needs" and "layout" in (rows[SIDS["ask"]].get("asking") or ""), rows.get(SIDS["ask"]))
     hit("home", "GET", "home", pin=D)
@@ -343,6 +348,8 @@ try:
     check("…and a create that was refused, in the hub's words (H3)", ((progress or {}).get("last") or {}).get("ok") is False and "already a project" in progress["last"].get("error", ""), progress)
     for what in ("home", "agents", "worktrees", "artifacts", "map", "memory", "lessons", "dreams", "pins"):
         hit(f"project_{what}", "GET", f"p/tidepool/{what}", ok=(200, 409), pin=ANY)
+    home = saved.get("project_home", {}).get("body") or {}
+    check("a project's home gives each repo its https address, from git@ (H4)", [r.get("url") for r in home.get("repos", [])] == ["https://github.com/tidepool-labs/tidepool"], home.get("repos"))
     hit("project_day", "GET", f"p/tidepool/day?day={time.strftime('%Y-%m-%d')}", ok=(200, 409), pin=ANY)
     hit("project_map_find", "GET", "p/tidepool/map-find?q=page", ok=(200, 409), pin=ANY)
     hit("project_file", "GET", "p/tidepool/file?path=ORG.md", ok=(200, 409), pin=ANY)
