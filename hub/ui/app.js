@@ -3538,6 +3538,9 @@ function projectSettings(name) {
   let icon = p.icon && p.icon.kind === "image" ? { ...p.icon } : { kind: "letter", value: "", color: "#8fb0ff" };
   const preview = h("span");
   const display = h("input", { type: "text", value: p.display, maxLength: 40, spellcheck: false });
+  // The website the iPhone app's Project page links to. https only; empty takes it away.
+  const site = h("input", { type: "text", inputMode: "url", autocomplete: "url", value: p.site || "", maxLength: 200, spellcheck: false, placeholder: "https://", "aria-describedby": "site-set-note" });
+  const siteNote = h("small", { id: "site-set-note", class: "field-hint" });
   const paint = () => fill(preview, mark(p, 45, icon));
   const file = h("input", { type: "file", accept: "image/png,image/jpeg,image/webp", style: "display:none", onchange: guard(async () => {
     if (!file.files[0]) return;
@@ -3547,8 +3550,12 @@ function projectSettings(name) {
     paint();
   }) });
   const saveBtn = h("button", { type: "button", class: "btn primary", textContent: "Save", onclick: () => save() });
-  const save = once("Saving…", async () => { await api(`/api/p/${P(name)}/profile`, { display: display.value, icon }); if (mapOn !== !!p.map) await api(`/api/p/${P(name)}/map`, { on: mapOn, install: mapOn && installMap }); dialog.close(); await tick(); }, saveBtn);
-  display.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); save(); } });
+  const save = once("Saving…", async () => {
+    const address = site.value.trim();
+    if (address && !/^https:\/\/[^\s/?#@]+\.[^\s/?#@]+/i.test(address)) { siteNote.textContent = "Use a web address that starts with https://."; site.focus(); return; }
+    siteNote.textContent = "";
+    await api(`/api/p/${P(name)}/profile`, { display: display.value, icon, site: address }); if (mapOn !== !!p.map) await api(`/api/p/${P(name)}/map`, { on: mapOn, install: mapOn && installMap }); dialog.close(); await tick(); }, saveBtn);
+  for (const input of [display, site]) input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); save(); } });
   // The code map's switch counts on Save, as the rest here does: on then starts a scan, off removes the map.
   let mapOn = !!p.map, installMap = false;
   const mapNote = h("small", { id: "map-set-note", class: "field-hint" });
@@ -3575,6 +3582,7 @@ function projectSettings(name) {
   paintMap();
   fill(dialog, h("h1", { textContent: "Project settings" }),
     h("div", { class: "identity" }, preview, h("label", { class: "field" }, h("span", { textContent: "Name" }), display)),
+    h("label", { class: "field" }, h("span", { textContent: "Website" }), site, siteNote),
     h("div", { class: "icon-extra" }, h("button", { type: "button", class: "btn", textContent: "Upload image", onclick: () => file.click() }), h("button", { type: "button", class: "btn", textContent: "Use generated glyph", onclick: () => { icon = { kind: "letter", value: "", color: "#8fb0ff" }; paint(); } }), file),
     h("div", { class: "map-set" }, h("div", {}, h("b", { textContent: "Map this codebase with Graphify" }), mapNote), mapSwitch),
     h("div", { class: "actions" }, h("span", { class: "mono quiet", textContent: name }), h("div", { class: "right" },

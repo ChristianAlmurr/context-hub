@@ -253,7 +253,7 @@ def route(method, parts, query, body):
         if len(parts) == 4 and parts[:2] == ["api", "p"]:
             name, what = parts[2], parts[3]
             if what == "home":
-                return hub.home_of(name)
+                return hub.home_of(name, web=True)
             if what == "day":
                 return hub.day_of(name, one("day") or "")
             if what == "memory":
