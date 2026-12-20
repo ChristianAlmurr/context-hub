@@ -297,6 +297,19 @@ Nothing to compare.
     check("the catcher's pass dismisses it, once", dismissed == [(NAME, spare.name, "dream-catcher")] and catcher.results(folder4)[f"apply:{NAME}:{spare.name}"]["verdict"] == "dismiss")
     catcher.apply_ready(folder4, gone, "dream-catcher")
     check("and not twice", len(dismissed) == 1)
+    folder5 = catcher.RUNS / "20270101-000002"
+    folder5.mkdir()
+    unlisted = {"items": [], "stores": [{"name": NAME, "proposal": spare.name}]}
+    catcher.apply_ready(folder5, unlisted, "dream-catcher")
+    check("an open proposal the manifest lists no item of is left alone while a line in it is undecided", catcher.results(folder5) == {}, str(catcher.results(folder5)))
+    spare.write_text(spare.read_text().replace("- [ ]", "- [x]"))
+    catcher.apply_ready(folder5, unlisted, "dream-catcher")
+    check("and applied once every line in it is ticked", catcher.results(folder5).get(f"apply:{NAME}:{spare.name}", {}).get("verdict") == "apply", str(catcher.results(folder5)))
+    spare.write_text("# Dream\n\nNothing to propose.\n")
+    folder6 = catcher.RUNS / "20270101-000003"
+    folder6.mkdir()
+    catcher.apply_ready(folder6, unlisted, "dream-catcher")
+    check("one that proposes nothing is dismissed", catcher.results(folder6).get(f"apply:{NAME}:{spare.name}", {}).get("verdict") == "dismiss", str(catcher.results(folder6)))
     spare.unlink()
 
     # a store a dream holds is left alone, at the start and when a verdict would be carried out
