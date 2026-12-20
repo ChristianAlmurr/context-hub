@@ -2591,9 +2591,17 @@ class _RecordRead:
         if you is not None and you.get("media") and any(m.get("blob") for m in you["media"]):
             you["text"] = IMAGE_MARK.sub("", you["text"]).strip()
 
-    def items_now(self, subagent_files: list) -> list:
+    def items_now(self, subagent_files: list, count: int = 1500) -> list:
         """The items as the record shows them: copies, with what each subagent saw or made under the step that started
-        it, and each file once in each exchange. What was read stays as it was, for the next lines."""
+        it, and each file once in each exchange. What was read stays as it was, for the next lines.
+
+        Only the newest `count` are asked for, so a subagent whose step is in an earlier exchange than the first of
+        them isn't read until they are: it can't change them. A first read of a session with 78 subagents (1.2 GB)
+        read them all for a phone's newest 60 (2026-12-20)."""
+        place = {id(item): i for i, item in enumerate(self.items)}
+        start = max(0, len(self.items) - count)
+        while start > 0 and self.items[start]["kind"] != "you":
+            start -= 1  # the exchange the first asked-for item is in: a file shows once in it
         copies, twin = [], {}
         for item in self.items:
             one = dict(item)
@@ -2611,7 +2619,14 @@ class _RecordRead:
                 twin[id(tools)].setdefault("media", []).extend(made)
         for path in subagent_files:  # what a subagent saw or made shows under the step that started it
             sub = self.subs.get(str(path))
-            if sub is None or not sub.grow():
+            if sub is None:
+                sub = _SubagentRead(path, self.media)
+                home = self.by_tool.get(sub.use()) or self.by_agent.get(sub.by)
+                if home is None or place[id(home)] < start:
+                    continue  # nowhere to show, or before the asked-for items: read when it matters
+                self.subs[str(path)] = sub
+                sub.grow()
+            elif not sub.grow():
                 sub = self.subs[str(path)] = _SubagentRead(path, self.media)
                 sub.grow()
             home = self.by_tool.get(sub.use()) or self.by_agent.get(sub.by)
@@ -2676,10 +2691,24 @@ class _SubagentRead:
         if lines is None:
             return False
         for raw in lines:
-            self._entry(self.number, raw)
+            if '"role":"user"' in raw and '"image"' not in raw:
+                # A tool's result with no picture in it, often a whole file: only which tool it answers matters here,
+                # so it isn't parsed (most of a subagent's bytes, and most of a first read's time).
+                for use_id in _RESULT_OF.findall(raw):
+                    self._resolve(use_id)
+            else:
+                self._entry(self.number, raw)
             self.number += 1
         del self.out[:-24]
         return True
+
+    def _resolve(self, use_id):
+        held = self.waiting.pop(use_id, None)
+        if held is not None:
+            made = self.media.of_tool(*held)
+            self.out += made
+            if made and held[0] == "Read":
+                self.by_path.add(use_id)
 
     def _entry(self, number: int, raw: str):
         try:
@@ -2700,17 +2729,15 @@ class _SubagentRead:
             elif kind == "tool_use":
                 self.waiting[block.get("id")] = (str(block.get("name", "")), block.get("input") or {}, at)
             elif kind == "tool_result":
-                held = self.waiting.pop(block.get("tool_use_id"), None)
-                if held is not None:
-                    made = self.media.of_tool(*held)
-                    self.out += made
-                    if made and held[0] == "Read":
-                        self.by_path.add(block.get("tool_use_id"))
+                self._resolve(block.get("tool_use_id"))
                 if block.get("tool_use_id") not in self.by_path and isinstance(block.get("content"), list):
                     for inner, part in enumerate(block["content"]):
                         facts = _base64_image(part.get("source")) if isinstance(part, dict) and part.get("type") == "image" else None
                         if facts is not None:
                             self.out.append({"kind": "image", "blob": f"{self.by}:{number}.{index}.{inner}", "name": "Screenshot", **facts})
+
+
+_RESULT_OF = re.compile(r'"tool_use_id":"([^"\\]+)"')  # as Claude Code writes it, with no spaces; never inside a string, where its quotes are escaped
 
 
 def _new_lines(reader):
@@ -2814,7 +2841,7 @@ def session_record(sid: str, count: str = "", have: str = "", delta: str = "") -
             if not isinstance(reader, _RecordRead) or not reader.fits(transcript, meta) or not reader.grow():
                 reader = _record_cache[sid] = _RecordRead(transcript, meta)
                 reader.grow()
-            items = reader.items_now(subagent_files)
+            items = reader.items_now(subagent_files, count)
     closed = meta.get("closed") or {}
     window = items[-count:]
     out = {"title": meta["title"], "note": closed.get("note", ""), "closedAt": closed.get("at"), "closeResult": close_result(closed) if closed else None, "created": meta.get("created"),

@@ -130,6 +130,14 @@ try:
     hub.session_record(sid, "1500")
     check("a subagent's transcript isn't read again when only the session's grew", all(hub._record_cache[sid].subs[k] is v for k, v in before.items()) and before)
 
+    # ── a phone's newest few: the subagents of earlier exchanges aren't read for them, and they are the same ──
+    hub._record_cache.clear()
+    window = hub.session_record(sid, "20")["items"]
+    unread = len([p for p in subs.glob("agent-*.jsonl")]) - len(hub._record_cache[sid].subs)
+    check("for the newest 20, the subagents of earlier exchanges aren't read", unread > 0, unread)
+    check("and the newest 20 are the same as from a read of everything", window == fresh()[-20:])
+    check("asked for more, they are read then", hub.session_record(sid, "1500")["items"] == fresh())
+
     # ── a file a Write makes after its step was read, before its result: shown once it exists ──
     made = folder / "late.png"
     with open(transcript, "ab") as f:
