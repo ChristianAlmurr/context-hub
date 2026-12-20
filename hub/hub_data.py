@@ -3341,7 +3341,11 @@ def repo_overview(repo: str) -> dict:
         parts = row.split("\x1f")
         if len(parts) == 3:
             commits.append({"sha": parts[0], "text": parts[1], "at": int(parts[2])})
-    return {"path": repo, "name": Path(repo).name, "branch": "detached" if branch == "HEAD" else branch, "dirty": dirty, "commits": commits}
+    if branch == "HEAD":
+        # An unborn HEAD (a repo with no commits) also prints HEAD: it is on no branch yet, not detached.
+        born = getattr(run("git", "-C", repo, "rev-parse", "-q", "--verify", "HEAD"), "returncode", 1) == 0
+        branch = "detached" if born else ""
+    return {"path": repo, "name": Path(repo).name, "branch": branch, "dirty": dirty, "commits": commits}
 
 
 def pulse_of(repos: list, store: Path) -> dict:

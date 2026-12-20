@@ -76,6 +76,16 @@ check("repo_overview itself stays without it", "url" not in hub.repo_overview(st
 git(repos[0], "remote", "set-url", "origin", str(repos[1]))
 check("a remote that is a folder on disk gives no url", "url" not in next(r for r in hub.home_of("tidepool", web=True)["repos"] if r["name"] == "tidepool"))
 
+# ── the branch of a repo with no commits, and of a detached one ──
+empty = ROOT / "home" / "projects" / "tidepool-empty"
+empty.mkdir(parents=True)
+git(empty, "init", "-q", "-b", "main")
+seen = hub.repo_overview(str(empty))
+check("a repo with no commits has an empty branch, not detached", seen["branch"] == "" and seen["commits"] == [], seen)
+git(repos[2], "checkout", "-q", "--detach")
+check("a repo with a detached HEAD still reads detached", hub.repo_overview(str(repos[2]))["branch"] == "detached", hub.repo_overview(str(repos[2])))
+check("a repo on a branch reads its name", hub.repo_overview(str(repos[1]))["branch"] == "main")
+
 # ── the profile's site ──
 check("a project with no profile has no site", hub.profile_of("tidepool")["site"] is None)
 hub.set_profile("tidepool", {"display": "Tide Pool", "icon": None, "site": "https://Tidepool.Example.com/start?x=1"})
