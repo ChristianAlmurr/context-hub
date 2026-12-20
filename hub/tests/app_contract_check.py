@@ -102,7 +102,7 @@ OPTION = {"n": int, "label": S, "description?": S, "checked?": B, "text?": ANY, 
 DIALOG = {"kind": S, "question": S, "detail?": S, "multi": B, "options": [OPTION], "steps?": L, "step?": ANY, "next?": ANY, "rows?": L, "review?": L, "warning?": ANY, "sign": S}
 PEEK = {"id": S, "title": S, "state": S, "orb": (S, N), "activity": ANY, "turn": ANY, "error": (S, N), "asking": (S, N), "text": (S, N), "at": ANY, "live": B, "typed": B,
         "menu": (S, N), "options": [OPTION], "dialog": (dict, N)}
-HELLO = {"hub": S, "api": [int], "name": S, "version": D, "build": S, "origin": S, "features": {k: B for k in ("orch", "roles", "prs", "advise", "templates", "learn", "catcher")},
+HELLO = {"hub": S, "api": [int], "name": S, "version": D, "build": S, "origin": S, "features": {k: B for k in ("orch", "roles", "prs", "advise", "templates", "learn", "catcher", "batch")},
          "push": {"ready": B, "topic": S}, "device?": {"id": S, "name": S}, "paired?": B}
 DEVICE = {"id": S, "name": S, "claim": S, "kind": S, "paired_at": NUM, "used_at": NUM, "this": B}
 REFUSAL = {"error": S}

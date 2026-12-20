@@ -200,7 +200,8 @@ def _features() -> dict:
         except Exception:
             return False
     return {"orch": on("hub_orch", "available"), "roles": on("hub_roles"), "prs": on("hub_prs"), "advise": on("hub_advise"),
-            "templates": on("hub_templates"), "learn": on("hub_learn"), "catcher": True}
+            "templates": on("hub_templates"), "learn": on("hub_learn"), "catcher": True,
+            "batch": True}  # POST sessions/<id>/answer takes `answers`, every answer to a question of several
 
 
 def _push() -> dict:
