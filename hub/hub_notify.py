@@ -36,6 +36,7 @@ ALERT_GAP = 20.0  # one alert per session per this long, unless the kind changes
 REF_LIFE = 3600
 LA_GAP = 15.0  # one routine Live Activity update per this long
 LA_STALE = 900
+LA_REFRESH = 600  # the same state is sent again this often, so the activity never reaches its stale date while the hub runs
 LA_LIFE = 8 * 3600  # iOS ends an activity after 8 hours
 UNDO_LIFE = 10.5
 EXPIRY = {"question": 3600, "permission": 3600, "plan": 3600, "gate": 3600, "look": 3600, "error": 6 * 3600, "finished": 86400, "catcher": 86400, "pr": 86400}
@@ -576,14 +577,18 @@ def _activity(rows, counts, now, prime):
         newer = sig[0] > (st.get("needs") or 0) or (sig[3] in NEEDS_KINDS and (st.get("sig") or [None] * 5)[2:] != sig[2:])
         if tokens:
             if st.get("sig") == sig:
-                continue
+                if now - (st.get("at") or 0) < LA_REFRESH:
+                    _dues[f"la-{did}"] = (st.get("at") or now) + LA_REFRESH
+                    continue
+                newer = False  # nothing changed: the same state again, with a new stale date, at the low priority
             priority = 10 if newer else 5
-            if priority == 5 and now - (st.get("at") or 0) < LA_GAP:
+            if priority == 5 and st.get("sig") != sig and now - (st.get("at") or 0) < LA_GAP:
                 _dues[f"la-{did}"] = st["at"] + LA_GAP
                 continue
             for t in tokens.values():
                 apns.enqueue(_la_job(did, t["token"], t.get("env", "production"), {"timestamp": int(now), "event": "update", "content-state": content, "stale-date": int(now + LA_STALE)}, priority, now))
             st.update(sig=sig, at=now, ended=False, needs=sig[0])
+            _dues[f"la-{did}"] = now + LA_REFRESH
         elif a.get("start_token") and st.get("ended", True) and not app_open(did) and not prime:
             top = content.get("top") or {}
             project = top.get("project") or "Context Hub"
