@@ -2393,7 +2393,7 @@ def _text_of(content) -> str:
     return PASTED.sub("", "\n".join(str(b.get("text", "")) for b in content or [] if isinstance(b, dict) and b.get("type") == "text")).strip()
 
 
-_record_cache = {}
+_record_cache = {}  # sid -> _RecordRead: each transcript read once, then as it grows
 EDITS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}  # the steps that change one file, named in the record's step as its `path`
 IMAGE_MARK = re.compile(r"\s*\[Image #\d+\]")  # how Claude Code marks a pasted picture in the words; the picture itself is shown
 
@@ -2450,19 +2450,355 @@ def _answered(item: dict, block: dict, result) -> None:
         item["declined"] = True
 
 
-def session_record(sid: str, count: str = "", have: str = "") -> dict:
+class _RecordRead:
+    """One session's transcript, read as it grows. Claude Code only ever appends to it, so each read takes the lines
+    added since the last (a line still being written waits for the next read) and keeps where every run of steps,
+    question and Read stands. A chat with agents at work changes every second or two: reading a 200 MB transcript and
+    its subagents' again each time took 3 to 5 s (2026-12-20). A file that shrank, was replaced or no longer ends with
+    what was read is read again from the start.
+
+    A tool's media is looked for once its result is in, so a file a Write or a command makes exists by then. Line
+    numbers are counted as str.splitlines counts them, which blob_of uses to find a picture again."""
+
+    TAIL = 64  # bytes before the offset that must still be there, else the file was rewritten
+
+    def __init__(self, path: Path, meta: dict):
+        self.path, self.folder = str(path), meta.get("folder") or meta.get("repo")
+        self.offset, self.number, self.tail, self.ident, self.open_tail = 0, 0, b"", None, False
+        self.items, self.tools, self.hiding = [], None, False
+        self.by_tool, self.by_agent, self.read_names, self.asks, self.waiting = {}, {}, {}, {}, {}
+        self.media = _media_finder(meta)
+        self.subs = {}  # subagent path -> _SubagentRead
+
+    def fits(self, path: Path, meta: dict) -> bool:
+        return self.path == str(path) and self.folder == (meta.get("folder") or meta.get("repo"))
+
+    def grow(self) -> bool:
+        """Reads what was added. False when the file isn't the one read so far (start again)."""
+        lines = _new_lines(self)
+        if lines is None:
+            return False
+        if lines:
+            self.media.known.clear()  # a file named or missing a moment ago may be there now
+            for raw in lines:
+                self._entry(self.number, raw)
+                self.number += 1
+        return True
+
+    def _resolve(self, use_id):
+        """A tool's media, now that its result is in (or the next prompt came first)."""
+        held = self.waiting.pop(use_id, None)
+        if held is None:
+            return
+        tools, tool, given, at = held
+        made = self.media.of_tool(tool, given, at)
+        if made:
+            tools.setdefault("media", []).extend(made)
+            if tool == "Read":
+                tools.setdefault("_by_path", set()).add(use_id)  # its pixels come back too; the file is the better thing to show
+
+    def _entry(self, number: int, raw: str):
+        try:
+            entry = json.loads(raw)
+        except ValueError:
+            return
+        if not isinstance(entry, dict) or entry.get("isMeta") or entry.get("isSidechain") or entry.get("type") not in ("user", "assistant"):
+            return
+        items, media = self.items, self.media
+        at, message = str(entry.get("timestamp", "")), entry.get("message") or {}
+        content = message.get("content")
+        said = _text_of(content).strip()
+        if entry["type"] == "user" and said_closing(said):
+            self.hiding, self.tools = True, None  # the tidy-up and the handoff are shown as the note
+            return
+        if self.hiding:
+            if entry["type"] == "user" and said and not said.startswith("<"):
+                self.hiding = False  # you wrote again after resuming
+            else:
+                return
+        blocks = [{"type": "text", "text": content}] if isinstance(content, str) else content if isinstance(content, list) else []
+        you = None  # what you said in this entry: a picture you pasted shows inside it
+        for index, block in enumerate(blocks):
+            if not isinstance(block, dict):
+                continue
+            kind = block.get("type")
+            if kind == "text":
+                text = PASTED.sub("", str(block.get("text", ""))).strip()
+                if not text or text.startswith("<") or said_closing(text):
+                    continue
+                self.tools = None
+                if entry["type"] == "user":
+                    for use_id in list(self.waiting):  # a tool that never answered: look for its media now
+                        self._resolve(use_id)
+                item = {"kind": "you" if entry["type"] == "user" else "claude", "id": f"{number}.{index}", "text": text[:20000], "at": at}
+                found = media.of_text(text)
+                if found:
+                    item["media"] = found
+                items.append(item)
+                if entry["type"] == "user":
+                    you = item
+            elif kind == "image" and entry["type"] == "user" and (block.get("source") or {}).get("type") == "base64":
+                self.tools = None
+                if you is None:
+                    you = {"kind": "you", "id": f"{number}.{index}", "text": "", "at": at}
+                    items.append(you)
+                you.setdefault("media", []).append({"kind": "image", "blob": f"{number}.{index}", "name": "Pasted image", **(_base64_image(block.get("source")) or {})})
+            elif kind == "tool_use" and block.get("name") == "AskUserQuestion":
+                self.tools = None  # a question is a turn of its own, where it was asked: the steps before and after stay apart
+                item = _asked(block.get("input"), at)
+                if item:
+                    item["id"] = f"{number}.{index}"
+                    items.append(item)
+                    self.asks[block.get("id")] = item
+            elif kind == "tool_result" and block.get("tool_use_id") in self.asks:
+                _answered(self.asks.pop(block["tool_use_id"]), block, entry.get("toolUseResult"))
+            elif kind == "tool_use":
+                tool, given = str(block.get("name", "")), block.get("input") or {}
+                tools = self.tools
+                if tools is None:
+                    tools = self.tools = {"kind": "tools", "id": f"{number}.{index}", "steps": [], "count": 0, "errors": 0, "at": at}
+                    items.append(tools)
+                tools["count"] += 1
+                self.by_tool[block.get("id")] = tools
+                if len(tools["steps"]) < 60:
+                    step = {"id": block.get("id"), "n": tools["count"], "k": agents.KINDS.get(tool, "m"), "what": agents.phrase(tool, given)}
+                    changed = given.get("file_path") or given.get("notebook_path") if tool in EDITS and isinstance(given, dict) else None
+                    if changed:
+                        step["path"] = str(changed)[:1000]  # the file a step changed, so Changes can point back at it
+                    tools["steps"].append(step)
+                if tool == "Read":
+                    self.read_names[block.get("id")] = Path(str((given if isinstance(given, dict) else {}).get("file_path", "") or "")).name
+                self.waiting[block.get("id")] = (tools, tool, given, at)
+            elif kind == "tool_result":
+                self._resolve(block.get("tool_use_id"))
+                tools = self.tools
+                if tools is None:
+                    continue
+                agent = (entry.get("toolUseResult") or {}).get("agentId") if isinstance(entry.get("toolUseResult"), dict) else None
+                if agent and block.get("tool_use_id") in self.by_tool:
+                    self.by_agent[str(agent)] = self.by_tool[block["tool_use_id"]]
+                if block.get("is_error"):
+                    tools["errors"] += 1
+                    for step in tools["steps"]:
+                        if step["id"] == block.get("tool_use_id"):
+                            step["k"] = "!"
+                elif isinstance(block.get("content"), list) and block.get("tool_use_id") not in tools.get("_by_path", ()):
+                    for inner, part in enumerate(block["content"]):  # a screenshot a tool took, which Claude looked at
+                        facts = _base64_image(part.get("source")) if isinstance(part, dict) and part.get("type") == "image" else None
+                        if facts is not None:
+                            name = self.read_names.get(block.get("tool_use_id")) or "Screenshot"
+                            tools.setdefault("media", []).append({"kind": "image", "blob": f"{number}.{index}.{inner}", "name": name, **facts})
+        if you is not None and you.get("media") and any(m.get("blob") for m in you["media"]):
+            you["text"] = IMAGE_MARK.sub("", you["text"]).strip()
+
+    def items_now(self, subagent_files: list) -> list:
+        """The items as the record shows them: copies, with what each subagent saw or made under the step that started
+        it, and each file once in each exchange. What was read stays as it was, for the next lines."""
+        copies, twin = [], {}
+        for item in self.items:
+            one = dict(item)
+            if "media" in item:
+                one["media"] = list(item["media"])
+            if "steps" in item:
+                one["steps"] = [{k: v for k, v in step.items() if k != "id"} for step in item["steps"]]
+            one.pop("_by_path", None)
+            twin[id(item)] = one
+            copies.append(one)
+        self.media.known.clear()
+        for tools, tool, given, at in self.waiting.values():  # a tool still at work: what it made so far, looked for again next time
+            made = self.media.of_tool(tool, given, at)
+            if made:
+                twin[id(tools)].setdefault("media", []).extend(made)
+        for path in subagent_files:  # what a subagent saw or made shows under the step that started it
+            sub = self.subs.get(str(path))
+            if sub is None or not sub.grow():
+                sub = self.subs[str(path)] = _SubagentRead(path, self.media)
+                sub.grow()
+            home = self.by_tool.get(sub.use()) or self.by_agent.get(sub.by)
+            found = sub.found()
+            if home is not None and found:
+                twin[id(home)].setdefault("media", []).extend(found)
+        # A file is shown once in each exchange (from what you said to what you say next): where Claude's words name it, or
+        # else under the first run of steps that made, read or sent it. So a picture made, read and then named shows once.
+        def once(group):
+            shown = set()
+            for one in group:
+                kept = []
+                for m in one.get("media", []):
+                    key = m.get("path") or m.get("url") or m.get("blob")
+                    if key not in shown:
+                        shown.add(key)
+                        kept.append(m)
+                if kept:
+                    one["media"] = kept[-24:]
+                else:
+                    one.pop("media", None)
+
+        exchange = []
+        for item in copies + [{"kind": "you"}]:
+            if item["kind"] == "you":
+                once(sorted(exchange, key=lambda i: i["kind"] != "claude"))  # stable: Claude's words first, then the steps, each in order
+                once([item])
+                exchange = []
+            else:
+                exchange.append(item)
+        return copies
+
+
+class _SubagentRead:
+    """What one subagent saw or made (a file it wrote, read or sent, a screenshot a tool gave it, a file its replies
+    name), read as its transcript grows, as _RecordRead reads the session's."""
+    TAIL = _RecordRead.TAIL
+
+    def __init__(self, path: Path, media):
+        self.path, self.by, self.media = str(path), path.stem[len("agent-"):], media
+        self.offset, self.number, self.tail, self.ident, self.open_tail = 0, 0, b"", None, False
+        self.out, self.by_path, self.waiting, self._use = [], set(), {}, None
+
+    def use(self):
+        """The tool call that started it, from its .meta.json (which may come a moment after the transcript)."""
+        if self._use is None:
+            try:
+                self._use = json.loads(Path(self.path).with_suffix(".meta.json").read_text()).get("toolUseId") or ""
+            except (OSError, ValueError, AttributeError):
+                return None
+        return self._use or None
+
+    def found(self) -> list:
+        """Its newest 24, a tool still at work included (looked for again each time, until its result is in)."""
+        out = list(self.out)
+        for held in self.waiting.values():
+            out += self.media.of_tool(*held)
+        return out[-24:]
+
+    def grow(self) -> bool:
+        lines = _new_lines(self)
+        if lines is None:
+            return False
+        for raw in lines:
+            self._entry(self.number, raw)
+            self.number += 1
+        del self.out[:-24]
+        return True
+
+    def _entry(self, number: int, raw: str):
+        try:
+            entry = json.loads(raw)
+        except ValueError:
+            return
+        message = (entry.get("message") or {}) if isinstance(entry, dict) else {}
+        content = message.get("content") if isinstance(message, dict) else None
+        if not isinstance(content, list):
+            return
+        at = str(entry.get("timestamp", ""))
+        for index, block in enumerate(content):
+            if not isinstance(block, dict):
+                continue
+            kind = block.get("type")
+            if kind == "text" and message.get("role") == "assistant":
+                self.out += self.media.files_in(str(block.get("text", "")))
+            elif kind == "tool_use":
+                self.waiting[block.get("id")] = (str(block.get("name", "")), block.get("input") or {}, at)
+            elif kind == "tool_result":
+                held = self.waiting.pop(block.get("tool_use_id"), None)
+                if held is not None:
+                    made = self.media.of_tool(*held)
+                    self.out += made
+                    if made and held[0] == "Read":
+                        self.by_path.add(block.get("tool_use_id"))
+                if block.get("tool_use_id") not in self.by_path and isinstance(block.get("content"), list):
+                    for inner, part in enumerate(block["content"]):
+                        facts = _base64_image(part.get("source")) if isinstance(part, dict) and part.get("type") == "image" else None
+                        if facts is not None:
+                            self.out.append({"kind": "image", "blob": f"{self.by}:{number}.{index}.{inner}", "name": "Screenshot", **facts})
+
+
+def _new_lines(reader):
+    """The whole lines added to a reader's file since it last read, as str.splitlines numbers them; [] for none, None
+    when the file isn't the one it read (shrunk, replaced, or rewritten under the offset)."""
+    try:
+        with open(reader.path, "rb") as handle:
+            facts = os.fstat(handle.fileno())
+            ident = (facts.st_dev, facts.st_ino)
+            if reader.ident is not None and (ident != reader.ident or facts.st_size < reader.offset):
+                return None
+            reader.ident = ident
+            if reader.tail:
+                handle.seek(reader.offset - len(reader.tail))
+                if handle.read(len(reader.tail)) != reader.tail:
+                    return None
+            if facts.st_size == reader.offset:
+                return []
+            handle.seek(reader.offset)
+            chunk = handle.read(facts.st_size - reader.offset)
+    except OSError:
+        return [] if reader.ident is not None else None
+    start = 0
+    if reader.open_tail and chunk.startswith(b"\n"):
+        start = 1  # the end of a line read before its newline came
+    reader.open_tail = False
+    end = chunk.rfind(b"\n") + 1
+    rest = chunk[end:]
+    if rest.strip():
+        # A last line with no newline yet: taken once it is whole JSON (a transcript may end without one).
+        try:
+            json.loads(rest)
+            end, reader.open_tail = len(chunk), True
+        except ValueError:
+            pass
+    if end <= start:
+        return []
+    taken = chunk[start:end]
+    reader.offset += end
+    reader.tail = (reader.tail + chunk[:end])[-reader.TAIL:]
+    return taken.decode(errors="ignore").splitlines()
+
+
+_record_windows = {}  # sid -> [(sign, [(id, digest), …]), …]: the last few answers' items, for a phone's `delta`
+
+
+def _digest(item: dict) -> bytes:
+    return hashlib.sha1(json.dumps(item, sort_keys=True, default=str).encode()).digest()[:10]
+
+
+def _delta(sid: str, sign: str, have: str, window: list):
+    """What changed since the answer signed `have`, as (after, items): keep your items up to and including the one with
+    id `after`, then add `items`. None when the hub no longer has that answer or the change starts at its first item."""
+    marks = [(item.get("id"), _digest(item)) for item in window]
+    with _record_lock:
+        kept = _record_windows.setdefault(sid, [])
+        before = next((m for s, m in kept if s == have), None) if have else None
+        kept[:] = [(s, m) for s, m in kept if s != sign][-5:] + [(sign, marks)]
+    if not before or not marks:
+        return None
+    ids = [i for i, _ in before]
+    if marks[0][0] not in ids:
+        return None
+    k, j = ids.index(marks[0][0]), 0
+    while j < len(marks) and k + j < len(before) and marks[j] == before[k + j]:
+        j += 1
+    if j == 0:
+        return None
+    return marks[j - 1][0], window[j:]
+
+
+_record_lock = threading.Lock()
+
+
+def session_record(sid: str, count: str = "", have: str = "", delta: str = "") -> dict:
     """The conversation as something to read: what you asked, what Claude said, and what it did in between.
     What a turn shows besides its words is under `media` (see _media_finder), at the point it was shared, each file and
     pasted picture with its `size` in bytes. Every item has an `id`, `<line>.<block>` of the transcript entry it starts
     at, which stays as it is while the transcript grows; a step has `n`, its place in its run (from 1), and a step that
     changed one file (EDITS) its `path`, so a file in Changes or Artifacts can point back to where it was made.
     A chat on screen asks every few seconds, often from a phone: it asks for its newest `count` turns and says which
-    answer it has (`have`, the `sign` of the last one), and an unchanged conversation answers {"same": true}."""
+    answer it has (`have`, the `sign` of the last one), and an unchanged conversation answers {"same": true}.
+    With `delta=1` a changed one answers only what changed since `have` when the hub still has that answer:
+    {"delta": true, "after": <id>, "first": <id>, "items": [...]}: keep your items up to `after`, add these, and start
+    at `first`. Without `delta`, or when the hub can't say, the whole answer (api.md §4.1)."""
     meta = session_meta(sid)
     count = min(max(int(count), 20), 1500) if str(count).isdecimal() else 1500
     transcript = transcript_of(sid)
-    items, tools, hiding = [], None, False
-    media = _media_finder(meta)
     subagent_files = _subagents_of(transcript)
     try:
         stamp = (str(transcript), transcript.stat().st_mtime_ns, transcript.stat().st_size, tuple(p.stat().st_mtime_ns for p in subagent_files)) if transcript is not None else None
@@ -2471,146 +2807,25 @@ def session_record(sid: str, count: str = "", have: str = "") -> dict:
     sign = hashlib.sha1(repr((stamp, count, meta.get("closed"), meta.get("title"))).encode()).hexdigest()[:16] if stamp else ""
     if sign and have == sign:
         return {"same": True, "sign": sign}
-    kept_items = _record_cache.get(sid)
-    if stamp and kept_items and kept_items[0] == stamp:
-        items, transcript = kept_items[1], None  # read once per change: a chat on screen asks every few seconds
-    by_tool, by_agent, read_names = {}, {}, {}  # which run of steps a tool call is in, and what a Read was of
-    asks = {}  # a question Claude asked (AskUserQuestion), by its tool call, until its answer comes back
+    items = []
     if transcript is not None:
-        for number, raw in enumerate(transcript.read_text(errors="ignore").splitlines()):
-            try:
-                entry = json.loads(raw)
-            except ValueError:
-                continue
-            if entry.get("isMeta") or entry.get("isSidechain") or entry.get("type") not in ("user", "assistant"):
-                continue
-            at, message = str(entry.get("timestamp", "")), entry.get("message") or {}
-            content = message.get("content")
-            said = _text_of(content).strip()
-            if entry["type"] == "user" and said_closing(said):
-                hiding, tools = True, None  # the tidy-up and the handoff are shown as the note
-                continue
-            if hiding:
-                if entry["type"] == "user" and said and not said.startswith("<"):
-                    hiding = False  # you wrote again after resuming
-                else:
-                    continue
-            blocks = [{"type": "text", "text": content}] if isinstance(content, str) else content if isinstance(content, list) else []
-            you = None  # what you said in this entry: a picture you pasted shows inside it
-            for index, block in enumerate(blocks):
-                if not isinstance(block, dict):
-                    continue
-                kind = block.get("type")
-                if kind == "text":
-                    text = PASTED.sub("", str(block.get("text", ""))).strip()
-                    if not text or text.startswith("<") or said_closing(text):
-                        continue
-                    tools = None
-                    item = {"kind": "you" if entry["type"] == "user" else "claude", "id": f"{number}.{index}", "text": text[:20000], "at": at}
-                    found = media.of_text(text)
-                    if found:
-                        item["media"] = found
-                    items.append(item)
-                    if entry["type"] == "user":
-                        you = item
-                elif kind == "image" and entry["type"] == "user" and (block.get("source") or {}).get("type") == "base64":
-                    tools = None
-                    if you is None:
-                        you = {"kind": "you", "id": f"{number}.{index}", "text": "", "at": at}
-                        items.append(you)
-                    you.setdefault("media", []).append({"kind": "image", "blob": f"{number}.{index}", "name": "Pasted image", **(_base64_image(block.get("source")) or {})})
-                elif kind == "tool_use" and block.get("name") == "AskUserQuestion":
-                    tools = None  # a question is a turn of its own, where it was asked: the steps before and after stay apart
-                    item = _asked(block.get("input"), at)
-                    if item:
-                        item["id"] = f"{number}.{index}"
-                        items.append(item)
-                        asks[block.get("id")] = item
-                elif kind == "tool_result" and block.get("tool_use_id") in asks:
-                    _answered(asks.pop(block["tool_use_id"]), block, entry.get("toolUseResult"))
-                elif kind == "tool_use":
-                    tool, given = str(block.get("name", "")), block.get("input") or {}
-                    if tools is None:
-                        tools = {"kind": "tools", "id": f"{number}.{index}", "steps": [], "count": 0, "errors": 0, "at": at}
-                        items.append(tools)
-                    tools["count"] += 1
-                    by_tool[block.get("id")] = tools
-                    if len(tools["steps"]) < 60:
-                        step = {"id": block.get("id"), "n": tools["count"], "k": agents.KINDS.get(tool, "m"), "what": agents.phrase(tool, given)}
-                        changed = given.get("file_path") or given.get("notebook_path") if tool in EDITS and isinstance(given, dict) else None
-                        if changed:
-                            step["path"] = str(changed)[:1000]  # the file a step changed, so Changes can point back at it
-                        tools["steps"].append(step)
-                    made = media.of_tool(tool, given, at)
-                    if made:
-                        tools.setdefault("media", []).extend(made)
-                    if tool == "Read":
-                        read_names[block.get("id")] = Path(str(given.get("file_path", "") or "")).name
-                        if made:
-                            tools.setdefault("_by_path", set()).add(block.get("id"))  # its pixels come back too; the file is the better thing to show
-                elif kind == "tool_result" and tools is not None:
-                    agent = (entry.get("toolUseResult") or {}).get("agentId") if isinstance(entry.get("toolUseResult"), dict) else None
-                    if agent and block.get("tool_use_id") in by_tool:
-                        by_agent[str(agent)] = by_tool[block["tool_use_id"]]
-                    if block.get("is_error"):
-                        tools["errors"] += 1
-                        for step in tools["steps"]:
-                            if step["id"] == block.get("tool_use_id"):
-                                step["k"] = "!"
-                    elif isinstance(block.get("content"), list) and block.get("tool_use_id") not in tools.get("_by_path", ()):
-                        for inner, part in enumerate(block["content"]):  # a screenshot a tool took, which Claude looked at
-                            facts = _base64_image(part.get("source")) if isinstance(part, dict) and part.get("type") == "image" else None
-                            if facts is not None:
-                                name = read_names.get(block.get("tool_use_id")) or "Screenshot"
-                                tools.setdefault("media", []).append({"kind": "image", "blob": f"{number}.{index}.{inner}", "name": name, **facts})
-            if you is not None and you.get("media") and any(m.get("blob") for m in you["media"]):
-                you["text"] = IMAGE_MARK.sub("", you["text"]).strip()
-        for path in subagent_files:  # what a subagent saw or made shows under the step that started it
-            by = path.stem[len("agent-"):]
-            try:
-                use = json.loads(path.with_suffix(".meta.json").read_text()).get("toolUseId")
-            except (OSError, ValueError, AttributeError):
-                use = None
-            home = by_tool.get(use) or by_agent.get(by)
-            if home is not None:
-                found = media.of_subagent(path, by)
-                if found:
-                    home.setdefault("media", []).extend(found)
-    # A file is shown once in each exchange (from what you said to what you say next): where Claude's words name it, or
-    # else under the first run of steps that made, read or sent it. So a picture made, read and then named shows once.
-    def once(group):
-        shown = set()
-        for one in group:
-            kept = []
-            for m in one.get("media", []):
-                key = m.get("path") or m.get("url") or m.get("blob")
-                if key not in shown:
-                    shown.add(key)
-                    kept.append(m)
-            if kept:
-                one["media"] = kept[-24:]
-            else:
-                one.pop("media", None)
-
-    exchange = []
-    for item in items + [{"kind": "you"}]:
-        if item["kind"] == "you":
-            once(sorted(exchange, key=lambda i: i["kind"] != "claude"))  # stable: Claude's words first, then the steps, each in order
-            once([item])
-            exchange = []
-        else:
-            exchange.append(item)
-    for item in items:
-        for step in item.get("steps", []):
-            step.pop("id", None)
-        item.pop("_by_path", None)
-    if stamp and transcript is not None:
-        _record_cache[sid] = (stamp, items)
+        with _record_lock:
+            reader = _record_cache.get(sid)
+            if not isinstance(reader, _RecordRead) or not reader.fits(transcript, meta) or not reader.grow():
+                reader = _record_cache[sid] = _RecordRead(transcript, meta)
+                reader.grow()
+            items = reader.items_now(subagent_files)
     closed = meta.get("closed") or {}
-    return {"title": meta["title"], "note": closed.get("note", ""), "closedAt": closed.get("at"), "closeResult": close_result(closed) if closed else None, "created": meta.get("created"),
-            "folder": (meta.get("folder") or meta.get("repo") or "").replace(str(HOME), "~", 1), "kept": (RECORDS / sid / "transcript.jsonl").exists(),
-            "running": still_running(meta.get("folder") or meta.get("repo") or "") if f"hub-{sid}" not in tmux_sessions() and meta.get("project") != HUB_PROJECT else [],  # every server runs somewhere under home
-            "items": items[-count:], "earlier": max(0, len(items) - count), "sign": sign}
+    window = items[-count:]
+    out = {"title": meta["title"], "note": closed.get("note", ""), "closedAt": closed.get("at"), "closeResult": close_result(closed) if closed else None, "created": meta.get("created"),
+           "folder": (meta.get("folder") or meta.get("repo") or "").replace(str(HOME), "~", 1), "kept": (RECORDS / sid / "transcript.jsonl").exists(),
+           "running": still_running(meta.get("folder") or meta.get("repo") or "") if f"hub-{sid}" not in tmux_sessions() and meta.get("project") != HUB_PROJECT else [],  # every server runs somewhere under home
+           "items": window, "earlier": max(0, len(items) - count), "sign": sign}
+    if sign:
+        changed = _delta(sid, sign, have if delta == "1" else "", window)
+        if changed is not None:
+            out.update({"delta": True, "after": changed[0], "first": window[0]["id"], "items": changed[1]})
+    return out
 
 
 def _seconds(stamp: str) -> float:
