@@ -1322,12 +1322,131 @@ def _step(target: str, dialog: dict, step: int) -> dict:
     raise Refused("That question didn't open. Move to it in the terminal.")
 
 
+BATCH_WAIT = 2.0  # how long one answer of several may take to move Claude Code on before the next is typed
+
+
+def _changed_from(target: str, before: str):
+    """The screen after an answer, once it is another step than `before` (a sign), or as it is when it stays put."""
+    end = time.monotonic() + BATCH_WAIT
+    dialog = _now(target)
+    while dialog and sign_of(dialog) == before and time.monotonic() < end:
+        time.sleep(SETTLE)
+        dialog = _now(target)
+    return dialog
+
+
+def _one_of_several(target: str, sid: str, dialog: dict, item: dict) -> dict:
+    """One answer of a batch, typed into its question once that question is on screen: `picks` (with `text`) for a
+    multiple choice, then its Next; `choice` (with `text` for a row that takes words); or `text` alone, which goes into
+    the question's own row for words ("Type something")."""
+    picks, choice, text = item.get("picks"), item.get("choice"), item.get("text")
+    if text is not None and (not isinstance(text, str) or len(text) > 20000):
+        raise Refused("Write a reply first.")
+    words = " ".join(text.split()) if isinstance(text, str) else None
+    if picks is not None:
+        if not dialog.get("multi"):
+            raise Refused("This choice takes one answer.")
+        if not isinstance(picks, list) or not all(isinstance(p, int) and not isinstance(p, bool) for p in picks):
+            raise Refused("Say which options to tick.")
+        dialog = _set_picks(target, sid, dialog, set(picks), words)
+        if not dialog.get("next"):
+            raise Refused("There is no Next on screen.")
+        _goto(target, dialog["next"]["row"])
+        _keys(target, "Enter")
+        return dialog
+    if choice is None:
+        if not words:
+            raise Refused("Write a reply first.")
+        option = _row_of(dialog, dialog["text_option"]) if dialog.get("text_option") else None
+        if not option or option.get("text") != "type":
+            raise Refused("That question takes no words of your own.")
+        _write_into(target, sid, option, words)
+        _keys(target, "Enter")
+        return dialog
+    if not isinstance(choice, int) or isinstance(choice, bool) or not 1 <= choice <= 99:
+        raise Refused("Choose one of the numbered options.")
+    option = _row_of(dialog, choice)
+    if not option or option.get("apart"):
+        raise Refused("That isn't one of the options on screen.")
+    if words:
+        if not option.get("text"):
+            raise Refused("That option takes no words. Choose it without them.")
+        _write_into(target, sid, option, words)
+        _keys(target, "Enter")
+    else:
+        if option.get("text") == "type" and not option.get("value"):
+            raise Refused("Write what to send for that option first.")
+        _choose(target, dialog, option)
+    return dialog
+
+
+def answer_batch(target: str, sid: str, dialog: dict, body: dict) -> dict:
+    """Every answer to a question of several, sent at once from one panel: `answers` is a list of {step, label?, choice
+    | text | picks}, typed in the order given, each once its question is open; `submit` then presses the review's
+    Submit. `steps` is the tab row the person saw: another row on screen is another batch, and nothing is typed.
+    A refusal part way says how many went in (`answered`), so the phone can say so and show the terminal's state."""
+    answers, steps = body.get("answers"), [s for s in dialog.get("steps") or [] if not s.get("submit")]
+    if dialog.get("kind") not in ("question", "review") or len(steps) < 2:
+        raise Refused("This isn't a question of several. Answer it on its own.")
+    if not isinstance(answers, list) or not answers or len(answers) > len(steps) or not all(isinstance(a, dict) for a in answers):
+        raise Refused("Say which answers to send.")
+    labels = [s["label"] for s in steps]
+    if "steps" in body and body["steps"] != labels:
+        raise Refused(MOVED_ON, moved=True)
+    seen_steps = set()
+    for item in answers:
+        step = item.get("step")
+        if not isinstance(step, int) or isinstance(step, bool) or not 0 <= step < len(steps) or step in seen_steps:
+            raise Refused("Say which question each answer is for.")
+        if "label" in item and item["label"] != labels[step]:
+            raise Refused(MOVED_ON, moved=True)
+        if not any(key in item for key in ("choice", "text", "picks")):
+            raise Refused("Say which answers to send.")
+        seen_steps.add(step)
+    done = 0
+    try:
+        for item in answers:
+            dialog = _now(target)
+            if not dialog or dialog.get("kind") not in ("question", "review"):
+                raise Refused(GONE_CHOICE, gone=True)
+            if [s["label"] for s in dialog.get("steps") or [] if not s.get("submit")] != labels:
+                raise Refused(MOVED_ON, moved=True)
+            dialog = _step(target, dialog, item["step"])
+            if dialog.get("kind") != "question":
+                raise Refused("That question didn't open. Move to it in the terminal.")
+            before = sign_of(dialog)
+            _one_of_several(target, sid, dialog, item)
+            done += 1
+            _changed_from(target, before)
+        if body.get("submit"):
+            dialog = _now(target)
+            end = time.monotonic() + BATCH_WAIT
+            while dialog and dialog.get("kind") != "review" and time.monotonic() < end:
+                time.sleep(SETTLE)
+                dialog = _now(target)
+            if dialog and dialog.get("kind") != "review":
+                at = next((i for i, s in enumerate(dialog.get("steps") or []) if s.get("submit")), None)
+                if at is not None:
+                    dialog = _step(target, dialog, at)
+            submit = next((o for o in (dialog or {}).get("options") or [] if o["label"].startswith("Submit")), None)
+            if not dialog or dialog.get("kind") != "review" or not submit:
+                raise Refused("The answers went in, but Submit isn't on screen. Submit them in the terminal.")
+            if not all(s.get("done") for s in dialog.get("steps") or [] if not s.get("submit")):
+                raise Refused("Not every question has an answer yet, so nothing was submitted.")
+            _choose(target, dialog, submit)
+    except Refused as error:
+        error.more.setdefault("answered", done)
+        raise
+    return {"ok": True, "sent": done, "submitted": bool(body.get("submit"))}
+
+
 def answer(sid: str, body: dict):
     """Answers what Claude is showing, or sends a reply.
 
     On a choice: `choice` picks a numbered option, with `text` for one that takes words (typed into its row, or added
     with Tab); `picks` sets a multiple choice's ticks and its typed row, `next` then moves on; `step` opens another of
-    several questions; `row` picks an unnumbered row. Without a choice on screen, `text` goes in as one paste and Enter,
+    several questions; `row` picks an unnumbered row; `answers` sends every answer to a question of several at once
+    (answer_batch). Without a choice on screen, `text` goes in as one paste and Enter,
     the way Close sends its prompt."""
     import hub_data as hub
     meta, target = hub.live_claude(sid)
@@ -1337,11 +1456,15 @@ def answer(sid: str, body: dict):
         raise Refused("Write a reply first.")
     if isinstance(text, str) and len(text) > 20000:
         raise Refused("That reply is too long to send from here.")
-    asked = any(key in body for key in ("choice", "picks", "step", "row", "next"))
+    asked = any(key in body for key in ("choice", "picks", "step", "row", "next", "answers"))
     dialog = _now(target) if asked or text is not None else None
     # `seen` is the sign of the question the person was looking at ("" for none): another one now on screen is never answered.
     if "seen" in body and sign_of(dialog) != body["seen"]:
         raise Refused(MOVED_ON, moved=True)
+    if "answers" in body:
+        if not dialog:
+            raise Refused(GONE_CHOICE, gone=True)
+        return answer_batch(target, sid, dialog, body)
     if asked and dialog:
         if "step" in body:
             step = body["step"]

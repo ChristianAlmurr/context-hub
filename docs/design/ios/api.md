@@ -241,7 +241,7 @@ at that address".
 {"hub": "context-hub", "api": [1], "name": "Mac mini",
  "version": {"commit": "3d1da8c", "date": "2026-12-19"}, "build": "a1b2c3d4e5f6",
  "origin": "https://mac-mini.tail4d2a.ts.net",
- "features": {"orch": true, "roles": true, "prs": true, "advise": true, "templates": false, "learn": true, "catcher": true},
+ "features": {"orch": true, "roles": true, "prs": true, "advise": true, "templates": false, "learn": true, "catcher": true, "batch": true},
  "push": {"ready": true, "topic": "com.christianalmurr.contexthub"},
  "device": {"id": "3fa1c0d2e4b5a697", "name": "iPhone"}}
 ```
@@ -278,7 +278,7 @@ hub's own words from the row, never dropped.
 |---|---|---|
 | `GET sessions/<id>/record?n=60&have=<sign>` | `hub.session_record` | `{title, note, closedAt, closeResult, created, folder, kept, running[] (H1: a list, the servers still running), items[], earlier, sign}` or `{same: true, sign}`. Item: `{kind: you|claude|tools|ask, text, at, media?[]}`; tools: `{steps[{k, what}], count, errors}`. (H3, built) every item `id` (`<line>.<block>` of the entry it starts at: the same on every read and kept as the transcript grows), every step `n` (its place in its run, from 1), Edit/Write/MultiEdit/NotebookEdit steps `path` (the file as the tool was given it) |
 | `GET sessions/<id>/peek` | `hub_status.peek` | `{id, title, state, orb, activity, turn, error, asking, text, at, live, typed, menu, options[], dialog}`; dialog `{kind, question, detail?, multi, options[{n, label, description?, checked?, text?, value?, row?, apart?}], steps?[], step?, next?, rows?[], review?[], warning?, sign}` |
-| `POST sessions/<id>/answer` | `hub_status.answer` | `{choice}` · `{choice, text}` · `{picks[], text?, next?}` · `{step}` · `{row}` · `{text}`, each with `seen: <dialog.sign>` (`""` when answering no dialog) → `{ok, sent?}` |
+| `POST sessions/<id>/answer` | `hub_status.answer` | `{choice}` · `{choice, text}` · `{picks[], text?, next?}` · `{step}` · `{row}` · `{text}`, each with `seen: <dialog.sign>` (`""` when answering no dialog) → `{ok, sent?}`. A question of several, all at once (`features.batch`): `{answers: [{step, label?, choice \| text \| picks[] (+text)}], steps: [labels], submit?, seen}`, typed in order, each once its question is open, then the review's Submit → `{ok, sent: n, submitted}`; a refusal part way carries `answered: n` |
 | `POST sessions/<id>/key` | `hub_status.press` | `{key: esc|enter|up|down|left|right|tab|btab|space|ctrl-c}`: a menu Claude shows, answered with its keys (the hub's phone path) |
 | `POST sessions/<id>/stop` · `/clear` · `/resume` · `/dismiss` · `/delete` | `hub.stop_session`, `hub_status.clear`, `hub.resume_session`, `hub.dismiss_session`, `hub.delete_session` | `{}` |
 | `GET sessions/<id>/closing` · `POST /close` | `hub.close_check`, `hub.close_session` | the close sheet's choices |
