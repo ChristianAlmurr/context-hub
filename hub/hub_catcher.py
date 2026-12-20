@@ -440,9 +440,12 @@ def apply_ready(folder: Path, manifest: dict, by: str):
     """Apply each open proposal whose every unticked item has been decided no, with at least one tick: the same as the
     person pressing Apply. Anything still waiting on the person in it holds it back, because applying would count
     that item as a no. A proposal whose every item was decided no, with nothing ticked, is dismissed: there is nothing
-    to apply, and an open proposal keeps the next dream from starting."""
+    to apply, and an open proposal keeps the next dream from starting. A store's open proposal counts even when the
+    manifest holds no item of it: everything in it was ticked before the run and never applied, or it proposes nothing."""
     rows = results(folder)
-    for proposal in {(i["store"], i["proposal"]) for i in manifest["items"] if i["kind"] == "proposal"}:
+    listed = {(i["store"], i["proposal"]) for i in manifest["items"] if i["kind"] == "proposal"}
+    listed |= {(s["name"], s["proposal"]) for s in manifest.get("stores", []) if s.get("proposal")}
+    for proposal in sorted(listed):
         key = f"apply:{proposal[0]}:{proposal[1]}"
         if key in rows:
             continue
