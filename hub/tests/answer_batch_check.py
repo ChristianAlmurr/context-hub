@@ -199,8 +199,48 @@ try:
     hub_status._now = lambda target: one
     out, error = send({"answers": [{"step": 0, "choice": 1}], "seen": hub_status.sign_of(one)})
     check("one question alone is answered as today, not as a batch", error is not None and "several" in str(error) and not claude.keys, error)
+
+    # ── one answer at a time per session: a second while keys go in is refused, never typed between them ──
+    import threading
+    hub_status._now = lambda target: claude.dialog()
+    seen = fresh()
+    entered, release, results = threading.Event(), threading.Event(), {}
+    slow_now = hub_status._now
+
+    def held(target):
+        entered.set()
+        release.wait(5)
+        return slow_now(target)
+    hub_status._now = held
+    first = threading.Thread(target=lambda: results.setdefault("first", send({"answers": EVERY, "steps": LABELS, "submit": True, "seen": seen})))
+    first.start()
+    entered.wait(5)
+    hub_status._now = slow_now
+    out, error = send({"choice": 1, "seen": seen})
+    release.set()
+    first.join(10)
+    check("a second answer while a batch goes in is refused as busy, and types nothing", error is not None and error.more.get("busy") and str(error) == hub_status.BUSY, error)
+    check("and the batch it waited on went in whole", results.get("first", (None, None))[1] is None and claude.submitted and claude.answers[0] == "Blue", results)
+    seen = fresh()
+    out, error = send({"choice": 1, "seen": seen})
+    check("once it is done, the session takes answers again", error is None and claude.answers == {0: "Red"}, error)
 finally:
     hub_data.live_claude, hub_status._now, hub_status._keys, hub_status._type, time.sleep, hub_status.BATCH_WAIT = kept
+
+# ── words go into a paste with no control characters: no escape sequence can end the paste and press keys ──
+pasted, kept_tmux = [], hub_data.tmux
+try:
+    hub_data.tmux = lambda *args, **kw: pasted.append(args)
+    for label, sent, want in (("an escape sequence is taken out", "Blue\x1b[31m please", "Blue[31m please"),
+                              ("the paste's own end can't close it early", "Teal\x1b[201~\rq", "Teal[201~ q"),
+                              ("a new line becomes a space", "two\nlines", "two lines"),
+                              ("ordinary Unicode stays", "Café — naïve 日本 ✔", "Café — naïve 日本 ✔")):
+        pasted.clear()
+        hub_status._type("t", sent, "s")
+        buffer = next((a[-1] for a in pasted if a and a[0] == "set-buffer"), None)
+        check(label, buffer == want, buffer)
+finally:
+    hub_data.tmux = kept_tmux
 
 try:
     import hub_app

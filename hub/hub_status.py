@@ -1203,10 +1203,20 @@ def _keys(target: str, *keys):
         time.sleep(KEY_GAP)
 
 
+WHITE_CONTROLS = re.compile(r"[\t\n\r\x0b\x0c\x85]")
+CONTROLS = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+
+
+def plain_words(text: str) -> str:
+    """Words as they may go into a paste: a new line or a tab is a space, and every other control character goes, so
+    no escape sequence (the paste's own end, \x1b[201~, above all) can turn the rest of the words into keys."""
+    return CONTROLS.sub("", WHITE_CONTROLS.sub(" ", text))
+
+
 def _type(target: str, text: str, sid: str):
     """Words into the row the cursor is on, as one bracketed paste: typed keys would be read as choices."""
     import hub_data as hub
-    hub.tmux("set-buffer", "-b", f"hub-answer-{sid}", text)
+    hub.tmux("set-buffer", "-b", f"hub-answer-{sid}", plain_words(text))
     hub.tmux("paste-buffer", "-p", "-d", "-b", f"hub-answer-{sid}", "-t", target)
 
 
@@ -1440,7 +1450,24 @@ def answer_batch(target: str, sid: str, dialog: dict, body: dict) -> dict:
     return {"ok": True, "sent": done, "submitted": bool(body.get("submit"))}
 
 
+_answering, _answering_lock = {}, threading.Lock()  # session id -> the lock held while an answer goes in
+BUSY = "Answers are going in on the Mac. Try again in a moment."
+
+
 def answer(sid: str, body: dict):
+    """One answer at a time per session: a second one while keys are going in (a batch takes seconds) is refused with
+    `busy`, never typed between them."""
+    with _answering_lock:
+        lock = _answering.setdefault(sid, threading.Lock())
+    if not lock.acquire(blocking=False):
+        raise Refused(BUSY, busy=True)
+    try:
+        return _answer(sid, body)
+    finally:
+        lock.release()
+
+
+def _answer(sid: str, body: dict):
     """Answers what Claude is showing, or sends a reply.
 
     On a choice: `choice` picks a numbered option, with `text` for one that takes words (typed into its row, or added
