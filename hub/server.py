@@ -64,9 +64,14 @@ _state_cache = (0.0, None)
 _writes = 0  # every write counts up, so a state read across one is never cached
 
 
-async def respond(writer, status, body=b"", kind="application/json", extra=""):
+async def respond(writer, status, body=b"", kind="application/json", extra="", headers=None):
+    """`headers`, the request's, when the answer may go gzipped: an API answer over 1 KB to a caller that takes gzip
+    (a chat's record of 60 turns is 15 to 25 KB, a quarter of that packed; the iPhone app's URLSession takes it)."""
     if isinstance(body, (dict, list)):
         body = json.dumps(body).encode()
+    if headers and len(body) > 1024 and "gzip" in headers.get("accept-encoding", ""):
+        body = await asyncio.get_event_loop().run_in_executor(None, gzip.compress, body, 6) if len(body) > 65536 else gzip.compress(body, 6)
+        extra += "Content-Encoding: gzip\r\nVary: Accept-Encoding\r\n"
     writer.write((f"HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {len(body)}\r\nConnection: close\r\n{extra}{SECURITY}\r\n").encode() + body)
     await writer.drain()
 
@@ -298,7 +303,7 @@ def route(method, parts, query, body):
             if parts[3] == "crew":
                 return hub.session_crew(parts[2])
             if parts[3] == "record":
-                return hub.session_record(parts[2], one("n"), one("have"))
+                return hub.session_record(parts[2], one("n"), one("have"), one("delta"))
             if parts[3] == "closing":
                 return hub.close_check(parts[2])
             if parts[3] == "deleting":
@@ -721,7 +726,7 @@ async def handle(reader, writer):
             return await respond(writer, refused.status, {"error": str(refused), **refused.more}, extra=renew)
         if result is None:
             return await respond(writer, "404 Not Found", {"error": "Not found"})
-        await respond(writer, "200 OK", result, extra=renew)
+        await respond(writer, "200 OK", result, extra=renew, headers=headers)
     except (asyncio.TimeoutError, asyncio.IncompleteReadError, ConnectionError, asyncio.LimitOverrunError):
         pass
     except Exception as error:  # keep the details in the log, not the browser

@@ -342,6 +342,12 @@ Media: `GET sessions/<id>/thumb`, `/file`, `/blob`, `/info`, `POST sessions/<id>
 - The record: newest `n` items (20 to 1500), `earlier` counts the rest. The chat asks `n=60`, and 60 more each time
   "Show earlier" is pressed. The `sign` covers `n`, so a new `n` is a new sign. `have` makes an unchanged chat cost
   `{same: true}`.
+- `delta=1` with `have` (feat/chat-fast): a changed chat answers only what changed since the answer signed `have`,
+  when the hub still holds that one (its last six per session): `{…, delta: true, after: <id>, first: <id>, items[]}`.
+  Keep your items up to and including `after`, add `items`, then drop items before `first`; the result is the newest
+  `n`. A hub that can't say (it restarted, the change starts at the first item) sends the whole answer, without
+  `delta`, as a hub without this does. The hub reads a transcript once and then only what was added to it.
+- An API answer over 1 KB goes gzipped to a caller that sends `Accept-Encoding: gzip` (URLSession does).
 - Bounded by the hub: memory search 80 hits, a file's history 30 changes, access attempts 50, a tool run 60 steps,
   media 24 per item, asking 200 characters, a reply 20,000 characters. Everything else is small and unpaginated.
 - JSON bodies at most 1 MB (`MAX_BODY`); uploads 40 MB (`MAX_UPLOAD`); a file response 64 MB, more by Range.
