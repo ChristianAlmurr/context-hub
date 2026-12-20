@@ -195,6 +195,50 @@ try:
         f.write((json.dumps(said("assistant", 0, text("Tail two."))) + "\n").encode())
     check("without delta=1, the whole window, as an older app expects", "delta" not in hub.session_record(sid, "20", small["sign"]))
 
+    # ── the answer is its own: changing it changes nothing the hub keeps ──
+    answer = hub.session_record(sid, "20")
+    tools = next(i for i in reversed(answer["items"]) if i["kind"] == "tools")
+    tools["steps"].append({"n": 999, "k": "m", "what": "tampered"})
+    tools.setdefault("media", []).append({"kind": "link", "url": "https://example.com"})
+    again = next(i for i in reversed(hub.session_record(sid, "20")["items"]) if i["kind"] == "tools")
+    check("an answer shares no lists with the reader: changing it after it went changes nothing kept", "tampered" not in json.dumps(again) and "example.com" not in json.dumps(again), again)
+
+    # ── other sessions: each its own lock, at most RECORD_READERS kept, idle ones and closed ones dropped ──
+    import threading
+    others = []
+    for k in range(3):
+        other = os.urandom(4).hex()
+        others.append(other)
+        (hub.META / f"{other}.json").write_text(json.dumps({**meta, "id": other, "title": f"Other {k}"}))
+        (hub.RECORDS / other).mkdir(parents=True, exist_ok=True)
+        (hub.RECORDS / other / "transcript.jsonl").write_text(json.dumps(said("user", 5, text(f"Hello {k}"))) + "\n")
+    held = hub._record_cache[sid].lock
+    held.acquire()  # as a first read of a 200 MB transcript holds it for seconds
+    done = []
+    worker = threading.Thread(target=lambda: done.append(hub.session_record(others[0], "20")))
+    worker.start()
+    worker.join(5)
+    held.release()
+    check("one session's long read doesn't hold up another session's chat", bool(done) and done[0]["items"][0]["text"] == "Hello 0", done)
+    was = hub.RECORD_READERS
+    hub.RECORD_READERS = 3
+    try:
+        for other in others:
+            hub.session_record(other, "20")
+        check("past RECORD_READERS, the least recently read session's reader goes", sid not in hub._record_cache and list(hub._record_cache) == others, list(hub._record_cache))
+        check("and the answers kept for its deltas with it", sid not in hub._record_windows, list(hub._record_windows))
+        hub._record_cache[others[0]].used -= hub.RECORD_IDLE + 1
+        hub.session_record(others[1], "20")
+        check("a reader unused for over 30 minutes goes", others[0] not in hub._record_cache, list(hub._record_cache))
+        hub.dismiss_session(others[2])
+        check("a session dismissed takes its reader and delta answers with it", others[2] not in hub._record_cache and others[2] not in hub._record_windows)
+        check("a session read again after it was dropped is read from the start, the same", hub.session_record(sid, "1500")["items"] == fresh())
+    finally:
+        hub.RECORD_READERS = was
+        for other in others:
+            shutil.rmtree(hub.RECORDS / other, ignore_errors=True)
+            (hub.META / f"{other}.json").unlink(missing_ok=True)
+
     # ── gzip for an API answer to a caller that takes it ──
     import server
 

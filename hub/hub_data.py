@@ -1,6 +1,6 @@
 """Everything Context Hub knows, read from the files and tools that already hold it. What it knows of the agent memory
 kit comes through hub_kit.py and from nowhere else."""
-import base64, hashlib, json, os, re, secrets, shlex, shutil, struct, subprocess, threading, time
+import base64, collections, copy, hashlib, json, os, re, secrets, shlex, shutil, struct, subprocess, threading, time
 from datetime import datetime
 from urllib.parse import unquote
 from pathlib import Path
@@ -1797,6 +1797,7 @@ def dismiss_session(sid: str):
     shutil.rmtree(RECORDS / sid, ignore_errors=True)
     agents.forget(sid)
     status.forget(sid)
+    forget_record(sid)
     return {"ok": True}
 
 
@@ -1955,6 +1956,7 @@ def delete_session(sid: str):
     (EVENTS / f"{sid}.json").unlink(missing_ok=True)
     agents.forget(sid)
     status.forget(sid)
+    forget_record(sid)
     # A poll that had already read the session may have copied its transcript again, or a hook written once more.
     shutil.rmtree(RECORDS / sid, ignore_errors=True)
     (EVENTS / f"{sid}.json").unlink(missing_ok=True)
@@ -2268,6 +2270,7 @@ def paste_prompt(target: str, text: str, buffer: str):
 
 def close_session(sid: str, body: dict):
     meta = session_meta(sid)
+    forget_record(sid)  # its chat is read from the kept copy from now on
     if meta.get("closed"):
         return {"ok": True}
     if meta.get("closing"):
@@ -2393,7 +2396,8 @@ def _text_of(content) -> str:
     return PASTED.sub("", "\n".join(str(b.get("text", "")) for b in content or [] if isinstance(b, dict) and b.get("type") == "text")).strip()
 
 
-_record_cache = {}  # sid -> _RecordRead: each transcript read once, then as it grows
+_record_cache = collections.OrderedDict()  # sid -> _RecordRead, newest use last: each transcript read once, then as it grows
+RECORD_READERS, RECORD_IDLE = 10, 1800  # at most 10 sessions' readers kept, none unused for over 30 minutes
 EDITS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}  # the steps that change one file, named in the record's step as its `path`
 IMAGE_MARK = re.compile(r"\s*\[Image #\d+\]")  # how Claude Code marks a pasted picture in the words; the picture itself is shown
 
@@ -2463,6 +2467,12 @@ class _RecordRead:
     TAIL = 64  # bytes before the offset that must still be there, else the file was rewritten
 
     def __init__(self, path: Path, meta: dict):
+        self.lock = threading.Lock()  # this session's reads only: another chat's first read never waits on it
+        self.used = time.monotonic()
+        self.reset(path, meta)
+
+    def reset(self, path: Path, meta: dict):
+        """Back to nothing read, for a file that isn't the one read so far."""
         self.path, self.folder = str(path), meta.get("folder") or meta.get("repo")
         self.offset, self.number, self.tail, self.ident, self.open_tail = 0, 0, b"", None, False
         self.items, self.tools, self.hiding = [], None, False
@@ -2793,6 +2803,8 @@ def _delta(sid: str, sign: str, have: str, window: list):
     id `after`, then add `items`. None when the hub no longer has that answer or the change starts at its first item."""
     marks = [(item.get("id"), _digest(item)) for item in window]
     with _record_lock:
+        if sid not in _record_cache:
+            return None  # forgotten (closed, deleted, evicted) while this was read
         kept = _record_windows.setdefault(sid, [])
         before = next((m for s, m in kept if s == have), None) if have else None
         kept[:] = [(s, m) for s, m in kept if s != sign][-5:] + [(sign, marks)]
@@ -2809,7 +2821,33 @@ def _delta(sid: str, sign: str, have: str, window: list):
     return marks[j - 1][0], window[j:]
 
 
-_record_lock = threading.Lock()
+_record_lock = threading.Lock()  # the two tables above only; each reader has its own lock for its reads
+
+
+def forget_record(sid: str):
+    """A session closed, deleted or dismissed: its reader and the answers kept for its deltas go."""
+    with _record_lock:
+        _record_cache.pop(sid, None)
+        _record_windows.pop(sid, None)
+
+
+def _reader_of(sid: str, transcript: Path, meta: dict):
+    """The session's reader, made when there is none or it reads another file. Readers unused for RECORD_IDLE go,
+    and the least recently used past RECORD_READERS: each holds every item of a transcript that may be 200 MB."""
+    now = time.monotonic()
+    with _record_lock:
+        for key in [k for k, r in _record_cache.items() if now - getattr(r, "used", now) > RECORD_IDLE and k != sid]:
+            del _record_cache[key]
+        reader = _record_cache.get(sid)
+        if not isinstance(reader, _RecordRead) or not reader.fits(transcript, meta):
+            reader = _record_cache[sid] = _RecordRead(transcript, meta)
+        reader.used = now
+        _record_cache.move_to_end(sid)
+        while len(_record_cache) > RECORD_READERS:
+            _record_cache.popitem(last=False)
+        for key in [k for k in _record_windows if k not in _record_cache]:
+            del _record_windows[key]
+        return reader
 
 
 def session_record(sid: str, count: str = "", have: str = "", delta: str = "") -> dict:
@@ -2834,20 +2872,21 @@ def session_record(sid: str, count: str = "", have: str = "", delta: str = "") -
     sign = hashlib.sha1(repr((stamp, count, meta.get("closed"), meta.get("title"))).encode()).hexdigest()[:16] if stamp else ""
     if sign and have == sign:
         return {"same": True, "sign": sign}
-    items = []
+    window, total = [], 0
     if transcript is not None:
-        with _record_lock:
-            reader = _record_cache.get(sid)
-            if not isinstance(reader, _RecordRead) or not reader.fits(transcript, meta) or not reader.grow():
-                reader = _record_cache[sid] = _RecordRead(transcript, meta)
+        reader = _reader_of(sid, transcript, meta)
+        with reader.lock:
+            if not reader.grow():
+                reader.reset(transcript, meta)
                 reader.grow()
             items = reader.items_now(subagent_files, count)
+            # What is sent is its own: nothing in it is shared with the reader, which another poll may grow meanwhile.
+            window, total = copy.deepcopy(items[-count:]), len(items)
     closed = meta.get("closed") or {}
-    window = items[-count:]
     out = {"title": meta["title"], "note": closed.get("note", ""), "closedAt": closed.get("at"), "closeResult": close_result(closed) if closed else None, "created": meta.get("created"),
            "folder": (meta.get("folder") or meta.get("repo") or "").replace(str(HOME), "~", 1), "kept": (RECORDS / sid / "transcript.jsonl").exists(),
            "running": still_running(meta.get("folder") or meta.get("repo") or "") if f"hub-{sid}" not in tmux_sessions() and meta.get("project") != HUB_PROJECT else [],  # every server runs somewhere under home
-           "items": window, "earlier": max(0, len(items) - count), "sign": sign}
+           "items": window, "earlier": max(0, total - count), "sign": sign}
     if sign:
         changed = _delta(sid, sign, have if delta == "1" else "", window)
         if changed is not None:
