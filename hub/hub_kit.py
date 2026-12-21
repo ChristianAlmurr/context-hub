@@ -576,6 +576,13 @@ def lock_people_files(store: Path):
             subprocess.run(["chflags", "uchg", str(path)], capture_output=True)
 
 
+def for_repo_env(store: Path) -> dict:
+    """The environment of a kit script run from the kit's own copy for the repository it is started in. Without the name
+    of that copy the script takes the kit's folder for the repository: approved Steering went into the kit's own
+    dream.md, in the hub's checkout, and not into the project's (2026-12-12 and 2026-12-20)."""
+    return {**kit_env(store), "AGENT_MEMORY_FROM_KIT": str(KIT)}
+
+
 def yours_pass(store: Path, repo: str) -> str:
     """The kit's own pass over the ticked ORG.md and Steering items (dream_apply.py --yours), run by the hub as the
     person's delegate: the lock lifted, the pass given a terminal of its own and its "yes", and the lock set again
@@ -585,7 +592,7 @@ def yours_pass(store: Path, repo: str) -> str:
             subprocess.run(["chflags", "nouchg", str(path)], capture_output=True)
     leader, follower = os.openpty()
     try:
-        process = subprocess.Popen(["python3", str(KIT / "scripts" / "dream_apply.py"), "--yours"], cwd=repo, env=kit_env(store), stdin=follower,
+        process = subprocess.Popen(["python3", str(KIT / "scripts" / "dream_apply.py"), "--yours"], cwd=repo, env=for_repo_env(store), stdin=follower,
                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         os.close(follower)
         follower = None

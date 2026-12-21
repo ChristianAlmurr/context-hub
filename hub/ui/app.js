@@ -8894,7 +8894,7 @@ function pageCatcher() {
     say(result.ids.length ? "The Dream Catcher is running" : "Nothing waited, so no session was started");
   });
   const setAuto = guard(async (on) => {
-    if (on && !(await confirmStep({ title: "Let the Dream Catcher act for you?", body: "It works the queue to the end in your name: it puts needs right on branches of their own, writes memory, ticks and applies proposals, changes ORG.md and Steering, empties the inbox and starts the fixer. Everything it does is logged as the Dream Catcher's, in each project's changelog. Only what needs you (a credential, a login, a payment) waits here.", yes: "Let it act", no: "Only recommend" }))) return;
+    if (on && !(await confirmStep({ title: "Let the Dream Catcher act for you?", body: "It starts by itself when something new waits, works the queue to the end in your name and closes the sessions it opened: it puts needs right on branches of their own, writes memory, ticks and applies proposals, changes ORG.md and Steering, empties the inbox and starts the fixer. Everything it does is logged as the Dream Catcher's, in each project's changelog. Only what needs you (a credential, a login, a payment) waits here.", yes: "Let it act", no: "Only recommend" }))) return;
     await api("/api/catcher/auto", { auto: on });
     await tick();
     await load();
@@ -9945,7 +9945,7 @@ function pageSettings() {
     }
     if (item.kind === "switch") {
       const flip = async () => {
-        if (name === "dream_catcher_auto" && !now && !(await confirmStep({ title: "Let the Dream Catcher act for you?", body: "It works the queue to the end in your name: fixes on branches of their own, memory, proposals, ORG.md and Steering, the inbox and the fixer. Everything it does is logged as the Dream Catcher's. Only what needs you (a credential, a login, a payment) waits for you.", yes: "Let it act", no: "Only recommend" }))) return;
+        if (name === "dream_catcher_auto" && !now && !(await confirmStep({ title: "Let the Dream Catcher act for you?", body: "It starts by itself when something new waits, works the queue to the end in your name and closes the sessions it opened: fixes on branches of their own, memory, proposals, ORG.md and Steering, the inbox and the fixer. Everything it does is logged as the Dream Catcher's. Only what needs you (a credential, a login, a payment) waits for you.", yes: "Let it act", no: "Only recommend" }))) return;
         await save({ [name]: !now });
         if (name === "dream_catcher_auto") tick();
       };

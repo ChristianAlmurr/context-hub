@@ -210,6 +210,7 @@ TOP = {
     "dream_catcher_store": ("a project name", lambda v: isinstance(v, str) and re.match(r"^[a-z0-9][a-z0-9-]{0,40}$", v) is not None),
     "dream_catcher_stores": ("a list of project names", lambda v: isinstance(v, list) and all(isinstance(x, str) for x in v)),
     "dream_catcher_auto": ("true or false", lambda v: isinstance(v, bool)),
+    "dream_catcher_start": ("true or false", lambda v: isinstance(v, bool)),
     "dream_catcher_model": ("one of " + ", ".join(BUILT_IN_MODELS), lambda v: v in BUILT_IN_MODELS),
     KEY: ("an object of settings", lambda v: isinstance(v, dict)),
     "apns": ("an object: team, key_id, key (or sign), topic", lambda v: isinstance(v, dict)),  # push to the iPhone app (hub_apns.py)

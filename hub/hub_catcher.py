@@ -26,6 +26,9 @@ A run is a folder in the hub's state (dream-catcher/runs/<id>/):
 Whether verdicts are carried out by themselves is the person's switch (`auto`): the config's "dream_catcher_auto",
 false unless set, and the switch on the page after that. Off, approve and reject are only recommended, and "Accept all
 recommended" carries them out.
+
+With that switch on it needs nobody: a run starts by itself when something new waits (`due`), and its session and the
+ones it opened close by themselves once their work is over (`tidy`). A closed session's conversation is kept.
 """
 import json, os, re, secrets, shlex, subprocess, threading, time
 from pathlib import Path
@@ -637,12 +640,126 @@ def settle_later(run: str):
     threading.Thread(target=work, daemon=True).start()
 
 
+# ── its sessions close by themselves ──
+CLOSE_AFTER = 90  # seconds a session it opened has been done before it closes
+CLOSE_STUCK = 1800  # its own session went quiet without finishing the run
+CLOSE_LATER = 3600  # the person wrote in it or resumed it, or its last words ask something
+LOOK_BACK = 8  # runs whose sessions are looked at
+
+
+def opened() -> dict:
+    """Every session the last few runs opened: its id, the run's folder and the step it was for ("run" is the catcher's own)."""
+    out = {}
+    for run in runs()[:LOOK_BACK]:
+        folder = RUNS / run
+        sid = (read_json(folder / "run.json", {}) or {}).get("sid")
+        if sid:
+            out[sid] = (folder, "run")
+        for key, row in results(folder).items():
+            if row.get("sid") and key.split(":")[0] in ("apply", "session"):
+                out[row["sid"]] = (folder, key)
+    return out
+
+
+def over(row: dict, meta: dict, folder: Path, key: str, now: float) -> bool:
+    """Whether a session still open has nothing left to do. One that works, asks permission or a question of its own
+    dialogs, or stopped on an error stays: only the person, or Claude, can move it on."""
+    if row.get("state") not in ("finished", "ended"):
+        return False
+    helpers = row.get("agents") or {}
+    quiet = now - max(float(x or 0) for x in (hub.status.read_event(meta["id"]).get("at"), meta.get("resumed"), meta.get("created")))
+    if helpers.get("running") and quiet < CLOSE_LATER:
+        return False
+    wait = CLOSE_AFTER
+    if key == "run" and not (folder / "finished.json").is_file():
+        wait = CLOSE_STUCK
+    if meta.get("resumed") or (helpers.get("prompts") or 0) > 1 or row.get("asks"):
+        wait = CLOSE_LATER
+    return quiet >= wait and not hub.typed_now(f"hub-{meta['id']}")
+
+
+def close(sid: str, folder: Path, key: str):
+    """Close one: its conversation is kept, with its last words as the note, and the run says how its step ended."""
+    transcript = hub.transcript_of(sid)
+    last = hub.agents.digest_of(sid, transcript)["last"] if transcript else ""
+    hub.finish_close(sid, last.strip()[-2000:])
+    if key == "run":
+        return
+    with lock:
+        row = results(folder).get(key, {})
+        said = "Its session finished and closed by itself."
+        if key.startswith("apply:"):
+            _, name, proposal = key.split(":", 2)
+            try:
+                still = hub.known_proposal(hub.STORES / name, proposal)["state"] == "open"
+            except (Refused, OSError):
+                still = False
+            said = "Its session ended with the proposal still open, so look at it on Dreams." if still else "Applied. Its session closed by itself."
+        note(folder, key, row.get("verdict", ""), row.get("result", "done"), said, row.get("by", hub.CATCHER), sid=sid)
+        write_account(folder, read_json(folder / "manifest.json", {"items": []}))
+
+
+def tidy() -> list:
+    """Close the sessions the runs opened whose work is over. One a restart of the Mac cut off mid-work is left to be
+    resumed, except the catcher's own: the next run takes over from it."""
+    mine, live, closed, open_ = opened(), hub.tmux_sessions(), [], []
+    for sid, (folder, key) in mine.items():
+        meta = read_json(hub.META / f"{sid}.json")
+        if not isinstance(meta, dict) or meta.get("closing"):
+            continue
+        if f"hub-{sid}" in live:
+            open_.append((sid, meta, folder, key))
+        elif not meta.get("closed") and (key == "run" or hub.status.read_event(sid).get("state") not in ("working", "needs")):
+            close(sid, folder, key)
+            closed.append(sid)
+    rows = {r["id"]: r for r in hub.sessions_state()} if open_ else {}
+    for sid, meta, folder, key in open_:
+        if over(rows.get(sid, {}), meta, folder, key, time.time()):
+            close(sid, folder, key)
+            closed.append(sid)
+    return closed
+
+
+# ── it starts by itself ──
+START_EVERY = 12 * 3600  # seconds between the starts of two runs
+
+
+def due() -> bool:
+    """Whether a run should start by itself: the person lets it act (and hasn't set "dream_catcher_start" to false),
+    something waits that no run has looked at and that isn't only the person's, and nothing else is at work: no run, no
+    session of one, no dream."""
+    if not auto() or SETTINGS.get("dream_catcher_start") is False:
+        return False
+    live, latest = hub.tmux_sessions(), runs()[:1]
+    if latest:
+        meta = read_json(RUNS / latest[0] / "run.json", {}) or {}
+        if time.time() - float(meta.get("started") or 0) < START_EVERY or phase(RUNS / latest[0], live) in ("running", "finished"):
+            return False
+    if any(f"hub-{sid}" in live for sid in opened()) or any(hub.dream_running(s.name, live) for s in scope()):
+        return False
+    seen = {key for run in runs() for key, row in results(RUNS / run).items() if row.get("result") != "skipped"}
+    return any(i["key"] not in seen and not i["held"] for i in gather()["items"])
+
+
 def watch(every: float = 10):
     """In the background for as long as the server runs: a run that has finished is carried out, even with no page open
-    to poll (the summary does the same on every poll, sooner)."""
+    to poll (the summary does the same on every poll, sooner), its sessions are closed, and the next run is started."""
+    def upkeep(turn: int):
+        if turn % 3 == 0:
+            for sid in tidy():
+                print(f"dream catcher: closed session {sid}", flush=True)
+        if turn % 60 == 12 and due():
+            print(f"dream catcher: started run {start({})['run']} by itself", flush=True)
+
     def loop():
+        turn = 0
         while True:
             time.sleep(every)
+            turn += 1
+            try:
+                upkeep(turn)
+            except Exception as error:  # said in the log; the next look tries again
+                print(f"error: dream catcher: {type(error).__name__}: {error}", flush=True)
             try:
                 latest = runs()[:1]
                 if latest and (RUNS / latest[0] / "finished.json").is_file() and not (RUNS / latest[0] / "settled.json").is_file():

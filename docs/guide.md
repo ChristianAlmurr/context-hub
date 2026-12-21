@@ -339,6 +339,7 @@ The longer explanation is in [docs/how-it-works.md](how-it-works.md). The full r
 | Folder names the hub never serves or diffs, besides `.ssh`, `.aws`, `.gnupg`, `.config`, `.git`, `Keychains` | `"private_folders": [".secrets"]` | none |
 | What the Dream Catcher goes through | `"dream_catcher_stores": ["my-app"]` | every store |
 | Whether the Dream Catcher acts on its verdicts or only recommends | `"dream_catcher_auto": true` (the switch on its page wins once used) | only recommends |
+| Whether an acting Dream Catcher also starts by itself when something new waits | `"dream_catcher_start": false` to start it by hand only | starts by itself |
 | The Dream Catcher's own store, and the model it runs on | `"dream_catcher_store"`, `"dream_catcher_model"` (`opus`, `fable`, `sonnet`, `haiku`) | `dream-catcher`, Claude's default |
 | Models in the hub's picker | Settings > New sessions > Models (kept as `"settings": {"models": [...]}`) | Opus, Fable, Sonnet, Haiku (`MODELS` in `hub/ui/app.js` and `hub/hub_data.py`) |
 | Theme, notifications and sound, new-session defaults, the sidebar | the hub's Settings page (the Settings row at the foot of the sidebar), kept under `"settings"` in the same file | today's behaviour |
