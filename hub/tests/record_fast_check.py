@@ -239,6 +239,26 @@ try:
             shutil.rmtree(hub.RECORDS / other, ignore_errors=True)
             (hub.META / f"{other}.json").unlink(missing_ok=True)
 
+    # ── a message sent while Claude works ── Claude Code writes it as an attachment, never as a user entry
+    ahead = lambda prompt, kind="human", mode="prompt", **extra: {"type": "attachment", "timestamp": stamp(1), "attachment": {
+        "type": "queued_command", "prompt": prompt, "commandMode": mode, "origin": {"kind": kind}, **extra}}
+    pixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+    before = len(fresh())
+    with transcript.open("a") as f:
+        for line in (said("assistant", 2, use("qa1", "Bash", {"command": "ls"})), said("user", 2, result("qa1", "done")),
+                     ahead("Keep that screen light\n\n/tmp/uploads/gates.jpg"),
+                     ahead("<task-notification>done</task-notification>", "task-notification", "task-notification"),
+                     ahead("<agent-message>a report</agent-message>", "peer", isMeta=True), ahead("a report with no tag", "peer"),
+                     ahead([text("Use this one [Image #1]"), {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": pixel}}]),
+                     said("assistant", 1, text("Done, it is lighter."))):
+            f.write(json.dumps(line) + "\n")
+    grown, whole = hub.session_record(sid, "1500")["items"][before:], fresh()[before:]
+    check("a message sent while Claude works is yours in the chat, once, where Claude took it", [i["text"] for i in whole if i["kind"] == "you"] ==
+          ["Keep that screen light\n\n/tmp/uploads/gates.jpg", "Use this one"] and whole[-1]["kind"] == "claude", whole)
+    check("read as it grows, the same", grown == whole, grown)
+    blob = next((m["blob"] for i in whole for m in i.get("media", []) if m.get("blob")), "")
+    check("a picture pasted into it opens", bool(blob) and bool(hub.blob_of(sid, blob)), blob)
+
     # ── gzip for an API answer to a caller that takes it ──
     import server
 

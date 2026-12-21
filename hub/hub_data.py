@@ -2399,6 +2399,19 @@ def _text_of(content) -> str:
 _record_cache = collections.OrderedDict()  # sid -> _RecordRead, newest use last: each transcript read once, then as it grows
 RECORD_READERS, RECORD_IDLE = 10, 1800  # at most 10 sessions' readers kept, none unused for over 30 minutes
 EDITS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}  # the steps that change one file, named in the record's step as its `path`
+def as_said(entry):
+    """A transcript entry as something said. A message you send while Claude works is taken at its next pause, and Claude
+    Code writes it only as an `attachment` (`queued_command`), never as a `user` entry: here it becomes one. What others
+    put in that queue (a task's notice, a subagent's report) stays an attachment, which nobody shows."""
+    held = entry.get("attachment") if isinstance(entry, dict) and entry.get("type") == "attachment" else None
+    if not isinstance(held, dict) or held.get("type") != "queued_command" or held.get("commandMode") != "prompt" or held.get("isMeta"):
+        return entry
+    origin = held.get("origin")
+    if origin is not None and (origin.get("kind") if isinstance(origin, dict) else origin) != "human":
+        return entry
+    return {**entry, "type": "user", "message": {"role": "user", "content": held.get("prompt")}}
+
+
 IMAGE_MARK = re.compile(r"\s*\[Image #\d+\]")  # how Claude Code marks a pasted picture in the words; the picture itself is shown
 
 
@@ -2512,6 +2525,7 @@ class _RecordRead:
             entry = json.loads(raw)
         except ValueError:
             return
+        entry = as_said(entry)
         if not isinstance(entry, dict) or entry.get("isMeta") or entry.get("isSidechain") or entry.get("type") not in ("user", "assistant"):
             return
         items, media = self.items, self.media
@@ -3873,7 +3887,7 @@ def shared_items(sid: str) -> list:
         shown_by_path = set()  # a Read of an image also returns its pixels; the file is the better thing to show
         for number, raw in enumerate(transcript_lines(path.read_text(errors="ignore"))):
             try:
-                entry = json.loads(raw)
+                entry = as_said(json.loads(raw))
             except ValueError:
                 continue
             # Only what was said in the chat: session context and tool announcements are logged as other entry types.
@@ -3929,7 +3943,7 @@ def blob_of(sid: str, ref: str):
     by, number, index, inner = match.groups()
     path = transcript.with_suffix("") / "subagents" / f"agent-{by}.jsonl" if by else transcript
     try:
-        block = json.loads(transcript_lines(path.read_text(errors="ignore"))[int(number)])["message"]["content"][int(index)]
+        block = as_said(json.loads(transcript_lines(path.read_text(errors="ignore"))[int(number)]))["message"]["content"][int(index)]
         source = (block["content"][int(inner)] if inner is not None else block)["source"]
         mime = source["media_type"]
         if mime not in IMAGE.values() or mime == "image/svg+xml":
