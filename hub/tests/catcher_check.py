@@ -319,6 +319,10 @@ Nothing to compare.
     check("and a verdict for it waits", catcher.carry_out({"store": NAME, "kind": "need", "text": agent_need}, "reject", "dream-catcher", "x")[0] == "skipped" and need_state("old.sh") == "approved")
     hub.kit.dreamer = real["dreamer"]
 
+    where = subprocess.run(["python3", "-c", "import sys; sys.path.insert(0, sys.argv[1]); import dream_apply; print(dream_apply.DREAM_MD)", str(KIT / "scripts")],
+                           cwd=repo, env=hub.kit.for_repo_env(store), capture_output=True, text=True)
+    check("approved Steering goes into the project's own dream.md, never the kit's", where.stdout.strip() == str(repo / ".claude" / "commands" / "dream.md"), where.stdout + where.stderr[-300:])
+
     # its sessions close by themselves once their work is over, and only then
     keep = {k: getattr(hub, k) for k in ("tmux_sessions", "sessions_state", "typed_now", "finish_close", "transcript_of", "known_proposal", "dream_running")}
     keep_event, now, mine = hub.status.read_event, time.time(), {}
