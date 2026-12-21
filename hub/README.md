@@ -934,6 +934,15 @@ back, because applying would count it as a no. Each step is written to `results.
 `apply:`, `session:`, `fix:` and `c:` keys beside the items'), so a second pass starts nothing twice. Each act goes into `person-actions.jsonl` with `"by": "dream-catcher"`
 and its reason, and Dreams' **Done in your name** marks it as the Dream Catcher's.
 
+**It starts and closes by itself.** While it may act, a run starts without you (`hub_catcher.due`, looked at every ten
+minutes) when something waits that no run has looked at and that isn't only yours, at most every 12 hours, and never
+while a run, a session of one or a dream is at work. `"dream_catcher_start": false` in the config leaves starting to
+you. Whoever started the run, its session and the ones it opened (applying a proposal, doing what waits for a session)
+close once their work is over (`hub_catcher.tidy`): 90 seconds after they finish; an hour after the last word when you
+wrote in one or resumed it, or when it ends on a question; half an hour for a run's session that went quiet without
+finishing. One that works, waits on a permission, stopped on an error or has something typed in its input stays open.
+Closing keeps the conversation, with its last words as the note, and the run's report says what was applied.
+
 **Act or recommend.** `"dream_catcher_auto": true` in the config lets it act; unset, it only recommends (and the session
 changes nothing itself), and **Accept all recommended** carries the recommendations and changes out as yours. An inbox
 approval you accept leaves the file for the next dream, since no session wrote what it holds; a proposal is never

@@ -319,6 +319,106 @@ Nothing to compare.
     check("and a verdict for it waits", catcher.carry_out({"store": NAME, "kind": "need", "text": agent_need}, "reject", "dream-catcher", "x")[0] == "skipped" and need_state("old.sh") == "approved")
     hub.kit.dreamer = real["dreamer"]
 
+    # its sessions close by themselves once their work is over, and only then
+    keep = {k: getattr(hub, k) for k in ("tmux_sessions", "sessions_state", "typed_now", "finish_close", "transcript_of", "known_proposal", "dream_running")}
+    keep_event, now, mine = hub.status.read_event, time.time(), {}
+    closed, typed, live, events, rows_now = [], set(), set(), {}, {}
+    runs_before, catcher.RUNS = catcher.RUNS, Path(tempfile.mkdtemp(prefix="catcher-close.", dir=f"/private/tmp/claude-{os.getuid()}"))
+    try:
+        hub.META.mkdir(parents=True, exist_ok=True)
+        hub.tmux_sessions = lambda: set(live)
+        hub.sessions_state = lambda: list(rows_now.values())
+        hub.typed_now = lambda target: "half a thought" if target[4:] in typed else ""
+        hub.transcript_of = lambda sid: None
+        hub.known_proposal = lambda s, name: {"state": "open" if "open" in name else "applied"}
+        hub.status.read_event = lambda sid: events.get(sid, {})
+
+        def shut(sid, said="", tree=False):
+            closed.append(sid)
+            live.discard(f"hub-{sid}")
+            mine[sid]["closed"] = {"at": time.time()}
+            (hub.META / f"{sid}.json").write_text(json.dumps(mine[sid]))
+        hub.finish_close = shut
+        folder7 = catcher.RUNS / "20270102-000001"
+        folder7.mkdir()
+        (folder7 / "manifest.json").write_text(json.dumps({"items": []}))
+        (folder7 / "report.md").write_text("A report.\n")
+
+        def session(sid, step, ago=600, state="finished", alive=True, event="finished", prompts=1, running=0, asks=False, **meta):
+            mine[sid] = {"id": sid, "kind": "claude", "title": "t", "project": NAME, "created": now - 90000, **meta}
+            (hub.META / f"{sid}.json").write_text(json.dumps(mine[sid]))
+            events[sid] = {"at": now - ago, "state": event}
+            rows_now[sid] = {"id": sid, "state": state, "asks": asks, "agents": {"prompts": prompts, "running": running}}
+            if alive:
+                live.add(f"hub-{sid}")
+            if step == "run":
+                (folder7 / "run.json").write_text(json.dumps({"id": folder7.name, "started": now - 90000, "sid": sid}))
+            else:
+                catcher.note(folder7, step, "apply", "done", "A session is applying it.", sid=sid)
+        a = lambda k, name="p": f"apply:{NAME}:{k}-{name}.md"
+        session("c0000001", "run")
+        session("c0000002", a(2)); session("c0000003", a(3), state="working", event="working"); session("c0000004", a(4), state="needs", event="needs")
+        session("c0000005", a(5), state="error"); session("c0000006", a(6), ago=30); session("c0000007", a(7), prompts=2)
+        session("c0000008", a(8), prompts=2, ago=4000); session("c0000009", a(9), asks=True); session("c000000a", a(10)); typed.add("c000000a")
+        session("c000000b", a(11), alive=False); session("c000000c", a(12), alive=False, event="working"); session("c000000d", a(13, "open"))
+        session("c000000e", a(14), resumed=now - 60); session("c000000f", a(15), running=1); session("c0000010", f"session:{NAME}")
+        mine["c0000011"] = {"id": "c0000011", "kind": "claude", "title": "yours", "project": NAME, "created": now - 90000}
+        (hub.META / "c0000011.json").write_text(json.dumps(mine["c0000011"])); live.add("hub-c0000011")
+        did = catcher.tidy()
+        check("its own session waits for the run to finish: quiet for ten minutes, it stays", "c0000001" not in did, str(did))
+        check("done sessions it opened close: an apply, a session for what waits, one ended with the Mac", {"c0000002", "c0000010", "c000000b", "c000000d"} <= set(did), str(did))
+        check("one that works, asks permission, stopped on an error, just finished or has an agent running stays", not {"c0000003", "c0000004", "c0000005", "c0000006", "c000000f"} & set(did), str(did))
+        check("one you wrote in, resumed, are typing in or that asks something isn't closed under you", not {"c0000007", "c000000e", "c000000a", "c0000009"} & set(did), str(did))
+        check("one you wrote in closes an hour after its last word", "c0000008" in did, str(did))
+        check("one the Mac cut off mid-work is left to be resumed", "c000000c" not in did, str(did))
+        check("a session the catcher didn't open is never touched", "c0000011" not in did)
+        check("the run says what became of each", catcher.results(folder7)[a(2)]["said"].startswith("Applied.") and "still open" in catcher.results(folder7)[a(13, "open")]["said"]
+              and "Applied. Its session closed by itself." in (folder7 / "report.md").read_text(), str(catcher.results(folder7)))
+        (folder7 / "finished.json").write_text("{}")
+        check("once the run has finished, its own session closes", catcher.tidy() == ["c0000001"])
+        check("and nothing closes twice", catcher.tidy() == [])
+
+        # and a run starts by itself when something new waits
+        live.clear()
+        hub.dream_running = lambda name, live_: False
+        (folder7 / "settled.json").write_text(json.dumps({"at": 1, "waiting": 0}))
+        waits = {"key": "n:new", "kind": "need", "held": ""}
+        gather, catcher.gather = catcher.gather, lambda: {"stores": [], "items": [waits], "skipped": []}
+        try:
+            catcher.auto = lambda: True
+            check("with something new waiting, a run is due", catcher.due())
+            catcher.auto = lambda: False
+            check("not while it may only recommend", not catcher.due())
+            catcher.auto = lambda: True
+            catcher.SETTINGS["dream_catcher_start"] = False
+            check("nor when the config leaves starting to you", not catcher.due())
+            catcher.SETTINGS.pop("dream_catcher_start")
+            live.add("hub-c000000c")
+            check("nor while a session of the last run is open", not catcher.due())
+            live.clear()
+            hub.dream_running = lambda name, live_: True
+            check("nor while a project dreams", not catcher.due())
+            hub.dream_running = lambda name, live_: False
+            waits["held"] = "only you can"
+            check("nor for what only you can do", not catcher.due())
+            waits["held"] = ""
+            catcher.note(folder7, "n:new", "leave", "left", "Left for you.")
+            check("nor for what a run has looked at", not catcher.due())
+            catcher.note(folder7, "n:new", "approve", "skipped", "Not done now.")
+            check("but again for what a run had to skip", catcher.due())
+            (folder7 / "run.json").write_text(json.dumps({"id": folder7.name, "started": time.time() - 3600, "sid": "c0000001"}))
+            check("and never twice within 12 hours", not catcher.due())
+        finally:
+            catcher.gather = gather
+    finally:
+        for sid in mine:
+            (hub.META / f"{sid}.json").unlink(missing_ok=True)
+        for k, v in keep.items():
+            setattr(hub, k, v)
+        hub.status.read_event = keep_event
+        shutil.rmtree(catcher.RUNS, ignore_errors=True)
+        catcher.RUNS = runs_before
+
     # the summary the sidebar polls
     s = catcher.summary()
     check("the sidebar's summary names the latest run and what waits", s["run"] == run and s["phase"] == "settled" and isinstance(s["waiting"], int), str(s))

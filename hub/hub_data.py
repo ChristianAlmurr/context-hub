@@ -2326,6 +2326,17 @@ def recover_closing(meta: dict):
     threading.Thread(target=finish, daemon=True).start()
 
 
+def left_shell(target: str) -> bool:
+    """Whether all that is left of a session is the empty shell its terminal ends in: Claude has gone and nothing runs there."""
+    pid = tmux("list-panes", "-t", target, "-F", "#{pane_pid}").stdout.split()
+    if len(pid) != 1 or not pid[0].isdigit():
+        return False
+    pid, children = int(pid[0]), status.processes()
+    command = (status.commands_of([pid]).get(pid, "").split() or [""])
+    shell = Path(command[0].lstrip("-")).name in ("zsh", "bash", "sh") and "-c" not in command
+    return shell and not children.get(pid) and claude_info(pid, children) is None
+
+
 def resume_session(sid: str, ask=False):
     """`ask`: resumed by a request of the pull request tracker (the pull request's id), which gives it the ask rules from
     now on (start_sessions)."""
@@ -2333,7 +2344,8 @@ def resume_session(sid: str, ask=False):
     target = f"hub-{sid}"
     if meta.get("kind") != "claude":
         raise Refused("Only Claude sessions can be resumed.")
-    if target in tmux_sessions():
+    leftover = target in tmux_sessions()
+    if leftover and not left_shell(target):
         raise Refused("This session is still running.")
     folder = meta.get("folder") or meta.get("repo")
     if not folder or not Path(folder).is_dir():
@@ -2370,6 +2382,8 @@ def resume_session(sid: str, ask=False):
     cmd += ["--model", meta["model"]] if meta.get("model") in MODELS or meta.get("model") in settings.model_ids() else []
     cmd += ["--effort", meta["effort"]] if meta.get("effort") in EFFORTS else []
     cmd += ["--agent", meta["agent"]] if meta.get("agent") else []
+    if leftover:
+        tmux("kill-session", "-t", target)  # Claude left it: the resumed one takes its place
     result = tmux("new-session", "-d", "-s", target, "-x", "120", "-y", "36", "-c", folder, *session_env(sid, code), *again.get("env", []), f"{shlex.join(cmd)}{again.get('tail', '')}; exec /bin/zsh -l")
     if result.returncode != 0:
         raise Refused("The session didn't start: " + result.stderr.strip()[:200])
