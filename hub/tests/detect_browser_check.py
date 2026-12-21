@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A session's state in the page, in headless Chrome: "Done · asks you" with its quiet tag in the sidebar and on Home,
+"""A session's state in the page, in headless Chrome: "Finished · asks you" with its quiet tag in the sidebar and on Home,
 why a session is in its state in the row's tooltip and in Peek, and Home's notice after a Mac restart: Resume all, one
 at a time, and a failed resume that keeps its error. Desk (1440x900) and phone (390x844).
 
@@ -167,14 +167,14 @@ try:
         c.call("Input.dispatchMouseEvent", type="mouseMoved", x=x, y=y, pointerType="mouse"); time.sleep(0.3)
     drawn("!document.querySelector('#tip').hidden", 4)
     tip = c.js("document.querySelector('#tip').hidden ? '' : document.querySelector('#tip').innerText") or ""
-    check("its hover card says Done · asks you, the question, and has Answer", "Done · asks you" in tip and "Shall I write the tests next?" in tip and "Answer" in tip, tip)
+    check("its hover card says Finished · asks you, the question, and has Answer", "Finished · asks you" in tip and "Shall I write the tests next?" in tip and "Answer" in tip, tip)
     check("and the row has no tooltip of the browser's beside it", c.js(f"document.querySelector('.side-row[data-sid=\"{asks}\"]').title") == "")
     c.call("Input.dispatchMouseEvent", type="mouseMoved", x=900, y=800, pointerType="mouse"); time.sleep(0.4)
     check("Home's Finished list shows the tag and the question", drawn(f"(document.querySelector('.hm-done .qrow[data-nav=\"{asks}\"] .q-line') || {{}}).textContent === 'asks youShall I write the tests next?'", 5), c.js(f"(document.querySelector('.hm-done .qrow[data-nav=\"{asks}\"] .q-line') || {{}}).textContent"))
     c.js("window.scrollTo(0, 0)")
     c.shot("detect-home-desk")
     c.js(f"window.hubPeek('{asks}')")
-    check("Peek says Done · asks you, and why", drawn("(document.querySelector('.peek-when') || {}).textContent === 'Done · asks you' && (document.querySelector('.peek-why') || {}).textContent?.startsWith('Why: hook: Stop at')", 8), c.js("[(document.querySelector('.peek-when') || {}).textContent, (document.querySelector('.peek-why') || {}).textContent]"))
+    check("Peek says Finished · asks you, and why", drawn("(document.querySelector('.peek-when') || {}).textContent === 'Finished · asks you' && (document.querySelector('.peek-why') || {}).textContent?.startsWith('Why: hook: Stop at')", 8), c.js("[(document.querySelector('.peek-when') || {}).textContent, (document.querySelector('.peek-why') || {}).textContent]"))
     c.shot("detect-peek-desk")
     c.js("document.querySelector('.peek-pop [aria-label=Close]').click()")
 

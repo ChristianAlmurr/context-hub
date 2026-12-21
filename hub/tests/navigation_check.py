@@ -326,7 +326,7 @@ try:
     c.js(f"setRead(['{D}'], false)")  # read when prefix n opened it; unread again for the order below
     c.press("k", "KeyK", META)
     rows = c.js("[...document.querySelectorAll('dialog.palette .opt')].map(o => o.querySelector('.t').firstChild.textContent)")
-    check("⌘K opens Go to with filters for Needs you, Working and Done", c.js("[...document.querySelectorAll('.goto-chip')].map(b => b.firstChild.textContent)") == ["All", "Needs you", "Working", "Done"])
+    check("⌘K opens Go to with filters for Needs you, Working and Finished", c.js("[...document.querySelectorAll('.goto-chip')].map(b => b.firstChild.textContent)") == ["All", "Needs you", "Working", "Finished"])
     live = [r for r in rows if r.startswith("Pane ") and r != "Pane Old"]
     check("before you type, sessions come in attention order: needs you, unread, working", live[:3] == ["Pane C", "Pane D", "Pane E"], rows)
     check("it keeps its commands", all(r in rows for r in ("Home", "New project", "Keyboard shortcuts")), rows)

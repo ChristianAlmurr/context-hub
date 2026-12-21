@@ -138,7 +138,7 @@ def _whole() -> dict:
     """Everything, projects too. Slow at times (a store's git, a dream job), so it runs beside the sessions loop."""
     _here.on = True
     try:
-        return {**hub.state(), "catcher": catcher.summary(), "reads": hub.reads_of(), "triggers": hub_terminal.hits(), "access": _access()}
+        return {**hub.state(), "catcher": catcher.summary(), "reads": hub.reads_of(), "dones": hub.dones_of(), "triggers": hub_terminal.hits(), "access": _access()}
     finally:
         _here.on = False
 
@@ -156,7 +156,7 @@ def _sessions():
             print(f"error: pull requests: {type(error).__name__}: {error}", flush=True)
             followed = {}
         base = {k: v for k, v in base.items() if k != "prs"}  # switched off since the whole state was read: none
-        return {**base, "sessions": sessions, **followed, "catcher": catcher.summary(), "reads": hub.reads_of(), "triggers": hub_terminal.hits(), "access": _access(), "at": time.time()}, gen
+        return {**base, "sessions": sessions, **followed, "catcher": catcher.summary(), "reads": hub.reads_of(), "dones": hub.dones_of(), "triggers": hub_terminal.hits(), "access": _access(), "at": time.time()}, gen
     finally:
         _here.on = False
 

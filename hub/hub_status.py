@@ -340,6 +340,7 @@ def enrich(row: dict, meta: dict, transcript, pane_pid: int, claude_pid: int, ch
     row["orb"] = _orbs.get(sid, "working") if live.get("held") else orb_of(state, event, track, live)
     _orbs[sid] = row["orb"]
     row["changedAt"] = event.get("at") or None  # when the hooks last spoke: the attention order puts the newest change first
+    row["neededAt"] = event.get("needed") or None  # when it last needed you: a done mark older than this is stale
     used = track.get("used")
     row["context"] = {"used": used, "limit": context_limit(track.get("model") or "", used)} if isinstance(used, int) and used > 0 else None
     folder = meta.get("folder") or meta.get("repo") or ""

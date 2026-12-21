@@ -110,7 +110,7 @@ and **Open session**. The others are rows; pressing one opens it in its place. A
 right there, and opens the next. If it was answered somewhere else, it says it is no longer waiting. New ones join below,
 so what you are reading doesn't move. A dream question is decided right there (Approve fix, Done or Reject, as in Dreams).
 `needsCount()` is the one count behind Home's line, its sidebar row, and a project's Overview and tab; the status bar
-counts sessions only, and says "sessions".
+counts sessions only, and says "sessions" (with the inbox off; with it on, the bell says it and the status bar doesn't).
 
 An answer goes only to the question you saw. `/peek` gives each question a `sign`, the page sends it back as `seen` with
 `/answer`, and the server refuses when another question is on Claude's screen. For a moment after a question appears
@@ -136,6 +136,25 @@ open its session or press `e` (**Mark read**, and again to mark it unread). Read
 clears it at the desk. A mark is keyed to what the session last said, so its next finished turn is unread again. Marks
 a browser kept before (`hub.read` in `localStorage`) move to the server once.
 
+**Mark unread and Mark done** (`feature_mark_done` switches off Mark done). A session's row menu, its pane's `⋯` and Go
+to's actions hold both; on Home, a project's Overview and a session's row in the sidebar `e` marks read or unread and `d` marks done.
+**Mark unread** puts a finish you have read back in Finished; marked while its pane is on screen, it stays unread as you
+leave, and is read again only when you come back. **Mark done** leaves the session running and folds it out of the way:
+into a **Done** fold under its project in the sidebar (a folded band of its own when the sidebar is sorted by what
+needs you), Home's one quiet fold under Finished ("N earlier", with what you have read; a done row has a check), the idle
+list of its project's Overview and the last section of Sessions, working or not: Working never lists it. Its rows close
+up in 150 ms before it leaves (none with still motion), and a toast says "Marked done" with **Undo**; one that needs you
+says "Answer it first". A session marked done tells nothing when it finishes, and its pane says "Done".
+The words are one per state: **Working**, **Needs you**, **Finished** (a turn ended and you haven't looked), **Idle**
+(you have) and **Done** (your own mark). A permission prompt, an error or
+a question in a finish you haven't read always brings it back, and the first page to see that lets the mark go, so
+answering doesn't fold it away again. A session that needs you now can't be marked done, so the mark never hides a
+question. Done marks are kept like read marks (`dones.json`, `POST /api/dones`, `dones` in `/api/state` and the stream),
+so every device agrees. The server stamps a mark with its own time, and the session's hooks keep when it last needed you
+(`needed` in its event file, `neededAt` in its state), so a prompt or an error after the mark makes it stale even when no
+page saw it. A mark the server refuses is taken back on this device, with a word. A phone uses the `⋯` sheet, where the
+marks come first: the hub has no row swipes.
+
 **A project's Overview** starts with what needs you there, if anything does, then the start box (with a first session to
 start, when there is code and none has run), its sessions and its story by day. At the side are the
 facts, each with its one action: setup, code, memory, dreams, agents, worktrees, the code map and the tools used.
@@ -157,7 +176,7 @@ how it stands (what needs you, what runs, what finished, or when the last sessio
 waiting for you), its ⋯ menu, and the tabs: Overview with how many sessions need you, Memory with how many lessons,
 Dreams with how many things there wait for you, Code map and Artifacts. In a window under 640px tall the line moves up
 beside the name. On a phone it is the name and the tabs, which scroll sideways and fade at the edge that has more.
-`m` and `d` still jump to Memory and Dreams.
+`m` still jumps to Memory, and `g d` to Dreams: on the Overview, as on Home, `d` marks the session in hand done.
 
 **Memory** opens as lessons (`#/p/<name>/memory`): your rules, decisions, traps, what works, how it fits together and
 other notes, each with its own address (`memory/lessons/<kind>`, or `memory/lessons/<file>` for a topic file). Pinned
@@ -166,9 +185,31 @@ hub reads the kit's own line shapes (`lessons_in` in `hub_data.py`, `GET /api/p/
 is shown as it is. The line at the top, with its meter, is what a session starts with and how much of the kit's limit
 that uses, in words ("About a third of the room is used", the exact count on hover), counted by the kit's own code
 (`start_of` in `hub_kit.py`); when the kit can't say, it isn't shown. Lessons
-are read only. **Files** is the second view: every file as it is, its history, and the editor for `ORG.md` and
+are read only. **Files** is the second view: every file as it is, its Changes (the log's rows for it), and the editor for `ORG.md` and
 Steering, where **Edit rules** (`e`) and **Write your rules** lead too. Lines written while you read wait behind a
 notice at the foot of the page. `tests/guards_check.py` checks the reading, `tests/pages_check.py` the page.
+
+**History** is the third view (`#/p/<name>/memory/changes`; not `history`, which is a folder of the store), offered whenever
+the Features switch **Memory history and check** (`feature_memory_history`) is on; an empty log says so in the view, so
+the bar never shifts as the log answers. Switched off, its address opens Lessons.
+It is the kit's own record, never a log of the hub's: each row of the store's `CHANGELOG.md`, newest first and a day at a
+time, says what the write did ("Edited a line in Traps": the shared files go by Lessons' names, Traps, Decisions and How it
+fits together), who made it (an agent's name, `dream`, `you`) and its why. A
+row opens to its diff: `git blame` of the row's line in `CHANGELOG.md` names the commit that wrote it (the log only
+grows), and `git show` of that commit for the row's file is the change; a store outside git shows the log's own before
+and after. **Undo this write** is the kit's guarded undo (`memwrite.undo` as `human`, through `hub_kit.undo`), a new write
+under the store's lock with every check a write has, asked once in words. It is offered only for a line of `project/`
+that the write added, edited or removed and that is still as that write left it; your principles, Steering, the inbox
+and agents' notes show their changes with no Undo, the server refuses them and the kit's `resolve()` does too, and
+nothing is undone while a dream holds the store. The search box filters the rows. Routes: `GET /api/p/<name>/changes`,
+`GET /api/p/<name>/change?row=<n>`, `POST /api/p/<name>/undo` (`hub_memhist.py`).
+
+**Check this memory**, at the end of the start line, runs the kit's checks on demand (`GET /api/p/<name>/audit`,
+`hub_kit.audit`) and lists what it finds under that line: more loading at start than the kit's limit allows, pairs of lines
+that say the same thing by the rule that holds an append as SIMILAR (`build_index.same`, leaving out lines written with
+`--distinct`), lines naming a file no folder has (`check_stale.py`), and lines whose date and last write are further back
+than the session archive keeps sessions (`archive.KEEP_DAYS`, 180 days). Each finding links to its file with the line
+marked. Nothing is changed by it. `tests/memhist_check.py` checks both.
 
 ## Projects and sessions
 
@@ -204,7 +245,7 @@ first. A click opens one; its + ticks several, up to the four panes a split hold
 one here, **Add one in another project** asks where. Start sends one request per project and opens what started as a
 split. A project that refuses keeps its tasks in the draft, still under its own name.
 
-**Where things are.** The sidebar starts with its places: Go to (⌘K), Home (its count is what needs you there),
+**Where things are.** The sidebar starts with its places: Go to (⌘K), Home (its count is what needs you there, when the inbox is off: then the bell on the top row says it),
 Sessions and the Dream Catcher. The Projects header holds the list's own
 controls: sort by what needs you, new folder and new project. Settings is the row at the foot. Every page's top bar names
 where you are (a session says its project and itself), with at most one primary action and a ⋯ for the rest; a project's
@@ -247,9 +288,9 @@ target it is on with the turn's elapsed time (from `activity` and `turn` in `/ap
 the question it asks, or what a finish you haven't read said. Read, idle and plain terminals are one line, and the rest is
 in the hover card; on a phone, which has none, the line stays. A finished turn you haven't read keeps its orb's top lit; once read it goes
 faint. A project row, and a folder that is shut, show one orb for what is under them: needs you, then a finish you
-haven't read, then working, then dreaming. The tab's title leads with the counts, `(1 waiting, 3 done, 2 working)`,
+haven't read, then working, then dreaming. The tab's title leads with the counts, `(1 waiting, 3 finished, 2 working)`,
 and its icon gains a rose diamond, a blue check or a jade square. The status bar ends with the same numbers as buttons:
-`3 need you` goes to the next of them, `2 working` goes to Working on Home. These count sessions, one stopped by an error
+`3 need you` (only with the inbox off: on, the bell carries it) goes to the next of them, `2 working` goes to Working on Home. These count sessions, one stopped by an error
 included; Home's badge and its first line count everything that waits on you, proposals and dream questions too.
 
 **The peek.** Space on a session's row, or Answer, opens what it asks or said last with a reply box, at the row it was
@@ -267,7 +308,7 @@ starts a session, `g s` goes to the sidebar. ⌘K (or `/`, or the search button 
 sidebar row with focus, or the pane you're in): Open, Peek, Rename, Close, Resume, Copy the phone link, Delete… Below them every
 session, in attention order before you type (needs you, finished and unread, working, the rest), with what it is doing
 or asking. Every word typed must match, across its name, project, folder, branch, the tool it is on, what it asks and
-what it said last; Needs you, Working and Done filter it (or type `is:needs`, `is:working`, `is:done`). Closed sessions
+what it said last; Needs you, Working and Finished filter it (or type `is:needs`, `is:working`, `is:done`). Closed sessions
 follow a line, with Resume (⌘↵); then the projects, boards and commands. The last row is always **New session** with the
 words you typed as its task: it opens New session with them in the box, and starts nothing.
 
@@ -309,7 +350,7 @@ A session's `⋯` menu in the sidebar renames or deletes it (Delete is also in a
 
 A session needs you when Claude asks permission or a dialog is open on its screen, whatever the hooks last said. A turn
 that finishes on a question (its last sentence ends in `?`, read from the transcript by `question_in` in `hub_data.py`)
-is **Done · asks you**: done, with a small "asks you" tag in the sidebar and on Home, and `asks: true` in the state.
+is **Finished · asks you**: finished, with a small "asks you" tag in the sidebar and on Home, and `asks: true` in the state.
 The setting `asks_as_needs` (in config.json's `"settings"`, and `pref("asks_as_needs")` in the page) counts it as
 needs instead. Needs shows in the sidebar and, when the app isn't in front, as a browser notification (turn on from
 the sidebar). A worker in `ui/clock.js` keeps polling in background tabs.
@@ -406,7 +447,7 @@ each live state its own colour: working is a globe that turns, jade, and what Cl
 trail wanders over a dimmer globe, violet; searching: a beam crosses it, sky blue; using a tool: lines are typed across
 it, amber; compacting: it draws in and lets go, silver; in the background, its turn over while its agents work on:
 sparse and dim, jade; closing: a lid comes down and lifts, blue); needs you is the fullest orb, rose, with a solid
-rim and one bright pixel running round it, the strongest mark on a page; done is at rest with its top lit, blue, and
+rim and one bright pixel running round it, the strongest mark on a page; finished is at rest with its top lit, blue, and
 the quietest mark once you have read it; idle is at rest; a terminal is a flat chequer, hollow once Claude has left it;
 ended is the rim alone, closed the rim with its bottom settled, not connected a broken rim; an error has lost a piece of
 its upper right, fallen to its foot, rose, and while the API retries it winds back and the piece climbs, orange;
@@ -414,7 +455,7 @@ dreaming (a project's, or the Dream Catcher's run) is a crescent moon with the g
 
 Every orb in a live state moves, wherever it shows (the sidebar, the tabs, a pane's strip, Home, a peek), all at once:
 working, thinking, searching, using a tool, compacting, in the background, retrying, needs you, closing and dreaming.
-Done, idle and everything gone hold still. The motion steps ten times a second, like pixel art, and every orb of a state
+Finished, idle and everything gone hold still. The motion steps ten times a second, like pixel art, and every orb of a state
 and size shares one frame, worked out once per step. One timer draws them all, only for orbs on screen (an
 IntersectionObserver), and none in a hidden tab. Measured in headless Chrome, thirty moving orbs on screen add about
 0.2% to the page's main thread (`tests/orbs_check.py` says it each run). With reduced motion every orb holds a frame
@@ -426,11 +467,29 @@ that still tells its state apart, by shape and colour. Where an orb can't draw y
 | Jade square | Working |
 | Rose diamond | Needs you |
 | Rose cross | Error: the API stopped the turn, or Claude's process is gone. **Clear** in the pane's strip |
-| Blue check | Done |
+| Blue check | Finished |
 | Jade tray | Closing: writing its handoff |
 | Tray | Closed: a record you can read or resume |
 | Hollow square | Ended on its own |
 | `>` | Plain terminal |
+
+**The status ring** (`feature_ring`, Settings > Appearance > **Status ring (preview)**, off by default; `ringMark` in
+`ui/app.js`). One glyph for a session's state, the same everywhere a session's mark shows: the sidebar and the rail,
+Home and the inbox, the tabs, Go to, a pane's strip and head, a peek, the crew (tiles, a workflow's header, the loop's
+countdown in the crew pill) and the phone's top bar, where it leads the line under the session's name in place of the
+state's word (kept for screen readers; what Claude is doing to which file, or an error, keeps its words), so the name
+keeps its room. Shape carries the meaning before colour
+does: an empty ring is idle; an open arc with the pixel orb inside it saying what kind of work is working (held still,
+since the orb moves; where there is no orb, as on a crew tile, the arc breathes)
+(its arc takes the orb's colour: jade, violet for thinking, and so on); an arc that fills is progress (a running
+workflow's agents done of all, the loop's time to its next wake-up); a filled rose disc needs you (a question, a
+permission, a finished turn that asks); a ring with a check finished and unread, in blue; the check alone, faint, is read;
+a rose ring with a cross is an error; a broken ring is ended, closed or not connected. It is one 16-unit SVG holding every
+part, and app.css shows the parts for its kind, so a state change is a class and the breathing is CSS: none under
+reduced motion, the system's or the hub's own. Rows, tiles and the phone's top bar draw it at 16px (the orb inside at
+12px), the tabs at 14px (no orb); `ringMark` also draws 20px with a 16px orb. In a pane under 420px the strip's word goes and the ring,
+named with that word, says it, so the strip keeps what Claude said. Off, every mark is the orb as before; `drawnEra`
+moves on when the switch flips, so everything drawn redraws. `tests/ring_check.py` checks it both ways.
 
 A rename changes only the display name, kept with the icon in `~/.local/state/agent-hub/projects/`. The store, folders
 and schedules keep their original names, so nothing that depends on them breaks.
@@ -490,16 +549,34 @@ can use the same order.
 front of you. Read marks are on the server (see Home), so every device agrees.
 
 **The sidebar's order.** The button in the sidebar's header (or the `sidebar_order` setting, `project` or `attention`)
-sorts it by what needs you: one list in bands, Needs you, Done, Working and Idle, each row with its project after its
+sorts it by what needs you: one list in bands, Needs you, Finished, Working and Idle, each row with its project after its
 name, and the projects under it. Rows glide to their new place when the order changes (they jump with reduced motion).
 Between those changes a poll updates rows in place, so a working session's line changes without the list being redrawn,
 and hover, focus and scroll stay put.
 
-**The card at the foot.** A session that needs you has its row. Only while that row is out of sight (scrolled away, or in
-a folded project) does a card stand over the foot of the list: one at a time, with **+n** for the others. Home, Sessions
-and the list sorted by what needs you show them all, so there it stays away. In the rail and on a phone it is a bar
-under the top bar, gone when nothing waits; a project's Overview lists its own, so there the bar names only other
-projects'.
+**The inbox** (`feature_inbox`, on by default; `ui/inbox.js`). One place for everything that waits on you: what asks
+or stopped with an error, what dreams left for you, and every finished turn you haven't read. Home is its home and
+leads with the same list. A bell on the sidebar's top row carries the sidebar's one number: what needs you (questions,
+permissions, errors, dream questions) in rose; only when nothing does, the finished work unread in the accent's calm
+blue; no number when nothing waits (the bell stays, faint). The bell and Home's heading say one number, and the
+status line leaves it to them. It names what it counts ("Inbox, 2 need you, 1 finished"). On Home the bell opens nothing
+over Home: it takes the focus to Home's first waiting row, which gets a brief wash, and says so ("Go to what needs you"). Elsewhere the bell, and anywhere `g i` or Go to's **Inbox**, opens a modal panel
+over the sidebar, inside the window at any width and pane count; from the rail (where the bell is the rail's first item)
+it opens beside the rail, level with the bell. Filters (All, Needs you with the errors in it, Finished) show only once
+the list has seven rows or more. What needs you is Home's own list, `needsList()`, so it is answered in place the same
+way, in the same order (`waitingRows()` feeds both); a finished row has **Mark read**, **Mark all read** is in the head,
+and opening one goes to its session (in its pane if one shows it), which reads it. Empty, it says "Nothing waits on
+you." Esc closes it and gives the focus back; Tab stays inside. Notices' **Recent** opens it on Finished, so there is
+one history of what finished. A phone has no bell and no panel: Home is the inbox there (answered in place, with Mark
+read in a place of its own on each finished row, and Mark all read), and the bottom bar's Home carries the one count.
+With the inbox on, Home's row in the sidebar has no count of its own, Sessions' tab on a phone has none, and the card at
+the foot is gone at a desk: the bell, always at the top, says it. `tests/inbox_check.py` checks it all.
+
+**The card at the foot** (with the inbox off). A session that needs you has its row. Only while that row is out of sight
+(scrolled away, or in a folded project) does a card stand over the foot of the list: one at a time, with **+n** for the
+others. Home, Sessions and the list sorted by what needs you show them all, so there it stays away. In the rail and on a
+phone it is a bar under the top bar (inbox or not), gone when nothing waits, its **+n** opening the inbox when it is on;
+a project's Overview lists its own, so there the bar names only other projects'.
 
 **Updates.** After an update Home says so on one line, "Updated. See what's new", until you dismiss it. No banner says
 anything else about updates. A quiet line at the foot of the side navigation, above Settings, follows an update through,
@@ -526,7 +603,9 @@ default branch with commits origin lacks; or the default branch checked out in a
 `system` is the browser's notification while the hub isn't in front, and a card in the hub while it is (for needs, the
 sidebar's card already says it, or the question itself, when it lies over its terminal in a pane you can see); `banner` is only ever the card in the hub. A state is told only once it has held for two
 polls, so a permission auto mode approves at once never rings. A newer notice replaces the same session's older one,
-and a notice goes when the wait ends or the finish is read. Nothing is told for the session you are looking at, or for
+and a notice goes when the wait ends or the finish is read. Two are on screen at most: the newest goes on top and pushes
+out the oldest. Pointing at one (or focus in it) holds it, a click goes to its session, and visiting a session takes its
+notices away, the system's notifications too. Nothing is told for the session you are looking at, or for
 a project in `muted_projects` (a project's `⋯` menu mutes it). Closing a session and the Dream Catcher follow
 `notify_closed` and `notify_catcher` the same way; both default to `system`, as they behaved before the settings.
 
@@ -543,10 +622,11 @@ browser lets a page play sound only after a click or a key on it: the first one 
 was due before that, the hub says so once.
 
 **On a phone,** a session's page has one bar: the menu (a dot says something needs you), the session's name with what it
-is doing, Chat | Terminal and ⋯. The name opens the other open sessions, and from there Go to; ⋯ is a sheet from the
+is doing (no project chip: the name keeps at least half the bar, and the drawer shows the project), the crew pill as its
+count alone, one button to the view you aren't on (Chat or Terminal, still a tab of the pair) and ⋯. The name opens the other open sessions, and from there Go to; ⋯ is a sheet from the
 bottom with the mode, the model, files and links, pin, rename, the project, and opening another beside. `drawPhoneTop` moves the
 pane's head into the top bar, and back into the pane when the screen becomes a desk's. Every other page has a bottom bar:
-Home (with Home's count), Sessions, New, Projects (the drawer, with Settings at its foot) and Brief, and Go to at its top. Menus are sheets from
+Home (with the inbox's one count, or Home's own when the inbox is off), Sessions, New, Projects (the drawer, with Settings at its foot) and Brief, and Go to at its top. Menus are sheets from
 the bottom, and notices come in under the top bar, clear of the buttons under your thumb.
 
 ## Folders of projects
@@ -581,7 +661,7 @@ same ones; whether a folder is open is kept per browser (`foldersShut` in localS
   the left corner, and on a phone the drawer comes from the right. `body[data-sidebar]` says which side it is on, so a
   panel placed beside the session can take the other one.
 - **Subagents** (`feature_subagents`). A live session that started subagents has a line under its row, `3 subagents,
-  1 running`, open while one runs: a row each with what it was asked and Running, Done, Failed or Stopped. It reads
+  1 working`, open while one runs: a row each with what it was asked and Working, Finished, Failed or Stopped. It reads
   `agents.list` in `/api/state` (`counts` in `hub_agents.py`: the latest six, running first), so it costs nothing more. With
   Crew on, the line also counts a workflow, background commands and monitors, and shows the loop's countdown (see What
   Claude runs beside itself).
@@ -616,7 +696,7 @@ Until its person names it in Project settings, the home project is called Contex
 - The home project's Overview has a **Hub-wide sessions** panel under its own Sessions: the ones running (one that
   asks you is in Needs you above, marked "Hub-wide"), the ended ones folded, and **New hub-wide session** beside the
   project's own composer. The home project's ⋯ menu, and the project chooser on a new-session page, offer it too.
-- Home's Needs you, Working and Done list them as every session, named as the home project's; its counts, the
+- Home's Needs you, Working and Finished list them as every session, named as the home project's; its counts, the
   notices and Go to say the same.
 - The home project's **Artifacts** tab lists what they made beside its own sessions', each with the hub mark (see
   "Artifacts").
@@ -1342,7 +1422,8 @@ pill's words; below 760px the tabs' words (their icons stay, with their names fo
 below 560px what Claude is doing to which file, the loop's countdown and the goal, the project's width, and splitting
 (into `⋯`); below 420px filling, the turn's time and all of the crew pill but its count, and the chat's message box
 takes the whole width with its buttons under it; below 360px the project's name (its mark stays) and the tabs (into
-`⋯`); below 300px the project moves to the second row. A session on its own, with the tabs hidden, has no bar above its head.
+`⋯`); below 300px the project moves to the second row, and leaves the head where the crew pill shares that row (cut to a
+letter or two it would say nothing; the sidebar has it). A session on its own, with the tabs hidden, has no bar above its head.
 
 **Answering from the head.** In Terminal view at a desk, what Claude asks lies over the top of the terminal with up to
 five choices as buttons; **More…** opens the whole panel (descriptions, several questions, your own words). It lies over
@@ -1437,7 +1518,8 @@ something shows it.
 just before the tabs:
 
 - the number of helpers working (a workflow counts once; a timer waiting for its hour is on repeat, not working);
-- the number that failed in the last hour, with the error's X, which also turns the pill's edge rose;
+- the number that failed in the last hour, with the error's X. The pill itself stays calm: rose is for the session to
+  say it needs you, and a helper's failure is the lead's business (helpers raise no notice and no attention of their own);
 - the loop's ring, emptying from its last sleep toward the next wake-up, with its countdown;
 - the goal's checks.
 
@@ -1446,7 +1528,9 @@ countdown and the goal below 560, all but the count below 420 (the sheet keeps t
 count or the ring when nothing works), with a 44 px place to
 tap, and it is marked on while the crew shows.
 
-The pill opens a sheet: working now, on repeat (the loop, timers and the goal), your latest prompts, and done, with
+The pill opens a sheet. It leads with one pill per helper at work and per one that failed in the last hour, failed first
+(the only rose in it), each naming the helper and its state or time, and opening that helper's detail in Crew; on a phone
+these stay rows, failed first. Then: on repeat (the loop, timers and the goal), your latest prompts, and done, with
 Crew and Map buttons below and a Close button at the top. Its counts are the pill's. A line opens that helper in the
 crew, and a prompt takes you back to it. Esc, Close, a click outside or tabbing out closes it, and the keys go back
 to the pill. On a phone it comes up from the bottom. While it is open its updates keep the focus where it was.
@@ -1486,6 +1570,28 @@ the hub's turn clock.
 
 **Not open.** A sidebar row's subagent line (`feature_subagents`) also counts a workflow, background commands and
 monitors, and shows the loop's countdown. Its rows link to the session's Crew view, or its Map for a workflow.
+
+**What each prompt changed** (`hub_turns.py`, Settings › Features › **What each prompt changed**,
+`feature_prompt_changes`). From the transcript only: every Edit, MultiEdit, Write and NotebookEdit between one prompt and
+the next whose result came back without an error, plus a subagent's edits, which count for the prompt that started it
+(a workflow's agents don't). The reader (`hub_agents`) keeps counts and the byte offsets of each edit's call and result,
+never the text, so it stays as cheap as the rest of the digest; `GET /api/sessions/<id>/turn?n=<prompt>` reads those
+lines again and builds the diff: Claude Code's own `structuredPatch` (exact, with line numbers as the file was then),
+all lines added for a Write that made a file, or, with neither, the hunks rebuilt from `old_string` and `new_string`
+with no line numbers, said in the sheet. Counts add up each edit, so a line changed twice counts twice; the sheet shows
+each edit in turn ("edit 2 of 3"). A shell command can change files too, but the transcript can't say which: a turn
+that ran a command that isn't plainly read-only (`hub_turns.may_write`) says so in the sheet's footnote, and nothing is
+guessed. Files the hub never shows (`.env`, keys, `.npmrc`, `.netrc`, `credentials*.json`, `secrets.*`, `*.tfvars`,
+`id_rsa`…: `hub_diff.hidden`) are named with no text. Where it shows: one quiet line in your prompt's bubble in the
+chat and the record ("2 files +7 −1", its counts in the faint colour until pointed at), only when the prompt edited a
+file, and one line in the timeline's card. Neither says "commands". A prompt older than the oldest edit the reader
+kept says nothing rather than a short count. The line opens **What this prompt changed** over the conversation, under
+the pane's head: the whole pane up to 1100 px wide, as a dialog with the chat under it inert; a 760 px region beside
+the chat in a wider one; the screen's width on a phone with the files folded. A long path's folder gives way with an
+ellipsis and the file's name stays whole; under 600 px both wrap. Esc closes it wherever the focus is (a click on its
+text included) and gives the keys back to the line, and the page's letter keys wait while it's open; switching to
+Terminal or Crew closes it. Off in Settings, the server neither counts nor serves it. It never reverts, snapshots or
+touches git. `tests/promptdiff_check.py`.
 
 ## What a session shares
 
@@ -1657,7 +1763,9 @@ A dev app's own sign-in cookies may not stick in that frame either; with the map
 **Settings**, the labelled row at the foot of the sidebar (of the drawer on a phone, `g ,`, ⌘, or Go to), opens
 one page, a section at a time, in three groups: You (Appearance, Notifications & sound, Keyboard), Sessions (New
 sessions, Sidebar & navigation, Dream Catcher, Features) and System (Health, Access, About). A count on the row says how
-many problems Health found. On a phone `#/settings` is the list, and each section a page under it with Settings to go
+many problems Health found. Features lists its switches under four headings (Sessions, Sidebar & inbox, Terminal,
+Pages & memory; `FEATURE_GROUPS` in app.js, the keys unchanged); the status ring, a preview of how marks look, is in
+Appearance. On a phone `#/settings` is the list, and each section a page under it with Settings to go
 back. Notifications are switched on for a device in Notifications & sound; Home asks once, at its side, while a
 browser has never been asked.
 
@@ -1680,6 +1788,26 @@ New sessions: a project keeps the mode, model, effort and Code Mode its last ses
 in Settings, and where those are empty, from what the browser remembered before. A start that names nothing (a
 script, Open Claude) takes the defaults on the server. **Use these everywhere** makes every project forget its own
 choice. The model list there replaces the built-in one in every picker; a session can start with any model in it.
+
+**Launch presets** (Settings › Features › Launch presets, `feature_presets`; the list is the `start_presets` setting,
+so every device has it and only the person writes it, through `PUT /api/settings`). A preset is a name and a set of
+what New session already offers: mode, model, effort, worktree on or off, Code Mode. Nothing new is offered. On the New
+session page (not a hub-wide one, not a plain terminal) the presets are a row of chips above Mode, shown only when there
+is one. The chips are a radio group (one Tab stop, arrows move the choice); a chip is on while the choices below are
+exactly its own, and choosing it sets them, nothing more: the project keeps them as its last-used choice only once Start
+starts a session with them, and a mode of Skip permissions still meets Claude Code's own question. A preset whose model
+the picker no longer offers says so under the chips and leaves the model as it was. **Save as preset**, at the end of
+the extras row, names the current choices in place (Enter saves, Esc puts the link back); it steps aside while the
+choices are a preset already, says "8 presets is the most" once there are eight, and it is the only trace of the
+feature for someone with none. A preset that skips permissions carries a warning mark before its name and the rose edge
+warnings carry, on its chip and its row. Settings › New sessions › Presets renames,
+reorders, deletes (no question: the toast's Undo, for 6 s, puts it back in its place) and makes one the default: New
+session then starts with it, over the project's last choice, and a line under Mode, Model and Effort says the default
+preset decides them. The
+server refuses a default that skips permissions, two defaults, two names alike (case aside), over eight, or a mode,
+effort or model id New session can't use; a model is checked for its form only, so a preset outlives a change to the
+model list (a model the picker no longer offers falls back to the first). On a phone the chips are one row that
+scrolls sideways, each 44 px tall, and the edge with more chips past it fades. `tests/profiles_check.py`.
 
 The Dream Catcher's switch is kept in its own file, `<state>/dream-catcher/settings.json`, as its page writes it;
 Settings writes the same file, so there is one switch. `"dream_catcher_auto"` at the top of the config is only the
@@ -2741,6 +2869,8 @@ Chrome; `--seed` leaves a gallery of every state and prints its addresses.
     /usr/bin/python3 tests/navigation_check.py <folder-for-screenshots>
     /usr/bin/python3 tests/nav_check.py <folder-for-screenshots>
     /usr/bin/python3 tests/side_check.py <folder-for-screenshots>
+    /usr/bin/python3 tests/inbox_check.py <folder-for-screenshots>
+    /usr/bin/python3 tests/ring_check.py <folder-for-screenshots>
     /usr/bin/python3 tests/hubwide_check.py <folder-for-screenshots>
     /usr/bin/python3 tests/theme_check.py <folder-for-screenshots>
     /usr/bin/python3 tests/mobile_check.py <folder-for-screenshots>

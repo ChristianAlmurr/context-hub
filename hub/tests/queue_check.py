@@ -152,18 +152,19 @@ try:
 
     # ── Counts ──
     tally = lambda: c.js("(document.querySelector('#status .need') || {}).textContent")
-    check("the status bar, the tab and Sessions count the same sessions", tally() == "4 sessions need you" and "(4 waiting" in c.js("document.title") and c.js("attentionCounts().needs") == 4, [tally(), c.js("document.title")])
+    check("the tab and Sessions count the same sessions", "(4 waiting" in c.js("document.title") and c.js("attentionCounts().needs") == 4, c.js("document.title"))
+    check("with the inbox on, the status bar has no needs-you count: the bell says it", tally() is None, tally())
     card = c.js(f"(() => {{ const e = document.querySelector('.hm-project[data-nav=\"p:{project}\"] .q-line.is-needs'); return e && e.firstChild.textContent; }})()")
     check("the project's row says so", card == "Needs you", card)
     c.js("document.querySelector('#status .work').click()"); time.sleep(0.4)
     check("working goes to Working on Home", c.js("document.querySelector('.hm-working .qrow.sel')?.dataset.nav") == E, c.js("navKey"))
     first = c.js("forYou()[0].id")
-    c.js("document.querySelector('#status .need').click()"); time.sleep(1)
-    check("need you goes to the first of them", c.js("location.hash") == f"#/s/{first}", c.js("location.hash"))
+    c.js("nextForYou()"); time.sleep(1)
+    check("next for you goes to the first of them", c.js("location.hash") == f"#/s/{first}", c.js("location.hash"))
     for sid in (A, B, C):
         state(sid, state="finished")
     go(f"#/p/{project}")
-    check("one stopped by an error still counts, on the bar and the project's tab", tally() == "1 session needs you" and c.js("!!document.querySelector('.ptab[data-key=\"tab:home\"] b.hot')"), tally())
+    check("one stopped by an error still counts, on the project's tab", c.js("!!document.querySelector('.ptab[data-key=\"tab:home\"] b.hot')"), tally())
     for sid in (A, B, C):
         state(sid, state="needs")
 
@@ -309,9 +310,9 @@ try:
         const r = await f(u, o); if (!/\\/api\\/(state|home)$/.test(url)) return r;
         const s = await r.json(); if (url.endsWith('/state')) { const p = s.projects.find((x) => x.name === '%s'); p.needs = window.dreamt.length; p.asks = window.dreamt; } else { const now = new Date(); s.projects['%s'] = { days: [...Array(11).fill(0), 2, 0, 1], until: now.toLocaleDateString('sv-SE'), last: now / 1000 }; }
         return json(s); }; return tick(); })()""" % (project, project)); time.sleep(0.6)
-    counts = lambda: [c.js("document.querySelector('.rv-line').textContent"), c.js("(document.querySelector('#side [data-key=home] .count') || {}).textContent"), tally()]
+    counts = lambda: [c.js("document.querySelector('.rv-line').textContent"), c.js("(document.querySelector('#side [data-key=home] .count') || {}).textContent || String(hubInbox.counts().badge)"), tally()]
     go("#/sessions"); go("#/")
-    check("Home's line and its row count sessions and dream questions as one; the status bar counts sessions, and says so", counts() == ["6 things need you", "6", "4 sessions need you"], counts())
+    check("Home's line and the inbox's bell (Home's row, with it off) count sessions and dream questions as one, and say so; the status line leaves it to the bell", counts() == ["6 things need you", "6", None], counts())
     go(f"#/p/{project}")
     both = c.js("[document.querySelector('.ptab[data-key=\"tab:home\"] b').textContent, document.querySelector('.needs-here .n').textContent]")
     check("the project's tab and its Needs you say the same number", both == ["6", "6"], both)
@@ -383,7 +384,7 @@ try:
     check("in four narrow panes the message box takes the pane's width", len(wide) == 4 and all(not t or t > p - 60 for p, t in wide) and sum(1 for p, t in wide if t) >= 2, wide)
     go(f"#/s/{','.join(ids)}", 1)
     note = "document.querySelector('#toast.show') && document.querySelector('#toast').textContent"
-    check("a split says how many it left out", (c.js(note) or "").startswith("Showing 4 of 5. The others are in the sidebar."), c.js(note))
+    check("a split says how many it left out", (c.js(note) or "").startswith("Showing 4 of 5. The others are in the sidebar"), c.js(note))
     c.js("hideToast()"); go("#/"); go(f"#/s/{','.join(ids)}", 1)
     check("once for each address", not c.js(note), c.js(note))
     c.js("saved.set('deskView', 'terminal')")

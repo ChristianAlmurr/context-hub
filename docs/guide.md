@@ -128,8 +128,9 @@ to see it full size. **Back to the hub's look** undoes it all.
 
 **See what Claude runs beside itself.** When a session starts helpers, a pill appears in its header. Helpers include
 subagents, a workflow in phases, background commands, monitors, a `/loop` that wakes itself, timers and a `/goal`. The
-pill shows how many are working, the workflow's phases, the loop's countdown and the goal's checks, and it turns rose
-when one fails. Click it for what is working now, what repeats and your latest prompts. The **Crew** tab, beside Chat and
+pill shows how many are working, how many failed, the workflow's phases, the loop's countdown and the goal's checks.
+Click it for one pill per helper (a failed one first, in rose; click it for that helper's detail), what repeats and your
+latest prompts. Helpers never send notices of their own: you hear from the session when it needs you. The **Crew** tab, beside Chat and
 Terminal, shows each helper as a live tile, or, switched to **Map**, what each of your prompts started. Every prompt you
 sent is a point on a timeline along the top; click one to go back to it in the chat. Both views fit the pane: one, two
 or four panes, or a phone.
@@ -185,6 +186,29 @@ reads everything and changes nothing, and says so before you press. To pair your
 The first pairing needs the Mac's screen; removing the last device turns the protection off again (Undo for a few
 seconds).
 
+**One inbox for what waits on you.** The bell at the top of the sidebar counts what needs you (questions, permissions,
+errors) in rose; when nothing does, it counts the finished turns you haven't read, in calm blue. Home leads with the
+same list, so on Home the bell takes you to its first item; anywhere else, click it (or press `g i`) to answer a
+question in place, read a finish or open its session, and **Mark all read** when you've seen enough. On a phone, Home
+is the inbox and its tab carries the count. **Settings › Features › Inbox** turns it off.
+
+**A status ring, to try.** **Settings › Appearance › Status ring (preview)** draws every session's state as one ring, the
+same in every row, head, tile and the phone's top bar: empty when idle, an open arc with the moving orb inside while working,
+filled rose when it needs you, a check when it finished (faint once you've read it), a cross for an error. It is off
+until you turn it on.
+
+**Mark done, mark unread.** A session's `⋯` menu (in the sidebar or its pane) has **Mark done**: it keeps running,
+but folds into **Done** (with **Undo** in the note that says so) and stays quiet until it needs you again; a question or an error always brings it back, even
+one that came and went while no page was open.
+**Mark unread** puts a finish you have read back in Finished. On Home, a project's Overview or a sidebar row, `d` and `e` do the same (a project's Dreams are `g d`). Every
+device sees the same marks. **Settings › Features › Mark done** turns it off.
+
+**See what each prompt changed.** In the chat, a prompt that made Claude edit files gets one quiet line in its bubble:
+how many files, and the lines added and removed ("2 files +7 −1"). Click it for the files and each edit's diff. It is read
+from the conversation, so it covers Claude's edits and its helpers'; when Claude also ran commands, the changes say
+so at their foot, since what a command changed can't be known. The timeline's card shows the same counts. Turn it off in
+Settings › Features.
+
 **Record a lesson.** When an agent hits a trap and finds the fix, the protocol in `CLAUDE.md` tells it to write one
 line, with its evidence:
 
@@ -199,6 +223,12 @@ MEMWRITE
 The write is committed in the store, logged in `CHANGELOG.md`, and the next session's index shows its title. If the file
 changed since the agent read it, the write is refused as `STALE` and the agent reads again: several agents can write at
 once without overwriting each other.
+
+**See what changed.** On the project's Memory page, **History** lists every write, newest first: what it did, who made
+it and why. Open one to see its diff. **Undo this write** asks once, then turns the write round through the same checked
+command, so it is one more write in the history; your principles show their history with no Undo. **Check this memory**,
+on the line that says what each session starts with, lists repeats, lines naming a file that is gone and lines nobody has
+written to in 180 days, each linked to its line. It changes nothing. Turn both off in Settings › Features.
 
 **The first dream.** Press **Dream now** on the project's Dreams page, or type `/dream` in a Claude session in the repo.
 The dream collects the sessions since the last one (slimmed, with anything that looks like a credential removed), has
@@ -341,6 +371,7 @@ The longer explanation is in [docs/how-it-works.md](how-it-works.md). The full r
 | Whether the Dream Catcher acts on its verdicts or only recommends | `"dream_catcher_auto": true` (the switch on its page wins once used) | only recommends |
 | Whether an acting Dream Catcher also starts by itself when something new waits | `"dream_catcher_start": false` to start it by hand only | starts by itself |
 | The Dream Catcher's own store, and the model it runs on | `"dream_catcher_store"`, `"dream_catcher_model"` (`opus`, `fable`, `sonnet`, `haiku`) | `dream-catcher`, Claude's default |
+| Launch presets (named sets of mode, model, effort, worktree and Code Mode) | Save as preset on New session; rename, reorder, make default or delete in Settings > New sessions > Presets (kept as `"settings": {"start_presets": [...]}`) | none |
 | Models in the hub's picker | Settings > New sessions > Models (kept as `"settings": {"models": [...]}`) | Opus, Fable, Sonnet, Haiku (`MODELS` in `hub/ui/app.js` and `hub/hub_data.py`) |
 | Theme, notifications and sound, new-session defaults, the sidebar | the hub's Settings page (the Settings row at the foot of the sidebar), kept under `"settings"` in the same file | today's behaviour |
 | When a dream is due | the numbers at the top of `agent-memory-kit/scripts/dream_due.py` | see the tour |

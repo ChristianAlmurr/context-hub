@@ -207,7 +207,7 @@ try:
     # ── Done and unread, everywhere ──
     row = lambda sid: f'#side .side-row[data-sid="{sid}"]'
     check("an unread finish lights its row", desk.js(f"document.querySelector('{row(DONE)}').classList.contains('done-unread')"))
-    check("the tab's title counts what is waiting, done and working", desk.js("document.title").startswith("(1 waiting, 1 done, 1 working)"), desk.js("document.title"))
+    check("the tab's title counts what is waiting, finished and working", desk.js("document.title").startswith("(1 waiting, 1 finished, 1 working)"), desk.js("document.title"))
     desk.js(f"localStorage.setItem('expanded', JSON.stringify({{ {json.dumps(NAME)}: false }})); sideKey = ''; drawSide()")
     fake(desk, NEEDS, {"state": "working"})
     desk.poll(1)
@@ -235,7 +235,7 @@ try:
     phone.poll(2)
     # On a session the counts ride on the menu button (a mark, and the counts in its name), so the session keeps two bars.
     counts = phone.js("document.querySelector('#top .menu-btn').getAttribute('aria-label')")
-    check("the phone says how many need you, are done and are working", counts == "Menu, 1 needs you, 1 done, 1 working", counts)
+    check("the phone says how many need you, finished and are working", counts == "Menu, 1 needs you, 1 finished, 1 working", counts)
     check("and marks the menu with what needs you", phone.js("!!document.querySelector('#top .menu-btn .menu-hot.c-needs')"))
     phone.shot("attention-phone-counts")
     phone.click("#top .menu-btn"); time.sleep(0.4)

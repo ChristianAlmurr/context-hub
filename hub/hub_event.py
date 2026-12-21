@@ -192,6 +192,9 @@ def main():
         # clock starts with its first step, not with the prompt of the turn before.
         if record["state"] == "working" and name in ("PreToolUse", "PostToolUse", "PostToolUseFailure") and before not in ("working", "needs"):
             record["turn"] = now
+        # When it last needed you (a prompt or an error), kept across hooks: a done mark made before it is stale, even if
+        # no page was open to see the question come and go.
+        record["needed"] = now if record["state"] in ("needs", "error") else was.get("needed")
         tmp = os.path.join(folder, f".{sid}.{os.getpid()}")
         with open(tmp, "w") as f:
             json.dump(record, f)

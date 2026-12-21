@@ -488,16 +488,16 @@ try:
     check("a role that hasn't run and learned nothing: says both", text(c, ".lp-sum") == "It hasn't run yet." and "Nothing yet. When a dream sees the same trouble more than once" in text(c, ".lp-none"), text(c, ".lp-doing"))
     br.close(c)
 
-    # ── the count beside Home is right from the first draw, on every page ──
+    # ── the count of what needs you (the inbox bell, or beside Home with the inbox off) is right from the first draw, on every page ──
     c = look("#/")
     c.wait("document.querySelectorAll('[data-nav^=\"learn:\"]').length > 0", 8)
     time.sleep(1)
-    full = c.js("document.querySelector('.nav[data-key=home] .count')?.textContent || ''")
+    full = c.js("document.querySelector('.inbox-bell .inbox-n, .nav[data-key=home] .count')?.textContent || ''")
     br.close(c)
     started_at = time.time()
     c = look("#/settings/appearance")
-    on_time = c.wait(f"(document.querySelector('.nav[data-key=home] .count')?.textContent || '') === {json.dumps(full)}", 4)
-    check("the count beside Home is whole within a few seconds on a page that isn't Home", bool(full) and on_time, (full, c.js("document.querySelector('.nav[data-key=home] .count')?.textContent"), round(time.time() - started_at, 1)))
+    on_time = c.wait(f"(document.querySelector('.inbox-bell .inbox-n, .nav[data-key=home] .count')?.textContent || '') === {json.dumps(full)}", 4)
+    check("the count of what needs you is whole within a few seconds on a page that isn't Home", bool(full) and on_time, (full, c.js("document.querySelector('.inbox-bell .inbox-n, .nav[data-key=home] .count')?.textContent"), round(time.time() - started_at, 1)))
     br.close(c)
 
     # ── S9: a change that takes a check away ──

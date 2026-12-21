@@ -21,7 +21,7 @@ const ease = (x) => (1 - Math.cos(Math.PI * Math.min(1, Math.max(0, x)))) / 2;
 const hash = (n) => { const s = Math.sin(n * 127.1) * 43758.5453; return s - Math.floor(s); };
 
 const WORDS = { working: "Working", searching: "Searching", using: "Using a tool", background: "Working in the background", reasoning: "Thinking",
-  compacting: "Compacting", closing: "Closing", needs: "Needs you", waiting: "Needs you", finished: "Done", asks: "Done, asks you", idle: "Idle", shell: "Terminal",
+  compacting: "Compacting", closing: "Closing", needs: "Needs you", waiting: "Needs you", finished: "Finished", asks: "Finished, asks you", idle: "Idle", shell: "Terminal",
   "no-claude": "Claude isn't running", ended: "Ended", closed: "Closed", offline: "Not connected", error: "Stopped with an error", retrying: "Retrying", dreaming: "Dreaming" };
 
 // A frame is one level per grid cell: 0 empty, 1 full, 2, 3 and 4 fainter (app.css .orb .l1 to .l4).
