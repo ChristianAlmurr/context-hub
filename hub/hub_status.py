@@ -510,7 +510,77 @@ def _detail_above(lines: list, top: int) -> str:
     return text[:4000]
 
 
-def _wants(lines: list, top: int):
+def short(text, most: int = 80) -> str:
+    """Text on one line, cut at a word near `most` characters with … when it is longer."""
+    text = " ".join(str(text or "").split())
+    if len(text) <= most:
+        return text
+    cut = text[:most - 1]
+    if " " in cut[most // 2:]:
+        cut = cut[:cut.rindex(" ")]
+    return cut.rstrip(" ,;:") + "…"
+
+
+def file_name(path) -> str:
+    """The last part of a path: "uploader.ts" for src/lib/uploader.ts, the path itself when it has no other."""
+    p = str(path or "").strip().strip("\"'`").rstrip("/\\")
+    return re.split(r"[/\\]", p)[-1] or p
+
+
+def host_of(url) -> str:
+    """The host of a web address, without www.: "" when it has none."""
+    from urllib.parse import urlsplit
+    u = str(url or "").strip().strip("\"'<>()`")
+    if not u:
+        return ""
+    try:
+        host = urlsplit(u if "://" in u else "https://" + u).hostname or ""
+    except ValueError:
+        return ""
+    return host[4:] if host.startswith("www.") else host
+
+
+def run_words(command) -> str:
+    """"Run <command>": its first line, cut sensibly, with … when more lines follow."""
+    lines = [line for line in str(command or "").strip().splitlines() if line.strip()]
+    if not lines:
+        return "Run a command"
+    first = short(lines[0], 80)
+    return "Run " + (first if len(lines) == 1 or first.endswith("…") else first + " …")
+
+
+EDIT_TOOLS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
+FETCH_TOOLS = ("WebFetch", "WebSearch")
+
+
+def tool_words(tool: str, target: str = "") -> dict:
+    """What a tool call asks, in a few words, from its name and target (the hooks' word, before a dialog is drawn):
+    {"kind", "title"} and the target as "path", "url" or "query"."""
+    tool, target = str(tool or ""), str(target or "").strip()
+    if tool == "Bash":
+        return {"kind": "command", "title": run_words(target), "run": target}
+    if tool in EDIT_TOOLS:
+        name = file_name(target)
+        return {"kind": "edit", "title": f"Edit {name}" if name else "Edit a file", "path": target}
+    if tool == "WebFetch":
+        host = host_of(target)
+        return {"kind": "fetch", "title": f"Fetch {host}" if host else "Fetch a web page", "url": target, "host": host}
+    if tool == "WebSearch":
+        return {"kind": "fetch", "title": f"Search the web for “{short(target, 60)}”" if target else "Search the web", "query": target}
+    name = re.sub(r"^mcp__([^_]+(?:_[^_]+)*)__", "", tool).replace("_", " ").strip() if tool.startswith("mcp__") else tool
+    title = f"Use {name}" if name else "Use a tool"
+    return {"kind": "other", "title": short(f"{title}: {target}" if target else title, 80), "tool": tool}
+
+
+def ask_words(asking) -> str:
+    """The hooks' line for a permission ("Allow Edit: src/a.ts?", "Bash: npm test") in a few words: "Edit a.ts"."""
+    m = re.match(r"\s*(?:Allow\s+)?([A-Za-z][\w-]*)(?::\s*(.*?))?\s*\??\s*$", str(asking or ""), re.S)
+    if not m or not (m[2] or m[1] in EDIT_TOOLS + FETCH_TOOLS + ("Bash",)):
+        return ""
+    return tool_words(m[1], m[2] or "")["title"]
+
+
+def _command_wants(lines: list, top: int):
     """What a command is for, in Claude's own words: a Bash permission shows the line Claude gave with the command between
     its heading and the dashes over the command. {"say", "run", "from"}, or None when Claude gave none: it is never made up."""
     start = next((j for j in range(top - 1, -1, -1) if re.match(r"\s*Bash command\b", lines[j])), None)
@@ -525,6 +595,71 @@ def _wants(lines: list, top: int):
     run = "\n".join(line[width:].rstrip() for line in body).strip("\n")
     agent = re.search(r"·\s+(from the .+?)(?:\s{2,}|$)", lines[start])
     return {"say": say, "run": run[:4000], "from": agent[1] if agent else ""} if say and run and len(say) <= 200 else None
+
+
+EDIT_HEADS = {"edit file": "Edit", "update file": "Edit", "overwrite file": "Write", "create file": "Write", "write file": "Write",
+              "edit notebook": "NotebookEdit"}
+URL = re.compile(r"https?://[^\s\"'<>()`]+")
+
+
+def _wants(lines: list, top: int, question: str = ""):
+    """What a permission asks, in a few words. A command, in Claude's own words (_command_wants: {"say", "run", "from"}
+    as ever), plus "kind": "command" and "title". A file edit, a fetch or a web search, from the dialog's heading and the
+    line under it: {"kind": "edit" | "fetch" | "other", "title", "say" (the title, for apps that read only say), "run": "",
+    "from"}, with "path", "url" and "host", or "query". None when the dialog says too little to tell."""
+    command = _command_wants(lines, top)
+    if command:
+        return {**command, "kind": "command", "title": short(command["say"], 120)}
+    rule = next((j for j in range(top - 1, max(-1, top - 200), -1) if RULE.match(lines[j])), None)
+    if rule is None:
+        return None
+    inside = [line for line in lines[rule + 1:top] if line.strip() and not line.strip().startswith("Tip:")]
+    if not inside or DASHES.match(inside[0]):
+        return None
+    head = inside[0].strip()
+    agent = re.search(r"·\s+(from the .+?)(?:\s{2,}|$)", head)
+    head = re.sub(r"\s*·\s+from the .*$", "", head).strip()
+    if re.match(r"Bash command\b", head):
+        return None  # a command Claude gave no words for: as before, nothing is made up
+    body = [line.strip() for line in inside[1:] if not DASHES.match(line)]
+    q, low = " ".join(str(question or "").split()), head.lower()
+    out = None
+    named = re.search(r"(?i)\b(?:make this edit to|create|overwrite|edit|delete this cell from)\s+(.+?)\?\s*$", q)
+    if low in EDIT_HEADS or (named and re.search(r"(?i)edit|create|overwrite|cell", q)):
+        first = body[0] if body else ""
+        diffish = not first or re.match(r"^(\d+\s*)?[-+]", first) or " " in first.strip()
+        path = (named[1].strip() if named else "") if diffish else first
+        out = tool_words(EDIT_HEADS.get(low, "Edit"), path)
+        if low == "create file":
+            out["title"] = f"Create {file_name(path)}" if path else "Create a file"
+    elif low.startswith("web search") or re.search(r"(?i)\bsearch the web\b", " ".join(body)):
+        said = " ".join(body)
+        query = re.search(r"search the web for:?\s*(.+)$", said, re.I) or re.search(r"[\"“](.+?)[\"”]", said) or re.search(r"\((.+)\)\s*$", head)
+        out = tool_words("WebSearch", query[1].strip(" \"“”") if query else "")
+    elif low == "fetch" or low.startswith("fetch(") or "fetch" in q.lower():
+        url = URL.search(" ".join(body) + " " + head + " " + q)
+        out = tool_words("WebFetch", url[0].rstrip(".,;:") if url else "")
+    elif head and head != q and not re.match(r"Do you want ", head):
+        out = {"kind": "other", "title": short(body[0] if low == "tool use" and body else head, 80)}
+    if not out:
+        return None
+    out.pop("run", None)
+    out.pop("tool", None)
+    return {"say": out["title"], "run": "", "from": agent[1] if agent else "", **out}
+
+
+def notice_words(dialog: dict) -> str:
+    """A permission's notice in a few words: Claude's own line for a command, else "Run <command>", "Edit <file>",
+    "Fetch <host>"."""
+    wants = dialog.get("wants") or {}
+    if wants.get("title"):
+        return wants["title"]
+    detail = [line for line in str(dialog.get("detail") or "").splitlines() if line.strip()]
+    if detail and re.match(r"\s*Bash command\b", detail[0]):
+        detail = [line for line in detail[1:] if not line.strip().startswith("Tip:")]
+    if detail and re.match(r"(?i)do you want to proceed", str(dialog.get("question") or "")):
+        return run_words("\n".join(detail))
+    return ""
 
 
 def _plan_text(text: str) -> str:
@@ -764,7 +899,7 @@ def dialog_in(pane: str):
             detail = _plan_text(detail)
         if detail:
             dialog["detail"] = detail
-        wants = _wants(lines, top) if dialog["kind"] == "permission" else None
+        wants = _wants(lines, top, dialog["question"]) if dialog["kind"] == "permission" else None
         if wants:
             dialog["wants"] = wants
     dialog["question"] = dialog["question"].strip(" │╭╮╰╯─")[:240]
@@ -983,6 +1118,7 @@ def screen_says(screen: str) -> dict:
 
 # ── the `ask` part of a needs row (api.md §4.1, §8.3): what kind of thing waits, its sign, and whether a notice may answer it ──
 _runs = {}  # session id -> the command a permission on its screen asks to run, for the Live Activity (hub_notify.py)
+_says = {}  # session id -> that permission in a few words, for its notice and the Live Activity (hub_notify.py)
 
 
 def answerable(dialog) -> bool:
@@ -1002,12 +1138,16 @@ def ask_of(sid: str, decided: dict) -> dict:
     with none."""
     found = decided.get("found")
     _runs.pop(sid, None)
+    _says.pop(sid, None)
     if found:
         if found.get("kind") == "permission":
             wants = found.get("wants") or {}
             run = (wants.get("run") or found.get("detail") or "").strip().splitlines()
             if run:
                 _runs[sid] = run[0][:150]
+            said = notice_words(found)
+            if said:
+                _says[sid] = said[:160]
         return {"kind": found.get("kind") or "choice", "sign": sign_of(found), "answerable": answerable(found)}
     if decided.get("seen_dialog") == "first-run":
         return {"kind": "first-run", "sign": "", "answerable": False}
@@ -1018,6 +1158,11 @@ def ask_of(sid: str, decided: dict) -> dict:
 
 def run_line(sid: str) -> str:
     return _runs.get(sid, "")
+
+
+def say_line(sid: str) -> str:
+    """The permission on a session's screen in a few words (notice_words), "" when none is read."""
+    return _says.get(sid, "")
 
 
 def _hook_why(event: dict) -> str:

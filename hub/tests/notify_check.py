@@ -180,7 +180,7 @@ got = alerts()
 check("another kind within 20 s: an alert again (permission, CH_LOOK, never answerable)", len(got) == 3 and got[2]["payload"]["aps"]["interruption-level"] == "time-sensitive"
       and got[2]["payload"]["aps"]["category"] == "CH_LOOK" and got[2]["payload"]["ch"]["answerable"] is False, [g["payload"]["ch"] for g in got])
 n = notify.route("GET", ["notice", got[2]["payload"]["ch"]["ref"]], {}, {}, {"kind": "app", "device": {"id": PHONE}})
-check("…its text is fetched, never sent: \"Asks to run: …\", no options", n.get("body", "").startswith("Asks to run") and "options" not in n, n)
+check("…its text is fetched, never sent: \"Run npm test\", no options", n.get("body") == "Run npm test" and "options" not in n, n)
 
 # leaving needs: withdrawn
 at(12)

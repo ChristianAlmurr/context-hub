@@ -489,8 +489,11 @@ def _catcher(c, now, prime, counts):
 def _line(row, kind) -> str:
     import hub_status
     if kind == "permission":
-        run = hub_status.run_line(row["id"]) or str(row.get("asking") or "")
-        return ("Asks to run: " + run)[:160] if run else "Asks to run a command"
+        # Claude's own line for a command ("Run the rate limit tests"), else "Run <command>", "Edit <file>", "Fetch <host>"
+        said = hub_status.say_line(row["id"]) or hub_status.ask_words(row.get("asking"))
+        if not said and row.get("asking"):
+            said = hub_status.short(row["asking"], 160)
+        return said[:160] if said else "Run a command"
     if kind == "plan":
         return "Claude's plan is ready"
     if kind == "working":

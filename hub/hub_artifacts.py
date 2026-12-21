@@ -196,7 +196,7 @@ def _scan(path: Path, by: str, base: Path, mention_roots, found: dict, links: di
                           "first": (kept or {}).get("first") or at}
 
     try:
-        lines = path.read_text(errors="ignore").splitlines()
+        lines = hub.transcript_lines(path.read_text(errors="ignore"))
     except OSError:
         return
     for number, raw in enumerate(lines):

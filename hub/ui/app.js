@@ -5204,7 +5204,7 @@ function questionPanel(id, { compact = false, onSent = () => {}, tools = null, a
     })) : null;
     const count = d.kind === "review" ? null : asks.length > 1 && known && d.step < asks.length ? h("p", { class: "qa-count", textContent: `Question ${d.step + 1} of ${asks.length}` }) : null;
     // A chat already names what Claude asks in its pane's head, so only the compact peek repeats it above the details.
-    const wants = about && d.wants;  // Claude's own line on what the command does, when it gave one
+    const wants = about && d.wants && (d.wants.kind || "command") === "command" && d.wants.say && d.wants.run ? d.wants : null;  // Claude's own line on what the command does, when it gave one
     const lead = wants ? h("p", { class: "qa-lead", dir: "auto", textContent: `Claude asks to run a command${wants.from ? `, ${wants.from}` : ""}` }) : compact && d.kind === "permission" && asking && asking !== d.question ? h("p", { class: "qa-lead", dir: "auto", textContent: asking }) : null;
     const detail = !d.detail ? null : d.kind === "plan" ? h("div", { class: "qa-detail qa-plan", tabindex: "0", "aria-label": "Claude's plan" }, markdown(d.detail))
       : h("pre", { class: "qa-detail", tabindex: "0", "aria-label": d.kind === "permission" ? "What Claude asks to do" : "Details", dir: "auto", textContent: wants ? wants.run : d.detail });

@@ -2209,7 +2209,7 @@ def handoff_reply(sid: str) -> str:
     if transcript is None:
         return ""
     reply = None
-    for raw in transcript.read_text(errors="ignore").splitlines():
+    for raw in transcript_lines(transcript.read_text(errors="ignore")):
         try:
             entry = json.loads(raw)
         except ValueError:
@@ -2750,6 +2750,21 @@ class _SubagentRead:
 _RESULT_OF = re.compile(r'"tool_use_id":"([^"\\]+)"')  # as Claude Code writes it, with no spaces; never inside a string, where its quotes are escaped
 
 
+def transcript_lines(text: str) -> list:
+    """A transcript's lines, numbered as str.splitlines numbers them, since picture links hold those numbers. splitlines
+    also cuts at U+2028 and the like, which Claude Code writes unescaped inside a line's JSON, and neither half parses:
+    here such a line stays whole at its first number, and the numbers its other pieces took are left empty."""
+    rows, out = text.split("\n"), []
+    if not rows[-1]:
+        rows.pop()
+    for row in rows:
+        pieces = len(row.splitlines())
+        out.append(row)
+        if pieces > 1:
+            out.extend([""] * (pieces - 1))
+    return out
+
+
 def _new_lines(reader):
     """The whole lines added to a reader's file since it last read, as str.splitlines numbers them; [] for none, None
     when the file isn't the one it read (shrunk, replaced, or rewritten under the offset)."""
@@ -2788,7 +2803,7 @@ def _new_lines(reader):
     taken = chunk[start:end]
     reader.offset += end
     reader.tail = (reader.tail + chunk[:end])[-reader.TAIL:]
-    return taken.decode(errors="ignore").splitlines()
+    return transcript_lines(taken.decode(errors="ignore"))
 
 
 _record_windows = {}  # sid -> [(sign, [(id, digest), …]), …]: the last few answers' items, for a phone's `delta`
@@ -2996,7 +3011,7 @@ class _media_finder:
         """What a subagent saw or made: a file it wrote, read or sent, a screenshot a tool gave it, a file its replies name."""
         out, by_path = [], set()
         try:
-            lines = path.read_text(errors="ignore").splitlines()
+            lines = transcript_lines(path.read_text(errors="ignore"))
         except OSError:
             return out
         for number, raw in enumerate(lines):
@@ -3856,7 +3871,7 @@ def shared_items(sid: str) -> list:
     def scan(path: Path, by: str):
         prefix = f"{by}:" if by else ""
         shown_by_path = set()  # a Read of an image also returns its pixels; the file is the better thing to show
-        for number, raw in enumerate(path.read_text(errors="ignore").splitlines()):
+        for number, raw in enumerate(transcript_lines(path.read_text(errors="ignore"))):
             try:
                 entry = json.loads(raw)
             except ValueError:
@@ -3914,7 +3929,7 @@ def blob_of(sid: str, ref: str):
     by, number, index, inner = match.groups()
     path = transcript.with_suffix("") / "subagents" / f"agent-{by}.jsonl" if by else transcript
     try:
-        block = json.loads(path.read_text(errors="ignore").splitlines()[int(number)])["message"]["content"][int(index)]
+        block = json.loads(transcript_lines(path.read_text(errors="ignore"))[int(number)])["message"]["content"][int(index)]
         source = (block["content"][int(inner)] if inner is not None else block)["source"]
         mime = source["media_type"]
         if mime not in IMAGE.values() or mime == "image/svg+xml":
