@@ -105,10 +105,12 @@ SCHEMA = [
        help="Brief asks Claude once for each brief, on your own plan. Opus thinks further and costs more."),
     _s("default_worktree", "sessions", "Give each session its own worktree", "switch", False),
     _s("models", "sessions", "Models", "models", [], help="What the model picker offers. Empty means the built-in list."),
+    _s("start_presets", "sessions", "Presets", "presets", [],
+       help="Named sets of the choices above, saved from New session. The default one is what a new session starts with, over the last one used."),
 
     _s("sidebar_order", "sidebar", "Order sessions", "choice", "project", choices=[["project", "By project"], ["attention", "What needs you first"]]),
     _s("asks_as_needs", "sidebar", "A turn that ends with a question needs you", "switch", False,
-       help="Off, it shows as Done · asks you."),
+       help="Off, it shows as Finished · asks you."),
     _s("prefix_key", "keyboard", "Leave the terminal", "key", "Control+`", help="The key that takes you out of a terminal and back."),
     _s("max_panes", "sidebar", "Panes in a split", "number", 4, min=2, max=6, step=1),
 
@@ -185,6 +187,14 @@ SCHEMA = [
     _s("feature_crew", "features", "Crew, Map and your prompt timeline", "switch", True, help="Each session shows what Claude runs beside itself: helpers, workflows, loops, background commands and the goal, with every prompt you sent on a timeline you can go back to."),
     _s("feature_iphone", "features", "iPhone app", "switch", False,
        help="Pair the Context Hub app on an iPhone (Settings › Access) and choose its notices (Notifications & sound). Off, those two places look as before; a paired app keeps working."),
+    _s("feature_inbox", "features", "Inbox", "switch", True, help="A bell at the top of the sidebar with one count (what needs you, else what finished unread; on a phone, Home's tab carries it), that opens everything waiting on you: questions to answer in place, errors, and finished work you haven't read, with Mark all read. Off, Home's row counts what needs you and a card at the sidebar's foot names one out of sight."),
+    _s("feature_ring", "appearance", "Status ring (preview)", "switch", False, help="One ring tells every session's state, the same in the sidebar, Home, the inbox, tabs, a pane's head, the crew and the phone's top bar: empty when idle, an open arc with the moving orb inside while working, filled rose when it needs you, a check when finished (faint once read), a cross for an error. Off, the orbs show as before."),
+    _s("feature_mark_done", "features", "Mark done", "switch", True, help="Mark a session done from its ⋯ menu, or with d. It keeps running in a folded Done group, and comes back when it needs you."),
+    _s("feature_prompt_changes", "features", "What each prompt changed", "switch", True, help="Under a prompt in the chat, the files Claude changed for it with their lines added and removed, and each change when you open it. The prompt timeline shows the counts too."),
+    _s("feature_memory_history", "features", "Memory history and check", "switch", True,
+       help="A project's Memory gets a History of every write, with who made it, why and the diff, and Undo where the kit can. Check this memory finds repeats, missing files and old lines; it changes nothing."),
+    _s("feature_presets", "features", "Launch presets", "switch", True,
+       help="Save how you like to start a session (mode, model, effort, worktree, Code Mode) under a name, and pick it on New session."),
     # ── end of features ──
 
     # ── paired devices (hub_access.py): drawn by ui/access.js on Settings › Access, so not a schema row on any page ──
@@ -353,6 +363,8 @@ def check(name: str, v, others=None):
                 raise Malformed(f"“{pattern}” isn't a pattern that works: {error}.", name=name)
             kept.append({"pattern": pattern, "project": where})
         return kept
+    if kind == "presets":
+        return _presets(v, label, name)
     if kind == "model":
         listed = (others or {}).get("models")
         allowed = [""] + model_ids(listed if listed is not None else value("models"))
@@ -365,6 +377,45 @@ def check(name: str, v, others=None):
 def _paired_only() -> bool:
     import hub_access  # its own file, under the state folder; the running hub's memory decides
     return hub_access.on()
+
+
+PRESETS_MOST = 8
+PRESET_NAME_MOST = 32
+
+
+def _presets(v, label, name):
+    """Launch presets: [{"name", "mode", "model", "effort", "worktree", "code", "default"}], each a set of what New session
+    already offers. At most one is the default, and never one that skips permissions: starting that way stays a choice
+    made each time. A model is checked for its form only, so a preset outlives a change to the model list."""
+    if not isinstance(v, list) or len(v) > PRESETS_MOST:
+        raise Malformed(f"There can be up to {PRESETS_MOST} presets. Delete one in Settings › New sessions first.", name=name)
+    modes, efforts = [m[0] for m in MODE_CHOICES], ["", *(e[0] for e in EFFORT_CHOICES)]
+    kept, seen = [], set()
+    for one in v:
+        if not isinstance(one, dict):
+            raise Malformed(f"Each of the {label.lower()} must be a set of choices.", name=name)
+        title = " ".join("".join(c for c in str(one.get("name") or "") if c.isprintable()).split())
+        if not title or len(title) > PRESET_NAME_MOST:
+            raise Malformed(f"Give each preset a name of up to {PRESET_NAME_MOST} characters.", name=name)
+        if title.casefold() in seen:
+            raise Malformed(f"There's already a preset called {title}.", name=name)
+        seen.add(title.casefold())
+        mode, model, effort = one.get("mode"), one.get("model"), one.get("effort", "")
+        if mode not in modes:
+            raise Malformed(f"{title}: the mode must be one of {', '.join(modes)}.", name=name)
+        if not isinstance(model, str) or not MODEL_ID.match(model):
+            raise Malformed(f"{title}: the model must be a model id, such as opus.", name=name)
+        if effort not in efforts:
+            raise Malformed(f"{title}: the effort must be one of {', '.join(e for e in efforts if e)}, or empty for Claude's default.", name=name)
+        flags = {k: one.get(k, False) for k in ("worktree", "code", "default")}
+        if not all(isinstance(f, bool) for f in flags.values()):
+            raise Malformed(f"{title}: worktree, Code Mode and default are each on or off.", name=name)
+        if flags["default"] and mode == "bypassPermissions":
+            raise Malformed(f"{title} skips permissions, so it can't be the default.", name=name)
+        kept.append({"name": title, "mode": mode, "model": model, "effort": effort, **flags})
+    if sum(p["default"] for p in kept) > 1:
+        raise Malformed("Only one preset can be the default.", name=name)
+    return kept
 
 
 def _catcher_auto() -> bool:

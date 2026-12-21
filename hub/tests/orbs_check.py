@@ -147,7 +147,7 @@ try:
     empty = c.js("[...document.querySelectorAll('#orb-board svg.orb')].filter((o) => ![...o.querySelectorAll('path')].some((p) => (p.getAttribute('d') || '').length)).map((o) => o.dataset.orb + o.getAttribute('width'))")
     check("every state draws at every size", empty == [], empty)
     words = c.js("Object.fromEntries([...document.querySelectorAll('#orb-board .sz-16 svg.orb')].map((o) => [o.dataset.orb, o.getAttribute('aria-label')]))")
-    check("each orb says its state in words", words.get("needs") == "Needs you" and words.get("asks") == "Done, asks you" and words.get("no-claude") == "Claude isn't running" and all(words.values()), words)
+    check("each orb says its state in words", words.get("needs") == "Needs you" and words.get("asks") == "Finished, asks you" and words.get("no-claude") == "Claude isn't running" and all(words.values()), words)
     # Still frames: each state's drawing at rest, at the sidebar's size, must differ from every other's.
     stills = c.js(f"Object.fromEntries({json.dumps(STATES)}.map((s) => [s, hubOrb(s, {{ size: 14, still: true }}).innerHTML]))")
     same = [(a, b) for i, a in enumerate(STATES) for b in STATES[i + 1:] if stills[a] == stills[b]]

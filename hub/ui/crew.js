@@ -10,12 +10,22 @@
   UI.loop = '<path d="M13 8a5 5 0 1 1-1.5-3.6"/><path d="M13 2.5v2.4h-2.4"/>';
   UI.goal = '<circle cx="8" cy="8" r="5.5"/><circle cx="8" cy="8" r="2.5"/>';
 
-  const STATE = { running: "Working", done: "Done", failed: "Failed", stopped: "Stopped" };
+  const STATE = { running: "Working", done: "Finished", failed: "Failed", stopped: "Stopped" };
   const DOT = { running: "working", done: "finished", failed: "error", stopped: "ended" };  // a failure is an error (its X), not "needs you"
   const KIND = { agent: "Helper", workflow: "Workflow", command: "Command", monitor: "Monitor", timer: "Timer" };
   const PROMPT = { prompt: "You asked", command: "Command", answer: "You answered", interrupt: "You stopped Claude", shell: "Shell line", peer: "Another session wrote", auto: "Claude woke itself", compact: "Summarised" };
   const SIZES = [["xl", 1100], ["l", 720], ["m", 420], ["s", 0]];  // a crew layer's width, as its grid and map read it
   const now = () => Date.now() / 1000;
+  // A helper's mark: the status ring when it is on (Settings › Features), else the hub's small state dot. A tile's words
+  // name the state already, so the ring's own name stays out of the way of a screen reader there.
+  const ringy = () => typeof ringOn === "function" && ringOn();
+  const stateMark = (state, title, orb = false) => ringy() ? ringMark(state, { orb, label: title || false }) : dot(state, title);
+  // A workflow's progress: the ring's arc, its agents done of all of them.
+  const flowMark = (x) => {
+    const agents = x.agents || [], done = agents.filter((a) => a.status === "done").length;
+    if (!ringy()) return uiIcon("flow");
+    return ringMark(x.status === "running" ? "working" : DOT[x.status] || "finished", { orb: false, progress: x.status === "running" && agents.length ? done / agents.length : null, label: agents.length ? `${done} of ${agents.length} agents finished` : STATE[x.status] });
+  };
   // One rule for "working", in the strip, the sheet and Crew alike: a timer waiting for its hour is on repeat, not working
   const isWorking = (x) => x.status === "running" && x.kind !== "timer";
   const onRepeat = (x) => x.status === "running" && x.kind === "timer";
@@ -33,12 +43,12 @@
   const helperNow = (x) => x.kind === "agent" ? (x.status === "running" ? x.now || x.said || "Starting" : firstLine(x.result) || x.said || STATE[x.status])
     : x.kind === "workflow" ? flowLine(x)
     : x.kind === "timer" ? (x.status === "running" && x.next ? `Next at ${clock(x.next)}` : x.runs ? short(x.runs, 120) : STATE[x.status])
-    : x.summary ? short(x.summary, 140) : x.status === "running" ? "Running" : STATE[x.status];  // how long sits beside it, ticking
+    : x.summary ? short(x.summary, 140) : x.status === "running" ? "Working" : STATE[x.status];  // how long sits beside it, ticking
   const flowLine = (x) => {
     const agents = x.agents || [];
     const done = agents.filter((a) => a.status === "done").length, working = agents.filter((a) => a.status === "running").length;
     const phase = [...agents].reverse().find((a) => a.status === "running");
-    if (x.status === "running") return agents.length ? `${phase && phase.phase ? `${phase.phase}: ` : ""}${working} working, ${done} done` : "Starting";
+    if (x.status === "running") return agents.length ? `${phase && phase.phase ? `${phase.phase}: ` : ""}${working} working, ${done} finished` : "Starting";
     return x.summary ? short(x.summary, 140) : `${countOf(agents.length, "agent")} · ${STATE[x.status]}`;
   };
 
@@ -94,11 +104,15 @@
     document.querySelectorAll("[data-crew-since]").forEach((el) => { el.textContent = span(now() - Number(el.dataset.crewSince)); });
     document.querySelectorAll("[data-crew-ring]").forEach((el) => {
       const [from, to] = el.dataset.crewRing.split(":").map(Number), share = to > from ? Math.min(1, Math.max(0, (to - now()) / (to - from))) : 0;
-      el.style.setProperty("--left", share.toFixed(3));
+      el.style.setProperty(el.classList.contains("ring") ? "--p" : "--left", share.toFixed(3));
     });
   };
   setInterval(() => { if (!document.hidden) tick(); }, 1000);
-  const ring = (from, to, label) => h("span", { class: "crew-ring", role: "img", "aria-label": label, "data-crew-ring": `${from}:${to}`, style: `--left:${to > from ? Math.min(1, Math.max(0, (to - now()) / (to - from))).toFixed(3) : 0}` });
+  const ring = (from, to, label) => {
+    const left = to > from ? Math.min(1, Math.max(0, (to - now()) / (to - from))) : 0;
+    if (ringy()) { const el = ringMark("loop", { orb: false, progress: left, label }); el.dataset.crewRing = `${from}:${to}`; return el; }  // the status ring's drawing, its arc the time left
+    return h("span", { class: "crew-ring", role: "img", "aria-label": label, "data-crew-ring": `${from}:${to}`, style: `--left:${left.toFixed(3)}` });
+  };
 
   // ── The strip: one pill in a pane's head. Hidden while Claude works alone, so a quiet session stays quiet ──
   const summary = (s) => {
@@ -127,10 +141,12 @@
     const m = summary(s);
     if (!m.any || s.kind !== "claude") return null;
     const words = [m.helpers ? `${countOf(m.helpers, "helper")} working` : "", m.failed ? `${m.failed} failed` : "", m.flow ? `workflow ${m.flow.title}` : "", m.loop ? "a loop waiting to wake" : "", m.goal ? `goal checked ${countOf(m.goal.checks, "time")}` : ""].filter(Boolean);
-    const pill = h("button", { type: "button", class: `crew-strip ${m.failed ? "trouble" : ""}`, "aria-haspopup": "dialog", "aria-label": `What Claude runs beside itself: ${words.join(", ")}`, title: "What Claude runs beside itself",
+    // A helper's failure is the lead's business: the strip counts it with its mark, but never turns rose (rose is "you
+    // must act", and only the session itself says that). The sheet's pills say which one.
+    const pill = h("button", { type: "button", class: "crew-strip", "aria-haspopup": "dialog", "aria-label": `What Claude runs beside itself: ${words.join(", ")}`, title: "What Claude runs beside itself",
       onclick: (e) => open && open(e.currentTarget) },
       m.helpers ? h("span", { class: "crew-count" }, uiIcon("crew"), h("b", { textContent: m.helpers }), h("span", { class: "crew-word", textContent: " working" })) : null,
-      m.failed ? h("span", { class: "crew-chip fail" }, dot("error"), h("b", { textContent: m.failed }), h("span", { class: "crew-word", textContent: " failed" })) : null,
+      m.failed ? h("span", { class: "crew-chip fail" }, uiIcon("close"), h("b", { textContent: m.failed }), h("span", { class: "crew-word", textContent: " failed" })) : null,
       m.loop ? h("span", { class: "crew-chip loop" }, ring(m.loop.from || m.loop.next - 600, m.loop.next, "Loop"), h("span", { "data-crew-until": m.loop.next, textContent: until(m.loop.next) })) : null,
       m.goal ? h("span", { class: "crew-chip goal" }, uiIcon("goal"), h("b", { textContent: m.goal.checks || "" }), h("span", { class: "crew-word", textContent: m.goal.checks === 1 ? " check" : m.goal.checks ? " checks" : "goal" })) : null);
     return pill;
@@ -166,29 +182,38 @@
     const draw = (data, error) => {
       if (!el.isConnected) return;
       if (!data) { if (error) fill(body, retryLine("Couldn't load what Claude runs.", () => feed(sid).load())); return; }
-      const key = JSON.stringify([data.helpers, data.prompts && data.prompts.slice(-5), data.loop && [data.loop.next, data.loop.count], data.goal]);
+      const key = JSON.stringify([ringy(), data.helpers, data.prompts && data.prompts.slice(-5), data.loop && [data.loop.next, data.loop.count], data.goal]);
       if (key === sig) return;  // the same as last time: leave it, and the focus in it, alone
       sig = key;
       const helpers = data.helpers || [];
       const working = helpers.filter(isWorking);
       const timers = helpers.filter(onRepeat);
-      const done = helpers.filter((x) => x.status !== "running").slice(-8).reverse();
+      // One pill per helper at work, and per one that failed in the last hour, failed first: the only rose in the sheet.
+      // On a phone they stay rows, which carry what each is doing. A pill opens its helper's detail in Crew.
+      const failed = helpers.filter((x) => x.status === "failed" && (x.end || x.at) > now() - 3600).reverse();
+      const pilled = [...failed, ...working];
+      const done = helpers.filter((x) => x.status !== "running" && !pilled.includes(x)).slice(-8).reverse();
       const prompts = (data.prompts || []).filter((p) => p.kind !== "compact").slice(-5).reverse();
-      const row = (x) => h("button", { type: "button", class: `crew-line s-${x.status}`, "data-id": x.id, onclick: () => { closeSheet(false); onView && onView("crew", x.id); } },
-        onRepeat(x) ? uiIcon("loop") : dot(DOT[x.status]), h("span", { class: "crew-line-main" }, h("b", { dir: "auto", textContent: x.title }), h("small", { dir: "auto", textContent: `${KIND[x.kind] || x.kind} · ${helperNow(x)}` })),
+      const row = (x) => h("button", { type: "button", class: `crew-line s-${x.status}`, "data-id": x.id, title: `${x.title}: ${helperNow(x)}`, onclick: () => { closeSheet(false); onView && onView("crew", x.id); } },
+        onRepeat(x) ? uiIcon("loop") : stateMark(DOT[x.status]), h("span", { class: "crew-line-main" }, h("b", { dir: "auto", textContent: x.title }), h("small", { dir: "auto", textContent: `${KIND[x.kind] || x.kind} · ${helperNow(x)}` })),
         isWorking(x) ? h("span", { class: "crew-time", "data-crew-since": x.at, textContent: span(now() - x.at) }) : null);
+      const pill = (x) => h("button", { type: "button", class: `crew-pill s-${x.status}`, "data-id": x.id, title: `${x.title || KIND[x.kind]}: ${STATE[x.status]}. ${helperNow(x)}`,
+        "aria-label": `${KIND[x.kind] || x.kind} ${x.title}: ${STATE[x.status]}. ${helperNow(x)}. Open in Crew`, onclick: () => { closeSheet(false); onView && onView("crew", x.id); } },
+        stateMark(DOT[x.status]), h("span", { class: "crew-pill-name", dir: "auto", textContent: x.title || KIND[x.kind] }),
+        isWorking(x) ? h("span", { class: "crew-time", "data-crew-since": x.at, textContent: span(now() - x.at) }) : h("span", { class: "crew-pill-state", textContent: STATE[x.status] }));
       refill(body,
-        working.length ? h("section", {}, h("h3", { class: "go", textContent: `Working now · ${working.length}` }), working.map(row)) : null,
+        pilled.length ? h("section", { class: "crew-pills-sec" }, h("h3", { class: working.length ? "go" : "", textContent: [working.length ? `Working now · ${working.length}` : "Helpers", failed.length ? `${failed.length} failed` : ""].filter(Boolean).join(" · ") }),  // as many as there are pills
+          phone.matches ? pilled.map(row) : h("div", { class: "crew-pills", role: "group", "aria-label": "Helpers" }, pilled.map(pill))) : null,
         data.loop || data.goal || timers.length ? h("section", {}, h("h3", { textContent: "On repeat" }),
           data.loop ? h("div", { class: "crew-line static" }, uiIcon("loop"), h("span", { class: "crew-line-main" }, h("b", { textContent: data.loop.prompt ? `Loop: ${short(data.loop.prompt, 60)}` : "Loop" }),
             h("small", { textContent: data.loop.next ? "Next wake-up in " : `${countOf(data.loop.count, "wake-up")}, none waiting` }, data.loop.next ? h("span", { "data-crew-until": data.loop.next, textContent: until(data.loop.next) }) : null))) : null,
           timers.map(row),
           data.goal ? h("div", { class: "crew-line static" }, uiIcon("goal"), h("span", { class: "crew-line-main" }, h("b", { dir: "auto", textContent: `Goal: ${short(data.goal.text, 80)}` }),
             h("small", { dir: "auto", textContent: data.goal.checks ? `Checked ${countOf(data.goal.checks, "time")}. Last: ${short(data.goal.last, 120)}` : "Not checked yet" }))) : null) : null,
-        prompts.length ? h("section", {}, h("h3", { textContent: "Your latest prompts" }), prompts.map((p) => h("button", { type: "button", class: "crew-line prompt", "data-n": p.n, onclick: () => { closeSheet(false); onJump && onJump(p); } },
+        prompts.length ? h("section", {}, h("h3", { textContent: "Your latest prompts" }), prompts.map((p) => h("button", { type: "button", class: "crew-line prompt", "data-n": p.n, title: short(p.text || PROMPT[p.kind], 300), onclick: () => { closeSheet(false); onJump && onJump(p); } },
           h("span", { class: `crew-pt k-${p.kind}`, "aria-hidden": "true" }), h("span", { class: "crew-line-main" }, h("b", { dir: "auto", textContent: short(p.text || PROMPT[p.kind], 90) }),
             h("small", { textContent: [PROMPT[p.kind], clock(p.at), p.helpers ? countOf(p.helpers, "helper") : ""].filter(Boolean).join(" · ") }))))) : null,
-        done.length ? h("section", {}, h("h3", { textContent: "Done" }), done.map(row)) : null,
+        done.length ? h("section", {}, h("h3", { textContent: "Finished" }), done.map(row)) : null,
         !working.length && !done.length && !timers.length && !data.loop && !data.goal ? h("div", { class: "empty-line", textContent: "Claude is working alone." }) : null,
         onView ? h("div", { class: "crew-sheet-acts" },
           h("button", { type: "button", class: "btn", "data-key": "crew", onclick: () => { closeSheet(false); onView("crew"); } }, uiIcon("grid"), h("span", { textContent: "Crew" })),
@@ -217,14 +242,18 @@
     const showTip = (b, p) => {
       fill(tip, h("small", { textContent: [`#${p.n}`, PROMPT[p.kind], clock(p.at)].filter(Boolean).join(" · ") }), h("span", { dir: "auto", textContent: short(p.text || PROMPT[p.kind], 220) }),
         p.steps || p.helpers ? h("small", { textContent: [p.steps ? countOf(p.steps, "step") : "", p.helpers ? `started ${countOf(p.helpers, "helper")}` : ""].filter(Boolean).join(" · ") }) : null,
+        made(p) ? h("small", { class: "crew-tip-made" }, `${countOf(p.changed.files, "file")} · `, someCounts(p.changed)) : null,
         b.classList.contains("tipping") ? h("small", { class: "crew-tip-go", textContent: "Tap again to go back to it" }) : null);
       tip.hidden = false;
       const r = b.getBoundingClientRect(), box = rail.getBoundingClientRect(), w = tip.offsetWidth;
       tip.style.left = `${Math.max(4, Math.min(box.width - w - 4, r.left - box.left + r.width / 2 - w / 2))}px`;
     };
     const hideTip = () => { tip.hidden = true; };
+    // What the prompt changed (feature_prompt_changes): one quiet line in its card, said in its name too; the prompt's own
+    // place in the chat opens the diff
+    const made = (p) => p.changed && p.changed.files && feature("prompt_changes");
     const points = shown.map((p) => h("button", { type: "button", class: `crew-point k-${p.kind} ${p.helpers ? "has" : ""}`, tabindex: "-1", "data-n": p.n,
-      "aria-label": `${PROMPT[p.kind] || "Prompt"} ${p.n}: ${short(p.text, 120)}${p.helpers ? `. Started ${countOf(p.helpers, "helper")}` : ""}. Go back to it`,
+      "aria-label": `${PROMPT[p.kind] || "Prompt"} ${p.n}: ${short(p.text, 120)}${p.helpers ? `. Started ${countOf(p.helpers, "helper")}` : ""}${made(p) ? `. Changed ${countOf(p.changed.files, "file")}` : ""}. Go back to it`,
       onpointerenter: (e) => { if (e.pointerType !== "touch") showTip(e.currentTarget, p); }, onpointerleave: (e) => { if (e.pointerType !== "touch") hideTip(); },
       onfocus: (e) => showTip(e.currentTarget, p), onblur: hideTip,
       // On touch there is no hover: the first tap shows the prompt's card, a second tap on it goes back to it
@@ -269,7 +298,7 @@
     const lead = data.lead || {};
     const working = s && s.state === "working";
     return h("article", { class: `crew-tile lead ${working ? "s-running" : ""}`, "aria-label": "Claude" },
-      h("header", {}, dot(working ? "working" : s && s.state === "needs" ? "needs" : "finished"), h("b", { textContent: "Claude" }),
+      h("header", {}, stateMark(working ? "working" : s && s.state === "needs" ? "needs" : "finished", undefined, true), h("b", { textContent: "Claude" }),
         h("span", { class: "crew-meta" }, [modelName(lead.model) || lead.model, lead.at ? span(now() - lead.at) : ""].filter(Boolean).join(" · "))),
       h("p", { class: "crew-big", dir: "auto", textContent: working ? lead.now || "Thinking" : lead.said ? short(lead.said, 160) : "Waiting for you" }),
       traceBar(lead.trace),
@@ -293,7 +322,7 @@
   // A waiting timer is on repeat: the loop's icon and words, not a working tile
   const stateOf = (x) => onRepeat(x) ? "On repeat" : STATE[x.status];
   const tile = (x, ctx) => h("article", { class: `crew-tile s-${onRepeat(x) ? "repeat" : x.status} ${ctx.picked === x.id ? "picked" : ""}` },
-    h("header", {}, onRepeat(x) ? uiIcon("loop") : dot(DOT[x.status]), opener(x.id, `${KIND[x.kind] || x.kind} ${x.title}: ${stateOf(x)}. ${helperNow(x)}. Show more`, x.title || KIND[x.kind], ctx), h("span", { class: "crew-kind", textContent: x.type && x.kind === "agent" && x.type !== "general-purpose" ? x.type : KIND[x.kind] })),
+    h("header", {}, onRepeat(x) ? uiIcon("loop") : stateMark(DOT[x.status]), opener(x.id, `${KIND[x.kind] || x.kind} ${x.title}: ${stateOf(x)}. ${helperNow(x)}. Show more`, x.title || KIND[x.kind], ctx), h("span", { class: "crew-kind", textContent: x.type && x.kind === "agent" && x.type !== "general-purpose" ? x.type : KIND[x.kind] })),
     h("p", { class: "crew-now", dir: "auto", textContent: helperNow(x) }),
     x.trace && x.trace.length ? traceBar(x.trace) : x.kind === "command" || x.kind === "monitor" ? h("span", { class: `crew-bar ${x.status}`, "aria-hidden": "true" }) : null,
     h("footer", {}, promptChip(x.prompt, ctx.onJump, ctx.data),
@@ -306,11 +335,11 @@
     const loose = agents.filter((a) => a.phase && !phases.includes(a.phase));
     if (loose.length) byPhase.push({ name: "Other", list: loose });
     const agentTile = (a) => h("article", { class: `crew-tile small s-${a.status} ${ctx.picked === `${x.id}:${a.id}` ? "picked" : ""}` },
-      h("header", {}, dot(DOT[a.status]), opener(`${x.id}:${a.id}`, `${a.label}, in ${a.phase || x.title}: ${STATE[a.status]}. Show more`, a.label || "Agent", ctx)),
+      h("header", {}, stateMark(DOT[a.status]), opener(`${x.id}:${a.id}`, `${a.label}, in ${a.phase || x.title}: ${STATE[a.status]}. Show more`, a.label || "Agent", ctx)),
       h("p", { class: "crew-now", dir: "auto", textContent: a.status === "running" ? a.now || "Starting" : firstLine(a.result) || STATE[a.status] }),
       a.trace && a.trace.length ? traceBar(a.trace) : null);
     return h("section", { class: `crew-flow s-${x.status}`, "aria-label": `Workflow ${x.title}` },
-      h("header", {}, uiIcon("flow"), h("b", { dir: "auto", textContent: x.title }), h("span", { class: "crew-meta", textContent: flowLine(x) }),
+      h("header", {}, flowMark(x), h("b", { dir: "auto", textContent: x.title }), h("span", { class: "crew-meta", textContent: flowLine(x) }),
         promptChip(x.prompt, ctx.onJump, ctx.data), x.status === "running" ? h("span", { class: "crew-meta mono", "data-crew-since": x.at, textContent: span(now() - x.at) }) : null),
       byPhase.length ? h("ol", { class: "crew-phase-bar", "aria-label": "Phases" }, byPhase.map((p) => {
         const done = p.list.filter((a) => a.status === "done").length, run = p.list.some((a) => a.status === "running");
@@ -331,7 +360,7 @@
     const status = a ? a.status : x.status;
     const report = a ? a.result : x.kind === "agent" ? x.result : x.summary;
     return h("aside", { class: "crew-detail", id: `crew-detail-${ctx.sid}`, "aria-labelledby": `crew-detail-${ctx.sid}-h` },
-      h("header", {}, !a && onRepeat(x) ? uiIcon("loop") : dot(DOT[status]), h("h2", { id: `crew-detail-${ctx.sid}-h`, dir: "auto", textContent: title }), h("button", { type: "button", class: "icon", "data-key": "detail-close", "aria-label": "Close", title: "Close (esc)", onclick: () => ctx.pick(null) }, uiIcon("close"))),
+      h("header", {}, !a && onRepeat(x) ? uiIcon("loop") : stateMark(DOT[status]), h("h2", { id: `crew-detail-${ctx.sid}-h`, dir: "auto", textContent: title }), h("button", { type: "button", class: "icon", "data-key": "detail-close", "aria-label": "Close", title: "Close (esc)", onclick: () => ctx.pick(null) }, uiIcon("close"))),
       h("p", { class: "crew-meta", textContent: [a ? `In ${x.title}${a.phase ? `, ${a.phase}` : ""}` : KIND[x.kind], a ? STATE[status] : stateOf(x), x.at ? `started ${clock(x.at)}` : "", (a || x).model ? modelName((a || x).model) : ""].filter(Boolean).join(" · ") }),
       !a && x.prompt ? h("p", {}, promptChip(x.prompt, ctx.onJump, data), h("span", { class: "crew-meta", textContent: " started it" })) : null,
       status === "running" && (a ? a.now : x.now) ? h("div", { class: "crew-block" }, h("h4", { textContent: "Now" }), h("p", { dir: "auto", textContent: a ? a.now : x.now })) : null,
@@ -355,7 +384,7 @@
       count ? h("section", { class: "crew-sec" }, h("h3", { class: "go", textContent: `Working now · ${count}` }), running.map((x) => flowGroup(x, ctx)),
         working.length ? h("div", { class: "crew-grid" }, working.map((x) => tile(x, ctx))) : null) : null,
       lastFlow.map((x) => flowGroup(x, ctx)),
-      finished.length ? h("section", { class: "crew-sec" }, h("h3", { textContent: `Done · ${finished.length}` }),
+      finished.length ? h("section", { class: "crew-sec" }, h("h3", { textContent: `Finished · ${finished.length}` }),
         h("div", { class: "crew-grid" }, (ctx.allDone ? finished : finished.slice(0, folded)).map((x) => tile(x, ctx))),
         finished.length > folded ? h("button", { type: "button", class: "linkish crew-more", onclick: () => ctx.toggleDone(), textContent: ctx.allDone ? "Show fewer" : `Show all ${finished.length}` }) : null) : null,
       !helpers.length && !data.loop && !data.goal ? h("div", { class: "empty-line crew-alone", textContent: "Claude is working alone. Helpers, workflows, loops and background commands show here when it starts them." }) : null);
@@ -371,15 +400,15 @@
     const orphans = byPrompt.get(0) || [];
     const node = (x) => h("button", { type: "button", class: `map-node s-${onRepeat(x) ? "repeat" : x.status} k-${x.kind} ${ctx.picked === x.id ? "picked" : ""}`, "data-id": x.id, onclick: () => ctx.pick(x.id),
       "aria-label": `${KIND[x.kind]} ${x.title}: ${stateOf(x)}. Show more` },
-      h("span", { class: "map-node-top" }, onRepeat(x) ? uiIcon("loop") : dot(DOT[x.status]), h("b", { dir: "auto", textContent: x.title || KIND[x.kind] })), h("small", { dir: "auto", textContent: helperNow(x) }));
+      h("span", { class: "map-node-top" }, onRepeat(x) ? uiIcon("loop") : stateMark(DOT[x.status]), h("b", { dir: "auto", textContent: x.title || KIND[x.kind] })), h("small", { dir: "auto", textContent: helperNow(x) }));
     const flowNode = (x) => {
       const agents = x.agents || [];
       const phases = x.phases && x.phases.length ? x.phases : [...new Set(agents.map((a) => a.phase || "Agents"))];
       return h("div", { class: `map-flow s-${x.status}` },
-        h("button", { type: "button", class: `map-flow-head ${ctx.picked === x.id ? "picked" : ""}`, "data-id": x.id, "aria-label": `Workflow ${x.title}: ${flowLine(x)}. Show more`, onclick: () => ctx.pick(x.id) }, dot(DOT[x.status]), h("b", { dir: "auto", textContent: x.title }), h("small", { textContent: flowLine(x) })),
+        h("button", { type: "button", class: `map-flow-head ${ctx.picked === x.id ? "picked" : ""}`, "data-id": x.id, "aria-label": `Workflow ${x.title}: ${flowLine(x)}. Show more`, onclick: () => ctx.pick(x.id) }, stateMark(DOT[x.status]), h("b", { dir: "auto", textContent: x.title }), h("small", { textContent: flowLine(x) })),
         h("div", { class: "map-phases" }, phases.map((name, i) => h("div", { class: "map-phase" }, h("h4", { dir: "auto", textContent: name }),
           agents.filter((a) => (a.phase || "Agents") === name).slice(0, 12).map((a) => h("button", { type: "button", class: `map-node small s-${a.status} ${ctx.picked === `${x.id}:${a.id}` ? "picked" : ""}`, "data-id": `${x.id}:${a.id}`, onclick: () => ctx.pick(`${x.id}:${a.id}`), "aria-label": `${a.label}: ${STATE[a.status]}` },
-            h("span", { class: "map-node-top" }, dot(DOT[a.status]), h("b", { dir: "auto", textContent: a.label })))),
+            h("span", { class: "map-node-top" }, stateMark(DOT[a.status]), h("b", { dir: "auto", textContent: a.label })))),
           i < phases.length - 1 ? h("span", { class: "map-phase-arrow", "aria-hidden": "true" }) : null))));
     };
     const lead = data.lead || {};
@@ -387,7 +416,7 @@
     return h("div", { class: "crew-map" },
       h("div", { class: "map-lead-col" },
         data.loop ? h("div", { class: "map-side loop" }, uiIcon("loop"), h("span", {}, h("b", { textContent: "Loop" }), h("small", {}, data.loop.next ? h("span", { "data-crew-until": data.loop.next, textContent: until(data.loop.next) }) : "idle", ` · ${countOf(data.loop.count, "wake-up")}`))) : null,
-        h("div", { class: `map-lead ${s && s.state === "working" ? "s-running" : ""}` }, dot(s && s.state === "working" ? "working" : "finished"), h("span", {}, h("b", { textContent: "Claude" }), h("small", { dir: "auto", textContent: short(s && s.state === "working" ? lead.now || "Thinking" : lead.said || "Waiting for you", 70) }))),
+        h("div", { class: `map-lead ${s && s.state === "working" ? "s-running" : ""}` }, stateMark(s && s.state === "working" ? "working" : "finished"), h("span", {}, h("b", { textContent: "Claude" }), h("small", { dir: "auto", textContent: short(s && s.state === "working" ? lead.now || "Thinking" : lead.said || "Waiting for you", 70) }))),
         data.goal ? h("div", { class: "map-side goal" }, uiIcon("goal"), h("span", {}, h("b", { textContent: "Goal" }), h("small", { textContent: data.goal.checks ? countOf(data.goal.checks, "check") : "not checked" }))) : null),
       h("ol", { class: "map-rows" },
         orphans.length ? h("li", { class: "map-row" }, h("div", { class: "map-prompt none" }, h("small", { textContent: "Before your first prompt" })), h("div", { class: "map-kids" }, orphans.map((x) => x.kind === "workflow" ? flowNode(x) : node(x)))) : null,
@@ -437,7 +466,7 @@
       if (!data) return;
       el.dataset.mode = ctx.mode;
       const s = ctx.session();
-      const key = JSON.stringify([ctx.mode, ctx.size, ctx.picked, ctx.allDone, s && s.state, data.prompts, data.helpers, data.loop && [data.loop.count, data.loop.next], data.goal, data.lead && [data.lead.now, data.lead.said]]);
+      const key = JSON.stringify([ringy(), ctx.mode, ctx.size, ctx.picked, ctx.allDone, s && s.state, data.prompts, data.helpers, data.loop && [data.loop.count, data.loop.next], data.goal, data.lead && [data.lead.now, data.lead.said]]);
       if (!force && key === sig) return;
       sig = key;
       const keep = main.scrollTop, keepX = main.scrollLeft, place = railPlace(rail);

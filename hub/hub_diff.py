@@ -34,7 +34,13 @@ def hidden(path: str) -> bool:
     from hub_data import NEVER_SERVED
     parts = Path(path).parts
     name = parts[-1] if parts else ""
-    return bool(NEVER_SERVED & set(parts)) or name.startswith(".env") or Path(name).suffix.lower() in (".pem", ".key", ".p12", ".keychain")
+    low = name.lower()
+    return (bool(NEVER_SERVED & set(parts)) or low.startswith(".env") or Path(low).suffix in (".pem", ".key", ".p12", ".keychain", ".tfvars")
+            or low in KEY_FILES or (low.startswith("credentials") and low.endswith(".json")) or low.startswith(("secrets.", "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa")) or low.endswith(".tfvars.json"))
+
+
+# Files that hold keys by their name alone, wherever they are: package and login tokens, database passwords, cloud credentials.
+KEY_FILES = {".npmrc", ".netrc", ".pypirc", ".pgpass", ".credentials.json", ".git-credentials", ".dockercfg", "_netrc"}
 
 
 def base_of(folder: str) -> str:

@@ -164,7 +164,7 @@
     if (tab) tab.opener = null;
     try {
       const where = await base();
-      if (!where) { if (tab) tab.close(); toast("This device can't reach the preview yet. Settings › Health says how.", true); return; }
+      if (!where) { if (tab) tab.close(); toast("This device can't reach the preview yet. Settings › Health says how", true); return; }
       const url = await goUrl(where, t);
       if (tab) tab.location.href = url; else window.open(url, "_blank", "noopener");
     } catch (error) { if (tab) tab.close(); explain(error); }
@@ -242,7 +242,7 @@
     };
     const open = guard(async (text) => {
       const t = readAddress(text);
-      if (!t) { bar.show(st.t); toast("That isn't an address the browser can open.", true); return; }
+      if (!t) { bar.show(st.t); toast("That isn't an address the browser can open", true); return; }
       st.t = t; bar.show(t); remember(t); note.hidden = true; canShare(true);
       if (!t.local) {
         if (location.protocol === "https:" && !t.secure) return say(card("This page isn't secure", `${t.host} is plain http, which a secure page can't show inside it.`, h("div", { class: "bro-acts" }, h("button", { type: "button", class: "btn primary", "data-key": "bro-newtab", textContent: "Open in a new tab", onclick: () => openTab(t) }))));
@@ -378,7 +378,7 @@
     const say = (node) => { clear(); st.src = ""; fill(stage, node); };
     const open = guard(async (text) => {
       const t = readAddress(text);
-      if (!t) { toast("That isn't an address the preview can open.", true); return; }
+      if (!t) { toast("That isn't an address the preview can open", true); return; }
       st.t = t; st.path = t.local ? t.path : ""; bar.show(t); keepUrl(sid, t.href); if (onUrl) onUrl(t.href);
       if (!t.local) {
         if (location.protocol === "https:" && !t.secure) return say(card("This page isn't secure", `${t.host} is plain http, which a secure page can't show inside it.`));

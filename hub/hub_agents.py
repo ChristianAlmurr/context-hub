@@ -6,12 +6,15 @@ import json, re, threading, time
 from datetime import datetime
 from pathlib import Path
 
+import hub_turns as turns
+
 HOME = Path.home()
 KINDS = {"Read": "r", "Grep": "r", "Glob": "r", "WebFetch": "r", "WebSearch": "r", "ToolSearch": "r",
          "Edit": "e", "Write": "e", "NotebookEdit": "e", "Bash": "x", "Agent": "a", "Task": "a"}
 TRACE_LIMIT = 64
 PROMPT_LIMIT = 400  # the newest prompts a session keeps for its timeline
 HELPER_LIMIT = 300  # and the newest helpers (background commands, monitors, loops, workflows)
+EDIT_LIMIT = 4000  # and the newest file edits, by where they are in the transcript (hub_turns.py reads their text when asked)
 NOTICE = re.compile(r"<task-notification>(.*?)</task-notification>", re.S)
 COMMAND = re.compile(r"<command-name>\s*(/?[^<\s]+)\s*</command-name>.*?<command-args>(.*?)</command-args>", re.S)
 PHASES = re.compile(r"phases\s*:\s*\[(.*?)\]", re.S)
@@ -56,7 +59,10 @@ def _fresh(path: Path) -> dict:
     return {"path": str(path), "offset": 0, "trace": [], "tools": {}, "now": "", "said": "", "last": "", "model": "", "launched": {}, "title": "",
             # What the crew view draws (see "What Claude runs beside itself" in hub/README.md): your prompts, in order, and
             # everything Claude set going beside itself, by the tool call that started it.
-            "prompts": [], "helpers": {}, "tasks": {}, "asks": set(), "wakes": [], "goal": None, "messages": [], "first": 0.0}
+            "prompts": [], "helpers": {}, "tasks": {}, "asks": set(), "wakes": [], "goal": None, "messages": [], "first": 0.0,
+            # What each prompt changed (hub_turns.py): every edit that went through, as counts and the transcript offsets of
+            # its call and result; an edit waits in "editing" for its result. "shell": a helper ran a command that may write.
+            "edits": [], "editing": {}, "shell": False}
 
 
 def _first_line(text: str) -> str:
@@ -225,7 +231,7 @@ def _result(digest: dict, tool_id, block: dict, outcome, at: float):
         helper.update(status="done", end=at)  # it finished before it was sent to the background
 
 
-def _absorb(digest: dict, raw: bytes, is_subagent: bool):
+def _absorb(digest: dict, raw: bytes, is_subagent: bool, where: int = 0):
     try:
         entry = json.loads(raw)
     except ValueError:
@@ -275,6 +281,16 @@ def _absorb(digest: dict, raw: bytes, is_subagent: bool):
             digest["now"] = phrase(tool, given)
             if digest["prompts"] and not is_subagent:
                 digest["prompts"][-1]["steps"] += 1
+            if tool in turns.EDITS and turns.target(tool, given):
+                if len(digest["editing"]) >= 64:  # results that never came (an interrupted turn): the oldest text goes
+                    digest["editing"].pop(next(iter(digest["editing"])))
+                digest["editing"][block.get("id")] = {"id": block.get("id"), "tool": tool, "path": turns.target(tool, given), "use": where, "given": given,
+                                                      "n": digest["prompts"][-1]["n"] if digest["prompts"] and not is_subagent else 0}
+            elif tool == "Bash" and turns.may_write(given.get("command")):
+                if digest["prompts"] and not is_subagent:
+                    digest["prompts"][-1]["shell"] = True
+                elif is_subagent:
+                    digest["shell"] = True
             if tool in ("Agent", "Task"):
                 digest["launched"][block.get("id")] = {"tool": block.get("id"), "type": str(given.get("subagent_type") or "agent"), "what": str(given.get("description", ""))[:160],
                                                        "prompt": str(given.get("prompt", ""))[:4000], "result": None, "failed": False, "background": False,
@@ -287,6 +303,13 @@ def _absorb(digest: dict, raw: bytes, is_subagent: bool):
             tool_id = block.get("tool_use_id")
             if block.get("is_error") and tool_id in digest["tools"]:
                 digest["trace"][digest["tools"][tool_id]] = "!"
+            edit = digest["editing"].pop(tool_id, None)
+            if edit is not None and not block.get("is_error"):
+                outcome = entry.get("toolUseResult")
+                added, removed, exact = turns.counts(edit["tool"], edit.pop("given"), outcome)
+                digest["edits"].append({**edit, "added": added, "removed": removed, "exact": exact, "res": where, "file": digest["path"],
+                                        "made": isinstance(outcome, dict) and outcome.get("type") == "create"})
+                del digest["edits"][:-EDIT_LIMIT]
             if not is_subagent:
                 _result(digest, tool_id, block, entry.get("toolUseResult"), at)
             launched = digest["launched"].get(tool_id)
@@ -322,8 +345,10 @@ def digest_of(key: str, path, is_subagent: bool = False) -> dict:
                 chunk = handle.read()
             end = chunk.rfind(b"\n")  # a line still being written waits for the next read
             if end >= 0:
+                where = digest["offset"]  # each line's place in the file, so an edit's text can be read again (hub_turns.read_line)
                 for raw in chunk[:end].split(b"\n"):
-                    _absorb(digest, raw, is_subagent)
+                    _absorb(digest, raw, is_subagent, where)
+                    where += len(raw) + 1
                 digest["offset"] += end + 1
         return digest
 
@@ -334,12 +359,26 @@ def forget(sid: str):
             del _digests[key]
 
 
+_meta_cache = {}  # a subagent's meta file, read again only when it changed: {path: ((mtime, size), meta)}
+
+
 def _metas(transcript: Path) -> dict:
     found = {}
     for path in (transcript.with_suffix("") / "subagents").glob("agent-*.meta.json"):
         try:
-            meta = json.loads(path.read_text())
+            seen = path.stat()
+            stamp = (seen.st_mtime_ns, seen.st_size)
+            kept = _meta_cache.get(str(path))
+            if kept and kept[0] == stamp:
+                meta = kept[1]
+            else:
+                meta = json.loads(path.read_text())
+                if len(_meta_cache) > 4000:
+                    _meta_cache.clear()
+                _meta_cache[str(path)] = (stamp, meta)
         except (OSError, ValueError):
+            continue
+        if not isinstance(meta, dict):
             continue
         found[meta.get("toolUseId")] = {**meta, "agent": path.name[len("agent-"):-len(".meta.json")]}
     return found
@@ -463,6 +502,57 @@ def _flow_agents(sid: str, transcript: Path, flow: dict, alive: bool) -> list:
     return [agents[a] for a in order][-60:]
 
 
+def _all_edits(sid: str, transcript) -> tuple:
+    """Every edit of the session, each with the prompt it belongs to: Claude's own, then its subagents', which count for
+    the prompt that started them. And the prompts whose subagents ran a command that may write."""
+    digest = digest_of(sid, transcript)
+    edits, shell = list(digest["edits"]), set()
+    if digest["launched"]:
+        metas = _metas(Path(transcript))
+        for tool, launched in digest["launched"].items():
+            agent = metas.get(tool, {}).get("agent")
+            if not agent or not launched.get("asked"):
+                continue
+            detail = digest_of(f"{sid}:{agent}", Path(transcript).with_suffix("") / "subagents" / f"agent-{agent}.jsonl", True)
+            edits += [{**e, "n": launched["asked"], "helper": True} for e in detail["edits"]]
+            if detail["shell"]:
+                shell.add(launched["asked"])
+    return edits, shell
+
+
+def changed(sid: str, transcript) -> dict:
+    """What each prompt changed, by its number: {"files", "added", "removed", "shell"}. A prompt that edited no file
+    isn't in it, even when it ran commands: what a command changed can't be known."""
+    if transcript is None:
+        return {}
+    edits, shell = _all_edits(sid, transcript)
+    out = {}
+    for e in edits:
+        if not e["n"]:
+            continue
+        one = out.setdefault(e["n"], {"files": set(), "added": 0, "removed": 0, "shell": False, "helper": False})
+        one["files"].add(e["path"]); one["added"] += e["added"]; one["removed"] += e["removed"]
+        one["helper"] = one["helper"] or bool(e.get("helper"))
+    shell |= {p["n"] for p in digest_of(sid, transcript)["prompts"] if p.get("shell")}
+    own = digest_of(sid, transcript)["edits"]
+    if len(own) >= EDIT_LIMIT and own[0]["n"]:  # the oldest edits were let go: a prompt that far back would be undercounted, so it says nothing
+        out = {n: one for n, one in out.items() if n > own[0]["n"]}
+    for n, one in out.items():
+        one["files"] = len(one["files"])
+        one["shell"] = n in shell
+    return out
+
+
+def turn_edits(sid: str, transcript, n: int) -> tuple:
+    """One prompt: (the prompt, its edits in order, whether it ran a command that may write)."""
+    if transcript is None:
+        return None, [], False
+    digest = digest_of(sid, transcript)
+    prompt = next((p for p in digest["prompts"] if p["n"] == n), None)
+    edits, shell = _all_edits(sid, transcript)
+    return prompt, [e for e in edits if e["n"] == n], bool(prompt and prompt.get("shell")) or n in shell
+
+
 def crew(sid: str, transcript, alive: bool) -> dict:
     """Everything the crew view and the map draw for one session: Claude itself, your prompts in order, its subagents,
     workflows with their phases and agents, background commands, monitors, timers, the loop, the goal and messages."""
@@ -490,7 +580,10 @@ def crew(sid: str, transcript, alive: bool) -> dict:
         helpers.append(out)
     helpers.sort(key=lambda h: h.get("at") or 0)
     goal = dict(digest["goal"]) if digest["goal"] else None
-    return {"lead": lead, "prompts": digest["prompts"][-PROMPT_LIMIT:], "helpers": helpers[-HELPER_LIMIT:], "loop": _loop(digest, alive),
+    import hub_settings  # here: the settings module reads the hub's data, which imports this one
+    made = changed(sid, transcript) if hub_settings.value("feature_prompt_changes") else {}
+    prompts = [{**p, "changed": made[p["n"]]} if p["n"] in made else p for p in digest["prompts"][-PROMPT_LIMIT:]]
+    return {"lead": lead, "prompts": prompts, "helpers": helpers[-HELPER_LIMIT:], "loop": _loop(digest, alive),
             "goal": goal, "messages": digest["messages"][-40:], "alive": alive, "now": time.time()}
 
 

@@ -386,7 +386,7 @@ try:
     check("a hidden project leaves the sidebar", desk.js(f"!document.querySelector('#side .side-list > .side-group[data-project=\"{NAME}\"]')"))
     check("a Hidden row at the foot counts it, and shows that it needs you", desk.js("!!document.querySelector('#side [data-key=\"hidden-projects\"] .orb-needs, #side [data-key=\"hidden-projects\"] .s-needs, #side [data-key=\"hidden-projects\"] .state')"), desk.js("document.querySelector('#side [data-key=\"hidden-projects\"]') && document.querySelector('#side [data-key=\"hidden-projects\"]').outerHTML.slice(0, 300)"))
     desk.js("location.hash = '#/settings'")
-    check("its session that needs you still has its card", waited(lambda: desk.js(f"!!document.querySelector('#alerts [data-key=\"alert:{A}\"]')"), 5))
+    check("its session that needs you is still in the inbox, and its bell is rose", waited(lambda: desk.js(f"waitingRows().some((r) => r.sid === '{A}') && !!document.querySelector('.inbox-bell .inbox-n.loud')"), 5))
     desk.js("location.hash = '#/'")
     time.sleep(0.3)
     check("j and k skip it", desk.js(f"!sideSessions().some((s) => s.project === '{NAME}')"))
@@ -411,14 +411,16 @@ try:
     fake(desk, B, {"agents": crew})
     desk.poll()
     check("a session's subagents nest under its row, folded to one line until opened, so projects stay in view", desk.js(f"document.querySelectorAll('#side [data-crew=\"{B}\"] .crew-row').length") == 0
-          and desk.js(f"document.querySelector('#side [data-crew=\"{B}\"] .crew-word').textContent") == "3 subagents, 1 running")
+          and desk.js(f"document.querySelector('#side [data-crew=\"{B}\"] .crew-word').textContent") == "3 subagents, 1 working")
     desk.click(f'#side [data-key="crew:{B}"]')
     check("opened, they list one row each", desk.js(f"document.querySelectorAll('#side [data-crew=\"{B}\"] .crew-row').length") == 3)
     check("each says its state", desk.js(f"[...document.querySelectorAll('#side [data-crew=\"{B}\"] .crew-row')].map((r) => r.className.split(' c-')[1])") == ["running", "done", "failed"])
+    words = desk.js(f"[...document.querySelectorAll('#side [data-crew=\"{B}\"] .crew-row .crew-state')].map((r) => r.textContent)")
+    check("in words a helper is Working or Finished: no Done on helper rows, Done is the person's mark", words == ["Working", "Finished", "Failed"], words)
     desk.shot("sidebar-desk-subagents")
     desk.click(f'#side [data-key="crew:{B}"]')
     folded = desk.js(f"[document.querySelectorAll('#side [data-crew=\"{B}\"] .crew-row').length, (document.querySelector('#side [data-crew=\"{B}\"] .crew-word') || {{}}).textContent, localStorage.getItem('crewOpen')]")
-    check("the line folds them away and says how many", folded[:2] == [0, "3 subagents, 1 running"], folded)
+    check("the line folds them away and says how many", folded[:2] == [0, "3 subagents, 1 working"], folded)
     desk.click(f'#side [data-key="crew:{B}"]')
 
     # Jump numbers

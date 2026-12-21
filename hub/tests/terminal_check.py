@@ -328,6 +328,8 @@ try:
     # ── Scratch on a phone: the whole screen ──
     c.js("pageKeys.scratch()")
     waited(lambda: c.js("!!document.querySelector('.scratch .xterm')"), 10)
+    # It rises 6 px into place as it opens (scratch-in): measured once that is over, not mid-way.
+    waited(lambda: c.js("document.querySelector('.scratch').getAnimations({ subtree: true }).every((a) => a.playState !== 'running')"), 3)
     box = c.js("(() => { const r = document.querySelector('.scratch').getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; })()")
     check("on a phone the scratch terminal fills the screen", box and box[0] == 0 and box[1] == 0 and box[2] == 390 and box[3] >= 800, box)
     c.shot("03-phone-scratch")

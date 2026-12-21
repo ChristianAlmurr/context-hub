@@ -408,7 +408,7 @@ try:
     size(1440, 900)
     fresh("#/brief", [QUESTION, {"state": "done", "brief": BRIEF}])
     c.js("saved.set('brief.now', null)")
-    keys = c.js("[...document.querySelectorAll('#side [data-key]')].map(e => e.dataset.key).slice(0, 4)")
+    keys = c.js("[...document.querySelectorAll('#side [data-key]')].map(e => e.dataset.key).filter(k => k !== 'inbox').slice(0, 4)")  # the inbox's bell sits on the brand row, above the nav
     check("Brief is right below Home in the sidebar", keys == ["goto", "home", "brief", "sessions"], keys)
     check("the row says it is the page you are on", c.js("document.querySelector('#side [data-key=brief]').getAttribute('aria-current')") == "page")
     check("the project you chose is the one shown, even before the hub lists it", NAME in c.js("document.querySelector('[data-key=brief-project]').getAttribute('aria-label')"))

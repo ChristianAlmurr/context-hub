@@ -437,7 +437,12 @@ try:
     check("dragged, it shows a line only where it would land", lands == [True, False, False, True], lands)
 
     # ── The notice at the foot ──
+    # It is there while the inbox is off (feature_inbox); with the inbox on, its bell at the top says it (inbox_check).
+    # Off from here on, so the rail's Home keeps its count too.
+    inbox_was = api("GET", "/api/settings")["values"].get("feature_inbox")
+    api("PUT", "/api/settings", {"feature_inbox": False})
     load()
+    c.js("loadSettings()"); time.sleep(0.6)
     card = lambda: c.js("[...document.querySelectorAll('#alerts .alert')].map((a) => a.innerText.replace(/\\s+/g, ' ').trim())")
     check("a session that needs you in sight has no card as well", card() == [], card())
     size(1440, 360); c.js("document.querySelector('.side-list').scrollTop = 9999"); time.sleep(0.6)
@@ -518,6 +523,7 @@ except Exception as error:
     check("the run went to its end", False, repr(error))
 finally:
     try:
+        api("PUT", "/api/settings", {"feature_inbox": inbox_was if inbox_was is not None else True}) if "inbox_was" in globals() else None
         chrome.terminate()
         chrome.wait()
         shutil.rmtree(profile, ignore_errors=True)

@@ -263,7 +263,7 @@ try:
 
     # ── the sidebar ──
     check("subagents fold to one line until opened", c.js(f"document.querySelectorAll('#side [data-crew=\"{B}\"] .crew-row').length") == 0
-          and c.js(f"(document.querySelector('#side [data-crew=\"{B}\"] .crew-word') || {{}}).textContent") == "2 subagents, 1 running")
+          and c.js(f"(document.querySelector('#side [data-crew=\"{B}\"] .crew-word') || {{}}).textContent") == "2 subagents, 1 working")
     fold = c.js(f"(() => {{ const f = document.querySelector('#side [data-key=\"terms:{NAME}\"]'); return f ? [f.textContent, f.getAttribute('aria-expanded')] : null; }})()")
     check("two idle terminals fold into one row; a young one would not", fold == ["Terminals2", "false"] and not c.js(f"!!document.querySelector('#side [data-sid=\"{C}\"]')"), fold)
     c.js(f"document.querySelector('#side [data-key=\"terms:{NAME}\"]').click()"); time.sleep(0.4)
@@ -296,12 +296,12 @@ try:
     check("the Dream Catcher says what it is and lists what waits, by project, in the same row, before it judged them", ca and ca[0] == "Waiting on you" and ca[1] == [Q1, Q2] and ca[2] == "Dream question · not checked yet" and ca[3], ca)
     c.shot("02-catcher")
 
-    # ── a card for what needs you names its project ──
+    # ── what needs you names its project, in the inbox (it took the foot card's place) ──
     c.js("location.hash = '#/settings/terminal'"); time.sleep(1.5)
-    c.js(f"document.querySelector('.side-row[data-sid=\"{A}\"]') && document.querySelector('[data-key=\"chev:{NAME}\"]').click()"); time.sleep(0.6)
-    card = c.js(f"(() => {{ const a = document.querySelector('#alerts [data-key=\"alert:{A}\"]'); return a && a.querySelector('.alert-proj') ? a.querySelector('.alert-proj').textContent.trim() : null; }})()")
-    check("with its project folded, the card for a session that needs you names its project", card == f"{disp} ·", card)
-    c.js(f"document.querySelector('[data-key=\"chev:{NAME}\"]').click()"); time.sleep(0.4)
+    c.js("hubInbox.open()")
+    card = waited(lambda: c.js(f"(() => {{ const a = document.querySelector('.inbox-panel [data-nav=\"{A}\"] .q-p'); return a ? a.textContent.trim() : null; }})()"), 6)
+    check("in the inbox a session that needs you names its project", card == disp, card)
+    c.js("hubInbox.close(false)"); time.sleep(0.3)
 
     # ── Settings ──
     rows = c.js("[...document.querySelectorAll('.set-row')].map(r => r.dataset.setting)")
@@ -343,7 +343,7 @@ try:
     kinds = c.js("[...document.querySelectorAll('.mem-sec')].map(s => [s.querySelector('h2').textContent, s.querySelectorAll('.mem-row').length, (s.querySelector('.mem-all') || {}).textContent || ''])")
     check("Memory opens as lessons by kind, five of each with the rest one click away", kinds == [["Tell Claude what this project is", 0, ""], ["Decisions", 1, ""], ["Traps", 5, "Show all 9"], ["Other notes", 1, ""]] or kinds == [["Tell Claude what this project is", 0, ""], ["Decisions", 1, ""], ["Traps", 5, "Show all 10"]], kinds)
     check("rules still to write are offered as that, with no lesson made of the kit's placeholders", "<" not in c.js("document.querySelector('.mem-sec[data-kind=rule]').textContent") and c.js("!!document.querySelector('[data-key=\"write-ORG.md\"]')"))
-    start = c.js("document.querySelector('.mem-start').textContent")
+    start = c.js("(() => { const p = document.querySelector('.mem-start').cloneNode(true); p.querySelectorAll('.mem-check').forEach((b) => b.remove()); return p.textContent.trim(); })()")  # Check this memory follows the sentence (feature_memory_history)
     real = api("GET", f"/api/p/{NAME}/lessons")["start"]
     exact = c.js("document.querySelector('.mem-size').title")
     check("what a session starts with is the kit's own count", real and exact == f"{real['wanted']:,} of {real['limit']:,} characters" and real["wanted"] == real["used"], [exact, real])

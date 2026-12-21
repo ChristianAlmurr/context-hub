@@ -196,7 +196,7 @@ class CDP:
 sweep()
 launchd_before = launchd_jobs()
 had = get("/api/settings").get("values", {})
-keep = {k: had[k] for k in ("feature_tabs", "feature_side_panel", "tabs_hide_single") if k in had}
+keep = {k: had[k] for k in ("feature_tabs", "feature_side_panel", "tabs_hide_single", "feature_inbox") if k in had}
 profile = tempfile.mkdtemp(prefix="hub-chrome.")
 chrome = subprocess.Popen([CHROME, "--headless=new", "--disable-gpu", f"--user-data-dir={profile}", f"--remote-debugging-port={PORT}", "--window-size=1440,900", "about:blank"],
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -319,7 +319,10 @@ try:
     c.call("Emulation.setDeviceMetricsOverride", width=390, height=844, deviceScaleFactor=2, mobile=True)
     c.open(f"#/s/{D}")
     check("on a phone there's no tab bar", not c.js("!!document.querySelector('#tabs')"))
-    check("the top bar counts the tabs, with a mark when one needs you", c.js("document.querySelector('#top .tabs-count .tabs-n').textContent") == "3" and c.js("!!document.querySelector('#top .tabs-count .tabs-hot')"))
+    check("the top bar counts the tabs; with the inbox on, no rose dot beside it (Home's tab has the one badge)", c.js("document.querySelector('#top .tabs-count .tabs-n').textContent") == "3" and c.js("!document.querySelector('#top .tabs-count .tabs-hot')"))
+    c.settings({"feature_inbox": False})
+    check("with the inbox off, a mark when one needs you", waited(lambda: c.js("!!document.querySelector('#top .tabs-count .tabs-hot')"), 4))
+    c.settings({"feature_inbox": True})
     c.js("document.querySelector('#top .tabs-count').click()"); time.sleep(0.5)
     sheet = c.box("dialog.tabs-sheet")
     check("it opens a sheet of the tabs across the screen's width", sheet and sheet["w"] >= 389 and c.js("document.querySelectorAll('dialog.tabs-sheet .tabs-row').length") == 3, sheet)
@@ -441,7 +444,7 @@ except Exception as error:  # a step that couldn't run is a failure, and the res
     check("the run went to its end", False, repr(error))
 finally:
     try:
-        put_settings({k: keep.get(k, True) for k in ("feature_tabs", "feature_side_panel", "tabs_hide_single")})
+        put_settings({k: keep.get(k, True) for k in ("feature_tabs", "feature_side_panel", "tabs_hide_single", "feature_inbox")})
         chrome.terminate()
         chrome.wait()
         shutil.rmtree(profile, ignore_errors=True)

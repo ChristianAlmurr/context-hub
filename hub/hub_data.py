@@ -139,6 +139,7 @@ def _built() -> str:
 
 
 CATCHER = "dream-catcher"  # who acted, in the log, when the Dream Catcher's verdict was carried out (hub_catcher.py)
+WHO_NAMES = {"human": "you", "dreamer": "dream", CATCHER: "Dream Catcher"}  # a writer in the log as the Memory page names it, in History and a file's Changes alike
 
 
 def record_action(name: str, action: str, what: str, by: str = "", why: str = ""):
@@ -633,7 +634,7 @@ def read_memory(name: str, rel: str) -> dict:
     path = safe_path(store, rel)
     text = path.read_text(errors="ignore")
     # Newest first. An edit carries the line before and after, a removal the line that went: the kit's log says which.
-    history = [{key: row[key] for key in ("when", "agent", "session", "why", "was", "now")} for row in reversed(kit.log_rows(store)) if row["file"] == rel] if rel != "CHANGELOG.md" else []
+    history = [{**{key: row[key] for key in ("when", "agent", "session", "why", "was", "now")}, "who": WHO_NAMES.get(row["agent"], row["agent"])} for row in reversed(kit.log_rows(store)) if row["file"] == rel] if rel != "CHANGELOG.md" else []
     return {"path": rel, "content": text, "hash": sha(text), "editable": rel == "ORG.md", "history": history[:30]}
 
 
@@ -2911,6 +2912,7 @@ def session_record(sid: str, count: str = "", have: str = "", delta: str = "") -
             items = reader.items_now(subagent_files, count)
             # What is sent is its own: nothing in it is shared with the reader, which another poll may grow meanwhile.
             window, total = copy.deepcopy(items[-count:]), len(items)
+        window = _with_changes(sid, window)  # before the delta, so a prompt whose changes grew is sent again
     closed = meta.get("closed") or {}
     out = {"title": meta["title"], "note": closed.get("note", ""), "closedAt": closed.get("at"), "closeResult": close_result(closed) if closed else None, "created": meta.get("created"),
            "folder": (meta.get("folder") or meta.get("repo") or "").replace(str(HOME), "~", 1), "kept": (RECORDS / sid / "transcript.jsonl").exists(),
@@ -2921,6 +2923,46 @@ def session_record(sid: str, count: str = "", have: str = "", delta: str = "") -
         if changed is not None:
             out.update({"delta": True, "after": changed[0], "first": window[0]["id"], "items": changed[1]})
     return out
+
+
+def _with_changes(sid: str, items: list) -> list:
+    """Each prompt of yours that changed files carries what it changed (hub_agents.changed), found by its time: the chat
+    draws it as one quiet line under the prompt. Copies, so the kept record stays as read."""
+    if not settings.value("feature_prompt_changes"):
+        return items
+    transcript = transcript_of(sid)
+    made = agents.changed(sid, transcript) if transcript is not None else {}
+    if not made:
+        return items
+    by_ts = {p["ts"]: p["n"] for p in agents.digest_of(sid, transcript)["prompts"] if p.get("ts") and p["n"] in made}
+    out, seen = [], set()
+    for item in items:
+        n = by_ts.get(item.get("at")) if item.get("kind") == "you" else None
+        if n and n not in seen:
+            seen.add(n)
+            item = {**item, "changed": {**made[n], "n": n}}
+        out.append(item)
+    return out
+
+
+def session_turn(sid: str, n) -> dict:
+    """What one prompt changed, file by file with each edit's diff (hub_turns.py). Read from the transcript only."""
+    import hub_diff
+    import hub_turns as turns
+    if not settings.value("feature_prompt_changes"):
+        raise Refused("What each prompt changed is off in Settings › Features.")
+    meta = session_meta(sid)
+    try:
+        n = int(n)
+    except (TypeError, ValueError):
+        raise Refused("That isn't a prompt of this session.")
+    prompt, edits, shell = agents.turn_edits(sid, transcript_of(sid), n)
+    if prompt is None:
+        raise Refused("That prompt isn't in this session's transcript any more.")
+    root = str(Path(meta.get("folder") or meta.get("repo") or "").expanduser()) if (meta.get("folder") or meta.get("repo")) else ""
+    files = turns.diff_of(edits, root, hub_diff.hidden)
+    return {"n": n, "text": prompt["text"][:600], "kind": prompt["kind"], "at": prompt["at"], "shell": shell, "files": files,
+            "added": sum(f["added"] for f in files), "removed": sum(f["removed"] for f in files), "folder": root.replace(str(HOME), "~", 1)}
 
 
 def _seconds(stamp: str) -> float:
@@ -4027,26 +4069,28 @@ def set_groups(body: dict):
 
 
 # ── Read marks: a finished turn is unread until you open it, on the phone or at the desk ──
+# Done marks (feature_mark_done): a session you marked done keeps running but folds out of the way until it next needs
+# you. A done mark is the time it was made, by this clock: a prompt or an error after it (`neededAt`, which the session's
+# hooks keep) makes it stale, so a question that came and went while no page was open still brings the session back.
 READ_MARK_MAX = 200
+DONES = STATE / "dones.json"
 
 
-def reads_of() -> dict:
-    """Session id to the mark of the turn last read in it. The page keys a mark to what the session last said, so the
-    next turn that finishes is unread again."""
+def _marks_of(path: Path) -> dict:
     try:
-        data = json.loads(READS.read_text())
+        data = json.loads(path.read_text())
     except (OSError, ValueError):
         return {}
     return {sid: mark for sid, mark in data.items() if isinstance(sid, str) and SESSION_ID.match(sid) and isinstance(mark, str)} if isinstance(data, dict) else {}
 
 
-def set_reads(body: dict):
-    """Mark sessions read (a mark) or unread (null). Marks of sessions that are gone are let go."""
+def _set_marks(path: Path, body: dict) -> dict:
+    """Set marks (a string) or take them away (null). Marks of sessions that are gone are let go."""
     marks = (body or {}).get("marks")
     if not isinstance(marks, dict) or not marks or len(marks) > 500:
         raise Refused("Say which sessions to mark.")
     with write_lock:
-        data = reads_of()
+        data = _marks_of(path)
         for sid, mark in marks.items():
             if not isinstance(sid, str) or not SESSION_ID.match(sid):
                 raise Refused("That isn't a session.")
@@ -4055,12 +4099,37 @@ def set_reads(body: dict):
             elif isinstance(mark, str):
                 data[sid] = mark[:READ_MARK_MAX]
             else:
-                raise Refused("That isn't a read mark.")
+                raise Refused("That isn't a mark.")
         data = {sid: mark for sid, mark in data.items() if (META / f"{sid}.json").exists()}
-        spare = READS.with_suffix(".tmp")
+        spare = path.with_suffix(".tmp")
         spare.write_text(json.dumps(data))
-        os.replace(spare, READS)
-    return {"ok": True, "reads": data}
+        os.replace(spare, path)
+    return data
+
+
+def reads_of() -> dict:
+    """Session id to the mark of the turn last read in it. The page keys a mark to what the session last said, so the
+    next turn that finishes is unread again."""
+    return _marks_of(READS)
+
+
+def set_reads(body: dict):
+    """Mark sessions read (a mark) or unread (null)."""
+    return {"ok": True, "reads": _set_marks(READS, body)}
+
+
+def dones_of() -> dict:
+    """Session id to when it was marked done (seconds, as a string)."""
+    return _marks_of(DONES)
+
+
+def set_dones(body: dict):
+    """Mark sessions done (any mark: the server stamps its own time on it) or bring them back (null)."""
+    marks = (body or {}).get("marks")
+    if isinstance(marks, dict):
+        stamp = f"{time.time():.3f}"
+        body = {**body, "marks": {sid: (stamp if isinstance(mark, str) else mark) for sid, mark in marks.items()}}
+    return {"ok": True, "dones": _set_marks(DONES, body)}
 
 
 # ── boards: a split you named, to open again from any browser. Only the layout is kept, never what runs in it. ──
