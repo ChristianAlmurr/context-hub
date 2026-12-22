@@ -598,7 +598,9 @@ Live Activity can't fetch, so its text goes in its payload, through Apple, which
   `timestamp`, `stale-date` +15 min) only when the counts, the top session, its kind or its `ask.sign` change (a step
   line alone never triggers one; it rides along with the next update): priority 10 when
   something new needs you, 5 otherwise, at most one routine update per 15 s.
-- When nothing works or waits: `event: end` with `dismissal-date` 15 minutes on. iOS ends an activity after 8 hours;
+- When nothing works or waits: one calm `update`, and after 15 quiet minutes `event: end` with `dismissal-date` now. An
+  ask in between updates that activity. Never end it and let it linger: the next ask would start a second one, iOS
+  stacks the two, and the first tap on Allow only spreads the stack (seen on the simulator, 2026-12-22). iOS ends an activity after 8 hours;
   if sessions still run the hub starts a new one with the start token.
 
 ### 8.6 What the phone keeps for widgets

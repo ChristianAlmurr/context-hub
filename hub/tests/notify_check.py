@@ -438,9 +438,26 @@ c = la()[-1]["payload"]["aps"]["content-state"]
 check("caps: session ≤ 60, line ≤ 160, the content ≤ 4 KB", len(c["top"]["session"]) == 60 and len(c["top"]["line"]) == 160 and len(json.dumps(c)) <= 4096, c)
 at(70)
 look(row("b", "ended"))
-end = la()[-1]["payload"]["aps"]
-check("all quiet: one end, dismissal-date +15 min", end["event"] == "end" and end["dismissal-date"] == int(now[0] + 900) and end["content-state"]["calm"] is True, end)
+calm, count = la()[-1]["payload"]["aps"], len(la())
+check("all quiet: the same activity says so, not ended (a lingering ended one would stack with the next)", calm["event"] == "update" and calm["content-state"]["calm"] is True, calm)
 at(90)
+look(row("b", "ended"))
+check("…said once, and the loop is told when it ends", len(la()) == count and 0 < notify.due_in() <= notify.LA_STALE, notify.due_in())
+at(100)
+look(row("b", "needs", sign="q12"))
+back = la()[-1]
+check("an ask while it is quiet: an update of that activity at priority 10, no second one started", back["payload"]["aps"]["event"] == "update" and back["priority"] == 10
+      and back["payload"]["aps"]["content-state"]["needs"] == 1 and not [j for j in la() if j["payload"]["aps"]["event"] in ("start", "end")], back)
+at(110)
+look(row("b", "ended"))
+at(110 + notify.LA_STALE - 1)
+look(row("b", "ended"))
+check("quiet again: its 15 minutes start over", not [j for j in la() if j["payload"]["aps"]["event"] == "end"])
+at(110 + notify.LA_STALE)
+look(row("b", "ended"))
+end = la()[-1]["payload"]["aps"]
+check("quiet for 15 minutes: one end, gone at once", end["event"] == "end" and end["dismissal-date"] == int(now[0]) and end["content-state"]["calm"] is True, end)
+at(130 + notify.LA_STALE)
 look(row("b", "ended"))
 check("…and no second", sum(1 for j in la() if j["payload"]["aps"]["event"] == "end") == 1)
 # an activity the app has just started, while a permission already waits: its buttons come at once, not at LA_REFRESH

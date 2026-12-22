@@ -20,7 +20,7 @@ on counts as a hidden page (hub_push.watched), so the loop keeps its slow lane w
 - **The Live Activity** (§8.5, D38): counts and the top session; with `activity_text` on (the default) also the
   session's name (≤ 60) and what it waits on (≤ 160) or does (≤ 80), which passes through Apple. An update only when
   the counts, the top session, its kind or its sign change: priority 10 when something new needs you, else 5, at most
-  one routine update per 15 s; one `end` when all is quiet; started with the push-to-start token when the app isn't
+  one routine update per 15 s; one calm update when all is quiet and one `end` 15 min later; started with the push-to-start token when the app isn't
   open.
 - **A removal** (hub_access.on_removed): nothing more is sent to that device from that moment, its Live Activity gets
   one `end`, and its registration is dropped once the 10 s undo window has passed (an undo keeps it whole).
@@ -555,13 +555,13 @@ def _end_activity(did, force=False):
         d = _entry(did) or {}
         tokens = dict(((d.get("activity") or {}).get("tokens")) or {})
         st = _la.setdefault(did, {})
-        st.update(ended=True, sig=None)
+        st.update(ended=True, sig=None, calm_at=None)
         if tokens:
             d["activity"]["tokens"] = {}
             _save()
     content = {"v": 1, "needs": 0, "working": 0, "top": None, "calm": True}
     for t in tokens.values():
-        job = _la_job(did, t["token"], t.get("env", "production"), {"timestamp": int(now), "event": "end", "content-state": content, "dismissal-date": int(now + LA_STALE)}, 5, now, "activity-end")
+        job = _la_job(did, t["token"], t.get("env", "production"), {"timestamp": int(now), "event": "end", "content-state": content, "dismissal-date": int(now)}, 5, now, "activity-end")
         if force:
             job["check"] = None  # a removed device's activity is told to end, once
         apns.enqueue(job)
@@ -585,9 +585,23 @@ def _activity(rows, counts, now, prime):
                 _save()
             st["ended"] = True
         if calm:
-            if not st.get("ended"):
+            # It stays up saying so for LA_STALE and only then ends, gone at once. Ended straight away and left to linger, the
+            # next ask started a second activity: iOS stacks the two, and the first tap on Allow only spread the stack.
+            if not tokens:
+                if not st.get("ended"):
+                    _end_activity(did)
+                continue
+            if not st.get("calm_at"):
+                quiet = activity_content(rows, counts, with_text=False)
+                for t in tokens.values():
+                    apns.enqueue(_la_job(did, t["token"], t.get("env", "production"), {"timestamp": int(now), "event": "update", "content-state": quiet, "stale-date": int(now + LA_STALE + 60)}, 5, now))
+                st.update(calm_at=now, sig=sig, at=now, ended=False, needs=0)
+            if now - st["calm_at"] >= LA_STALE:
                 _end_activity(did)
+            else:
+                _dues[f"la-{did}"] = st["calm_at"] + LA_STALE
             continue
+        st["calm_at"] = None
         content = activity_content(rows, counts, with_text=prefs.get("activity_text") is not False)
         newer = sig[0] > (st.get("needs") or 0) or (sig[3] in NEEDS_KINDS and (st.get("sig") or [None] * 5)[2:] != sig[2:])
         if tokens:
