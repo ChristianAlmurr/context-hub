@@ -390,7 +390,7 @@
         h("span", { class: "mono", dir: "ltr", textContent: lastParts(f.path) }), h("span", { class: "crew-plus", textContent: `+${f.added || 0}` }), h("span", { class: "crew-minus", textContent: `−${f.removed || 0}` }))),
         x.files_more ? h("li", { class: "crew-more-files", textContent: `and ${x.files_more} more` }) : null)) : null,
       agents.length ? block("Agents", h("ul", { class: "crew-agents" }, agents.map((g) => h("li", {}, stateMark(DOT[g.status]), h("button", { type: "button", class: "linkish", "data-id": `${x.id}:${g.id}`, onclick: () => ctx.pick(`${x.id}:${g.id}`), textContent: g.label || "Agent" }), h("span", { class: "crew-meta", textContent: [g.phase, STATE[g.status], g.ran].filter(Boolean).join(" · ") }))))) : null,
-      working && y.now ? block("Now", h("p", { class: "mono", dir: "auto", textContent: y.now })) : null,
+      working && (y.now || y.said) ? block("Now", h("p", { class: y.now ? "mono" : "", dir: "auto", textContent: y.now || y.said })) : null,
       report ? block(working ? "Last said" : "What it reported", markdown(String(report).slice(0, 4000), { sid: ctx.sid })) : null,
       !a && !report && x.summary ? block(failed ? "Stopped with an error" : "Result", h("p", { dir: "auto", class: failed ? "crew-failed" : "", textContent: x.summary })) : null,
       !a && x.kind === "timer" && x.runs ? block("Runs", h("p", { dir: "auto", textContent: x.runs })) : null,
