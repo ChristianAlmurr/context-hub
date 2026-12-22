@@ -21,6 +21,7 @@ def check(label, ok, extra=""):
     global fails
     print(("PASS  " if ok else "FAIL  ") + label + ("" if ok else f"  [{extra}]"), flush=True)
     fails += 0 if ok else 1
+    return bool(ok)
 
 
 def png(w, h):
@@ -227,13 +228,29 @@ try:
     check("a PDF's first page is drawn as a picture", mime == "image/png" and data.startswith(b"\x89PNG") and hub.pixel_size(data)[1] > hub.pixel_size(data)[0], (mime, hub.pixel_size(data) if data.startswith(b"\x89PNG") else data[:8]))
     # the phone's small copies (`&as=heic`): a screenshot's PNG as a HEIC, a fraction of it; everyone else's stay as they were
     big = folder / "big.png"
-    made = subprocess.run(["/usr/bin/sips", "-z", "1200", "1600", str(preview.CACHE / "thumbs" / sorted(p.name for p in (preview.CACHE / "thumbs").glob("*.png"))[0]), "--out", str(big)], capture_output=True)
+    rows = b"".join(b"\x00" + os.urandom(480) for _ in range(120))  # 160 x 120 of noise, drawn up: as heavy as a real screenshot
+    part = lambda kind, data: struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+    (folder / "noise.png").write_bytes(b"\x89PNG\r\n\x1a\n" + part(b"IHDR", struct.pack(">IIBBBBB", 160, 120, 8, 2, 0, 0, 0)) + part(b"IDAT", zlib.compress(rows)) + part(b"IEND", b""))
+    made = subprocess.run(["/usr/bin/sips", "-z", "1200", "1600", str(folder / "noise.png"), "--out", str(big)], capture_output=True)
     if check("a screenshot to shrink was made", made.returncode == 0 and big.exists(), made.stderr[-200:]):
         old, old_mime = preview.thumbnail(sid, str(big), "", "960")
         new, new_mime = preview.thumbnail(sid, str(big), "", "960", "heic")
         check("asked as HEIC, a PNG's small copy is one, and lighter", new_mime == "image/heic" and new[4:8] == b"ftyp" and len(new) < len(old), (new_mime, len(new), len(old)))
         check("asked the old way, it is the PNG it always was", old_mime == "image/png" and old.startswith(b"\x89PNG"), old_mime)
         check("…and each is kept apart: asked again, each answers its own kind", preview.thumbnail(sid, str(big), "", "960", "heic") == (new, new_mime) and preview.thumbnail(sid, str(big), "", "960") == (old, old_mime))
+        # a Mac whose sips can't write a HEIC: the PNG's small copy, never the whole picture
+        real_run, wide = subprocess.run, folder / "wide.png"
+        subprocess.run(["/usr/bin/sips", "-z", "3600", "4800", str(big), "--out", str(wide)], capture_output=True)  # past what goes whole
+        def no_heic(args, **kw):
+            if "heic" in args:
+                raise subprocess.CalledProcessError(1, args)
+            return real_run(args, **kw)
+        subprocess.run = no_heic
+        try:
+            data, mime = preview.thumbnail(sid, str(wide), "", "640", "heic")
+            check("where sips writes no HEIC, the PNG's small copy comes", mime == "image/png" and hub.pixel_size(data)[0] == 640, (mime, len(data)))
+        finally:
+            subprocess.run = real_run
     # a picture in the record itself: made once, then answered without reading the transcript again
     first = preview.thumbnail(sid, "", "abc123def:3.0.0", "640", "heic")
     whole, asked = hub.blob_of, []
@@ -247,6 +264,19 @@ try:
             check("a ref that names nothing is still refused", True)
     finally:
         hub.blob_of = whole
+    # /clear gives the session another transcript, where the same ref names another picture
+    cleared, was = folder / "cleared.jsonl", hub.transcript_of
+    cleared.write_text(json.dumps({"type": "user", "message": {"role": "user", "content": [image_block(50, 20)]}}) + "\n")
+    try:
+        hub.transcript_of = lambda _sid: cleared
+        one = preview.thumbnail(sid, "", "0.0", "640", "heic")
+        cleared2 = folder / "cleared2.jsonl"
+        cleared2.write_text(json.dumps({"type": "user", "message": {"role": "user", "content": [image_block(20, 50)]}}) + "\n")
+        hub.transcript_of = lambda _sid: cleared2
+        two = preview.thumbnail(sid, "", "0.0", "640", "heic")
+        check("another transcript's picture under the same ref is its own, not the one kept", hub.pixel_size(one[0]) == (50, 20) and hub.pixel_size(two[0]) == (20, 50), (hub.pixel_size(one[0]), hub.pixel_size(two[0])))
+    finally:
+        hub.transcript_of = was
     for px in ("960", "9999", "x"):
         data, mime = preview.thumbnail(sid, str(folder / "shot.png"), "", px)
         check(f"a thumbnail asked at {px!r} is served", mime.startswith("image/"), mime)

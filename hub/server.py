@@ -77,7 +77,7 @@ async def respond(writer, status, body=b"", kind="application/json", extra="", h
     await writer.drain()
 
 
-async def respond_file(writer, data_or_path, mime, headers):
+async def respond_file(writer, data_or_path, mime, headers, more=""):
     """Shared files open sandboxed, so a file from a session can never run as this app."""
     is_path = isinstance(data_or_path, Path)
     size = data_or_path.stat().st_size if is_path else len(data_or_path)
@@ -98,7 +98,7 @@ async def respond_file(writer, data_or_path, mime, headers):
     else:
         body = data_or_path[start:end + 1]
     policy = "" if mime == "application/pdf" else "Content-Security-Policy: sandbox; default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'\r\n"
-    writer.write((f"HTTP/1.1 {status}\r\nContent-Type: {mime}\r\nContent-Length: {len(body)}\r\nAccept-Ranges: bytes\r\n{extra}{policy}"
+    writer.write((f"HTTP/1.1 {status}\r\nContent-Type: {mime}\r\nContent-Length: {len(body)}\r\nAccept-Ranges: bytes\r\n{extra}{more}{policy}"
                   "X-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nCache-Control: private, max-age=60\r\nConnection: close\r\n\r\n").encode() + body)
     await writer.drain()
 
@@ -666,7 +666,12 @@ async def handle(reader, writer):
                 return await respond_file(writer, data, mime, headers)
             if method == "GET" and len(parts) == 4 and parts[:2] == ["api", "sessions"] and parts[3] == "thumb":
                 data, mime = await loop.run_in_executor(None, preview.thumbnail, parts[2], query.get("path", [""])[0], query.get("ref", [""])[0], query.get("px", [""])[0], query.get("as", [""])[0])
-                return await respond_file(writer, data, mime, headers)
+                # The phone keeps thumbnails between launches and asks whether one still stands: a file Claude wrote
+                # again under the same name is another picture.
+                tag = f'"{hashlib.sha1(data).hexdigest()[:20]}"'
+                if tag in [one.strip() for one in headers.get("if-none-match", "").split(",")]:
+                    return await respond(writer, "304 Not Modified", b"", mime, f"ETag: {tag}\r\n")
+                return await respond_file(writer, data, mime, headers, f"ETag: {tag}\r\n")
             if method == "GET" and len(parts) == 4 and parts[:2] == ["api", "sessions"] and parts[3] in ("file", "blob"):
                 if parts[3] == "file":
                     path = await loop.run_in_executor(None, hub.resolve_shared, parts[2], query.get("path", [""])[0])

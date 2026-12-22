@@ -521,6 +521,7 @@ SIZES = (320, 640, 960)  # the list and filmstrip ask for the smallest; a chat a
 
 
 HEIC_QUALITY = "70"
+AS_HEIC = ("image/png", "image/webp", "application/pdf")
 KEPT = {"heic": "image/heic", "png": "image/png", "jpeg": "image/jpeg", "gif": "image/gif", "webp": "image/webp"}
 
 
@@ -537,8 +538,9 @@ def thumbnail(sid: str, path_text: str = "", ref: str = "", px=THUMB_PX, kind: s
     """A small copy of a shared image, the first page of a shared PDF, or a shared video's poster frame (`poster`),
     made once with macOS's sips (and Quick Look) and kept, so a chat or a panel of screenshots stays light. An image sips can't read (or an SVG, which is drawn at any size) comes back whole.
 
-    `kind` "heic" (the iPhone app asks for it, `&as=heic`): a PNG's small copy as a HEIC, which keeps its transparency
-    and is about a seventh of the PNG's bytes. Every other caller gets what it always got."""
+    `kind` "heic" (the iPhone app asks for it, `&as=heic`): the small copy of a PNG, a WebP or a PDF's page as a HEIC,
+    which keeps its transparency and is about a quarter of the PNG's bytes at the same size. Every other caller gets
+    what it always got."""
     heic = kind == "heic"
     try:
         px = int(px)
@@ -548,11 +550,13 @@ def thumbnail(sid: str, path_text: str = "", ref: str = "", px=THUMB_PX, kind: s
     folder = CACHE / "thumbs"
     folder.mkdir(parents=True, exist_ok=True)
     if ref:
-        # A picture in the record itself: finding it reads the whole transcript (0.2 s and more for a long session), so
-        # one made before is answered first. A transcript only grows, so what a ref names never changes.
-        source, key = None, _key(f"{sid}:{ref}:{px}{':heic' if heic else ''}")
+        # A picture in the record itself: finding it reads the whole transcript (0.25 s for 65 MB), so one made before
+        # is answered first. A ref is a place in one transcript, which only grows; the transcript is in the key, since
+        # a session gets another one after /clear, where the same ref names another picture.
         hub.session_meta(sid)
-        if hub.BLOB_REF.match(ref) and hub.transcript_of(sid) is not None:
+        transcript = hub.transcript_of(sid)
+        source, key = None, _key(f"{transcript}:{ref}:{px}{':heic' if heic else ''}")
+        if hub.BLOB_REF.match(ref) and transcript is not None:
             held = _kept_thumb(folder, key)
             if held:
                 return held
@@ -564,13 +568,13 @@ def thumbnail(sid: str, path_text: str = "", ref: str = "", px=THUMB_PX, kind: s
         st = source.stat()
         mime, key = hub.mime_of(source), _key(f"{source}:{st.st_mtime_ns}:{st.st_size}:{px}")
         data = None
-        if heic and mime in ("image/png", "application/pdf"):
+        if heic and mime in AS_HEIC:
             key = _key(f"{source}:{st.st_mtime_ns}:{st.st_size}:{px}:heic")
     if mime == "image/svg+xml":
         return source.read_bytes(), mime
     if mime.startswith("video/"):
         return poster(source, px, folder, key)
-    out_kind = "jpeg" if mime == "image/jpeg" else "heic" if heic and mime in ("image/png", "application/pdf") else "png"
+    out_kind = "jpeg" if mime == "image/jpeg" else "heic" if heic and mime in AS_HEIC else "png"
     out = folder / f"{key}.{out_kind}"
     if out.exists():
         return out.read_bytes(), f"image/{out_kind}"
@@ -590,7 +594,8 @@ def thumbnail(sid: str, path_text: str = "", ref: str = "", px=THUMB_PX, kind: s
                 os.replace(made, out)
                 return out.read_bytes(), f"image/{out_kind}"
             except (OSError, subprocess.SubprocessError):
-                pass
+                if out_kind == "heic":  # a Mac that can't write one: the PNG's small copy, never the whole picture
+                    return thumbnail(sid, path_text, ref, px)
     if pdf:
         raise Refused("That PDF has no page to show.")
     if data is not None and mime.split("/")[1] in KEPT:  # small enough to go whole: kept, so the next ask needn't read the transcript
