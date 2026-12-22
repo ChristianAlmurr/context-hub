@@ -2040,6 +2040,7 @@ const tick = async () => {
 // One way in for a fresh state, whether a poll fetched it or the server pushed it. A poll that set out before a push
 // landed can arrive after it: the older state is dropped, so nothing steps back.
 const takeState = async (state) => {
+  if (state && state.model_names) takeModelNames(state.model_names);  // the picker names what Claude Code runs now
   if (state.at && S.at && state.at < S.at && state.version === S.version) return;
   if (!state.reads && S.reads) state.reads = S.reads;  // read marks this answer doesn't carry stay as they were, so nothing blinks unread
   if (!state.dones && S.dones) state.dones = S.dones;  // and so do done marks
@@ -2092,10 +2093,11 @@ const MODES = [
   { id: "auto", name: "Auto", say: "Works on its own. Risky actions are checked first." },
   { id: "bypassPermissions", name: "Skip permissions", say: "Never asks. Every edit and command just runs." },
 ];
-// The model picker. Each id is a Claude Code --model alias and must be a key of MODELS in hub_data.py; change the
-// names and lines here when the models change.
+// The model picker. Each id is a Claude Code --model alias and must be a key of MODELS in hub_data.py. The version in
+// each name follows what Claude Code runs (hub_models.py, as "model_names" in the state and in Settings); these are
+// the names until the hub has said.
 const MODELS = [
-  { id: "opus", name: "Opus 5.5", say: "For complex work and everyday tasks" },
+  { id: "opus", name: "Opus 5.6", say: "For complex work and everyday tasks" },
   { id: "fable", name: "Fable 5.2", say: "For your toughest challenges" },
   { id: "sonnet", name: "Sonnet 5.5", say: "Most efficient for simpler tasks" },
   { id: "haiku", name: "Haiku 5.5", say: "Fastest for quick answers" },
@@ -9586,11 +9588,15 @@ window.saveSettings = saveSettings;
 const previewSetting = (name, value) => { SETTINGS = { ...SETTINGS, [name]: value }; announceSettings(); };
 const unpreviewSettings = () => { if (settingsData) { SETTINGS = { ...settingsData.values }; announceSettings(); } };
 // The model picker offers the list in Settings when there is one. MODELS is changed in place, so every picker follows it.
-window.addEventListener("hub:settings", () => {
-  const own = pref("models", []);
-  const next = own.length ? own.map((m) => ({ id: m.id, name: m.name || m.id, say: m.say || "" })) : BUILT_IN_MODELS;
+// A built-in model's name carries the version Claude Code runs now (hub_models.py): it follows a new release by itself.
+let modelNames = {};
+const followModels = () => {
+  const own = pref("models", []), named = (m) => ({ ...m, name: modelNames[m.id] || m.name });
+  const next = own.length ? own.map((m) => ({ id: m.id, name: m.name || modelNames[m.id] || m.id, say: m.say || "" })) : BUILT_IN_MODELS.map(named);
   if (JSON.stringify(next) !== JSON.stringify(MODELS)) MODELS.splice(0, MODELS.length, ...next);
-});
+};
+const takeModelNames = (names) => { if (names && typeof names === "object" && JSON.stringify(names) !== JSON.stringify(modelNames)) { modelNames = names; followModels(); } };
+window.addEventListener("hub:settings", () => { if (settingsData) takeModelNames(settingsData.model_names); followModels(); });
 // A change made on another device arrives when this one is looked at again, and at least once a minute.
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && settingsData) loadSettings(); });
 setInterval(() => { if (document.visibilityState === "visible" && route().name !== "settings") loadSettings(); }, 60000);

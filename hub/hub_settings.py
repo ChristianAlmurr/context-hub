@@ -628,7 +628,7 @@ def page() -> dict:
     """GET /api/settings."""
     raw, why = _read()
     first = tour()  # before welcome(): a hub's first answer writes the welcome note, which says it was in use
-    return {"tour": first, "values": values(), "schema": schema(), "sections": SECTIONS, "defaults": defaults(), "builtin_models": BUILT_IN_MODELS,
+    return {"tour": first, "values": values(), "schema": schema(), "sections": SECTIONS, "defaults": defaults(), "builtin_models": BUILT_IN_MODELS, "model_names": __import__("hub_models").names(),
             "configured": raw is not None and KEY in raw, "welcome": welcome(), "access": access(), "problems": diagnostics()}
 
 
