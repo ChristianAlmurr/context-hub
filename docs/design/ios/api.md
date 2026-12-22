@@ -410,7 +410,7 @@ today (spec §9.4 left that choice open; keeping it means no hub change).
 
 | Route | Gives | Caps |
 |---|---|---|
-| `GET sessions/<id>/thumb?path=…` or `?ref=…`, `&px=320|640|960` | a JPEG or PNG made once with `sips` and cached; a PDF's first page; (H3, built) a video's poster frame, always a JPEG: Quick Look's (`qlmanage -t -s <px>`, never larger than the video) made a JPEG with `sips`; refused "That video has no frame to show." for an MP4/MOV with no video track or a WebM that doesn't start as one, never handed to Quick Look | small images come back whole; SVG comes back as SVG and the app shows it as a file card, never as a picture |
+| `GET sessions/<id>/thumb?path=…` or `?ref=…`, `&px=320|640|960`, `&as=heic` (2026-12-22; an older hub ignores it) | with `as=heic` a PNG's, a WebP's or a PDF's small copy is a HEIC (about a quarter of the PNG's bytes at the same size; the PNG where the Mac can't write one); it carries an `ETag`, and `If-None-Match` gets a 304 when the picture is the same; else a JPEG or PNG made once with `sips` and cached; a PDF's first page; (H3, built) a video's poster frame, always a JPEG: Quick Look's (`qlmanage -t -s <px>`, never larger than the video) made a JPEG with `sips`; refused "That video has no frame to show." for an MP4/MOV with no video track or a WebM that doesn't start as one, never handed to Quick Look | small images come back whole; SVG comes back as SVG and the app shows it as a file card, never as a picture |
 | `GET sessions/<id>/file?path=…` | the file, with `Range` (`206`), `nosniff`, a sandbox CSP | at most 64 MB per response; more by Range |
 | `GET sessions/<id>/blob?ref=<line>.<block>[.<inner>]` | a pasted image or a screenshot from a tool result | |
 | `GET sessions/<id>/info?path=…` | `{name, path, folder, kind, size, modified, lines?, more?, head?, width?, height?}`; (H3, built) `duration` (s, 2 decimals) for video and audio, `width`/`height` for video (turned upright by its track matrix), from the MP4/MOV boxes else Spotlight; `poster` (bool) on every video; `pages` for a PDF when its page tree says | |
@@ -554,7 +554,7 @@ choices that take no words (≤ 4; a permission's every one, so the phone finds 
 n of the option that takes words (`0`: a reply that asks, with no dialog: a reply in words); `multi`; `count`
 (questions at once, when more than one); `review`; `held` (a destructive action the hub holds: the app only); a
 permission's `what` (`command`, `edit`, `fetch`, `other`) and `run`, the whole command when it is one line ≤ 300 (never
-cut). The phone shows Claude's options as buttons, "Allow once" / "Don't allow" for an ordinary command, "Approve" for
+cut), or `show`, `head`, `lines`, `whole`, `added`, `removed` and `risk` (2026-12-22, §8.5). The phone shows Claude's options as buttons, "Allow once" / "Don't allow" for an ordinary command, "Approve" for
 a plan, and opens the app for the rest.
 
 A permission's `body` is "Asks to run: npm test -- rate-limit" (≤ 300 characters); a plan's "Claude's plan is
@@ -579,9 +579,18 @@ Live Activity can't fetch, so its text goes in its payload, through Apple, which
   text passes through Apple, which the owner accepted for the Live Activity only. It is on by default, under its own
   switch `prefs.activity_text` ("Show names and questions in the Live Activity"); off, `session` and `line` are left
   out and the activity shows project, kind and counts. (Round 7) With the text on, `top` also carries the answer
-  fields of §8.4 for its buttons, shorter: `options` ≤ 3 of ≤ 40 characters, `run` only when ≤ 150 whole. Notices are unaffected: `prefs.text` stays off by default and
-  their text is still fetched by the NSE, never put in an alert's payload. The activity offers no answer: its one
-  button opens the session or the answer sheet (D10).
+  fields of §8.4 for its buttons, shorter: `options` ≤ 3 of ≤ 40 characters, `run` only when ≤ 150 whole.
+  (2026-12-22) For a permission, `options` always keeps Claude Code's plain "Yes" and "No". What it asks comes whole
+  or not as something to allow: `run` (a command of one line), else `show` (≤ 200 characters and 5 lines: a command of
+  several lines, an edit's path, a fetch's address, a search's words), else `head` (its first line, ≤ 80) and `lines`.
+  `whole`: the hub saw all of it on the screen (nothing folded or wrapped away, no letters that draw as nothing, and
+  not a dialog the command drew itself); an edit also has `added` and `removed`, its changed lines. `risk` is the line
+  that keeps the yes in the app (hub_status.glance_risk, edit_risk). **The app offers Allow only for a command, an edit
+  or a fetch that is `whole`, without a risk, and that fits on the activity in full; else Deny and Open, with why.** At
+  the press it reads the dialog again (`peek`, whose permission dialog carries the same fields as `glance`): the same
+  sign, whole, no risk, or nothing is sent. The hub's `glance_risk` is stricter than the chat's line (any `rm`, quoted
+  text, a script piped to a shell). A new activity token gets the state at once. Notices are unaffected: `prefs.text` stays off by default and
+  their text is still fetched by the NSE, never put in an alert's payload.
 - Started by the app (`Activity.request(…, pushType: .token)`) while it is open and something works or waits; it
   registers the activity's token with `POST push/activity/<id>`. Started by the hub with the push-to-start token when
   the app isn't open (`event: start`, `attributes-type`, `attributes`, and an `alert` "A session needs you").
@@ -589,7 +598,9 @@ Live Activity can't fetch, so its text goes in its payload, through Apple, which
   `timestamp`, `stale-date` +15 min) only when the counts, the top session, its kind or its `ask.sign` change (a step
   line alone never triggers one; it rides along with the next update): priority 10 when
   something new needs you, 5 otherwise, at most one routine update per 15 s.
-- When nothing works or waits: `event: end` with `dismissal-date` 15 minutes on. iOS ends an activity after 8 hours;
+- When nothing works or waits: one calm `update`, and after 15 quiet minutes `event: end` with `dismissal-date` now. An
+  ask in between updates that activity. Never end it and let it linger: the next ask would start a second one, iOS
+  stacks the two, and the first tap on Allow only spreads the stack (seen on the simulator, 2026-12-22). iOS ends an activity after 8 hours;
   if sessions still run the hub starts a new one with the start token.
 
 ### 8.6 What the phone keeps for widgets

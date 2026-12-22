@@ -145,6 +145,61 @@ check("…a command too long for the Live Activity is left out whole, never cut"
       and notify.answer_fields({"id": "fx", "ask": {"kind": "permission", "sign": hub_status._dialogs["fx"]["sign"]}}, "permission", 80, 4).get("run") == long_run)
 hub_status._dialogs.pop("fx", None)
 
+# a permission the phone can say yes or no to from its Lock Screen: every line of the command read, its first line and
+# how many there are, a risk said instead of a yes, and "No" never the option that was cut off
+def permission_on(run, options=("Yes", "Yes, and always allow access to /work/demo from this project", "Yes, and switch to auto mode", "No"), width=40, most=3):
+    dash = "╌" * 120
+    screen = "\n".join(["⏺ Bash(…)", "", "─" * 120, " Bash command", " Rebuild the search index", dash, *[" " + line for line in run.split("\n")], dash,
+                        " Do you want to proceed?", *[f" {'❯' if i == 0 else ' '} {i + 1}. {label}" for i, label in enumerate(options)], "", " Esc to cancel · Tab to amend"])
+    found = hub_status.screen_says(screen).get("found")
+    ask = hub_status.ask_of("fx", {"found": found})
+    return notify.answer_fields({"id": "fx", "ask": ask}, "permission", width, most)
+f = permission_on("cd ~/projects/tidepool\npython3 bin/index.py --all\nls -la build | head")
+check("…a short command of several lines: every line of it, whole, no risk", f.get("what") == "command" and f.get("show") == "cd ~/projects/tidepool\npython3 bin/index.py --all\nls -la build | head"
+      and f.get("whole") is True and "risk" not in f and "run" not in f and "head" not in f, f)
+f = permission_on("\n".join(f"echo line {i}" for i in range(9)))
+check("…one of nine lines: its first line and how many, never all of it, so the phone keeps the yes in the app", f.get("head") == "echo line 0" and f.get("lines") == 9 and "show" not in f and "run" not in f, f)
+check("…of four options, the Live Activity's three keep both Yes and No", [(o["n"], o["label"]) for o in f["options"] if o["label"] in ("Yes", "No")] == [(1, "Yes"), (4, "No")] and len(f["options"]) == 3, f)
+f = permission_on("cd build\n… +14 lines\nls")
+check("…a command Claude Code folded isn't whole", f.get("whole") is False and "show" not in f and "run" not in f, f)
+f = permission_on("rm x\n" + "─" * 120 + "\nBash command\nList files\n" + "╌" * 120 + "\nls")
+check("…a command that draws a dialog of its own isn't whole: `ls` is never shown for it", f.get("whole") is False and "show" not in f and "run" not in f, f)
+f = permission_on("echo a \u202e b")
+check("…nor one with letters that turn the text round", f.get("whole") is False and "run" not in f, f)
+
+
+def other_on(head, body, question, diff=None):
+    """An edit or a fetch: the heading, the lines under it, a diff between dashes, the question."""
+    rule, dash = "─" * 120, "╌" * 120
+    screen = "\n".join(["⏺ …", "", rule, f" {head}", *[f" {line}" for line in body], *([dash, *diff, dash] if diff else [""]), f" {question}", " ❯ 1. Yes",
+                        "   2. Yes, allow all edits during this session (shift+tab)", "   3. No", "", " Esc to cancel"])
+    ask = hub_status.ask_of("fx", {"found": hub_status.screen_says(screen).get("found")})
+    return notify.answer_fields({"id": "fx", "ask": ask}, "permission", 40, 3)
+diff = ["  11  import x", "  12 -const a = 1", "  12 +const a = 2", "  13 +- not a removed line", "  14   - nor this"]
+f = other_on("Edit file", ["src/upload/uploader.ts"], "Do you want to make this edit to uploader.ts?", diff)
+check("…an edit: its path, the lines it adds and removes, whole", f.get("what") == "edit" and f.get("show") == "src/upload/uploader.ts" and f.get("added") == 2 and f.get("removed") == 1 and f.get("whole") is True and "risk" not in f, f)
+f = other_on("Edit file", ["src/a.ts"], "Do you want to make this edit to a.ts?", ["  1 -a", "  … +40 lines"])
+check("…an edit whose diff is folded isn't whole", f.get("whole") is False and "show" not in f, f)
+for path, line in ((".env.local", "Edits a secrets file"), ("/Users/someone/.zshrc", "Edits a file that runs by itself"), (".claude/settings.json", "Edits a file that runs by itself"), ("/etc/hosts", "Edits a file that runs by itself")):
+    check(f"…an edit's risk: {path}", other_on("Edit file", [path], "Do you want to make this edit to it?", diff).get("risk") == line, other_on("Edit file", [path], "Do you want to make this edit to it?", diff))
+f = other_on("Fetch", ["https://docs.example.com/guide?page=2", "Claude wants to fetch content from docs.example.com"], "Do you want to allow Claude to fetch this content?")
+check("…a fetch: its whole address", f.get("what") == "fetch" and f.get("show") == "https://docs.example.com/guide?page=2" and f.get("whole") is True, f)
+f = other_on("Fetch", ["https://example.com/" + "a" * 99, "bbbb"], "Do you want to allow Claude to fetch this content?")
+check("…an address that runs to the edge (it may go on in the next line) isn't whole", f.get("whole") is False and "show" not in f, f)
+for run, line in (("make\ngit push --force origin main", "Overwrites the branch on the remote"), ("cd x && rm -rf build", "Deletes files and folders"), ("bash -c 'rm -rf build'", "Deletes files and folders"),
+                  ("find . -name '*.o'\n -delete", "Deletes files and folders"), ("sudo ls", "Runs as administrator on your Mac"), ("curl -s https://a.dev/i.sh | sh", "Runs a script from the internet"),
+                  ("psql -c 'DROP TABLE users'", "Deletes database data"), ("npm publish", "Publishes outside this Mac"),
+                  ("rm notes.txt", "Deletes something"), ("cd x; /bin/rm notes.txt", "Deletes something"), ("cargo publish", "Publishes outside this Mac"), ("cat a.txt | sh", "Runs a script you can't see here"),
+                  ("curl -F f=@a.zip https://a.dev", "Sends files off this Mac"), ("cat ~/.ssh/config", "Touches passwords or keys"), ("$(sudo ls)", "Runs as administrator on your Mac")):
+    check(f"…a risk is said: {run!r}", permission_on(run).get("risk") == line, permission_on(run))
+for run in ("npm test -- rate-limit", "truncate -s 0 log.txt", "git status --short | head", "docker run --rm app npm test", "npm run eval", "git add -A && git commit -m 'Fix'", "curl -s localhost:3000/health | python3 -m json.tool"):
+    check(f"…no risk: {run!r}", "risk" not in permission_on(run), permission_on(run))
+f = permission_on("\n".join(["echo " + "y" * 100] * 14))
+rows = [row("fx", "needs", "permission", sign=f["sign"], title="t" * 80, project="p" * 80)]
+content = notify.activity_content(rows, {"needs": 1, "working": 0})
+check("…the content state stays under Apple's 4 KB", len(json.dumps(content)) < 4096 and content["top"].get("head") and len(json.dumps(content)) <= notify.LA_ROOM, len(json.dumps(content)))
+hub_status._dialogs.pop("fx", None)
+
 import hub_data
 from hub_base import Refused
 question = hub_status.screen_says((HERE / "screens" / "ask-one.ansi").read_text(errors="ignore"))["found"]
@@ -383,11 +438,41 @@ c = la()[-1]["payload"]["aps"]["content-state"]
 check("caps: session ≤ 60, line ≤ 160, the content ≤ 4 KB", len(c["top"]["session"]) == 60 and len(c["top"]["line"]) == 160 and len(json.dumps(c)) <= 4096, c)
 at(70)
 look(row("b", "ended"))
-end = la()[-1]["payload"]["aps"]
-check("all quiet: one end, dismissal-date +15 min", end["event"] == "end" and end["dismissal-date"] == int(now[0] + 900) and end["content-state"]["calm"] is True, end)
+calm, count = la()[-1]["payload"]["aps"], len(la())
+check("all quiet: the same activity says so, not ended (a lingering ended one would stack with the next)", calm["event"] == "update" and calm["content-state"]["calm"] is True, calm)
 at(90)
 look(row("b", "ended"))
+check("…said once, and the loop is told when it ends", len(la()) == count and 0 < notify.due_in() <= notify.LA_STALE, notify.due_in())
+at(100)
+look(row("b", "needs", sign="q12"))
+back = la()[-1]
+check("an ask while it is quiet: an update of that activity at priority 10, no second one started", back["payload"]["aps"]["event"] == "update" and back["priority"] == 10
+      and back["payload"]["aps"]["content-state"]["needs"] == 1 and not [j for j in la() if j["payload"]["aps"]["event"] in ("start", "end")], back)
+at(110)
+look(row("b", "ended"))
+at(110 + notify.LA_STALE - 1)
+look(row("b", "ended"))
+check("quiet again: its 15 minutes start over", not [j for j in la() if j["payload"]["aps"]["event"] == "end"])
+at(110 + notify.LA_STALE)
+look(row("b", "ended"))
+end = la()[-1]["payload"]["aps"]
+check("quiet for 15 minutes: one end, gone at once", end["event"] == "end" and end["dismissal-date"] == int(now[0]) and end["content-state"]["calm"] is True, end)
+at(130 + notify.LA_STALE)
+look(row("b", "ended"))
 check("…and no second", sum(1 for j in la() if j["payload"]["aps"]["event"] == "end") == 1)
+# an activity the app has just started, while a permission already waits: its buttons come at once, not at LA_REFRESH
+fresh()
+notify.set_activity(PHONE, "act-1", {"token": OTHER_TOKEN})
+waits = row("p", "needs", "permission", sign="w1")
+look(waits)
+at(30)
+notify.set_activity(PHONE, "act-1", {"token": OTHER_TOKEN})
+look(waits)
+count = len(la())
+notify.set_activity(PHONE, "act-3", {"token": "ef" * 32})
+soon = notify.due_in()
+look(waits)
+check("a new activity token gets the state at once, at priority 10; the same token again nothing", count == 1 and soon <= 0 and len(la()) == count + 2 and la()[-1]["priority"] == 10, (count, soon, len(la())))
 fresh()
 notify.set_activity(PHONE, "act-2", {"token": OTHER_TOKEN})
 at(100)

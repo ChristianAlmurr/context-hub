@@ -20,7 +20,7 @@ on counts as a hidden page (hub_push.watched), so the loop keeps its slow lane w
 - **The Live Activity** (§8.5, D38): counts and the top session; with `activity_text` on (the default) also the
   session's name (≤ 60) and what it waits on (≤ 160) or does (≤ 80), which passes through Apple. An update only when
   the counts, the top session, its kind or its sign change: priority 10 when something new needs you, else 5, at most
-  one routine update per 15 s; one `end` when all is quiet; started with the push-to-start token when the app isn't
+  one routine update per 15 s; one calm update when all is quiet and one `end` 15 min later; started with the push-to-start token when the app isn't
   open.
 - **A removal** (hub_access.on_removed): nothing more is sent to that device from that moment, its Live Activity gets
   one `end`, and its registration is dropped once the 10 s undo window has passed (an undo keeps it whole).
@@ -37,6 +37,7 @@ REF_LIFE = 3600
 LA_GAP = 15.0  # one routine Live Activity update per this long
 LA_STALE = 900
 LA_REFRESH = 600  # the same state is sent again this often, so the activity never reaches its stale date while the hub runs
+LA_ROOM = 3500  # bytes of content state: Apple takes 4 KB with the push's own fields around it
 LA_LIFE = 8 * 3600  # iOS ends an activity after 8 hours
 UNDO_LIFE = 10.5
 EXPIRY = {"question": 3600, "permission": 3600, "plan": 3600, "gate": 3600, "look": 3600, "error": 6 * 3600, "finished": 86400, "catcher": 86400, "pr": 86400}
@@ -204,7 +205,13 @@ def set_activity(did, aid, body, gone=False):
         if gone:
             tokens.pop(aid, None)
         else:
-            tokens[aid] = {"token": _token(body.get("token"), "an activity token"), "env": _env(body.get("env") or d["activity"].get("env")), "at": clock()}
+            token = _token(body.get("token"), "an activity token")
+            if (tokens.get(aid) or {}).get("token") != token:
+                # An activity the app started has no answer buttons until the hub's first push: send it now, though
+                # nothing changed since the last one (it waited up to LA_REFRESH).
+                _la.setdefault(did, {})["sig"] = None
+                _dues[f"la-{did}"] = clock()
+            tokens[aid] = {"token": token, "env": _env(body.get("env") or d["activity"].get("env")), "at": clock()}
             _la.setdefault(did, {})["ended"] = False
         _save()
     return {"ok": True}
@@ -518,9 +525,12 @@ def activity_content(rows, counts, with_text=True) -> dict:
             if kind in NEEDS_KINDS:
                 out["top"].update(answer_fields(top, kind, 40, 3))
     raw = json.dumps(out)
-    while len(raw.encode()) > 4000 and out["top"] and out["top"].get("line"):
+    while len(raw.encode()) > LA_ROOM and out["top"] and out["top"].get("line"):
         out["top"]["line"] = out["top"]["line"][: len(out["top"]["line"]) // 2]
         raw = json.dumps(out)
+    if len(raw.encode()) > LA_ROOM and out["top"]:  # letters that take six bytes each: only the app shows it all
+        for key in ("run", "show", "head"):
+            out["top"].pop(key, None)
     return out
 
 
@@ -545,13 +555,13 @@ def _end_activity(did, force=False):
         d = _entry(did) or {}
         tokens = dict(((d.get("activity") or {}).get("tokens")) or {})
         st = _la.setdefault(did, {})
-        st.update(ended=True, sig=None)
+        st.update(ended=True, sig=None, calm_at=None)
         if tokens:
             d["activity"]["tokens"] = {}
             _save()
     content = {"v": 1, "needs": 0, "working": 0, "top": None, "calm": True}
     for t in tokens.values():
-        job = _la_job(did, t["token"], t.get("env", "production"), {"timestamp": int(now), "event": "end", "content-state": content, "dismissal-date": int(now + LA_STALE)}, 5, now, "activity-end")
+        job = _la_job(did, t["token"], t.get("env", "production"), {"timestamp": int(now), "event": "end", "content-state": content, "dismissal-date": int(now)}, 5, now, "activity-end")
         if force:
             job["check"] = None  # a removed device's activity is told to end, once
         apns.enqueue(job)
@@ -575,9 +585,23 @@ def _activity(rows, counts, now, prime):
                 _save()
             st["ended"] = True
         if calm:
-            if not st.get("ended"):
+            # It stays up saying so for LA_STALE and only then ends, gone at once. Ended straight away and left to linger, the
+            # next ask started a second activity: iOS stacks the two, and the first tap on Allow only spread the stack.
+            if not tokens:
+                if not st.get("ended"):
+                    _end_activity(did)
+                continue
+            if not st.get("calm_at"):
+                quiet = activity_content(rows, counts, with_text=False)
+                for t in tokens.values():
+                    apns.enqueue(_la_job(did, t["token"], t.get("env", "production"), {"timestamp": int(now), "event": "update", "content-state": quiet, "stale-date": int(now + LA_STALE + 60)}, 5, now))
+                st.update(calm_at=now, sig=sig, at=now, ended=False, needs=0)
+            if now - st["calm_at"] >= LA_STALE:
                 _end_activity(did)
+            else:
+                _dues[f"la-{did}"] = st["calm_at"] + LA_STALE
             continue
+        st["calm_at"] = None
         content = activity_content(rows, counts, with_text=prefs.get("activity_text") is not False)
         newer = sig[0] > (st.get("needs") or 0) or (sig[3] in NEEDS_KINDS and (st.get("sig") or [None] * 5)[2:] != sig[2:])
         if tokens:
@@ -684,13 +708,19 @@ def notice(did, ref) -> dict:
     return out
 
 
+SHOW, SHOW_LINES = 200, 5  # the most the Live Activity shows of what a permission asks
+
+
 def answer_fields(row, kind, width, most) -> dict:
     """How the ask on a needs row can be answered outside the app (api.md §8.4, §8.5), from the dialog on its screen
     whose sign the row carries, nothing when they differ: `sign`; `options` [{n, label ≤ width}], the choices that take
     no words (at most `most`; for a permission every one, for the app to pick Yes and No from); `words`, the n of the one
     that takes words; `multi` (ticks); `count` (questions at once, when more than one); `held` (a destructive action the
     hub holds: only the app answers it); for a permission `what` (command, edit, fetch, other) and `run`, the whole
-    command when it is one line. A reply that asks, with no dialog, is `{"words": 0}`: a reply in words."""
+    command when it is one line; else `show`, the whole of what it asks when it fits (a command of several lines, an
+    edit's path, an address, a search), or `head`, its first line, and `lines`, how many; `whole` (the hub saw all of it),
+    an edit's `added` and `removed` lines, and `risk` (why a yes belongs in the app). A reply that asks, with no dialog, is
+    `{"words": 0}`: a reply in words."""
     import hub_status
     ask = row.get("ask") or {}
     sign = str(ask.get("sign") or "")
@@ -700,10 +730,17 @@ def answer_fields(row, kind, width, most) -> dict:
     g = hub_status.glance_of(row["id"])
     if not g or not sign or g.get("sign") != sign:
         return {"held": True} if held else {}
-    out = {"sign": sign}
+    return dialog_fields(g, kind, held, width, most)
+
+
+def dialog_fields(g, kind, held, width, most) -> dict:
+    """answer_fields for one dialog (hub_status.glance_dialog's), also what a permission's peek carries as `glance`."""
+    out = {"sign": g.get("sign") or ""}
     options = g.get("options") or []
     if kind == "permission":
-        out["options"] = [{"n": o["n"], "label": o["label"][:width]} for o in options if o.get("text") != "type"][:most]
+        # Yes and No first: with four options the "No" was the one cut off, and the phone had no Deny
+        plain = sorted((o for o in options if o.get("text") != "type"), key=lambda o: o["label"] not in ("Yes", "No"))[:most]
+        out["options"] = [{"n": o["n"], "label": o["label"][:width]} for o in sorted(plain, key=lambda o: o["n"])]
     else:
         out["options"] = [{"n": o["n"], "label": o["label"][:width]} for o in options if not o.get("text")][:most]
     words = next((o["n"] for o in options if o.get("text") == "type"), None)
@@ -719,8 +756,20 @@ def answer_fields(row, kind, width, most) -> dict:
         out["held"] = True
     if kind == "permission":
         out["what"] = g.get("what") or "other"
-        if g.get("run") and len(g["run"]) <= (300 if width >= 80 else 150):  # whole, or not at all: a cut command is never allowed
+        notice = width >= 80
+        if g.get("run") and len(g["run"]) <= (300 if notice else 150):  # whole, or not at all: a cut command is never allowed
             out["run"] = g["run"]
+        elif g.get("whole") and g.get("show") and len(g["show"]) <= (300 if notice else SHOW) and g.get("lines", 1) <= SHOW_LINES:
+            out["show"] = g["show"]
+        elif g.get("head"):  # its first line and how many it has: read in the app
+            out["head"], out["lines"] = g["head"][:80], g.get("lines") or 1
+        if "whole" in g:
+            out["whole"] = bool(g["whole"])
+        for key in ("added", "removed"):
+            if key in g:
+                out[key] = g[key]
+        if g.get("risk"):
+            out["risk"] = g["risk"][:120]
     return out
 
 
