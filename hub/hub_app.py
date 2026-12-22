@@ -201,7 +201,8 @@ def _features() -> dict:
             return False
     return {"orch": on("hub_orch", "available"), "roles": on("hub_roles"), "prs": on("hub_prs"), "advise": on("hub_advise"),
             "templates": on("hub_templates"), "learn": on("hub_learn"), "catcher": True,
-            "batch": True}  # POST sessions/<id>/answer takes `answers`, every answer to a question of several
+            "batch": True,  # POST sessions/<id>/answer takes `answers`, every answer to a question of several
+            "interrupt": True}  # and `interrupt` with `text`: stop the step Claude is on, then send (Stop and send)
 
 
 def _push() -> dict:
