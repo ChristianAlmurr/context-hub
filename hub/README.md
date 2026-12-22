@@ -1512,7 +1512,13 @@ places. Settings › Features › **Crew, Map and your prompt timeline** (`featu
 `counts` puts a small summary in `/api/state` (`agents.busy`, `flow`, `loop`, `goal`, `failed`), under 2.5 KB per
 session. `GET /api/sessions/<id>/crew` (`crew`) returns the whole picture for one session: the lead, every prompt,
 every helper with its agents, the loop, the goal and messages to agents. A page asks for it every 2.5 s, and only while
-something shows it.
+something shows it. For the detail of a point (the phone's story sheet, the page's detail beside the tiles) it also
+carries, each optional so an older app ignores it: per prompt the turn's `end` (its last reply), `ran` (the model that
+answered it, named with its version), `reply` (Claude's last words in it, 400 characters), `trace` (its newest 60 steps
+as one string of trace kinds, `"rrex"`, to stay small over 400 prompts), and for an answer the `question` and when it was
+asked (`asked_at`); per subagent its `counts` (`read`, `edit`, `run`, `search`, `other`, over every call), the `files` it
+changed (the first 8, with lines added and removed) and `files_more`; per background command or monitor its `command`
+(400 characters); and the lead's `models`, each model it ran in turn (`{ran, at}`).
 
 **The strip.** Once a session has helpers, a loop, a goal or a recent failure, a pill sits in its head's second row,
 just before the tabs:

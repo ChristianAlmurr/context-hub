@@ -223,6 +223,18 @@ try:
     check("a timer reads as people say it, with what it runs and when next", timer["title"] == "Every Monday at 09:00" and timer["runs"].startswith("Summarise") and timer["next"] > time.time(), timer)
     check("the loop has its count, its reason and a next wake-up ahead", crew["loop"]["count"] == 2 and crew["loop"]["next"] > time.time() and "CI" in crew["loop"]["reason"], crew["loop"])
     check("the goal and its checks are read", crew["goal"]["text"] == fx.GOAL and crew["goal"]["checks"] == 2 and "2 tests" in crew["goal"]["last"], crew["goal"])
+    # What a point's detail tells (the phone's story sheet, the page's detail): optional fields an older app ignores
+    first, answer = crew["prompts"][0], crew["prompts"][2]
+    check("a prompt carries its turn: when its last reply came, the model that answered, its last words, its steps",
+          first.get("end", 0) > first["at"] and first.get("ran") == "Opus 5.5" and first.get("reply") == "I'll look around first." and first.get("trace") == "ar", first)
+    check("a prompt's steps stay one short string, the newest 60", all(isinstance(p.get("trace", ""), str) and len(p.get("trace", "")) <= 60 for p in crew["prompts"]), [p.get("trace") for p in crew["prompts"]])
+    check("an answer carries Claude's question and when it was asked", answer.get("question") == "Keep the playbook tab?" and 0 < answer.get("asked_at", 0) < answer["at"], answer)
+    busy = helpers[("agent", "Rewrite the empty state")]
+    check("a subagent counts what it did by kind, over every call", busy.get("counts") == {"read": 1, "edit": 1, "search": 1, "run": 1}, busy.get("counts"))
+    check("and names the files it changed, with lines added and removed", busy.get("files") == [{"path": "/example/ui/brief.js", "added": 2, "removed": 1}] and busy.get("files_more") == 0, (busy.get("files"), busy.get("files_more")))
+    check("a subagent says the model it ran, with its version", busy.get("ran") == "Sonnet 5.5" and helpers[("agent", "Find every place Brief renders")].get("ran") == "Sonnet 5.5", busy.get("ran"))
+    check("a background command keeps the command it ran", helpers[("command", "Run the Brief checks")].get("command") == "python3 tests/brief_check.py", helpers[("command", "Run the Brief checks")])
+    check("the lead lists each model it ran in turn", [m["ran"] for m in crew["lead"].get("models", [])] == ["Opus 5.5"] and crew["lead"].get("ran") == "Opus 5.5", crew["lead"].get("models"))
     status, other = api("GET", f"/api/sessions/{others[0]}/crew")
     check("a session that worked alone has prompts and no helpers", status == 200 and len(other["prompts"]) == 1 and not other["helpers"] and not (other["loop"] or {}).get("count"), other)
     for bad in ("../etc", "nope-not-a-session"):
@@ -293,6 +305,14 @@ try:
     c.shot("desk-4-detail")
     c.key("Escape")
     check("Escape closes the detail", waited(lambda: c.js("!document.querySelector('.pane .crew-layer.with-detail')"), 3))
+    c.click(".pane .crew-open[data-id='ag2']")
+    story = waited(lambda: c.js("(() => { const d = document.querySelector('.pane .crew-detail'); return d && { heads: [...d.querySelectorAll('.crew-block h4')].map((x) => x.textContent), pill: (d.querySelector('.crew-pill') || {}).textContent, facts: (d.querySelector('.crew-facts') || {}).textContent, files: [...d.querySelectorAll('.crew-files li')].map((x) => x.textContent) }; })()"), 4) or {}
+    check("a helper's detail reads as a story: asked to, what it did, the files it changed, now", story.get("heads", [])[:3] == ["Asked to", "What it did", "Files it changed"] and "Now" in story.get("heads", []), story)
+    check("with its state, since when it works and the model it ran on", story.get("pill") == "Working" and (story.get("facts") or "").startswith("Since ") and "Ran on Sonnet 5.5" in (story.get("facts") or ""), story)
+    check("and each file by its last two parts, with lines added and removed", story.get("files") == ["ui/brief.js+2−1"], story.get("files"))
+    c.shot("desk-4b-helper-detail")
+    c.key("Escape")
+    waited(lambda: c.js("!document.querySelector('.pane .crew-layer.with-detail')"), 3)
 
     c.click(".pane .crew-modes [data-key='mode-map']")
     check("Tiles | Map inside the Crew tab switches to the map", waited(lambda: c.js("document.querySelector('.pane .view-seg [aria-selected=true]').dataset.word === 'Crew' && !!document.querySelector('.pane .crew-map')"), 4))

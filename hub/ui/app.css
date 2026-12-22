@@ -4806,6 +4806,24 @@ button.crew-line:focus-visible small { color: var(--on-accent); }
 .crew-block h4 { margin: 0 0 6px; font-size: calc(11 * var(--tp)); letter-spacing: .06em; text-transform: uppercase; color: var(--faint); font-weight: 600; }
 .crew-block p { margin: 0; color: var(--soft); line-height: 1.5; overflow-wrap: anywhere; }
 .crew-asked { white-space: pre-wrap; max-height: 40vh; overflow-y: auto; font-size: calc(13 * var(--tp)); }
+/* the detail's status pill, facts line, command, files and agents (as the phone's story sheet) */
+.crew-detail > p.crew-meta { flex-wrap: wrap; }
+.crew-pill { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: calc(12 * var(--tp)); font-weight: 600; background: color-mix(in srgb, var(--done) 16%, transparent); color: var(--done); }
+.crew-pill.s-running { background: color-mix(in srgb, var(--go) 16%, transparent); color: var(--go); }
+.crew-pill.s-failed { background: color-mix(in srgb, var(--trouble) 14%, transparent); color: var(--trouble); }
+.crew-pill.s-stopped, .crew-pill.s-repeat { background: color-mix(in srgb, var(--faint) 16%, transparent); color: var(--soft); }
+.crew-detail > p.crew-facts { display: block; color: var(--soft); font-size: calc(13 * var(--tp)); font-variant-numeric: tabular-nums; }
+.crew-command { margin: 0; padding: 8px 10px; border-radius: 8px; background: var(--field); color: var(--ink); font: calc(12.5 * var(--tp)) / 1.45 var(--mono, ui-monospace, monospace); white-space: pre; overflow-x: auto; max-height: 7.5em; }
+.crew-files, .crew-agents { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.crew-files li { display: flex; gap: 8px; align-items: baseline; font-size: calc(13 * var(--tp)); color: var(--soft); }
+.crew-files li > .mono { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }
+.crew-plus { color: var(--go); font-variant-numeric: tabular-nums; }
+.crew-minus { color: var(--trouble); font-variant-numeric: tabular-nums; }
+.crew-agents li { display: flex; gap: 8px; align-items: center; min-height: 32px; }
+.crew-agents .crew-meta { margin-left: auto; }
+.crew-failed { color: var(--trouble) !important; }
+.crew-detail > p.crew-started { gap: 8px; }
+.crew-block .trace { justify-content: flex-start; height: 14px; margin-top: 6px; }
 
 /* the map: the lead and its loop and goal on the left; each prompt with what it started; a workflow's phases in a row */
 .crew-map { --wired: 1; position: relative; display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 28px; align-items: start; min-width: max-content; }

@@ -349,24 +349,53 @@
         : h("p", { class: "crew-now", textContent: x.summary || "Its agents show here as they start." }));
   };
 
-  // What a picked tile says in full: what it was asked and what it reported.
+  // What a picked tile says in full, as the phone's story sheet does (spec 2026-12-22 §1.3–1.4): a facts line (its time,
+  // how long, its tool calls, the model it ran on), then what it was asked, what it did, the files it changed, what it
+  // reported and, while it works, what it does now. A section with nothing to say is left out, never "None".
+  const TALLY = [["read", "read"], ["edit", "edit"], ["run", "command"], ["search", "search", "searches"], ["other", "other step"]];
+  const tallyLine = (counts) => TALLY.filter(([k]) => counts && counts[k]).map(([k, one, many]) => countOf(counts[k], one, many)).join(" · ");
+  const lastParts = (path) => String(path || "").split("/").filter(Boolean).slice(-2).join("/");
+  const minutes = (secs) => secs < 60 ? `${Math.max(1, Math.round(secs))}s` : secs < 3600 ? `${Math.round(secs / 60)} min` : `${Math.floor(secs / 3600)} h ${String(Math.round((secs % 3600) / 60)).padStart(2, "0")} min`;
+  const factsLine = (y, working) => {
+    const ran = y.ran ? `Ran on ${y.ran}` : "";
+    if (working && y.at) return h("p", { class: "crew-facts" }, `Since ${clock(y.at)} · `, h("span", { "data-crew-since": y.at, textContent: span(now() - y.at) }), [y.tools ? countOf(y.tools, "tool call") : "", ran].filter(Boolean).map((t) => ` · ${t}`).join(""));
+    const when = y.at && y.end > y.at ? `${clock(y.at)} – ${clock(y.end)} · ${minutes(y.end - y.at)}` : y.at ? clock(y.at) : "";
+    const words = [when, y.tools ? countOf(y.tools, "tool call") : "", ran].filter(Boolean).join(" · ");
+    return words ? h("p", { class: "crew-facts", textContent: words }) : null;
+  };
+  const block = (title, ...body) => h("section", { class: "crew-block" }, h("h4", { textContent: title }), ...body);
   const detail = (id, data, ctx) => {
     if (!id) return null;
     const [top, inner] = id.split(":");
     const x = (data.helpers || []).find((y) => y.id === top || y.id === id);
     if (!x) return null;
     const a = inner && x.agents ? x.agents.find((y) => y.id === inner) : null;
+    const y = a || x;
     const title = a ? a.label : x.title;
-    const status = a ? a.status : x.status;
-    const report = a ? a.result : x.kind === "agent" ? x.result : x.summary;
+    const status = y.status;
+    const working = status === "running" && (a || x.kind !== "timer");
+    const failed = status === "failed";
+    const report = a ? a.result : x.kind === "agent" ? x.result : x.kind === "workflow" ? x.summary : "";
+    const kindWord = a ? `Agent of ${x.title}${a.phase ? `, ${a.phase}` : ""}` : x.kind === "agent" && x.type && !["general-purpose", "agent"].includes(x.type) ? x.type : KIND[x.kind] || x.kind;
+    const files = !a && Array.isArray(x.files) ? x.files : [];
+    const agents = !a && x.kind === "workflow" ? x.agents || [] : [];
     return h("aside", { class: "crew-detail", id: `crew-detail-${ctx.sid}`, "aria-labelledby": `crew-detail-${ctx.sid}-h` },
       h("header", {}, !a && onRepeat(x) ? uiIcon("loop") : stateMark(DOT[status]), h("h2", { id: `crew-detail-${ctx.sid}-h`, dir: "auto", textContent: title }), h("button", { type: "button", class: "icon", "data-key": "detail-close", "aria-label": "Close", title: "Close (esc)", onclick: () => ctx.pick(null) }, uiIcon("close"))),
-      h("p", { class: "crew-meta", textContent: [a ? `In ${x.title}${a.phase ? `, ${a.phase}` : ""}` : KIND[x.kind], a ? STATE[status] : stateOf(x), x.at ? `started ${clock(x.at)}` : "", (a || x).model ? modelName((a || x).model) : ""].filter(Boolean).join(" · ") }),
-      !a && x.prompt ? h("p", {}, promptChip(x.prompt, ctx.onJump, data), h("span", { class: "crew-meta", textContent: " started it" })) : null,
-      status === "running" && (a ? a.now : x.now) ? h("div", { class: "crew-block" }, h("h4", { textContent: "Now" }), h("p", { dir: "auto", textContent: a ? a.now : x.now })) : null,
-      report ? h("div", { class: "crew-block" }, h("h4", { textContent: status === "running" ? "Last said" : "Reported" }), markdown(String(report).slice(0, 4000), { sid: ctx.sid })) : null,
-      !a && x.asked ? h("div", { class: "crew-block" }, h("h4", { textContent: "Asked" }), h("p", { dir: "auto", class: "crew-asked", textContent: x.asked })) : null,
-      !a && x.kind === "timer" && x.runs ? h("div", { class: "crew-block" }, h("h4", { textContent: "Runs" }), h("p", { dir: "auto", textContent: x.runs })) : null);
+      h("p", { class: "crew-meta" }, h("span", { class: `crew-pill s-${onRepeat(y) ? "repeat" : status}`, textContent: !a && onRepeat(x) ? "On repeat" : STATE[status] }), h("span", { textContent: kindWord })),
+      factsLine(y, working),
+      !a && x.asked ? block("Asked to", h("p", { dir: "auto", class: "crew-asked", textContent: x.asked })) : null,
+      !a && x.command ? block(x.kind === "monitor" ? "Watches" : "Ran", h("pre", { class: "crew-command", textContent: x.command })) : null,
+      tallyLine(y.counts) || (y.trace && y.trace.length) ? block("What it did", tallyLine(y.counts) ? h("p", { textContent: tallyLine(y.counts) }) : null, y.trace && y.trace.length ? traceBar(y.trace) : null) : null,
+      files.length ? block("Files it changed", h("ul", { class: "crew-files" }, files.map((f) => h("li", { title: f.path },
+        h("span", { class: "mono", dir: "ltr", textContent: lastParts(f.path) }), h("span", { class: "crew-plus", textContent: `+${f.added || 0}` }), h("span", { class: "crew-minus", textContent: `−${f.removed || 0}` }))),
+        x.files_more ? h("li", { class: "crew-more-files", textContent: `and ${x.files_more} more` }) : null)) : null,
+      agents.length ? block("Agents", h("ul", { class: "crew-agents" }, agents.map((g) => h("li", {}, stateMark(DOT[g.status]), h("button", { type: "button", class: "linkish", "data-id": `${x.id}:${g.id}`, onclick: () => ctx.pick(`${x.id}:${g.id}`), textContent: g.label || "Agent" }), h("span", { class: "crew-meta", textContent: [g.phase, STATE[g.status], g.ran].filter(Boolean).join(" · ") }))))) : null,
+      working && y.now ? block("Now", h("p", { class: "mono", dir: "auto", textContent: y.now })) : null,
+      report ? block(working ? "Last said" : "What it reported", markdown(String(report).slice(0, 4000), { sid: ctx.sid })) : null,
+      !a && !report && x.summary ? block(failed ? "Stopped with an error" : "Result", h("p", { dir: "auto", class: failed ? "crew-failed" : "", textContent: x.summary })) : null,
+      !a && x.kind === "timer" && x.runs ? block("Runs", h("p", { dir: "auto", textContent: x.runs })) : null,
+      !a && x.kind === "timer" && x.next && status === "running" ? block("Runs at", h("p", { textContent: clock(x.next) })) : null,
+      !a && x.prompt ? h("p", { class: "crew-started" }, h("span", { class: "crew-meta", textContent: "Started by" }), promptChip(x.prompt, ctx.onJump, data)) : null);
   };
 
   const crewBody = (data, ctx) => {

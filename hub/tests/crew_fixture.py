@@ -117,10 +117,13 @@ def lines(alive_work=True):
     return out
 
 
-def agent_lines(steps, said="Working on it."):
+def agent_lines(steps, said="Working on it.", results=False):
+    """A subagent's transcript: each step a tool call, and with results its answer (an edit's, so it counts as changed)."""
     out = [{"type": "user", "timestamp": stamp(30), "isSidechain": True, "message": {"role": "user", "content": "go"}}]
     for i, (tool, given) in enumerate(steps):
         out.append({"type": "assistant", "timestamp": stamp(29 - i), "isSidechain": True, "message": {"role": "assistant", "model": "claude-sonnet-5-5", "content": [use(f"x{i}", tool, given)]}})
+        if results:
+            out.append({**back(29 - i, [res(f"x{i}", "ok")]), "isSidechain": True})
     out.append({"type": "assistant", "timestamp": stamp(5), "isSidechain": True, "message": {"role": "assistant", "model": "claude-sonnet-5-5", "content": [text(said)]}})
     return out
 
@@ -134,7 +137,7 @@ def write(record: Path, alive_work=True):
     (sub / "agent-agexplore1.meta.json").write_text(json.dumps({"agentType": "Explore", "toolUseId": "ag1", "finished": True, "model": "claude-haiku-5-5"}))
     (sub / "agent-agexplore1.jsonl").write_text("".join(json.dumps(l) + "\n" for l in agent_lines([("Grep", {"pattern": "brief"})], "Brief renders in 6 places.")))
     (sub / "agent-agbg1.meta.json").write_text(json.dumps({"agentType": "general-purpose", "toolUseId": "ag2", "model": "claude-sonnet-5-5"}))
-    (sub / "agent-agbg1.jsonl").write_text("".join(json.dumps(l) + "\n" for l in agent_lines([("Read", {"file_path": "/example/ui/brief.js"}), ("Edit", {"file_path": "/example/ui/brief.js"})], "Rewriting the empty state.")))
+    (sub / "agent-agbg1.jsonl").write_text("".join(json.dumps(l) + "\n" for l in agent_lines([("Read", {"file_path": "/example/ui/brief.js"}), ("Edit", {"file_path": "/example/ui/brief.js", "old_string": "Nothing here", "new_string": "Nothing yet\nYour brief shows here"}), ("Grep", {"pattern": "empty"}), ("Bash", {"command": "python3 tests/brief_check.py"})], "Rewriting the empty state.", results=True)))
     flow = sub / "workflows" / RUN
     flow.mkdir(parents=True, exist_ok=True)
     journal = [{"type": "launched"}]
