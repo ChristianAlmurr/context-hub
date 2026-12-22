@@ -520,17 +520,43 @@ THUMB_PX = 320
 SIZES = (320, 640, 960)  # the list and filmstrip ask for the smallest; a chat asks for more, one picture alone the most
 
 
-def thumbnail(sid: str, path_text: str = "", ref: str = "", px=THUMB_PX):
+HEIC_QUALITY = "70"
+KEPT = {"heic": "image/heic", "png": "image/png", "jpeg": "image/jpeg", "gif": "image/gif", "webp": "image/webp"}
+
+
+def _kept_thumb(folder: Path, key: str):
+    """A thumbnail made before, whatever kind it was kept as, or None."""
+    for ext, mime in KEPT.items():
+        out = folder / f"{key}.{ext}"
+        if out.exists():
+            return out.read_bytes(), mime
+    return None
+
+
+def thumbnail(sid: str, path_text: str = "", ref: str = "", px=THUMB_PX, kind: str = ""):
     """A small copy of a shared image, the first page of a shared PDF, or a shared video's poster frame (`poster`),
-    made once with macOS's sips (and Quick Look) and kept, so a chat or a panel of screenshots stays light. An image sips can't read (or an SVG, which is drawn at any size) comes back whole."""
+    made once with macOS's sips (and Quick Look) and kept, so a chat or a panel of screenshots stays light. An image sips can't read (or an SVG, which is drawn at any size) comes back whole.
+
+    `kind` "heic" (the iPhone app asks for it, `&as=heic`): a PNG's small copy as a HEIC, which keeps its transparency
+    and is about a seventh of the PNG's bytes. Every other caller gets what it always got."""
+    heic = kind == "heic"
     try:
         px = int(px)
     except (TypeError, ValueError):
         px = THUMB_PX
     px = min(SIZES, key=lambda one: abs(one - px))
+    folder = CACHE / "thumbs"
+    folder.mkdir(parents=True, exist_ok=True)
     if ref:
+        # A picture in the record itself: finding it reads the whole transcript (0.2 s and more for a long session), so
+        # one made before is answered first. A transcript only grows, so what a ref names never changes.
+        source, key = None, _key(f"{sid}:{ref}:{px}{':heic' if heic else ''}")
+        hub.session_meta(sid)
+        if hub.BLOB_REF.match(ref) and hub.transcript_of(sid) is not None:
+            held = _kept_thumb(folder, key)
+            if held:
+                return held
         data, mime = hub.blob_of(sid, ref)
-        source, key = None, _key(f"{sid}:{ref}:{px}")
     else:
         source = hub.resolve_shared(sid, path_text)
         if hub.kind_of(source.name) not in ("image", "pdf", "video"):
@@ -538,18 +564,18 @@ def thumbnail(sid: str, path_text: str = "", ref: str = "", px=THUMB_PX):
         st = source.stat()
         mime, key = hub.mime_of(source), _key(f"{source}:{st.st_mtime_ns}:{st.st_size}:{px}")
         data = None
+        if heic and mime in ("image/png", "application/pdf"):
+            key = _key(f"{source}:{st.st_mtime_ns}:{st.st_size}:{px}:heic")
     if mime == "image/svg+xml":
         return source.read_bytes(), mime
-    folder = CACHE / "thumbs"
-    folder.mkdir(parents=True, exist_ok=True)
     if mime.startswith("video/"):
         return poster(source, px, folder, key)
-    out_kind = "jpeg" if mime == "image/jpeg" else "png"
+    out_kind = "jpeg" if mime == "image/jpeg" else "heic" if heic and mime in ("image/png", "application/pdf") else "png"
     out = folder / f"{key}.{out_kind}"
     if out.exists():
         return out.read_bytes(), f"image/{out_kind}"
     pdf = mime == "application/pdf"
-    small = not pdf and (len(data) if data is not None else source.stat().st_size) < (48_000 if px == THUMB_PX else 96_000)
+    small = not pdf and (len(data) if data is not None else source.stat().st_size) < (32_000 if out_kind == "heic" else 48_000 if px == THUMB_PX else 96_000)
     if not small:
         with tempfile.TemporaryDirectory(dir=folder) as scratch:
             given = source
@@ -557,8 +583,9 @@ def thumbnail(sid: str, path_text: str = "", ref: str = "", px=THUMB_PX):
                 given = Path(scratch) / f"in.{mime.split('/')[1]}"
                 given.write_bytes(data)
             made = Path(scratch) / f"out.{out_kind}"
+            quality = ["-s", "formatOptions", HEIC_QUALITY] if out_kind == "heic" else []
             try:
-                subprocess.run(["/usr/bin/sips", "-Z", str(px), "-s", "format", out_kind, str(given), "--out", str(made)],
+                subprocess.run(["/usr/bin/sips", "-Z", str(px), "-s", "format", out_kind, *quality, str(given), "--out", str(made)],
                                capture_output=True, timeout=8, check=True)
                 os.replace(made, out)
                 return out.read_bytes(), f"image/{out_kind}"
@@ -566,6 +593,13 @@ def thumbnail(sid: str, path_text: str = "", ref: str = "", px=THUMB_PX):
                 pass
     if pdf:
         raise Refused("That PDF has no page to show.")
+    if data is not None and mime.split("/")[1] in KEPT:  # small enough to go whole: kept, so the next ask needn't read the transcript
+        try:
+            spare = folder / f"{key}.{os.getpid()}-{threading.get_ident()}.tmp"
+            spare.write_bytes(data)
+            os.replace(spare, folder / f"{key}.{mime.split('/')[1]}")
+        except OSError:
+            pass
     return (data if data is not None else source.read_bytes()), mime
 
 

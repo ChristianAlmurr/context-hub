@@ -6,7 +6,7 @@ No Claude session and no server: a made-up session (its record in the instance's
 temporary folder in the Claude scratch space) and a transcript written line by line in Claude Code's own shapes.
 Run: /usr/bin/python3 tests/media_check.py (with the six HUB_* variables of a second instance, as for the other tests)
 """
-import base64, json, os, shutil, struct, sys, tempfile, time, zlib
+import base64, json, os, shutil, struct, subprocess, sys, tempfile, time, zlib
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -225,6 +225,28 @@ try:
     check("a subagent's screenshot is served", mime == "image/png" and data.startswith(b"\x89PNG"))
     data, mime = preview.thumbnail(sid, str(folder / "doc.pdf"), "", "320")
     check("a PDF's first page is drawn as a picture", mime == "image/png" and data.startswith(b"\x89PNG") and hub.pixel_size(data)[1] > hub.pixel_size(data)[0], (mime, hub.pixel_size(data) if data.startswith(b"\x89PNG") else data[:8]))
+    # the phone's small copies (`&as=heic`): a screenshot's PNG as a HEIC, a fraction of it; everyone else's stay as they were
+    big = folder / "big.png"
+    made = subprocess.run(["/usr/bin/sips", "-z", "1200", "1600", str(preview.CACHE / "thumbs" / sorted(p.name for p in (preview.CACHE / "thumbs").glob("*.png"))[0]), "--out", str(big)], capture_output=True)
+    if check("a screenshot to shrink was made", made.returncode == 0 and big.exists(), made.stderr[-200:]):
+        old, old_mime = preview.thumbnail(sid, str(big), "", "960")
+        new, new_mime = preview.thumbnail(sid, str(big), "", "960", "heic")
+        check("asked as HEIC, a PNG's small copy is one, and lighter", new_mime == "image/heic" and new[4:8] == b"ftyp" and len(new) < len(old), (new_mime, len(new), len(old)))
+        check("asked the old way, it is the PNG it always was", old_mime == "image/png" and old.startswith(b"\x89PNG"), old_mime)
+        check("…and each is kept apart: asked again, each answers its own kind", preview.thumbnail(sid, str(big), "", "960", "heic") == (new, new_mime) and preview.thumbnail(sid, str(big), "", "960") == (old, old_mime))
+    # a picture in the record itself: made once, then answered without reading the transcript again
+    first = preview.thumbnail(sid, "", "abc123def:3.0.0", "640", "heic")
+    whole, asked = hub.blob_of, []
+    hub.blob_of = lambda *a: asked.append(a) or whole(*a)
+    try:
+        check("a picture in the record is read from the transcript once, then from the cache", preview.thumbnail(sid, "", "abc123def:3.0.0", "640", "heic") == first and not asked, asked)
+        try:
+            preview.thumbnail(sid, "", "abc123def:99.0.0", "640", "heic")
+            check("a ref that names nothing is still refused", False)
+        except hub.Refused:
+            check("a ref that names nothing is still refused", True)
+    finally:
+        hub.blob_of = whole
     for px in ("960", "9999", "x"):
         data, mime = preview.thumbnail(sid, str(folder / "shot.png"), "", px)
         check(f"a thumbnail asked at {px!r} is served", mime.startswith("image/"), mime)
