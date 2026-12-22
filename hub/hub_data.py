@@ -4233,7 +4233,8 @@ def state() -> dict:
     except Exception as error:  # its files never cost the state its answer
         print(f"error: pull requests: {type(error).__name__}: {error}", flush=True)
         followed = {}
-    return {"projects": projects, "groups": groups_of(), "boards": boards_of(), "hubwide": {"folder": str(HUB_HOME), "stores": str(STORES), "home": home_store()}, "sessions": sessions, "at": time.time(), "projects_read": read, "version": version(), **followed}
+    import hub_models
+    return {"projects": projects, "model_names": hub_models.names(), "groups": groups_of(), "boards": boards_of(), "hubwide": {"folder": str(HUB_HOME), "stores": str(STORES), "home": home_store()}, "sessions": sessions, "at": time.time(), "projects_read": read, "version": version(), **followed}
 
 
 def project_state(store: Path, live) -> dict:
