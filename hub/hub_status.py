@@ -1222,6 +1222,45 @@ def ask_of(sid: str, decided: dict) -> dict:
     return {"kind": "permission", "sign": "", "answerable": False}
 
 
+# What a yes from outside the app can't take back, in the app's own words and order (CHKit/Net/AskRisk.swift holds the
+# same table; tests/notify_check.py and the app's GlanceAnswerTests run the same rows). The first that matches is said.
+ASK_RISKS = [(re.compile(pattern, re.I if line == "Deletes database data" else 0), line) for pattern, line in (
+    (r"\bgit\s+push\b[^;&|\n]*\s(-\w*f\w*|--force\S*|\+\S+)(?=\s|$)", "Overwrites the branch on the remote"),
+    (r"\bgit\s+push\b", "Pushes to the remote"),
+    (r"\bgit\s+reset\b[^;&|\n]*\s--hard\b|\bgit\s+clean\s+(-{1,2}[\w-]+\s+)*-\w*f", "Throws away uncommitted changes"),
+    (r"\bgit\s+checkout\s+(--\s+)?\.(?=\s|$|[;&|])|\bgit\s+restore\s+\.(?=\s|$|[;&|])", "Discards your uncommitted changes"),
+    (r"\brm\s+(-{1,2}[\w-]+\s+)*(-\w*[rR]\w*|--recursive)(?=\s|$)|\bfind\b[^;&|\n]*\s-delete\b", "Deletes files and folders"),
+    (r"(^|[\s;&|(])sudo\s", "Runs as administrator on your Mac"),
+    (r"\b(curl|wget)\b[^;&\n]*\|\s*(sudo\s+)?(sh|bash|zsh)\b", "Runs a script from the internet"),
+    (r"\bnpm\s+publish\b(?![^;&|\n]*--dry-run)|\bgh\s+release\s+create\b|\bgh\s+pr\s+merge\b|\bfly\s+deploy\b|\bvercel\b[^;&|\n]*\s--prod\b", "Publishes outside this Mac"),
+    (r"\bdrop\s+(table|database)\b|\btruncate\s+(table\s+)?(?!-)\w|\bmigrate\s+reset\b|\bdb[:\s](reset|drop)\b", "Deletes database data"),
+)]
+FOLDED = re.compile(r"^\s*(?:[↓…⋮]|\.\.\.)\s*\+?\d+ (?:more )?lines?\b", re.M)  # Claude Code left part of a long command out
+_risks = {}  # sign -> the risk line of the command it asks about (the state loop reads the same dialog again and again)
+
+
+def glance_risk(run: str) -> str:
+    """The risk of allowing a command from a Live Activity, "" for none. Stricter than the chat's line, since the person
+    sees its first line only: quoted text counts (`bash -c 'rm -rf x'`), a line the terminal wrapped is read joined
+    too, and so does whatever Skip permissions' safety net says can't be undone (hub_handover.judge_bash)."""
+    flat = [run, " ".join(run.split("\n")), "".join(run.split("\n"))]
+    for pattern, line in ASK_RISKS:
+        if any(pattern.search(text) for text in flat):
+            return line
+    try:
+        import hub_handover
+        home = str(Path.home())
+        return hub_handover.judge_bash(run, home, home)
+    except Exception:
+        return "Read it in the app first"
+
+
+def secret_path(path: str) -> bool:
+    """`.env`, `.env.*`, `*.pem`, `id_rsa*`, anything under `.ssh/` (the app's AskRisk.secret)."""
+    name = path.rstrip("/").split("/")[-1]
+    return name == ".env" or name.startswith((".env.", "id_rsa")) or name.endswith(".pem") or path.startswith(".ssh/") or "/.ssh/" in path
+
+
 def glance_dialog(d: dict) -> dict:
     """What a phone's notice or Live Activity needs to answer a dialog outside the app (api.md §8.4, §8.5): its kind and
     sign, how many questions it is and whether it ticks, its numbered options (≤ 80 characters, `text` kept: a row that
@@ -1237,6 +1276,17 @@ def glance_dialog(d: dict) -> dict:
         out["what"] = str(wants.get("kind") or ("command" if run else "other"))
         if run and "\n" not in run and len(run) <= 300:
             out["run"] = run
+        if run:
+            lines = [line for line in run.splitlines() if line.strip()]
+            out["head"], out["lines"] = lines[0].strip(), len(lines)
+            out["whole"] = len(run) < 4000 and not FOLDED.search(run)  # every line of it was on the screen
+            if out["sign"] not in _risks:
+                if len(_risks) > 200:
+                    _risks.clear()
+                _risks[out["sign"]] = glance_risk(run)
+            out["risk"] = _risks[out["sign"]]
+        elif out["what"] == "edit":
+            out["risk"] = "Edits a secrets file" if secret_path(str(wants.get("path") or "")) else ""
     return out
 
 

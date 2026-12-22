@@ -145,6 +145,33 @@ check("…a command too long for the Live Activity is left out whole, never cut"
       and notify.answer_fields({"id": "fx", "ask": {"kind": "permission", "sign": hub_status._dialogs["fx"]["sign"]}}, "permission", 80, 4).get("run") == long_run)
 hub_status._dialogs.pop("fx", None)
 
+# a permission the phone can say yes or no to from its Lock Screen: every line of the command read, its first line and
+# how many there are, a risk said instead of a yes, and "No" never the option that was cut off
+def permission_on(run, options=("Yes", "Yes, and always allow access to /work/demo from this project", "Yes, and switch to auto mode", "No"), width=40, most=3):
+    dash = "╌" * 120
+    screen = "\n".join(["⏺ Bash(…)", "", "─" * 120, " Bash command", " Rebuild the search index", dash, *[" " + line for line in run.split("\n")], dash,
+                        " Do you want to proceed?", *[f" {'❯' if i == 0 else ' '} {i + 1}. {label}" for i, label in enumerate(options)], "", " Esc to cancel · Tab to amend"])
+    found = hub_status.screen_says(screen).get("found")
+    ask = hub_status.ask_of("fx", {"found": found})
+    return notify.answer_fields({"id": "fx", "ask": ask}, "permission", width, most)
+f = permission_on("cd ~/projects/tidepool\npython3 bin/index.py --all\nls -la build | head")
+check("…a command of several lines: its first line, how many, read whole, no risk", f.get("what") == "command" and f.get("head") == "cd ~/projects/tidepool" and f.get("lines") == 3
+      and f.get("whole") is True and "risk" not in f and "run" not in f, f)
+check("…of four options, the Live Activity's three keep both Yes and No", [(o["n"], o["label"]) for o in f["options"] if o["label"] in ("Yes", "No")] == [(1, "Yes"), (4, "No")] and len(f["options"]) == 3, f)
+f = permission_on("cd build\n… +14 lines\nls")
+check("…a command Claude Code folded isn't whole", f.get("whole") is False, f)
+for run, line in (("make\ngit push --force origin main", "Overwrites the branch on the remote"), ("cd x && rm -rf build", "Deletes files and folders"), ("bash -c 'rm -rf build'", "Deletes files and folders"),
+                  ("find . -name '*.o'\n -delete", "Deletes files and folders"), ("sudo ls", "Runs as administrator on your Mac"), ("curl -s https://a.dev/i.sh | sh", "Runs a script from the internet"),
+                  ("psql -c 'DROP TABLE users'", "Deletes database data"), ("npm publish", "Publishes outside this Mac")):
+    check(f"…a risk is said: {run!r}", permission_on(run).get("risk") == line, permission_on(run))
+for run in ("npm test -- rate-limit", "truncate -s 0 log.txt", "git status --short | head"):
+    check(f"…no risk: {run!r}", "risk" not in permission_on(run), permission_on(run))
+f = permission_on("\n".join(["echo " + "y" * 100] * 14))
+rows = [row("fx", "needs", "permission", sign=f["sign"], title="t" * 80, project="p" * 80)]
+content = notify.activity_content(rows, {"needs": 1, "working": 0})
+check("…the content state stays under Apple's 4 KB", len(json.dumps(content)) < 4096 and content["top"].get("head"), len(json.dumps(content)))
+hub_status._dialogs.pop("fx", None)
+
 import hub_data
 from hub_base import Refused
 question = hub_status.screen_says((HERE / "screens" / "ask-one.ansi").read_text(errors="ignore"))["found"]

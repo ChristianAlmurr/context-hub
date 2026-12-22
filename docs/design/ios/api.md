@@ -410,7 +410,7 @@ today (spec §9.4 left that choice open; keeping it means no hub change).
 
 | Route | Gives | Caps |
 |---|---|---|
-| `GET sessions/<id>/thumb?path=…` or `?ref=…`, `&px=320|640|960` | a JPEG or PNG made once with `sips` and cached; a PDF's first page; (H3, built) a video's poster frame, always a JPEG: Quick Look's (`qlmanage -t -s <px>`, never larger than the video) made a JPEG with `sips`; refused "That video has no frame to show." for an MP4/MOV with no video track or a WebM that doesn't start as one, never handed to Quick Look | small images come back whole; SVG comes back as SVG and the app shows it as a file card, never as a picture |
+| `GET sessions/<id>/thumb?path=…` or `?ref=…`, `&px=320|640|960`, `&as=heic` (2026-12-22; an older hub ignores it) | with `as=heic` a PNG's or a PDF's small copy is a HEIC (about a seventh of the PNG); else a JPEG or PNG made once with `sips` and cached; a PDF's first page; (H3, built) a video's poster frame, always a JPEG: Quick Look's (`qlmanage -t -s <px>`, never larger than the video) made a JPEG with `sips`; refused "That video has no frame to show." for an MP4/MOV with no video track or a WebM that doesn't start as one, never handed to Quick Look | small images come back whole; SVG comes back as SVG and the app shows it as a file card, never as a picture |
 | `GET sessions/<id>/file?path=…` | the file, with `Range` (`206`), `nosniff`, a sandbox CSP | at most 64 MB per response; more by Range |
 | `GET sessions/<id>/blob?ref=<line>.<block>[.<inner>]` | a pasted image or a screenshot from a tool result | |
 | `GET sessions/<id>/info?path=…` | `{name, path, folder, kind, size, modified, lines?, more?, head?, width?, height?}`; (H3, built) `duration` (s, 2 decimals) for video and audio, `width`/`height` for video (turned upright by its track matrix), from the MP4/MOV boxes else Spotlight; `poster` (bool) on every video; `pages` for a PDF when its page tree says | |
@@ -579,7 +579,11 @@ Live Activity can't fetch, so its text goes in its payload, through Apple, which
   text passes through Apple, which the owner accepted for the Live Activity only. It is on by default, under its own
   switch `prefs.activity_text` ("Show names and questions in the Live Activity"); off, `session` and `line` are left
   out and the activity shows project, kind and counts. (Round 7) With the text on, `top` also carries the answer
-  fields of §8.4 for its buttons, shorter: `options` ≤ 3 of ≤ 40 characters, `run` only when ≤ 150 whole. Notices are unaffected: `prefs.text` stays off by default and
+  fields of §8.4 for its buttons, shorter: `options` ≤ 3 of ≤ 40 characters, `run` only when ≤ 150 whole.
+  (2026-12-22) For a permission, `options` always keeps Claude Code's plain "Yes" and "No"; a command that doesn't fit
+  `run` comes as `head` (its first line, ≤ 80) and `lines`; `whole` says the hub read every line of it on the screen;
+  `risk` is the line that keeps the yes in the app (hub_status.glance_risk). The app offers Allow only without a risk and
+  never when `whole` is false, and reads the dialog again (`peek`) at the press: the same sign, no risk. Notices are unaffected: `prefs.text` stays off by default and
   their text is still fetched by the NSE, never put in an alert's payload. The activity offers no answer: its one
   button opens the session or the answer sheet (D10).
 - Started by the app (`Activity.request(…, pushType: .token)`) while it is open and something works or waits; it

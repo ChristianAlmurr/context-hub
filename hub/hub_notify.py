@@ -690,7 +690,8 @@ def answer_fields(row, kind, width, most) -> dict:
     no words (at most `most`; for a permission every one, for the app to pick Yes and No from); `words`, the n of the one
     that takes words; `multi` (ticks); `count` (questions at once, when more than one); `held` (a destructive action the
     hub holds: only the app answers it); for a permission `what` (command, edit, fetch, other) and `run`, the whole
-    command when it is one line. A reply that asks, with no dialog, is `{"words": 0}`: a reply in words."""
+    command when it is one line (else `head`, its first line, and `lines`, how many), `whole` (the hub read every line of
+    it) and `risk` (why a yes belongs in the app). A reply that asks, with no dialog, is `{"words": 0}`: a reply in words."""
     import hub_status
     ask = row.get("ask") or {}
     sign = str(ask.get("sign") or "")
@@ -703,7 +704,9 @@ def answer_fields(row, kind, width, most) -> dict:
     out = {"sign": sign}
     options = g.get("options") or []
     if kind == "permission":
-        out["options"] = [{"n": o["n"], "label": o["label"][:width]} for o in options if o.get("text") != "type"][:most]
+        # Yes and No first: with four options the "No" was the one cut off, and the phone had no Deny
+        plain = sorted((o for o in options if o.get("text") != "type"), key=lambda o: o["label"] not in ("Yes", "No"))[:most]
+        out["options"] = [{"n": o["n"], "label": o["label"][:width]} for o in sorted(plain, key=lambda o: o["n"])]
     else:
         out["options"] = [{"n": o["n"], "label": o["label"][:width]} for o in options if not o.get("text")][:most]
     words = next((o["n"] for o in options if o.get("text") == "type"), None)
@@ -721,6 +724,12 @@ def answer_fields(row, kind, width, most) -> dict:
         out["what"] = g.get("what") or "other"
         if g.get("run") and len(g["run"]) <= (300 if width >= 80 else 150):  # whole, or not at all: a cut command is never allowed
             out["run"] = g["run"]
+        elif g.get("head"):  # its first line, how many it has, and whether the hub read them all
+            out["head"], out["lines"] = g["head"][:80], g.get("lines") or 1
+        if "whole" in g:
+            out["whole"] = bool(g["whole"])
+        if g.get("risk"):
+            out["risk"] = g["risk"][:120]
     return out
 
 
