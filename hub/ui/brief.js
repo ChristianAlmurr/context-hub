@@ -567,15 +567,18 @@
 
     // ── the playbook ──
     let filter = "", cat = "all", loadedFor = "", shown = route().way || "";
-    const NEW = "New in Claude Code", OWN = "Your own skills", REST = "Other commands", all_ = { of: null, list: [] };
+    const NEW = "New in Claude Code", OWN = "Your own skills", AGENTS = "Agents", TOOLS = "Connected tools", REST = "Other commands", all_ = { of: null, list: [] };
+    let pressedAt = 0; // when this page last pressed Refresh: only then does it say what that found
     const everything = () => {
       if (!data) return [];
-      if (all_.of !== data) { const b = data.book; all_.of = data; all_.list = [...b.techniques, ...b.more.map((m) => ({ ...m, group: REST })), ...b.skills.map((s) => ({ ...s, skill: true, group: OWN, use: `/${s.name}`, command: s.name, what: s.what || "One of your skills. It doesn’t say what it is for." }))]; }
+      if (all_.of !== data) { const b = data.book; all_.of = data; all_.list = [...b.techniques, ...b.more.map((m) => ({ ...m, group: REST })), ...b.skills.map((s) => ({ ...s, skill: true, group: OWN, use: `/${s.name}`, command: s.name, what: s.what || "A skill Claude Code has. It doesn’t say what it is for." })),
+        ...(b.agents || []).map((a) => ({ ...a, skill: true, group: AGENTS, use: `Use the ${a.name} agent to …`, command: "", what: a.what || "An agent Claude Code has. It doesn’t say what it is for." })),
+        ...(b.mcp || []).map((m) => ({ ...m, skill: true, group: TOOLS, use: `Use ${m.name} to …`, command: "", what: m.what || "A connected tool." }))]; }
       return all_.list;
     };
     const search = h("input", { class: "br-in", type: "search", placeholder: phone.matches ? "What’s the problem?" : "What’s the problem? Try “it stops too early”", "aria-label": "Search the playbook", oninput: () => { filter = search.value; drawBook(); } });
-    const state_ = h("p", { class: "br-fresh" }), readWhen = h("p", { class: "br-note br-read" }), nav = h("nav", { "aria-label": "Situations" }), list = h("div", { class: "br-list" });
-    book.append(h("h1", { class: "rv-line", textContent: "How can Claude work for you?" }), state_, search, h("div", { class: "br-pb" }, nav, list, bookSide), readWhen);
+    const state_ = h("p", { class: "br-fresh" }), said_ = h("p", { id: "br-refreshed", class: "br-refreshed", role: "status" }), readWhen = h("p", { class: "br-note br-read" }), nav = h("nav", { "aria-label": "Situations" }), list = h("div", { class: "br-list" });
+    book.append(h("h1", { class: "rv-line", textContent: "How can Claude work for you?" }), state_, said_, search, h("div", { class: "br-pb" }, nav, list, bookSide), readWhen);
     const loadBook = async () => {
       try { const got = await api(`/api/brief?project=${P(name)}`); if (here()) { data = got; loadedFor = name; drawBook(); drawRecent(); if (stage.startsWith("brief:")) drawWays(); } }
       catch (error) { if (here() && !data) fill(list, retryLine(error.known ? error.message : NO_ANSWER, loadBook)); }
@@ -597,7 +600,7 @@
       if (!data) return;
       const { book: b } = data, all = everything(), groups_ = [...new Set(b.techniques.map((t) => t.group))], news = all.filter((t) => t.new);
       const inCat = (id) => id === "all" ? all : id === NEW ? news : all.filter((t) => t.group === id);
-      const cats = [["all", "Everything"], ...(news.length ? [[NEW, NEW]] : []), ...[...groups_, ...(b.skills.length ? [OWN] : []), ...(b.more.length ? [REST] : [])].map((g) => [g, g])];
+      const cats = [["all", "Everything"], ...(news.length ? [[NEW, NEW]] : []), ...[...groups_, ...(b.skills.length ? [OWN] : []), ...((b.agents || []).length ? [AGENTS] : []), ...((b.mcp || []).length ? [TOOLS] : []), ...(b.more.length ? [REST] : [])].map((g) => [g, g])];
       if (!cats.some(([id]) => id === cat)) cat = "all";
       const pick = (id) => { cat = id; filter = search.value = ""; drawBook(); if (book.getBoundingClientRect().top < -200) view.scrollTop = 0; };
       fill(nav, slim ? h("button", { type: "button", class: "pill big", "data-key": "book-cat", "aria-haspopup": "menu", title: "Situation", onclick: (e) => popover(e.currentTarget, cats.map(([id, text]) => ({ name: text, say: `${inCat(id).length}`, on: id === cat && !filter, run: () => pick(id) }))) }, h("span", { textContent: filter ? "Everything" : cats.find(([id]) => id === cat)[1] }), svg(UI.updown))
@@ -610,10 +613,17 @@
       else fill(list, news.length ? sec(NEW, "From the last 30 days", news.slice(0, 5).map(entry), news.length) : null,
         worth.length ? sec("Worth trying next", b.worth.history ? "You haven’t typed these on this Mac yet" : "Good ones to start with", h("div", { class: "br-try" }, worth.map((t) => h("button", { type: "button", "data-id": t.id, "data-key": `try-${t.id}`, onclick: () => choose_(t) }, drawing(t.draw), h("strong", { textContent: t.name }), h("span", { textContent: t.when }))))) : null,
         groups_.map((g) => sec(g, "", inCat(g).map(entry))),
-        h("section", { class: "rv-sec" }, h("header", {}, h("h2", { textContent: "And the rest" })), [[OWN, "What you taught Claude yourself"], [REST, "Every command without advice here, in Anthropic’s own words"]].filter(([g]) => inCat(g).length).map(([g, text]) => h("button", { type: "button", class: "rv-row", "data-key": `rest-${g}`, onclick: () => { pick(g); view.scrollTop = 0; } }, h("span", { class: "br-two" }, h("strong", { textContent: g }), h("span", { textContent: text })), h("small", { class: "br-used", textContent: inCat(g).length }), svg(UI.chev)))));
+        h("section", { class: "rv-sec" }, h("header", {}, h("h2", { textContent: "And the rest" })), [[OWN, "Skills: yours, the project’s and plugins’"], [AGENTS, "Helpers a session can hand a part of the work to"], [TOOLS, "Apps and services Claude can reach, and what each can do"], [REST, "Every command without advice here, in Anthropic’s own words"]].filter(([g]) => inCat(g).length).map(([g, text]) => h("button", { type: "button", class: "rv-row", "data-key": `rest-${g}`, onclick: () => { pick(g); view.scrollTop = 0; } }, h("span", { class: "br-two" }, h("strong", { textContent: g }), h("span", { textContent: text })), h("small", { class: "br-used", textContent: inCat(g).length }), svg(UI.chev)))));
       const c = b.checked;
+      // What the last Refresh of this page found: N new, nothing new, or that it failed. Only after a press here.
+      const r = c.refresh || {}, mine = pressedAt && r.at && (r.started || r.at) >= pressedAt - 5;
+      const told = c.looking ? { text: "Checking what is installed…" } : !mine ? null : r.failed ? { text: "Couldn’t ask Claude Code what is installed. Showing the last list.", bad: true }
+        : r.new ? { text: `${r.new} new: ${r.names.join(", ")}${r.new > r.names.length ? ", …" : ""}.`, good: true } : { text: "Nothing new. Everything installed is here." };
       fill(state_, h("span", { textContent: c.version ? `${all.length} ways to work, for your version of Claude Code.` : `${all.length} ways to work.` }), " ",
-        h("button", { type: "button", class: "rv-link br-link", "data-key": "book-refresh", textContent: c.looking ? "Checking…" : "Refresh", disabled: c.looking, onclick: guard(async () => { await api("/api/brief/refresh", {}); c.looking = true; drawBook(); watch(); }) }));
+        h("button", { type: "button", class: "rv-link br-link", "data-key": "book-refresh", textContent: c.looking ? "Checking…" : "Refresh", "aria-describedby": "br-refreshed", disabled: c.looking,
+          title: "Look again at the skills, agents, commands and connected tools on this Mac", onclick: guard(async () => { pressedAt = Date.now() / 1000; await api("/api/brief/refresh", {}); c.looking = true; drawBook(); watch(); }) }));
+      said_.className = `br-refreshed${told && told.bad ? " bad" : ""}${told && told.good ? " good" : ""}`;
+      if (said_.textContent !== (told ? told.text : "")) said_.textContent = told ? told.text : "";
       readWhen.textContent = `${c.version ? `You have Claude Code ${c.version}.` : "Claude Code hasn’t said its version yet."} ${c.docs ? `Anthropic’s list of commands was read ${agoWords(c.docs)}.` : c.updates ? "Anthropic’s list of commands hasn’t been read yet." : "Anthropic’s list of commands is off with update checks."}`;
       if (!all.some((t) => t.id === shown)) shown = (worth[0] || all[0] || {}).id || "";
       light();

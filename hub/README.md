@@ -27,6 +27,7 @@ address). The design reasoning is in `docs/brief.md`.
 | A project's code map: installing Graphify on a yes, scans, the look-up script and note for sessions | `hub_codemap.py`, exact versions and hashes in `graphify.lock` |
 | Terminals | tmux on its own socket (`tmux -L agent-hub`), so they outlive the browser and the server |
 | Brief: what you want turned into the best request, and the playbook; how it writes; the techniques and their advice; its page | `hub_brief.py`, `brief.md`, `playbook.json`, `ui/brief.js` |
+| What is installed for the Playbook: skills, agents, plugin commands, MCP servers and their tools, and what is new | `hub_inventory.py` |
 | The Dream Catcher: its runs, and carrying out its verdicts; its instructions; the check its session runs | `hub_catcher.py`, `dream_catcher.md`, `catcher_verdicts.py` |
 | Pull requests followed until merged or closed: the records, their loop, pings and requests; the pages | `hub_prs.py`, `ui/prs.js` |
 | What a test run talks to | `tests/instance.py` |
@@ -743,7 +744,13 @@ to start with" instead. **Use it in a brief** takes one to the box, and the writ
 One that would pass $1 is stopped. The page shows what each brief used.
 
 **What it reads and can do.** Your words, the project's `CLAUDE.md`, `README.md`, top-level file names and script names, and
-the playbook, with your own skills' names and descriptions. That goes to Claude. The writer has no tools, MCP servers,
+the whole playbook in a compact form (`hub_brief._book_text`): every technique, every command, every skill (yours, the
+project's and plugins'), every agent, and every connected tool (MCP server) with the names of its tools, one short line
+each. Within each part the order is shuffled for each request (seeded by the request, so one request always gives the
+same text), so no entry is picked only because it comes first. The entries whose words best match the request are named
+first (`hub_brief.closest`: rarest words count most, at most four of one part), as a starting point the writer is told
+to check and look past. `brief.md` tells it there is no default set: match the entries to the job, combine them (a skill,
+a connected tool, a check), and say why each beats the obvious choice. That goes to Claude. The writer has no tools, MCP servers,
 hooks or saved session and starts in an empty folder, so it can change nothing.
 
 **What the project knows** (`hub_brief.memory_of`). The writer also gets the project's memory, so a brief stops asking
@@ -789,9 +796,16 @@ one this hub started in the brief's project), and later its pull request: phase 
 "state"})`. The last 40 briefs stay in `STATE/brief`, by when they were written; one whose pull request is open
 (`state: "open"`) is kept beyond that until it is merged or closed.
 
-**How the Playbook stays up to date** (`hub_brief.look`, in the background when the page opens):
-- *What you have.* `claude -p "/context"` lists this Mac's commands, skills and agents without calling a model, so it is
-  free. It runs when Claude Code was updated, and once a day. Your own skills and the project's are read from disk.
+**How the Playbook stays up to date** (`hub_brief.look`, in the background when the page opens, and on **Refresh**):
+- *What you have.* `claude -p "/context"` lists this Mac's commands, skills, agents, plugins and MCP servers with their
+  tools without calling a model, so it is free (2.1.354: 3 seconds, 0 turns, cost 0). It starts the servers a session
+  gets, your Claude account's connectors too, so it can list their tools. It runs when Claude Code was updated, once a
+  day, and on Refresh. Skills, agents and plugin commands are read from disk as well (`hub_inventory.py`): yours, the
+  project's, and those of every plugin Claude Code loaded, only inside `~/.claude/plugins`.
+- *Refresh* (`POST /api/brief/refresh`; the page and the iPhone app) looks again now. `found.json` keeps every id the
+  last look saw, so what came since is marked **New** for 30 days (the first look is the baseline; a new MCP tool makes
+  its server new), and `checked.refresh` says what this Refresh found: how many new and their names, or that Claude Code
+  couldn't be asked. The page says "2 new: …", "Nothing new", or that it failed, under the Refresh link.
 - *What is new.* Anthropic's public command list is read at the same times (a plain request that says nothing about you; off
   with `"updates": false`). A command that appears is marked **New** for 30 days and shown in its official words, and the
   writer may suggest it. If the page can't be read, the last good list stays.
@@ -800,7 +814,9 @@ one this hub started in the brief's project), and later its pull request: phase 
 **Used 12×** counts the command's name in Claude Code's own prompt history on this Mac. What you never typed has no mark: a
 technique without a command can't be counted, so the page doesn't guess.
 
-`tests/brief_check.py` covers all of it with a stand-in `claude`, so it costs nothing.
+`tests/brief_check.py` covers all of it with a stand-in `claude`, so it costs nothing. `tests/playbook_check.py` (offline,
+no hub running) covers what is installed, Refresh, and what the writer gets: every entry, shuffled per request, and
+clearly different requests pointed at different, fitting entries.
 
 ## Suggested setup
 

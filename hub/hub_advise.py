@@ -576,7 +576,7 @@ def _run(job: dict, extra: list):
         found, roles, orch = list(texts), ctx.get("roles") or [], brief.orchestrator_on()
         offered = [brief._fence("roles", "\n".join(f"- {r['id']} · {r['name']}: use it when {r['use_when']}" for r in roles) or "(none: an orchestrator would work alone)") + "\n" + brief.HOW_TO_START] if orch else []
         ask = "\n\n".join(x for x in [brief._fence("project_digest", digest_text(texts) or "(The hub found nothing it could read in this project.)"), brief.MEMORY_SAID if "memory" in texts else "",
-                                      ADVICE_SAID, *offered, brief._fence("playbook", brief._book_text(book)), brief._fence("what_i_want", job["task"]), *extra, "Write the brief and the setup."] if x)
+                                      ADVICE_SAID, *offered, brief._fence("playbook", brief._book_text(book, job["task"])), brief._fence("what_i_want", job["task"]), *extra, "Write the brief and the setup."] if x)
         process = subprocess.Popen(brief.writer_args(job["model"], orch, found), cwd=brief._empty(), env=brief._env(), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
         job["_process"] = process
         if job["state"] != "writing":  # stopped while it started

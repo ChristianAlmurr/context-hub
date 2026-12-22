@@ -360,7 +360,8 @@ LAY = """(() => { if (window.briefOn) return; window.briefOn = true; window.sent
     if (u.includes('/api/brief/link')) { window.linked = body; return ok({}); }
     if (u.includes('/api/brief/write')) { sent.push(body); return ok({ id: 'aaaaaaaaaaaa' }); }
     if (u.includes('/api/brief/job/')) return ok({ id: u.split('/').pop(), project: %s, task: 'Stop charging twice', at: 1, cost: 0.0421, seconds: 17, ...answers[Math.min(sent.length, answers.length) - 1] });
-    if (u.includes('/api/brief')) return ok(%s);
+    if (u.includes('/api/brief/refresh')) { window.refreshAt = Date.now() / 1000; return ok({ ok: true }); }
+    if (u.includes('/api/brief')) { const d = JSON.parse(JSON.stringify(%s)); if (window.refreshAt) d.book.checked.refresh = { at: Date.now() / 1000, started: window.refreshAt, failed: !!window.refreshFails, new: window.refreshFails ? 0 : (window.refreshNames || []).length, names: window.refreshNames || [] }; return ok(d); }
     if (u.endsWith('/api/sessions') && body) { window.started = body; if (window.startOk) return ok({ ids: ['abcdef12'] }); return new Response(JSON.stringify({ error: 'Not in a test' }), { status: 409, headers: { 'Content-Type': 'application/json' } }); }
     return real(url, options); }; })()""" % (json.dumps(NAME), json.dumps(FAKE))
 QUESTION = {"state": "done", "brief": {"question": {"ask": "What should be better?", "why": "They are different jobs.", "answers": ["How it looks", "How it works"]}}}
@@ -496,6 +497,14 @@ try:
     count = c.js("(document.querySelector('#br-book nav button').textContent.match(/[0-9]+$/) || [''])[0]")
     check("one plain line says how many ways there are, with Refresh beside it", text(".br-fresh").startswith(f"{count} ways to work, for your version of Claude Code.") and seen("[data-key=book-refresh]"), [count, text(".br-fresh")])
     check("the version and when the list was read stand at the foot", "9.9.2" in text(".br-read"), text(".br-read"))
+    # Refresh says what it found: how many were new and their names, that nothing was, or that it failed.
+    check("before a Refresh here, nothing is said about one", text("#br-refreshed") == "" and c.js("document.querySelector('#br-refreshed').getAttribute('role')") == "status")
+    for names, fails, want in ((["tide-tables", "reviewer"], False, "2 new: tide-tables, reviewer."), ([], False, "Nothing new"), ([], True, "Couldn’t ask Claude Code")):
+        c.js(f"window.refreshNames = {json.dumps(names)}; window.refreshFails = {json.dumps(fails)}")
+        click("[data-key=book-refresh]")
+        said = waited(lambda: (lambda t: t if want in t else None)(text("#br-refreshed")), 10)
+        check(f"Refresh says it: {want}", bool(said), text("#br-refreshed"))
+    check("a failed Refresh is said in the trouble colour", c.js("document.querySelector('#br-refreshed').classList.contains('bad')"))
     # Templates (on by default) adds a third tab after these two; with it off there are exactly two.
     check("the two tabs stand in the top bar", c.js("[...document.querySelectorAll('#top [role=tab]')].map(e => e.id)") in (["br-t-write", "br-t-book"], ["br-t-write", "br-t-book", "br-t-tpl"]) and not c.js("!!document.querySelector('#view [role=tablist]')"))
     c.js("document.querySelector('#br-t-book').focus()"); c.press("ArrowLeft"); time.sleep(0.3)
