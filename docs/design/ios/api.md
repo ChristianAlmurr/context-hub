@@ -548,6 +548,15 @@ and rewrites the notice in place:
  "options": [{"n": 1, "label": "Sidebar"}, {"n": 2, "label": "Tabs"}], "sign": "9f3e…", "until": 1766156900}
 ```
 
+(Round 7, D-R7-13) Every needs-you text also says how it can be answered outside the app (`hub_notify.answer_fields`,
+from the dialog whose sign the row carries; nothing when they differ): `sign`; `options` `[{n, label ≤ 80}]`, the
+choices that take no words (≤ 4; a permission's every one, so the phone finds its plain "Yes" and "No"); `words`, the
+n of the option that takes words (`0`: a reply that asks, with no dialog: a reply in words); `multi`; `count`
+(questions at once, when more than one); `review`; `held` (a destructive action the hub holds: the app only); a
+permission's `what` (`command`, `edit`, `fetch`, `other`) and `run`, the whole command when it is one line ≤ 300 (never
+cut). The phone shows Claude's options as buttons, "Allow once" / "Don't allow" for an ordinary command, "Approve" for
+a plan, and opens the app for the rest.
+
 A permission's `body` is "Asks to run: npm test -- rate-limit" (≤ 300 characters); a plan's "Claude's plan is
 ready". `options` only when answerable. The ref works for the device it was sent to, for one hour, and answers
 `{"current": false}` once the question is gone, so the extension shows "tidepool · Answered elsewhere". If the fetch
@@ -569,7 +578,8 @@ Live Activity can't fetch, so its text goes in its payload, through Apple, which
   ≤ 160), "Claude's plan is ready" (plan), "Stopped with an error", or the current step while working (≤ 80). This
   text passes through Apple, which the owner accepted for the Live Activity only. It is on by default, under its own
   switch `prefs.activity_text` ("Show names and questions in the Live Activity"); off, `session` and `line` are left
-  out and the activity shows project, kind and counts. Notices are unaffected: `prefs.text` stays off by default and
+  out and the activity shows project, kind and counts. (Round 7) With the text on, `top` also carries the answer
+  fields of §8.4 for its buttons, shorter: `options` ≤ 3 of ≤ 40 characters, `run` only when ≤ 150 whole. Notices are unaffected: `prefs.text` stays off by default and
   their text is still fetched by the NSE, never put in an alert's payload. The activity offers no answer: its one
   button opens the session or the answer sheet (D10).
 - Started by the app (`Activity.request(…, pushType: .token)`) while it is open and something works or waits; it
