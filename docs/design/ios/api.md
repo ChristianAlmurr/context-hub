@@ -554,7 +554,7 @@ choices that take no words (≤ 4; a permission's every one, so the phone finds 
 n of the option that takes words (`0`: a reply that asks, with no dialog: a reply in words); `multi`; `count`
 (questions at once, when more than one); `review`; `held` (a destructive action the hub holds: the app only); a
 permission's `what` (`command`, `edit`, `fetch`, `other`) and `run`, the whole command when it is one line ≤ 300 (never
-cut). The phone shows Claude's options as buttons, "Allow once" / "Don't allow" for an ordinary command, "Approve" for
+cut), or `show`, `head`, `lines`, `whole`, `added`, `removed` and `risk` (2026-12-22, §8.5). The phone shows Claude's options as buttons, "Allow once" / "Don't allow" for an ordinary command, "Approve" for
 a plan, and opens the app for the rest.
 
 A permission's `body` is "Asks to run: npm test -- rate-limit" (≤ 300 characters); a plan's "Claude's plan is
@@ -580,12 +580,17 @@ Live Activity can't fetch, so its text goes in its payload, through Apple, which
   switch `prefs.activity_text` ("Show names and questions in the Live Activity"); off, `session` and `line` are left
   out and the activity shows project, kind and counts. (Round 7) With the text on, `top` also carries the answer
   fields of §8.4 for its buttons, shorter: `options` ≤ 3 of ≤ 40 characters, `run` only when ≤ 150 whole.
-  (2026-12-22) For a permission, `options` always keeps Claude Code's plain "Yes" and "No"; a command that doesn't fit
-  `run` comes as `head` (its first line, ≤ 80) and `lines`; `whole` says the hub read every line of it on the screen;
-  `risk` is the line that keeps the yes in the app (hub_status.glance_risk). The app offers Allow only without a risk and
-  never when `whole` is false, and reads the dialog again (`peek`) at the press: the same sign, no risk. Notices are unaffected: `prefs.text` stays off by default and
-  their text is still fetched by the NSE, never put in an alert's payload. The activity offers no answer: its one
-  button opens the session or the answer sheet (D10).
+  (2026-12-22) For a permission, `options` always keeps Claude Code's plain "Yes" and "No". What it asks comes whole
+  or not as something to allow: `run` (a command of one line), else `show` (≤ 200 characters and 5 lines: a command of
+  several lines, an edit's path, a fetch's address, a search's words), else `head` (its first line, ≤ 80) and `lines`.
+  `whole`: the hub saw all of it on the screen (nothing folded or wrapped away, no letters that draw as nothing, and
+  not a dialog the command drew itself); an edit also has `added` and `removed`, its changed lines. `risk` is the line
+  that keeps the yes in the app (hub_status.glance_risk, edit_risk). **The app offers Allow only for a command, an edit
+  or a fetch that is `whole`, without a risk, and that fits on the activity in full; else Deny and Open, with why.** At
+  the press it reads the dialog again (`peek`, whose permission dialog carries the same fields as `glance`): the same
+  sign, whole, no risk, or nothing is sent. The hub's `glance_risk` is stricter than the chat's line (any `rm`, quoted
+  text, a script piped to a shell). A new activity token gets the state at once. Notices are unaffected: `prefs.text` stays off by default and
+  their text is still fetched by the NSE, never put in an alert's payload.
 - Started by the app (`Activity.request(…, pushType: .token)`) while it is open and something works or waits; it
   registers the activity's token with `POST push/activity/<id>`. Started by the hub with the push-to-start token when
   the app isn't open (`event: start`, `attributes-type`, `attributes`, and an `alert` "A session needs you").

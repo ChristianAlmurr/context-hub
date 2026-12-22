@@ -649,6 +649,43 @@ def _wants(lines: list, top: int, question: str = ""):
     return {"say": out["title"], "run": "", "from": agent[1] if agent else "", **out}
 
 
+FOLDED = re.compile(r"^\s*(?:[↓…⋮]|\.\.\.)\s*\+?\d+ (?:more )?lines?\b", re.M)  # Claude Code left part of a long command out
+UNSEEN = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\U000e0000-\U000e0fff]")  # draws as nothing, or turns the text round it
+
+
+def _all_seen(lines: list, top: int, wants: dict) -> dict:
+    """Whether the whole of what a permission asks was on the screen, for an answer from a phone that shows only `wants`:
+    {"whole": bool}, and for an edit `added` and `removed`, its changed lines. The dialog's own rules start in the first
+    column and what it quotes is set in, so a command that draws a dialog of its own is never read as one."""
+    no = {"whole": False}
+    edge = lambda line, mark: bool(line) and not line[0].isspace() and bool(mark.match(line))
+    rule = next((j for j in range(top - 1, -1, -1) if edge(lines[j], RULE)), None)
+    if rule is None:
+        return no
+    said = [j for j in range(rule + 1, top) if lines[j].strip() and not lines[j].strip().startswith("Tip:")]
+    marks = [j for j in range(rule + 1, top) if edge(lines[j], DASHES)]
+    head = lines[said[0]].strip() if said else ""
+    body = lines[marks[0] + 1:marks[1]] if len(marks) == 2 else []
+    inside, kind, width = "\n".join(body), wants.get("kind"), len(lines[rule])
+    if any(UNSEEN.search(lines[j]) for j in said) or FOLDED.search(inside):
+        return no
+    if kind == "command":
+        run, squeeze = wants.get("run") or "", lambda text: "".join(text.split())
+        return {"whole": bool(run) and len(run) < 4000 and bool(re.match(r"Bash command\b", head)) and squeeze(inside) == squeeze(run)}
+    if kind == "edit":
+        path = str(wants.get("path") or "")
+        named = [lines[j].strip() for j in said[1:] if marks and j < marks[0]]
+        rows = [m for m in (re.match(r"\s*\d+ ([-+ ])", line) for line in body) if m]
+        added, removed = (sum(1 for m in rows if m[1] == sign) for sign in "+-")
+        if not added and not removed and re.match(r"(?i)create", head):
+            added = len(rows)  # a new file is listed without marks
+        return {"whole": bool(path) and named == [path] and bool(added or removed), "added": added, "removed": removed}
+    if kind == "fetch":
+        target = str(wants.get("url") or wants.get("query") or "")  # on one line that ends before the edge: not wrapped
+        return {"whole": bool(target) and any(target in lines[j] and len(lines[j]) < width - 2 for j in said)}
+    return no
+
+
 def notice_words(dialog: dict) -> str:
     """A permission's notice in a few words: Claude's own line for a command, else "Run <command>", "Edit <file>",
     "Fetch <host>"."""
@@ -941,7 +978,7 @@ def dialog_in(pane: str):
             dialog["detail"] = detail
         wants = _wants(lines, top, dialog["question"]) if dialog["kind"] == "permission" else None
         if wants:
-            dialog["wants"] = wants
+            dialog["wants"], dialog["shown"] = wants, _all_seen(lines, top, wants)
         danger = _danger(detail) if dialog["kind"] == "permission" else ""
         if danger:
             dialog["danger"] = danger
@@ -1060,6 +1097,10 @@ def peek(sid: str, rows: list) -> dict:
         out["dialog"] = dialog_in(screen) or menu_dialog(screen) or held_dialog(screen)
         if out["dialog"]:
             out["dialog"]["sign"] = sign_of(out["dialog"])
+            if out["dialog"].get("kind") == "permission":  # what a phone may answer outside the app, read again at the press
+                import hub_notify
+                held = bool(out["dialog"].get("held") or out["dialog"].get("danger"))
+                out["dialog"]["glance"] = hub_notify.dialog_fields(glance_dialog(out["dialog"]), "permission", held, 80, 4)
     if out["dialog"]:
         out["options"] = out["dialog"]["options"]
     elif out["state"] in ("needs", "finished"):
@@ -1235,7 +1276,16 @@ ASK_RISKS = [(re.compile(pattern, re.I if line == "Deletes database data" else 0
     (r"\bnpm\s+publish\b(?![^;&|\n]*--dry-run)|\bgh\s+release\s+create\b|\bgh\s+pr\s+merge\b|\bfly\s+deploy\b|\bvercel\b[^;&|\n]*\s--prod\b", "Publishes outside this Mac"),
     (r"\bdrop\s+(table|database)\b|\btruncate\s+(table\s+)?(?!-)\w|\bmigrate\s+reset\b|\bdb[:\s](reset|drop)\b", "Deletes database data"),
 )]
-FOLDED = re.compile(r"^\s*(?:[↓…⋮]|\.\.\.)\s*\+?\d+ (?:more )?lines?\b", re.M)  # Claude Code left part of a long command out
+# More that a yes from the Lock Screen shouldn't do, beyond the chat's line (the app's AskRisk.glance holds the same).
+GLANCE_RISKS = [(re.compile(pattern), line) for pattern, line in (
+    (r"(?<![-\w.])(rm|rmdir|unlink|shred|srm)\s+\S|\bgit\s+(branch\s+(-\w*D|--delete)|stash\s+(drop|clear)|worktree\s+remove)\b|\brsync\b[^;&|\n]*\s--delete", "Deletes something"),
+    (r"(^|[^\w-])(sudo|doas)(?=\s|$)|\bwith administrator privileges\b", "Runs as administrator on your Mac"),
+    (r"\b(pnpm|yarn|bun|cargo|poetry|uv|flit|vsce)\s+publish\b|\btwine\s+upload\b|\bgem\s+push\b|\bdocker\s+push\b|\b(wrangler|firebase|netlify|flyctl|serverless|sst|railway)\s+(deploy|publish|up)\b|\b(kubectl|helm|terraform|pulumi)\s+(apply|delete|destroy|install|upgrade|up)\b", "Publishes outside this Mac"),
+    (r"\|\s*(env\s+)?(\S*/)?(ba|z|da|k)?sh\b|\|\s*(\S*/)?(python[\d.]*|perl|ruby|node|osascript)(\s+-)?\s*($|[;&|\n])|(^|[\s;&|(])eval\s+[\"'$`]|\b(ba|z)?sh\s+<\(", "Runs a script you can't see here"),
+    (r"\bcurl\b[^;&|\n]*\s(-T|--upload-file|-F|--form|(-d|--data\S*)[\s=]*['\"]?@)|\b(scp|sftp)\s", "Sends files off this Mac"),
+    (r"\bsecurity\s+(find|dump|export|delete)|(^|[\s/'\"=])(\.ssh/|id_rsa|\.env\b|\.netrc\b)|\.pem\b", "Touches passwords or keys"),
+    (r"\b(launchctl|crontab|csrutil|diskutil|mkfs\S*|dd)\s", "Changes how your Mac runs"),
+)]
 _risks = {}  # sign -> the risk line of the command it asks about (the state loop reads the same dialog again and again)
 
 
@@ -1244,7 +1294,7 @@ def glance_risk(run: str) -> str:
     sees its first line only: quoted text counts (`bash -c 'rm -rf x'`), a line the terminal wrapped is read joined
     too, and so does whatever Skip permissions' safety net says can't be undone (hub_handover.judge_bash)."""
     flat = [run, " ".join(run.split("\n")), "".join(run.split("\n"))]
-    for pattern, line in ASK_RISKS:
+    for pattern, line in ASK_RISKS + GLANCE_RISKS:
         if any(pattern.search(text) for text in flat):
             return line
     try:
@@ -1261,6 +1311,24 @@ def secret_path(path: str) -> bool:
     return name == ".env" or name.startswith((".env.", "id_rsa")) or name.endswith(".pem") or path.startswith(".ssh/") or "/.ssh/" in path
 
 
+# Files that run by themselves or hold what Claude may do: a new line there does more than change a file.
+STARTS = re.compile(r"(^|/)(\.(zshrc|zshenv|zprofile|zlogin|bashrc|bash_profile|profile|gitconfig|npmrc|netrc)$|\.git/|\.claude/|\.github/workflows/|Launch(Agents|Daemons)/|\.husky/)|^/etc/")
+
+
+def edit_risk(path: str) -> str:
+    """The risk of allowing an edit from a Live Activity, "" for none."""
+    if secret_path(path):
+        return "Edits a secrets file"
+    if STARTS.search(path):
+        return "Edits a file that runs by itself"
+    try:
+        import hub_handover
+        home = str(Path.home())
+        return hub_handover.judge_tool("Edit", {"file_path": os.path.expanduser(path)}, home, home)
+    except Exception:
+        return "Read it in the app first"
+
+
 def glance_dialog(d: dict) -> dict:
     """What a phone's notice or Live Activity needs to answer a dialog outside the app (api.md §8.4, §8.5): its kind and
     sign, how many questions it is and whether it ticks, its numbered options (≤ 80 characters, `text` kept: a row that
@@ -1274,19 +1342,25 @@ def glance_dialog(d: dict) -> dict:
         wants = d.get("wants") or {}
         run = str(wants.get("run") or "").strip()
         out["what"] = str(wants.get("kind") or ("command" if run else "other"))
-        if run and "\n" not in run and len(run) <= 300:
+        shown = d.get("shown") or {}
+        out["whole"] = shown.get("whole") is True
+        subject = run or str(wants.get("path") or wants.get("url") or wants.get("query") or "").strip()
+        if run and "\n" not in run and len(run) <= 300 and out["whole"]:
             out["run"] = run
+        if subject:
+            lines = [line for line in subject.splitlines() if line.strip()]
+            out["show"], out["head"], out["lines"] = subject, lines[0].strip(), len(lines)
+        for key in ("added", "removed"):
+            if key in shown:
+                out[key] = shown[key]
         if run:
-            lines = [line for line in run.splitlines() if line.strip()]
-            out["head"], out["lines"] = lines[0].strip(), len(lines)
-            out["whole"] = len(run) < 4000 and not FOLDED.search(run)  # every line of it was on the screen
             if out["sign"] not in _risks:
                 if len(_risks) > 200:
                     _risks.clear()
                 _risks[out["sign"]] = glance_risk(run)
             out["risk"] = _risks[out["sign"]]
         elif out["what"] == "edit":
-            out["risk"] = "Edits a secrets file" if secret_path(str(wants.get("path") or "")) else ""
+            out["risk"] = edit_risk(subject)
     return out
 
 

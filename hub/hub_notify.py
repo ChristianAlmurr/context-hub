@@ -37,6 +37,7 @@ REF_LIFE = 3600
 LA_GAP = 15.0  # one routine Live Activity update per this long
 LA_STALE = 900
 LA_REFRESH = 600  # the same state is sent again this often, so the activity never reaches its stale date while the hub runs
+LA_ROOM = 3500  # bytes of content state: Apple takes 4 KB with the push's own fields around it
 LA_LIFE = 8 * 3600  # iOS ends an activity after 8 hours
 UNDO_LIFE = 10.5
 EXPIRY = {"question": 3600, "permission": 3600, "plan": 3600, "gate": 3600, "look": 3600, "error": 6 * 3600, "finished": 86400, "catcher": 86400, "pr": 86400}
@@ -204,7 +205,13 @@ def set_activity(did, aid, body, gone=False):
         if gone:
             tokens.pop(aid, None)
         else:
-            tokens[aid] = {"token": _token(body.get("token"), "an activity token"), "env": _env(body.get("env") or d["activity"].get("env")), "at": clock()}
+            token = _token(body.get("token"), "an activity token")
+            if (tokens.get(aid) or {}).get("token") != token:
+                # An activity the app started has no answer buttons until the hub's first push: send it now, though
+                # nothing changed since the last one (it waited up to LA_REFRESH).
+                _la.setdefault(did, {})["sig"] = None
+                _dues[f"la-{did}"] = clock()
+            tokens[aid] = {"token": token, "env": _env(body.get("env") or d["activity"].get("env")), "at": clock()}
             _la.setdefault(did, {})["ended"] = False
         _save()
     return {"ok": True}
@@ -518,9 +525,12 @@ def activity_content(rows, counts, with_text=True) -> dict:
             if kind in NEEDS_KINDS:
                 out["top"].update(answer_fields(top, kind, 40, 3))
     raw = json.dumps(out)
-    while len(raw.encode()) > 4000 and out["top"] and out["top"].get("line"):
+    while len(raw.encode()) > LA_ROOM and out["top"] and out["top"].get("line"):
         out["top"]["line"] = out["top"]["line"][: len(out["top"]["line"]) // 2]
         raw = json.dumps(out)
+    if len(raw.encode()) > LA_ROOM and out["top"]:  # letters that take six bytes each: only the app shows it all
+        for key in ("run", "show", "head"):
+            out["top"].pop(key, None)
     return out
 
 
@@ -684,14 +694,19 @@ def notice(did, ref) -> dict:
     return out
 
 
+SHOW, SHOW_LINES = 200, 5  # the most the Live Activity shows of what a permission asks
+
+
 def answer_fields(row, kind, width, most) -> dict:
     """How the ask on a needs row can be answered outside the app (api.md §8.4, §8.5), from the dialog on its screen
     whose sign the row carries, nothing when they differ: `sign`; `options` [{n, label ≤ width}], the choices that take
     no words (at most `most`; for a permission every one, for the app to pick Yes and No from); `words`, the n of the one
     that takes words; `multi` (ticks); `count` (questions at once, when more than one); `held` (a destructive action the
     hub holds: only the app answers it); for a permission `what` (command, edit, fetch, other) and `run`, the whole
-    command when it is one line (else `head`, its first line, and `lines`, how many), `whole` (the hub read every line of
-    it) and `risk` (why a yes belongs in the app). A reply that asks, with no dialog, is `{"words": 0}`: a reply in words."""
+    command when it is one line; else `show`, the whole of what it asks when it fits (a command of several lines, an
+    edit's path, an address, a search), or `head`, its first line, and `lines`, how many; `whole` (the hub saw all of it),
+    an edit's `added` and `removed` lines, and `risk` (why a yes belongs in the app). A reply that asks, with no dialog, is
+    `{"words": 0}`: a reply in words."""
     import hub_status
     ask = row.get("ask") or {}
     sign = str(ask.get("sign") or "")
@@ -701,7 +716,12 @@ def answer_fields(row, kind, width, most) -> dict:
     g = hub_status.glance_of(row["id"])
     if not g or not sign or g.get("sign") != sign:
         return {"held": True} if held else {}
-    out = {"sign": sign}
+    return dialog_fields(g, kind, held, width, most)
+
+
+def dialog_fields(g, kind, held, width, most) -> dict:
+    """answer_fields for one dialog (hub_status.glance_dialog's), also what a permission's peek carries as `glance`."""
+    out = {"sign": g.get("sign") or ""}
     options = g.get("options") or []
     if kind == "permission":
         # Yes and No first: with four options the "No" was the one cut off, and the phone had no Deny
@@ -722,12 +742,18 @@ def answer_fields(row, kind, width, most) -> dict:
         out["held"] = True
     if kind == "permission":
         out["what"] = g.get("what") or "other"
-        if g.get("run") and len(g["run"]) <= (300 if width >= 80 else 150):  # whole, or not at all: a cut command is never allowed
+        notice = width >= 80
+        if g.get("run") and len(g["run"]) <= (300 if notice else 150):  # whole, or not at all: a cut command is never allowed
             out["run"] = g["run"]
-        elif g.get("head"):  # its first line, how many it has, and whether the hub read them all
+        elif g.get("whole") and g.get("show") and len(g["show"]) <= (300 if notice else SHOW) and g.get("lines", 1) <= SHOW_LINES:
+            out["show"] = g["show"]
+        elif g.get("head"):  # its first line and how many it has: read in the app
             out["head"], out["lines"] = g["head"][:80], g.get("lines") or 1
         if "whole" in g:
             out["whole"] = bool(g["whole"])
+        for key in ("added", "removed"):
+            if key in g:
+                out[key] = g[key]
         if g.get("risk"):
             out["risk"] = g["risk"][:120]
     return out
