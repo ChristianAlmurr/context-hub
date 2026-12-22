@@ -3734,6 +3734,10 @@ a.k:hover { color: var(--ink); }
 /* the playbook */
 .br-fresh { margin: 6px 0 16px; color: var(--soft); }
 .br-fresh .br-link { display: inline; }
+.br-refreshed { margin: -10px 0 16px; color: var(--soft); font-size: 14px; }
+.br-refreshed:empty { display: none; }
+.br-refreshed.good { color: var(--ink); }
+.br-refreshed.bad { color: var(--trouble); }
 .br-read { margin-top: 32px; }
 .brief #br-book > .br-in { min-height: 44px; font-size: calc(16 * var(--tp)); flex: none; }
 .br-pb { display: grid; grid-template-columns: 192px minmax(0, 1fr) 304px; gap: 32px; margin-top: 24px; align-items: start; }
