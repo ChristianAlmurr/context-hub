@@ -1120,6 +1120,7 @@ def screen_says(screen: str) -> dict:
 # ── the `ask` part of a needs row (api.md §4.1, §8.3): what kind of thing waits, its sign, and whether a notice may answer it ──
 _runs = {}  # session id -> the command a permission on its screen asks to run, for the Live Activity (hub_notify.py)
 _says = {}  # session id -> that permission in a few words, for its notice and the Live Activity (hub_notify.py)
+_dialogs = {}  # session id -> the question or permission on its screen, cut to what a notice or the Live Activity answers
 
 
 def answerable(dialog) -> bool:
@@ -1140,7 +1141,10 @@ def ask_of(sid: str, decided: dict) -> dict:
     found = decided.get("found")
     _runs.pop(sid, None)
     _says.pop(sid, None)
+    _dialogs.pop(sid, None)
     if found:
+        if found.get("kind") in ("question", "review", "permission", "plan"):
+            _dialogs[sid] = glance_dialog(found)
         if found.get("kind") == "permission":
             wants = found.get("wants") or {}
             run = (wants.get("run") or found.get("detail") or "").strip().splitlines()
@@ -1155,6 +1159,29 @@ def ask_of(sid: str, decided: dict) -> dict:
     if decided.get("asks"):
         return {"kind": "question", "sign": "", "answerable": False}
     return {"kind": "permission", "sign": "", "answerable": False}
+
+
+def glance_dialog(d: dict) -> dict:
+    """What a phone's notice or Live Activity needs to answer a dialog outside the app (api.md §8.4, §8.5): its kind and
+    sign, how many questions it is and whether it ticks, its numbered options (≤ 80 characters, `text` kept: a row that
+    takes words), which one takes words, and for a permission the whole command when it is one line."""
+    steps = len([s for s in d.get("steps") or [] if not s.get("submit")])
+    out = {"kind": d.get("kind"), "sign": sign_of(d), "multi": bool(d.get("multi")), "steps": steps,
+           "options": [{"n": o["n"], "label": str(o.get("label") or "")[:80], **({"text": o["text"]} if o.get("text") else {})}
+                       for o in d.get("options") or [] if isinstance(o.get("n"), int) and not o.get("apart")][:6],
+           "free": d.get("text_option")}
+    if d.get("kind") == "permission":
+        wants = d.get("wants") or {}
+        run = str(wants.get("run") or "").strip()
+        out["what"] = str(wants.get("kind") or ("command" if run else "other"))
+        if run and "\n" not in run and len(run) <= 300:
+            out["run"] = run
+    return out
+
+
+def glance_of(sid: str) -> dict:
+    """The dialog glance_dialog kept for a session's needs row, {} when none is read."""
+    return _dialogs.get(sid) or {}
 
 
 def run_line(sid: str) -> str:
