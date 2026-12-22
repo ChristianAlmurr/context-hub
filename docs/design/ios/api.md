@@ -277,8 +277,8 @@ hub's own words from the row, never dropped.
 | Route | Handler | Request → response (pinned) |
 |---|---|---|
 | `GET sessions/<id>/record?n=60&have=<sign>` | `hub.session_record` | `{title, note, closedAt, closeResult, created, folder, kept, running[] (H1: a list, the servers still running), items[], earlier, sign}` or `{same: true, sign}`. Item: `{kind: you|claude|tools|ask, text, at, media?[]}`; tools: `{steps[{k, what}], count, errors}`. (H3, built) every item `id` (`<line>.<block>` of the entry it starts at: the same on every read and kept as the transcript grows), every step `n` (its place in its run, from 1), Edit/Write/MultiEdit/NotebookEdit steps `path` (the file as the tool was given it) |
-| `GET sessions/<id>/peek` | `hub_status.peek` | `{id, title, state, orb, activity, turn, error, asking, text, at, live, typed, menu, options[], dialog}`; dialog `{kind, question, detail?, multi, options[{n, label, description?, checked?, text?, value?, row?, apart?}], steps?[], step?, next?, rows?[], review?[], warning?, sign}` |
-| `POST sessions/<id>/answer` | `hub_status.answer` | `{choice}` · `{choice, text}` · `{picks[], text?, next?}` · `{step}` · `{row}` · `{text}`, each with `seen: <dialog.sign>` (`""` when answering no dialog) → `{ok, sent?}`. A question of several, all at once (`features.batch`): `{answers: [{step, label?, choice \| text \| picks[] (+text)}], steps: [labels], submit?, seen}`, typed in order, each once its question is open, then the review's Submit → `{ok, sent: n, submitted}`; a refusal part way carries `answered: n`. One answer at a time per session: another while keys go in is refused with `busy: true` ("Answers are going in on the Mac…"). Words are pasted with control characters taken out (a new line or a tab is a space) |
+| `GET sessions/<id>/peek` | `hub_status.peek` | `{id, title, state, orb, activity, turn, error, asking, text, at, live, typed, menu, options[], dialog}`; dialog `{kind, question, detail?, multi, options[{n, label, description?, checked?, text?, value?, row?, apart?}], steps?[], step?, next?, rows?[], review?[], warning?, sign, held?}`. `held` (asks-r7): a prompt Claude Code holds back because words sit unsent in its input ("Send or clear your message to answer"): `dialog.held: true` when its rows can be read, and `held: {typed}` on the peek whenever one is held back, also when they can't (a long command folds them away); null otherwise. An older app ignores both |
+| `POST sessions/<id>/answer` | `hub_status.answer` | `{choice}` · `{choice, text}` · `{picks[], text?, next?}` · `{step}` · `{row}` · `{text}`, each with `seen: <dialog.sign>` (`""` when answering no dialog) → `{ok, sent?}`. A question of several, all at once (`features.batch`): `{answers: [{step, label?, choice \| text \| picks[] (+text)}], steps: [labels], submit?, seen}`, typed in order, each once its question is open, then the review's Submit → `{ok, sent: n, submitted}`; a refusal part way carries `answered: n`. One answer at a time per session: another while keys go in is refused with `busy: true` ("Answers are going in on the Mac…"). Words are pasted with control characters taken out (a new line or a tab is a space). Round 2026-12-22 (asks-r7, `features.interrupt`): `{text, interrupt: true}` presses Escape first when Claude is working, waits for it to stop (3 s), then sends → `{ok, stopped, joined?}` (`joined`: Claude Code put the type-ahead back in its input and the words go after it). `{release: true}` clears words left in Claude's input that hold a prompt back (Ctrl+U, a line at a time, only while the hint shows) → `{ok, released, cleared?}`; refused with "Words typed at the Mac hold this question back…" when they won't clear. An answer to a held prompt (`dialog.held`) clears them itself first |
 | `POST sessions/<id>/key` | `hub_status.press` | `{key: esc|enter|up|down|left|right|tab|btab|space|ctrl-c}`: a menu Claude shows, answered with its keys (the hub's phone path) |
 | `POST sessions/<id>/stop` · `/clear` · `/resume` · `/dismiss` · `/delete` | `hub.stop_session`, `hub_status.clear`, `hub.resume_session`, `hub.dismiss_session`, `hub.delete_session` | `{}` |
 | `GET sessions/<id>/closing` · `POST /close` | `hub.close_check`, `hub.close_session` | the close sheet's choices |
@@ -548,6 +548,15 @@ and rewrites the notice in place:
  "options": [{"n": 1, "label": "Sidebar"}, {"n": 2, "label": "Tabs"}], "sign": "9f3e…", "until": 1766156900}
 ```
 
+(Round 7, D-R7-13) Every needs-you text also says how it can be answered outside the app (`hub_notify.answer_fields`,
+from the dialog whose sign the row carries; nothing when they differ): `sign`; `options` `[{n, label ≤ 80}]`, the
+choices that take no words (≤ 4; a permission's every one, so the phone finds its plain "Yes" and "No"); `words`, the
+n of the option that takes words (`0`: a reply that asks, with no dialog: a reply in words); `multi`; `count`
+(questions at once, when more than one); `review`; `held` (a destructive action the hub holds: the app only); a
+permission's `what` (`command`, `edit`, `fetch`, `other`) and `run`, the whole command when it is one line ≤ 300 (never
+cut). The phone shows Claude's options as buttons, "Allow once" / "Don't allow" for an ordinary command, "Approve" for
+a plan, and opens the app for the rest.
+
 A permission's `body` is "Asks to run: npm test -- rate-limit" (≤ 300 characters); a plan's "Claude's plan is
 ready". `options` only when answerable. The ref works for the device it was sent to, for one hour, and answers
 `{"current": false}` once the question is gone, so the extension shows "tidepool · Answered elsewhere". If the fetch
@@ -569,7 +578,8 @@ Live Activity can't fetch, so its text goes in its payload, through Apple, which
   ≤ 160), "Claude's plan is ready" (plan), "Stopped with an error", or the current step while working (≤ 80). This
   text passes through Apple, which the owner accepted for the Live Activity only. It is on by default, under its own
   switch `prefs.activity_text` ("Show names and questions in the Live Activity"); off, `session` and `line` are left
-  out and the activity shows project, kind and counts. Notices are unaffected: `prefs.text` stays off by default and
+  out and the activity shows project, kind and counts. (Round 7) With the text on, `top` also carries the answer
+  fields of §8.4 for its buttons, shorter: `options` ≤ 3 of ≤ 40 characters, `run` only when ≤ 150 whole. Notices are unaffected: `prefs.text` stays off by default and
   their text is still fetched by the NSE, never put in an alert's payload. The activity offers no answer: its one
   button opens the session or the answer sheet (D10).
 - Started by the app (`Activity.request(…, pushType: .token)`) while it is open and something works or waits; it

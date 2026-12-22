@@ -63,6 +63,13 @@ def versions() -> dict:
     return out
 
 
+def ran(raw) -> str:
+    """The model a transcript says it ran, named with its version ("claude-opus-5-5" is "Opus 5.5"), or "" when the id
+    carries no version. A session keeps the name of what it ran, not of what its alias runs now."""
+    match = re.search(r"(opus|fable|sonnet|haiku)-(\d{1,2})-(\d{1,2})(?!\d)", str(raw or ""))
+    return f"{FAMILIES[match[1]]} {int(match[2])}.{int(match[3])}" if match else ""
+
+
 def names() -> dict:
     """{alias: "Opus 5.6"}, as the picker shows them."""
     return {alias: f"{FAMILIES[alias]} {v}" for alias, v in versions().items()}

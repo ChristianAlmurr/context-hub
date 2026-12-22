@@ -705,8 +705,13 @@ def value_of(cand):
 
 
 class Shell:
-    """What the guard knows while it reads one command: the folder, the variables, what it found."""
+    """What the guard knows while it reads one command: the folder, the variables, what it found.
+
+    `observe`, when set (hub_handover.py), is called with ("run", sh, (texts, stdin)) for each simple command as read,
+    its wrappers still on (each word's one known value, or None; stdin as `command` has it), and ("write", sh, path) for each file a redirection
+    writes. It only watches: what it is told changes nothing here."""
     MOST = 64
+    observe = None
 
     def __init__(self, cwd, env, places, depth=0, positional=None):
         self.cwd = cwd
@@ -721,6 +726,7 @@ class Shell:
     def child(self, positional=None):
         sub = Shell(self.cwd, dict(self.env), self.places, self.depth + 1, positional)
         sub.bodies = self.bodies
+        sub.observe = self.observe
         return sub
 
     def found(self, verdict, why):
@@ -1045,6 +1051,8 @@ def command(cmd: Cmd, sh: Shell, feed):
             for c in sh.expand(r.target):
                 v = value_of(c)
                 _path(sh, v, c[1], pure=False, what="redirect")
+                if sh.observe and r.op not in ("<", "<&") and isinstance(v, str):
+                    sh.observe("write", sh, v)
                 if r.op not in ("<", "<&") and isinstance(v, str) and _settings_named(v):
                     sh.found("ask", ASK_SETTINGS)
     # keywords, loops
@@ -1271,6 +1279,8 @@ def _run_args(sh: Shell, args: list, stdin, words):
     if sh.places.calls_hub(joined):
         sh.found("ask", ASK_HUB)  # a request to the hub's own address: read-only or not can't be told ahead of time
     texts = _texts(args)
+    if sh.observe:
+        sh.observe("run", sh, (list(texts), stdin))
     args, texts, xargs, wcwd = _strip_wrappers(sh, args, texts)
     if not args:
         return None

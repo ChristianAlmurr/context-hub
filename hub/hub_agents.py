@@ -6,12 +6,19 @@ import json, re, threading, time
 from datetime import datetime
 from pathlib import Path
 
+import hub_models
 import hub_turns as turns
 
 HOME = Path.home()
 KINDS = {"Read": "r", "Grep": "r", "Glob": "r", "WebFetch": "r", "WebSearch": "r", "ToolSearch": "r",
          "Edit": "e", "Write": "e", "NotebookEdit": "e", "Bash": "x", "Agent": "a", "Task": "a"}
 TRACE_LIMIT = 64
+TURN_TRACE = 60  # a prompt's own steps, as a string of trace kinds ("rrex!"), the newest
+REPLY_LIMIT = 400  # Claude's last words in a prompt's turn
+FILES_SHOWN = 8  # the files a subagent changed, by name; the rest are counted
+# What a tool call counts as in a helper's tally (crew()'s helpers[].counts): reads, edits, commands, searches, other.
+TALLY = {"Read": "read", "WebFetch": "read", "NotebookRead": "read", "Edit": "edit", "Write": "edit", "NotebookEdit": "edit",
+         "Bash": "run", "Grep": "search", "Glob": "search", "WebSearch": "search", "ToolSearch": "search"}
 PROMPT_LIMIT = 400  # the newest prompts a session keeps for its timeline
 HELPER_LIMIT = 300  # and the newest helpers (background commands, monitors, loops, workflows)
 EDIT_LIMIT = 4000  # and the newest file edits, by where they are in the transcript (hub_turns.py reads their text when asked)
@@ -56,13 +63,16 @@ def model_id(raw) -> str:
 
 
 def _fresh(path: Path) -> dict:
-    return {"path": str(path), "offset": 0, "trace": [], "tools": {}, "now": "", "said": "", "last": "", "model": "", "launched": {}, "title": "",
+    return {"path": str(path), "offset": 0, "trace": [], "tools": {}, "now": "", "said": "", "last": "", "model": "", "ran": "", "launched": {}, "title": "",
             # What the crew view draws (see "What Claude runs beside itself" in hub/README.md): your prompts, in order, and
             # everything Claude set going beside itself, by the tool call that started it.
-            "prompts": [], "helpers": {}, "tasks": {}, "asks": set(), "wakes": [], "goal": None, "messages": [], "first": 0.0,
+            "prompts": [], "helpers": {}, "tasks": {}, "asks": {}, "wakes": [], "goal": None, "messages": [], "first": 0.0,
             # What each prompt changed (hub_turns.py): every edit that went through, as counts and the transcript offsets of
             # its call and result; an edit waits in "editing" for its result. "shell": a helper ran a command that may write.
-            "edits": [], "editing": {}, "shell": False}
+            "edits": [], "editing": {}, "shell": False,
+            # Its tool calls by what they count as (TALLY), and each model it ran in turn ({"ran", "at"}, a new one only
+            # when it changes): "Ran on Opus 5.5, then Fable 5.2".
+            "tally": {}, "rans": []}
 
 
 def _first_line(text: str) -> str:
@@ -124,8 +134,14 @@ def _prompt(digest: dict, entry: dict, content, at: float):
         digest["loop_prompt"] = text[len(cmd):].strip()[:300]
     prompts = digest["prompts"]
     prompts.append({"n": (prompts[-1]["n"] + 1) if prompts else 1, "at": at, "ts": str(entry.get("timestamp") or ""), "kind": kind, "cmd": cmd,
-                    "text": text[:600], "picture": picture, "steps": 0, "helpers": 0})
+                    "text": text[:600], "picture": picture, "steps": 0, "helpers": 0, **_turn_fields()})
     del prompts[:-PROMPT_LIMIT]
+
+
+def _turn_fields() -> dict:
+    """What a prompt's turn gathers as Claude answers it (the crew panel's detail): when its last reply came, the model
+    that answered it first, its last words and its steps."""
+    return {"end": 0.0, "ran": "", "reply": "", "trace": ""}
 
 
 def _helper(digest: dict, tool_id, kind: str, title: str, at: float, **more) -> dict:
@@ -170,7 +186,11 @@ def _started(digest: dict, tool: str, tool_id, given: dict, at: float):
                                 "next": at + float(given.get("delaySeconds") or 0), "prompt": str(given.get("prompt") or "")[:200], "stop": bool(given.get("stop")), "tool": tool_id})
         del digest["wakes"][:-60]
     elif tool == "AskUserQuestion":
-        digest["asks"].add(tool_id)
+        questions = given.get("questions") if isinstance(given.get("questions"), list) else []
+        first = questions[0] if questions and isinstance(questions[0], dict) else {}
+        digest["asks"][tool_id] = {"at": at, "question": str(first.get("question") or "")[:600]}
+        if len(digest["asks"]) > 64:  # questions never answered (an interrupted turn): the oldest go
+            digest["asks"].pop(next(iter(digest["asks"])))
     elif tool == "CronCreate":
         _helper(digest, tool_id, "timer", str(given.get("cron") or "Timer"), at, runs=str(given.get("prompt") or "")[:300], recurring=bool(given.get("recurring")), next=0.0)
     elif tool == "CronDelete":
@@ -179,9 +199,9 @@ def _started(digest: dict, tool: str, tool_id, given: dict, at: float):
                 helper.update(status="stopped", end=at)
     elif tool == "Monitor":
         _helper(digest, tool_id, "monitor", str(given.get("description") or given.get("command") or "Monitor")[:160], at,
-                until=at + float(given.get("timeout_ms") or 0) / 1000 if given.get("timeout_ms") else 0.0)
+                until=at + float(given.get("timeout_ms") or 0) / 1000 if given.get("timeout_ms") else 0.0, command=str(given.get("command") or "")[:400])
     elif tool == "Bash" and given.get("run_in_background"):
-        _helper(digest, tool_id, "command", str(given.get("description") or given.get("command") or "Command")[:160], at)
+        _helper(digest, tool_id, "command", str(given.get("description") or given.get("command") or "Command")[:160], at, command=str(given.get("command") or "")[:400])
     elif tool == "SendMessage":
         digest["messages"].append({"at": at, "to": str(given.get("to") or given.get("recipient") or "")[:80],
                                    "summary": str(given.get("summary") or given.get("message") or "")[:200],
@@ -198,12 +218,13 @@ def _result(digest: dict, tool_id, block: dict, outcome, at: float):
     helper = digest["helpers"].get(tool_id)
     outcome = outcome if isinstance(outcome, dict) else {}
     if tool_id in digest["asks"]:  # your answer to Claude's question is a prompt of yours too
-        digest["asks"].discard(tool_id)
+        ask = digest["asks"].pop(tool_id)
         answers = outcome.get("answers") if isinstance(outcome.get("answers"), dict) else {}
         said = "; ".join(str(v) for v in answers.values() if v) or ("" if block.get("is_error") else _text(block.get("content")).strip())
         if said and not block.get("is_error"):
             prompts = digest["prompts"]
-            prompts.append({"n": (prompts[-1]["n"] + 1) if prompts else 1, "at": at, "ts": "", "kind": "answer", "cmd": "", "text": said[:600], "picture": False, "steps": 0, "helpers": 0})
+            prompts.append({"n": (prompts[-1]["n"] + 1) if prompts else 1, "at": at, "ts": "", "kind": "answer", "cmd": "", "text": said[:600], "picture": False, "steps": 0, "helpers": 0,
+                            "question": ask["question"], "asked_at": ask["at"], **_turn_fields()})
             del prompts[:-PROMPT_LIMIT]
         return
     wakes = digest["wakes"]
@@ -262,8 +283,20 @@ def _absorb(digest: dict, raw: bytes, is_subagent: bool, where: int = 0):
     content = message.get("content")
     if not isinstance(content, list):
         return
+    turn = digest["prompts"][-1] if digest["prompts"] and not is_subagent else None
     if entry["type"] == "assistant":
         digest["model"] = model_id(message.get("model")) or digest["model"]
+        ran = hub_models.ran(message.get("model"))
+        digest["ran"] = ran or digest.get("ran", "")
+        rans = digest.setdefault("rans", [])
+        if ran and (not rans or rans[-1]["ran"] != ran):
+            rans.append({"ran": ran, "at": at})
+            del rans[:-8]
+        if turn is not None:
+            turn.setdefault("end", 0.0)
+            turn["end"] = max(turn["end"], at)
+            if ran and not turn.get("ran"):
+                turn["ran"] = ran
     for block in content:
         if not isinstance(block, dict):
             continue
@@ -273,11 +306,17 @@ def _absorb(digest: dict, raw: bytes, is_subagent: bool, where: int = 0):
             line = _first_line(text)
             if line and not line.startswith("<"):
                 digest["said"], digest["now"], digest["last"] = line, "", text[-4000:]
+                if turn is not None:
+                    turn["reply"] = text.strip()[:REPLY_LIMIT]
         elif kind == "tool_use":
             tool, given = str(block.get("name", "")), block.get("input") or {}
             digest["last"] = ""
             digest["tools"][block.get("id")] = len(digest["trace"])
             digest["trace"].append(KINDS.get(tool, "m"))
+            tally = digest.setdefault("tally", {})
+            tally[TALLY.get(tool, "other")] = tally.get(TALLY.get(tool, "other"), 0) + 1
+            if turn is not None:
+                turn["trace"] = (turn.get("trace", "") + KINDS.get(tool, "m"))[-TURN_TRACE:]
             digest["now"] = phrase(tool, given)
             if digest["prompts"] and not is_subagent:
                 digest["prompts"][-1]["steps"] += 1
@@ -449,14 +488,30 @@ def subagents(sid: str, transcript, alive: bool) -> list:
         meta = metas.get(tool, {})
         status = _status(launched, meta)
         row = {"id": tool, "type": meta.get("agentType") or launched["type"], "what": launched["what"], "prompt": launched["prompt"], "result": launched["result"],
-               "status": status if alive or status != "running" else "stopped", "now": "", "said": "", "trace": [], "tools": 0, "model": model_id(meta.get("pickedEffortModel") or meta.get("model"))}
+               "status": status if alive or status != "running" else "stopped", "now": "", "said": "", "trace": [], "tools": 0, "model": model_id(meta.get("pickedEffortModel") or meta.get("model")),
+               "ran": hub_models.ran(meta.get("pickedEffortModel") or meta.get("model"))}
         if meta.get("agent"):
             detail = digest_of(f"{sid}:{meta['agent']}", transcript.with_suffix("") / "subagents" / f"agent-{meta['agent']}.jsonl", True)
             row.update(now=detail["now"], said=detail["said"], trace=detail["trace"][-TRACE_LIMIT:], tools=len(detail["trace"]))
             row["model"] = detail["model"] or row["model"]
+            row["ran"] = detail.get("ran") or row["ran"]
+            row["counts"] = dict(detail.get("tally") or {})
+            row["files"], row["files_more"] = _files(detail["edits"])
         out.append(row)
     out.reverse()
     return out
+
+
+def _files(edits: list) -> tuple:
+    """The files a subagent changed, in the order it first changed them, each with its lines added and removed: the
+    first FILES_SHOWN, and how many more."""
+    files = {}
+    for e in edits:
+        one = files.setdefault(e["path"], {"path": e["path"], "added": 0, "removed": 0})
+        one["added"] += e["added"]
+        one["removed"] += e["removed"]
+    shown = list(files.values())
+    return shown[:FILES_SHOWN], max(0, len(shown) - FILES_SHOWN)
 
 
 def _flow_agents(sid: str, transcript: Path, flow: dict, alive: bool) -> list:
@@ -481,7 +536,7 @@ def _flow_agents(sid: str, transcript: Path, flow: dict, alive: bool) -> list:
             continue
         if row.get("type") == "started" and agent not in agents:
             agents[agent] = {"id": agent, "label": str(row.get("label") or "")[:80], "phase": str(row.get("phase") or "")[:60], "status": "running",
-                             "result": "", "now": "", "trace": [], "tools": 0, "model": ""}
+                             "result": "", "now": "", "trace": [], "tools": 0, "model": "", "ran": ""}
             order.append(agent)
         elif row.get("type") in ("result", "failed", "error") and agent in agents:
             agents[agent]["status"] = "done" if row.get("type") == "result" else "failed"
@@ -494,6 +549,7 @@ def _flow_agents(sid: str, transcript: Path, flow: dict, alive: bool) -> list:
         try:
             meta = json.loads((folder / f"agent-{agent}.meta.json").read_text())
             a["model"] = model_id(meta.get("pickedEffortModel") or meta.get("model"))
+            a["ran"] = hub_models.ran(meta.get("pickedEffortModel") or meta.get("model"))
         except (OSError, ValueError):
             pass
         if a["status"] == "running":
@@ -559,15 +615,15 @@ def crew(sid: str, transcript, alive: bool) -> dict:
     if transcript is None:
         return {"lead": None, "prompts": [], "helpers": [], "loop": None, "goal": None, "messages": []}
     digest = digest_of(sid, transcript)
-    lead = {"now": digest["now"] if alive else "", "said": digest["said"], "model": digest["model"], "trace": digest["trace"][-TRACE_LIMIT:],
-            "tools": len(digest["trace"]), "at": digest["first"]}
+    lead = {"now": digest["now"] if alive else "", "said": digest["said"], "model": digest["model"], "ran": digest.get("ran", ""), "trace": digest["trace"][-TRACE_LIMIT:],
+            "tools": len(digest["trace"]), "at": digest["first"], "models": list(digest.get("rans") or [])}
     helpers = []
     for row in subagents(sid, transcript, alive):
         launched = digest["launched"].get(row["id"], {})
         helpers.append({"id": row["id"], "kind": "agent", "title": row["what"] or row["type"], "type": row["type"], "status": row["status"],
                         "at": launched.get("at", 0.0), "end": launched.get("end", 0.0), "prompt": launched.get("asked", 0), "now": row["now"], "said": row["said"],
-                        "trace": row["trace"], "tools": row["tools"], "model": row["model"], "result": (row["result"] or "")[:1500], "asked": row["prompt"][:1500],
-                        "background": launched.get("background", False)})
+                        "trace": row["trace"], "tools": row["tools"], "model": row["model"], "ran": row.get("ran", ""), "result": (row["result"] or "")[:1500], "asked": row["prompt"][:1500],
+                        "background": launched.get("background", False), "counts": row.get("counts", {}), "files": row.get("files", []), "files_more": row.get("files_more", 0)})
     for helper in digest["helpers"].values():
         out = {k: v for k, v in helper.items() if k not in ("dir",)}
         out["status"] = _live(helper["status"], alive)

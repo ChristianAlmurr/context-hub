@@ -515,6 +515,8 @@ def activity_content(rows, counts, with_text=True) -> dict:
         if with_text:
             out["top"]["session"] = str(top.get("title") or "")[:60]
             out["top"]["line"] = _line(top, kind)
+            if kind in NEEDS_KINDS:
+                out["top"].update(answer_fields(top, kind, 40, 3))
     raw = json.dumps(out)
     while len(raw.encode()) > 4000 and out["top"] and out["top"].get("line"):
         out["top"]["line"] = out["top"]["line"][: len(out["top"]["line"]) // 2]
@@ -653,7 +655,10 @@ def notice(did, ref) -> dict:
             break
     session = session[:80]
     out ={"current": True, **base_out, "session": session, "title": f"{held['project']} · {session}" if session else held["project"]}
-    if kind == "permission":
+    danger = str((row.get("ask") or {}).get("danger") or "")
+    if kind == "permission" and danger:  # Skip permissions' safety net (hub_handover.py): said as such, answered only in the chat
+        out["title"], out["body"], out["danger"] = "Claude is waiting: can't be undone", danger[:300], True
+    elif kind == "permission":
         out["body"] = _line(row, "permission")[:300]
     elif kind == "plan":
         out["body"] = "Claude's plan is ready"
@@ -663,8 +668,8 @@ def notice(did, ref) -> dict:
         out["body"] = str(row.get("said") or "Finished")[:300]
     else:
         out["body"] = str(row.get("asking") or "Claude asks you something")[:300]
+    import hub_status
     if held["answerable"]:
-        import hub_status
         try:
             seen = hub_status.peek(row["id"], rows)
         except Exception:
@@ -673,7 +678,49 @@ def notice(did, ref) -> dict:
         options = [{"n": o["n"], "label": str(o.get("label") or "")[:80]} for o in d.get("options") or [] if isinstance(o.get("n"), int) and not o.get("text") and not o.get("apart")][:4]
         if d.get("kind") == "question" and options:
             out.update(options=options, sign=d.get("sign", ""), body=str(d.get("question") or out["body"])[:300])
+    if kind in NEEDS_KINDS:
+        out.update({k: v for k, v in answer_fields(row, kind, 80, 4).items() if k not in out or k != "options"})
     out.setdefault("sign", held["sign"])
+    return out
+
+
+def answer_fields(row, kind, width, most) -> dict:
+    """How the ask on a needs row can be answered outside the app (api.md §8.4, §8.5), from the dialog on its screen
+    whose sign the row carries, nothing when they differ: `sign`; `options` [{n, label ≤ width}], the choices that take
+    no words (at most `most`; for a permission every one, for the app to pick Yes and No from); `words`, the n of the one
+    that takes words; `multi` (ticks); `count` (questions at once, when more than one); `held` (a destructive action the
+    hub holds: only the app answers it); for a permission `what` (command, edit, fetch, other) and `run`, the whole
+    command when it is one line. A reply that asks, with no dialog, is `{"words": 0}`: a reply in words."""
+    import hub_status
+    ask = row.get("ask") or {}
+    sign = str(ask.get("sign") or "")
+    held = bool(ask.get("held") or row.get("held"))
+    if kind == "question" and not sign and row.get("asks", True):
+        return {"words": 0, **({"held": True} if held else {})}
+    g = hub_status.glance_of(row["id"])
+    if not g or not sign or g.get("sign") != sign:
+        return {"held": True} if held else {}
+    out = {"sign": sign}
+    options = g.get("options") or []
+    if kind == "permission":
+        out["options"] = [{"n": o["n"], "label": o["label"][:width]} for o in options if o.get("text") != "type"][:most]
+    else:
+        out["options"] = [{"n": o["n"], "label": o["label"][:width]} for o in options if not o.get("text")][:most]
+    words = next((o["n"] for o in options if o.get("text") == "type"), None)
+    if words is not None:
+        out["words"] = words
+    if g.get("multi"):
+        out["multi"] = True
+    if g.get("steps", 0) > 1:
+        out["count"] = g["steps"]
+    if g.get("kind") == "review":
+        out["review"] = True
+    if held:
+        out["held"] = True
+    if kind == "permission":
+        out["what"] = g.get("what") or "other"
+        if g.get("run") and len(g["run"]) <= (300 if width >= 80 else 150):  # whole, or not at all: a cut command is never allowed
+            out["run"] = g["run"]
     return out
 
 

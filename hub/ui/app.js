@@ -2091,7 +2091,7 @@ const MODES = [
   { id: "manual", name: "Ask first", say: "Checks with you before edits and commands." },
   { id: "acceptEdits", name: "Accept edits", say: "Edits files freely and asks before commands." },
   { id: "auto", name: "Auto", say: "Works on its own. Risky actions are checked first." },
-  { id: "bypassPermissions", name: "Skip permissions", say: "Never asks. Every edit and command just runs." },
+  { id: "bypassPermissions", name: "Skip permissions", say: "Doesn’t ask. Stops only before something it can’t undo." },
 ];
 // The model picker. Each id is a Claude Code --model alias and must be a key of MODELS in hub_data.py. The version in
 // each name follows what Claude Code runs (hub_models.py, as "model_names" in the state and in Settings); these are
@@ -3086,7 +3086,7 @@ const plainRowOf = (s) => {
 };
 // On the project's own page a row also says what the session runs with.
 const projectRow_ = (s) => ({ ...rowOf(s), hubwide: s.project === HUB, phone: s.phone, treeTip: s.isolate ? (s.tree ? treeTip(s.tree) : "Has its own worktree") : null,
-  facts: [...(s.kind === "claude" ? [s.project === HUB ? "No prompts" : modeName(s.mode), modelName(s.model), s.code ? "Code Mode" : ""] : []), s.isolate ? "tree" : ""].filter(Boolean) });
+  facts: [...(s.kind === "claude" ? [s.project === HUB ? "No prompts" : modeName(s.mode), (s.ran || modelName(s.model)), s.code ? "Code Mode" : ""] : []), s.isolate ? "tree" : ""].filter(Boolean) });
 
 // ── What needs you, answered where it is read ──
 // A list with one thing open. What a session asks is drawn by the same panel the peek and the chat use, from the same
@@ -5513,7 +5513,9 @@ function questionPanel(id, { compact = false, onSent = () => {}, tools = null, a
       ];
     }
     el.dataset.kind = d.kind;
-    fill(el, nav, count, lead, wants ? [question, detail] : [detail, question], about ? about(d) : null, body);
+    // Skip permissions' safety net (hub_handover.py): what can't be undone, said first, in the trouble colour.
+    const danger = d.kind === "permission" && d.danger ? h("p", { class: "qa-warn qa-danger", role: "note" }, h("span", { class: "qa-warn-dot", "aria-hidden": "true" }), `This can’t be undone: ${d.danger}`) : null;
+    fill(el, nav, count, danger, lead, wants ? [question, detail] : [detail, question], about ? about(d) : null, body);
     // The host's own tools (a chat's keys) sit in the row you type in, or with the quiet choices at the end: one place
     // to type, and one send, while Claude asks.
     const kit = tools ? tools().filter(Boolean) : [];
@@ -6910,7 +6912,7 @@ function pageSession(startLayout) {
       ...(phone.matches ? markItems(s) : []),  // on a phone the sheet is long: the marks lead it
       ...(!phone.matches ? [
         live && s.project !== HUB ? { name: entry.pending === "mode" ? "Switching mode…" : `Mode: ${modeName(s.mode) || "Not known"}`, icon: "mode", run: () => { if (!entry.pending) popover(menuAnchor(), [{ group: "Mode" }, ...modeItems]); } } : null,
-        live ? { name: entry.pending === "model" ? "Switching model…" : `Model: ${modelName(s.model) || "Not known"}`, icon: "model", run: () => { if (!entry.pending) popover(menuAnchor(), [{ group: "Model" }, ...modelItems]); } } : null,
+        live ? { name: entry.pending === "model" ? "Switching model…" : `Model: ${s.ran || modelName(s.model) || "Not known"}`, icon: "model", run: () => { if (!entry.pending) popover(menuAnchor(), [{ group: "Model" }, ...modelItems]); } } : null,
         feature("scratch") && s.alive ? { name: "Scratch terminal", icon: "scratch", run: () => showScratch(s, stage) } : null,
         entry.pane.clientWidth <= 560 ? { name: "Split and arrange…", icon: "split", run: () => paneMenu(menuAnchor(), s.id) } : null,
       ].filter(Boolean) : []),
@@ -6920,7 +6922,7 @@ function pageSession(startLayout) {
       canConnect ? { name: "Connect phone", icon: "phone", run: connect } : null,
       ...(phone.matches ? [
         live && s.project !== HUB ? { name: entry.pending === "mode" ? "Switching mode…" : `Mode: ${modeName(s.mode) || "Not known"}`, icon: "mode", run: () => { if (!entry.pending) popover(menuAnchor(), [{ group: "Mode" }, ...modeItems]); } } : null,
-        live ? { name: entry.pending === "model" ? "Switching model…" : `Model: ${modelName(s.model) || "Not known"}`, icon: "model", run: () => { if (!entry.pending) popover(menuAnchor(), [{ group: "Model" }, ...modelItems]); } } : null,
+        live ? { name: entry.pending === "model" ? "Switching model…" : `Model: ${s.ran || modelName(s.model) || "Not known"}`, icon: "model", run: () => { if (!entry.pending) popover(menuAnchor(), [{ group: "Model" }, ...modelItems]); } } : null,
         { name: "Files, links and changes", icon: "panel", run: togglePanel },
         feature("scratch") && s.alive ? { name: "Scratch terminal", icon: "scratch", run: () => showScratch(s, stage) } : null,
         s.state === "error" ? { name: "Clear the error", icon: "check", run: guard(async () => { await api(`/api/sessions/${s.id}/clear`, {}); await tick(); }) } : null,
@@ -7440,7 +7442,7 @@ function pageSession(startLayout) {
         h("summary", {}, dot(a.status === "running" ? "working" : a.status === "failed" ? "needs" : a.status === "stopped" ? "ended" : "finished"),
           h("span", { class: "sub-main" }, h("b", { textContent: a.what || a.type }), h("small", { textContent: a.status === "running" && a.now ? a.now : a.type })), uiIcon("chev")),
         traceBar(a.trace),
-        h("div", { class: "sub-facts" }, a.tools ? h("span", { textContent: `${a.tools} tool ${a.tools === 1 ? "call" : "calls"}` }) : null, a.model ? h("span", { textContent: modelName(a.model) }) : null),
+        h("div", { class: "sub-facts" }, a.tools ? h("span", { textContent: `${a.tools} tool ${a.tools === 1 ? "call" : "calls"}` }) : null, a.model ? h("span", { textContent: a.ran || modelName(a.model) }) : null),
         a.result ? h("div", { class: "sub-block" }, h("h3", { textContent: "Reported" }), markdown(a.result)) : a.said ? h("div", { class: "sub-block" }, h("h3", { textContent: "Last said" }), h("p", { textContent: a.said })) : null,
         a.prompt ? h("div", { class: "sub-block" }, h("h3", { textContent: "Asked" }), h("p", { textContent: a.prompt })) : null);
       return open;
@@ -11792,7 +11794,7 @@ const overviewPanel = {
       const noGit = o.no_vcs ? h("p", { class: "sp-note", textContent: "The hub never runs git in this folder." }) : !o.git && o.exists && now.project !== HUB ? h("p", { class: "sp-note", textContent: "Not a git repository." }) : null;
       const claude = now.kind === "claude";
       const facts = [
-        claude ? spRow("Model", h("span", { textContent: modelName(now.model) || now.model || "Default" })) : spRow("Kind", h("span", { textContent: "Terminal" })),
+        claude ? spRow("Model", h("span", { textContent: now.ran || modelName(now.model) || now.model || "Default" })) : spRow("Kind", h("span", { textContent: "Terminal" })),
         claude && now.mode ? spRow("Mode", h("span", { textContent: modeName(now.mode) || now.mode })) : null,
         claude && now.effort ? spRow("Effort", h("span", { textContent: now.effort })) : null,
         window.hubOrch ? window.hubOrch.runAsRow(now, spRow) : null,  // what it was started as: a role and its version, or an agent file (ui/orch.js)

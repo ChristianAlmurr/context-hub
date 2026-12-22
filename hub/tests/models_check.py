@@ -38,5 +38,13 @@ check("never older than the fallback", named["haiku"] == "Haiku " + m.FALLBACK["
 m.seen = lambda: {"opus": (9, 9)}
 check("and read again only after ten minutes", m.names()["opus"] == "Opus 5.7")
 m.seen = real_seen
+check("a session keeps the name of the model it ran", m.ran("claude-opus-5-5") == "Opus 5.5" and m.ran("claude-sonnet-5-6-20261201") == "Sonnet 5.6"
+      and m.ran("opus") == "" and m.ran(None) == "", m.ran("claude-opus-5-5"))
+import hub_agents
+digest = hub_agents._fresh(root / "x.jsonl")
+for model in ("claude-opus-5-5", "<synthetic>"):
+    line = json.dumps({"type": "assistant", "timestamp": "2026-12-22T08:00:00Z", "message": {"model": model, "content": [{"type": "text", "text": "hi"}]}})
+    hub_agents._absorb(digest, line.encode(), False)
+check("the digest names what the lead ran, and a line with no version keeps it", digest["ran"] == "Opus 5.5" and digest["model"] == "opus", digest["ran"])
 print("ALL PASS" if not failures else f"--- failures: {failures}")
 sys.exit(1 if failures else 0)

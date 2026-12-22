@@ -683,6 +683,45 @@ def _wraps(line_len: int, next_text: str, width: int) -> bool:
     return width > 0 and line_len + 1 + len(first) > width
 
 
+HELD_HINT = re.compile(r"^\s*Send or clear your message to answer\b", re.I)
+
+
+def held_in(pane: str) -> bool:
+    """Claude Code holds a prompt back behind words in its input (held_dialog), whether or not its rows are on screen."""
+    _, lines = _plain(pane)
+    return any(HELD_HINT.match(line) for line in lines[-30:])
+
+
+def held_dialog(pane: str):
+    """A choice Claude Code shows but holds back because words sit unsent in its input (Claude Code 2.1.355): its
+    rows have no cursor, the hint under them reads "Send or clear your message to answer · ctrl+s to stash", and the
+    input box with those words comes after it. dialog_in can't see it (its ❯ is the input's), so before 2026-12-22 the
+    session read as needing you with nothing to answer, and every later prompt stayed hidden from the phone and the
+    page until someone cleared the input at the Mac (asks-r7: a stray key, or words typed while Claude worked). Read
+    as the same choice with `held`; answering it clears the input first (_answer)."""
+    _, lines = _plain(pane)
+    hint = max((i for i, line in enumerate(lines) if HELD_HINT.match(line)), default=None)
+    if hint is None:
+        return None
+    first = None
+    for i in range(hint - 1, max(-1, hint - 40), -1):
+        found = OPTION_ROW.match(lines[i])
+        if found and found[2] == "1":
+            first = i
+            break
+    if first is None:
+        return None
+    col = len(OPTION_ROW.match(lines[first])[1])
+    if col < 2:
+        return None
+    shown = lines[:hint]
+    shown[first] = shown[first][:col - 2] + "❯ " + shown[first][col:]
+    found = dialog_in("\n".join(shown))
+    if found:
+        found["held"] = True
+    return found
+
+
 def dialog_in(pane: str):
     """A numbered choice Claude Code is showing: a permission prompt, a plan to approve, AskUserQuestion, a picker.
 
@@ -903,8 +942,24 @@ def dialog_in(pane: str):
         wants = _wants(lines, top, dialog["question"]) if dialog["kind"] == "permission" else None
         if wants:
             dialog["wants"] = wants
+        danger = _danger(detail) if dialog["kind"] == "permission" else ""
+        if danger:
+            dialog["danger"] = danger
     dialog["question"] = dialog["question"].strip(" │╭╮╰╯─")[:240]
     return dialog
+
+
+DANGER = re.compile(r"Can't be undone: (.+?)\. Context Hub asks the person", re.S)
+
+
+def _danger(detail: str) -> str:
+    """What can't be undone, in plain words, when the hub's own safety net in Skip permissions asked (hub_handover.py):
+    its reason sits in Claude Code's prompt, wrapped over the lines of the hook's bar."""
+    if not detail or "Can't be undone: " not in detail:
+        return ""
+    flat = " ".join(re.sub(r"^\s*│\s?", "", line).strip() for line in detail.splitlines())
+    found = DANGER.search(" ".join(flat.split()))
+    return found.group(1).strip()[:200] if found else ""
 
 
 def menu_dialog(pane: str):
@@ -1002,7 +1057,7 @@ def peek(sid: str, rows: list) -> dict:
     screen = screen_of(target) if alive else ""
     pane = "\n".join(_plain(screen)[1]) if screen else ""
     if out["state"] == "needs" and screen:
-        out["dialog"] = dialog_in(screen) or menu_dialog(screen)
+        out["dialog"] = dialog_in(screen) or menu_dialog(screen) or held_dialog(screen)
         if out["dialog"]:
             out["dialog"]["sign"] = sign_of(out["dialog"])
     if out["dialog"]:
@@ -1011,6 +1066,10 @@ def peek(sid: str, rows: list) -> dict:
         out["options"] = options_in(out["text"])
     out["typed"] = bool(hub.typed_now(target)) if pane and not out["dialog"] else False
     out["menu"] = menu_in(pane) if pane and not out["dialog"] else ""
+    # A prompt held back by words in Claude's input whose rows can't be read (a long command folds them away: "↓ 8 more
+    # lines"): say so, with those words, so a phone can offer to clear them (`release`) instead of a blank sheet.
+    held = out["state"] == "needs" and screen and (not out["dialog"] or out["dialog"].get("held")) and held_in(screen)
+    out["held"] = {"typed": (hub.typed_now(target) or "")[:200]} if held else None
     return out
 
 
@@ -1104,7 +1163,7 @@ def screen_says(screen: str) -> dict:
     out = {"working": _working(lines, box), "box": bool(box), "dialog": "", "viewer": False, "question": "",
            "thinking": bool(THINKING.search(spinner)),
            "retry": {"said": retry[1][:200], "attempt": int(retry[2]), "of": int(retry[3])} if retry else None}
-    found = dialog_in(screen) or menu_dialog(screen)
+    found = dialog_in(screen) or menu_dialog(screen) or held_dialog(screen)
     if found:
         last_rule = max((i for i, line in enumerate(lines) if RULE.match(line)), default=-1)
         heading = next((line.strip() for line in lines[last_rule + 1:] if line.strip()), "")
@@ -1120,6 +1179,7 @@ def screen_says(screen: str) -> dict:
 # ── the `ask` part of a needs row (api.md §4.1, §8.3): what kind of thing waits, its sign, and whether a notice may answer it ──
 _runs = {}  # session id -> the command a permission on its screen asks to run, for the Live Activity (hub_notify.py)
 _says = {}  # session id -> that permission in a few words, for its notice and the Live Activity (hub_notify.py)
+_dialogs = {}  # session id -> the question or permission on its screen, cut to what a notice or the Live Activity answers
 
 
 def answerable(dialog) -> bool:
@@ -1140,21 +1200,49 @@ def ask_of(sid: str, decided: dict) -> dict:
     found = decided.get("found")
     _runs.pop(sid, None)
     _says.pop(sid, None)
+    _dialogs.pop(sid, None)
     if found:
+        if found.get("kind") in ("question", "review", "permission", "plan"):
+            _dialogs[sid] = glance_dialog(found)
         if found.get("kind") == "permission":
             wants = found.get("wants") or {}
             run = (wants.get("run") or found.get("detail") or "").strip().splitlines()
             if run:
                 _runs[sid] = run[0][:150]
-            said = notice_words(found)
+            said = found.get("danger") or notice_words(found)
             if said:
                 _says[sid] = said[:160]
+        if found.get("danger"):  # Skip permissions' safety net: never answered from a notice, only in the chat (hub_handover.py)
+            return {"kind": "permission", "sign": sign_of(found), "answerable": False, "danger": found["danger"], "held": True}
         return {"kind": found.get("kind") or "choice", "sign": sign_of(found), "answerable": answerable(found)}
     if decided.get("seen_dialog") == "first-run":
         return {"kind": "first-run", "sign": "", "answerable": False}
     if decided.get("asks"):
         return {"kind": "question", "sign": "", "answerable": False}
     return {"kind": "permission", "sign": "", "answerable": False}
+
+
+def glance_dialog(d: dict) -> dict:
+    """What a phone's notice or Live Activity needs to answer a dialog outside the app (api.md §8.4, §8.5): its kind and
+    sign, how many questions it is and whether it ticks, its numbered options (≤ 80 characters, `text` kept: a row that
+    takes words), which one takes words, and for a permission the whole command when it is one line."""
+    steps = len([s for s in d.get("steps") or [] if not s.get("submit")])
+    out = {"kind": d.get("kind"), "sign": sign_of(d), "multi": bool(d.get("multi")), "steps": steps,
+           "options": [{"n": o["n"], "label": str(o.get("label") or "")[:80], **({"text": o["text"]} if o.get("text") else {})}
+                       for o in d.get("options") or [] if isinstance(o.get("n"), int) and not o.get("apart")][:6],
+           "free": d.get("text_option")}
+    if d.get("kind") == "permission":
+        wants = d.get("wants") or {}
+        run = str(wants.get("run") or "").strip()
+        out["what"] = str(wants.get("kind") or ("command" if run else "other"))
+        if run and "\n" not in run and len(run) <= 300:
+            out["run"] = run
+    return out
+
+
+def glance_of(sid: str) -> dict:
+    """The dialog glance_dialog kept for a session's needs row, {} when none is read."""
+    return _dialogs.get(sid) or {}
 
 
 def run_line(sid: str) -> str:
@@ -1339,7 +1427,48 @@ KEY_GAP, SETTLE = 0.05, 0.25
 
 def _now(target: str):
     screen = screen_of(target)
-    return dialog_in(screen) or menu_dialog(screen)
+    return dialog_in(screen) or menu_dialog(screen) or held_dialog(screen)
+
+
+RELEASE_WAIT = 1.5  # how long a held choice may take to come back live once the input is clear
+HELD_BACK = "Words typed at the Mac hold this question back. Clear them there, or send them."
+
+
+def _release_input(target: str) -> dict:
+    """`release`: a prompt is held back by words in Claude's input (held_in) and the phone can't read it: clear those
+    words (Ctrl+U a line at a time, only while the hint shows) so the prompt is drawn live, and say what was cleared."""
+    import hub_data as hub
+    if not held_in(screen_of(target)):
+        return {"ok": True, "released": False}
+    typed = hub.typed_now(target) or ""
+    for _ in range(8):
+        _keys(target, "C-u")
+        end = time.monotonic() + RELEASE_WAIT
+        time.sleep(SETTLE)
+        while held_in(screen_of(target)) and time.monotonic() < end:
+            time.sleep(SETTLE)
+        if not held_in(screen_of(target)):
+            return {"ok": True, "released": True, "cleared": typed[:200]}
+    raise Refused(HELD_BACK)
+
+
+def _release(target: str, dialog: dict) -> dict:
+    """A choice held back by words in Claude's input (held_dialog): those words go (Ctrl+U, a line at a time, only while
+    the hint still shows: Escape would decline the prompt) and the choice comes back live. The person answering chose
+    to answer it; what was typed was never sent, and a stray key there hid every prompt after it."""
+    for _ in range(8):
+        if not dialog or not dialog.get("held"):
+            return dialog
+        _keys(target, "C-u")
+        end = time.monotonic() + RELEASE_WAIT
+        time.sleep(SETTLE)
+        dialog = _now(target)
+        while (not dialog or dialog.get("held")) and time.monotonic() < end:  # it redraws live, a moment after
+            time.sleep(SETTLE)
+            dialog = _now(target)
+    if dialog and dialog.get("held"):
+        raise Refused(HELD_BACK)
+    return dialog
 
 
 def _keys(target: str, *keys):
@@ -1456,6 +1585,21 @@ def _choose(target: str, dialog: dict, option: dict):
         _keys(target, "Enter")
     else:
         _keys(target, str(option["n"]))
+        _no_stray(target, str(option["n"]))
+
+
+def _no_stray(target: str, key: str):
+    """The prompt went between the read and the key (answered at the Mac or in the Claude app, or two answers at once):
+    the digit landed in Claude's input instead, where it would hold back every later prompt (held_dialog). Take it out."""
+    import hub_data as hub
+    time.sleep(SETTLE)
+    if _live(target) is None and (hub.typed_now(target) or "").strip() == key:
+        _keys(target, "BSpace")
+
+
+def _live(target: str):
+    screen = screen_of(target)
+    return dialog_in(screen) or menu_dialog(screen)
 
 
 def _step(target: str, dialog: dict, step: int) -> dict:
@@ -1634,6 +1778,14 @@ def _answer(sid: str, body: dict):
     # `seen` is the sign of the question the person was looking at ("" for none): another one now on screen is never answered.
     if "seen" in body and sign_of(dialog) != body["seen"]:
         raise Refused(MOVED_ON, moved=True)
+    if asked and dialog and dialog.get("held"):
+        dialog = _release(target, dialog)
+        if not dialog:
+            raise Refused(GONE_CHOICE, gone=True)
+        if "seen" in body and sign_of(dialog) != body["seen"]:
+            raise Refused(MOVED_ON, moved=True)
+    if body.get("release") is True:
+        return _release_input(target)
     if "answers" in body:
         if not dialog:
             raise Refused(GONE_CHOICE, gone=True)
@@ -1702,5 +1854,33 @@ def _answer(sid: str, body: dict):
         raise Refused("Claude is showing a choice. Answer it with its number.")
     if hub.typed_now(target):
         raise Refused("Something is already typed in this session. Send or clear it there first.")
+    if body.get("interrupt") is True:
+        return _interrupt_and_send(target, sid, text.strip())
     hub.paste_prompt(target, text.strip(), f"hub-reply-{sid}")
     return {"ok": True}
+
+
+STOP_WAIT = 3.0  # how long Claude may take to stop after Escape before the words go in anyway
+
+
+def _interrupt_and_send(target: str, sid: str, text: str) -> dict:
+    """`interrupt`: the phone's "Stop and send". A message sent while Claude works goes into its type-ahead and is read
+    at its next pause (Claude Code 2.1.355 moves a long command to the background for it, and never stops it); this
+    stops the step first, as Escape at the terminal does, then sends. Escape is pressed only while Claude's footer says
+    it works: on an idle prompt a second Escape opens the rewind menu. Waiting on helpers in the background is not
+    working (they go on after Escape anyway), so there the words go in at once. Escape gives back anything still
+    queued in Claude's type-ahead into its input: the words are added after it, so both go as one message."""
+    import hub_data as hub
+    stopped = False
+    if working_in(hub.pane_of(target)):
+        hub.tmux("send-keys", "-t", target, "Escape")
+        end = time.time() + STOP_WAIT
+        time.sleep(0.2)
+        while working_in(hub.pane_of(target)) and time.time() < end:
+            time.sleep(0.2)
+        stopped = not working_in(hub.pane_of(target))
+    if _now(target):
+        raise Refused("Claude is showing a choice. Answer it with its number.")
+    kept = hub.typed_now(target)
+    hub.paste_prompt(target, f"\n\n{text}" if kept else text, f"hub-reply-{sid}")
+    return {"ok": True, "stopped": stopped, **({"joined": True} if kept else {})}

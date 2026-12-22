@@ -114,6 +114,37 @@ for name, kind, answerable in (("ask-one.ansi", "question", True), ("single.txt"
     check(f"ask on {name}: kind {kind}, answerable {answerable}, a sign", ask["kind"] == kind and ask["answerable"] is answerable and len(ask["sign"]) == 16, ask)
     if name == "perm-bash.ansi":
         check("…a permission's command is kept for the Live Activity's line, and only there", hub_status.run_line("fx") == "ls -la / | head -2", hub_status.run_line("fx"))
+# what a notice and the Live Activity may answer outside the app (answer_fields, from the dialog the screen showed)
+def fields_on(name, kind, ask_kind=None, width=80, most=4, **row_more):
+    seen = hub_status.screen_says((HERE / "screens" / name).read_text(errors="ignore"))
+    ask = hub_status.ask_of("fx", {"found": seen.get("found")})
+    return notify.answer_fields({"id": "fx", "ask": {**ask, **({"kind": ask_kind} if ask_kind else {})}, **row_more}, kind, width, most)
+f = fields_on("ask-one.ansi", "question")
+check("answer fields, a plain question: sign, its plain options, words = Type something's n", f.get("sign") and [o["label"] for o in f["options"]] == ["Red", "Blue"] and f.get("words") == 3
+      and not f.get("multi") and "count" not in f, f)
+f = fields_on("ask-multi.ansi", "question")
+check("…several questions with ticks: multi and count, so the phone opens the app", f.get("multi") is True and f.get("count") == 2, f)
+f = fields_on("ask-review.ansi", "question")
+check("…a review of answers: review, count", f.get("review") is True and f.get("count") == 2, f)
+f = fields_on("perm-bash.ansi", "permission")
+check("…a permission: what command, the whole one-line command, Yes and No among its options", f.get("what") == "command" and f.get("run") == "ls -la / | head -2"
+      and [o["label"] for o in f["options"]][0] == "Yes" and "No" in [o["label"] for o in f["options"]], f)
+f = fields_on("perm-edit.txt", "permission")
+check("…an edit: what edit, no command", f.get("what") == "edit" and "run" not in f, f)
+f = fields_on("perm-bash.ansi", "permission", held=True)
+check("…a destructive action the hub holds: held", f.get("held") is True, f)
+f = fields_on("ask-one.ansi", "question", width=40, most=3)
+check("…for the Live Activity: at most 3 options of ≤ 40 characters", len(f["options"]) <= 3 and all(len(o["label"]) <= 40 for o in f["options"]), f)
+seen = hub_status.screen_says((HERE / "screens" / "ask-one.ansi").read_text(errors="ignore"))
+hub_status.ask_of("fx", {"found": seen.get("found")})
+check("…a row whose sign isn't the dialog's (another question since): nothing to answer with", notify.answer_fields({"id": "fx", "ask": {"kind": "question", "sign": "other"}}, "question", 80, 4) == {})
+check("…a reply that asks, no dialog: words 0 (a reply in words)", notify.answer_fields({"id": "zz", "asks": True, "ask": {"kind": "question", "sign": ""}}, "question", 80, 4) == {"words": 0})
+long_run = "echo " + "x" * 200
+hub_status._dialogs["fx"] = {**hub_status._dialogs["fx"], "kind": "permission", "what": "command", "run": long_run}
+check("…a command too long for the Live Activity is left out whole, never cut", "run" not in notify.answer_fields({"id": "fx", "ask": {"kind": "permission", "sign": hub_status._dialogs["fx"]["sign"]}}, "permission", 40, 3)
+      and notify.answer_fields({"id": "fx", "ask": {"kind": "permission", "sign": hub_status._dialogs["fx"]["sign"]}}, "permission", 80, 4).get("run") == long_run)
+hub_status._dialogs.pop("fx", None)
+
 import hub_data
 from hub_base import Refused
 question = hub_status.screen_says((HERE / "screens" / "ask-one.ansi").read_text(errors="ignore"))["found"]

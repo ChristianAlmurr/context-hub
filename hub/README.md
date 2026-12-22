@@ -27,6 +27,7 @@ address). The design reasoning is in `docs/brief.md`.
 | A project's code map: installing Graphify on a yes, scans, the look-up script and note for sessions | `hub_codemap.py`, exact versions and hashes in `graphify.lock` |
 | Terminals | tmux on its own socket (`tmux -L agent-hub`), so they outlive the browser and the server |
 | Brief: what you want turned into the best request, and the playbook; how it writes; the techniques and their advice; its page | `hub_brief.py`, `brief.md`, `playbook.json`, `ui/brief.js` |
+| What is installed for the Playbook: skills, agents, plugin commands, MCP servers and their tools, and what is new | `hub_inventory.py` |
 | The Dream Catcher: its runs, and carrying out its verdicts; its instructions; the check its session runs | `hub_catcher.py`, `dream_catcher.md`, `catcher_verdicts.py` |
 | Pull requests followed until merged or closed: the records, their loop, pings and requests; the pages | `hub_prs.py`, `ui/prs.js` |
 | What a test run talks to | `tests/instance.py` |
@@ -743,7 +744,13 @@ to start with" instead. **Use it in a brief** takes one to the box, and the writ
 One that would pass $1 is stopped. The page shows what each brief used.
 
 **What it reads and can do.** Your words, the project's `CLAUDE.md`, `README.md`, top-level file names and script names, and
-the playbook, with your own skills' names and descriptions. That goes to Claude. The writer has no tools, MCP servers,
+the whole playbook in a compact form (`hub_brief._book_text`): every technique, every command, every skill (yours, the
+project's and plugins'), every agent, and every connected tool (MCP server) with the names of its tools, one short line
+each. Within each part the order is shuffled for each request (seeded by the request, so one request always gives the
+same text), so no entry is picked only because it comes first. The entries whose words best match the request are named
+first (`hub_brief.closest`: rarest words count most, at most four of one part), as a starting point the writer is told
+to check and look past. `brief.md` tells it there is no default set: match the entries to the job, combine them (a skill,
+a connected tool, a check), and say why each beats the obvious choice. That goes to Claude. The writer has no tools, MCP servers,
 hooks or saved session and starts in an empty folder, so it can change nothing.
 
 **What the project knows** (`hub_brief.memory_of`). The writer also gets the project's memory, so a brief stops asking
@@ -789,9 +796,16 @@ one this hub started in the brief's project), and later its pull request: phase 
 "state"})`. The last 40 briefs stay in `STATE/brief`, by when they were written; one whose pull request is open
 (`state: "open"`) is kept beyond that until it is merged or closed.
 
-**How the Playbook stays up to date** (`hub_brief.look`, in the background when the page opens):
-- *What you have.* `claude -p "/context"` lists this Mac's commands, skills and agents without calling a model, so it is
-  free. It runs when Claude Code was updated, and once a day. Your own skills and the project's are read from disk.
+**How the Playbook stays up to date** (`hub_brief.look`, in the background when the page opens, and on **Refresh**):
+- *What you have.* `claude -p "/context"` lists this Mac's commands, skills, agents, plugins and MCP servers with their
+  tools without calling a model, so it is free (2.1.354: 3 seconds, 0 turns, cost 0). It starts the servers a session
+  gets, your Claude account's connectors too, so it can list their tools. It runs when Claude Code was updated, once a
+  day, and on Refresh. Skills, agents and plugin commands are read from disk as well (`hub_inventory.py`): yours, the
+  project's, and those of every plugin Claude Code loaded, only inside `~/.claude/plugins`.
+- *Refresh* (`POST /api/brief/refresh`; the page and the iPhone app) looks again now. `found.json` keeps every id the
+  last look saw, so what came since is marked **New** for 30 days (the first look is the baseline; a new MCP tool makes
+  its server new), and `checked.refresh` says what this Refresh found: how many new and their names, or that Claude Code
+  couldn't be asked. The page says "2 new: …", "Nothing new", or that it failed, under the Refresh link.
 - *What is new.* Anthropic's public command list is read at the same times (a plain request that says nothing about you; off
   with `"updates": false`). A command that appears is marked **New** for 30 days and shown in its official words, and the
   writer may suggest it. If the page can't be read, the last good list stays.
@@ -800,7 +814,9 @@ one this hub started in the brief's project), and later its pull request: phase 
 **Used 12×** counts the command's name in Claude Code's own prompt history on this Mac. What you never typed has no mark: a
 technique without a command can't be counted, so the page doesn't guess.
 
-`tests/brief_check.py` covers all of it with a stand-in `claude`, so it costs nothing.
+`tests/brief_check.py` covers all of it with a stand-in `claude`, so it costs nothing. `tests/playbook_check.py` (offline,
+no hub running) covers what is installed, Refresh, and what the writer gets: every entry, shuffled per request, and
+clearly different requests pointed at different, fitting entries.
 
 ## Suggested setup
 
@@ -1512,7 +1528,13 @@ places. Settings › Features › **Crew, Map and your prompt timeline** (`featu
 `counts` puts a small summary in `/api/state` (`agents.busy`, `flow`, `loop`, `goal`, `failed`), under 2.5 KB per
 session. `GET /api/sessions/<id>/crew` (`crew`) returns the whole picture for one session: the lead, every prompt,
 every helper with its agents, the loop, the goal and messages to agents. A page asks for it every 2.5 s, and only while
-something shows it.
+something shows it. For the detail of a point (the phone's story sheet, the page's detail beside the tiles) it also
+carries, each optional so an older app ignores it: per prompt the turn's `end` (its last reply), `ran` (the model that
+answered it, named with its version), `reply` (Claude's last words in it, 400 characters), `trace` (its newest 60 steps
+as one string of trace kinds, `"rrex"`, to stay small over 400 prompts), and for an answer the `question` and when it was
+asked (`asked_at`); per subagent its `counts` (`read`, `edit`, `run`, `search`, `other`, over every call), the `files` it
+changed (the first 8, with lines added and removed) and `files_more`; per background command or monitor its `command`
+(400 characters); and the lead's `models`, each model it ran in turn (`{ran, at}`).
 
 **The strip.** Once a session has helpers, a loop, a goal or a recent failure, a pill sits in its head's second row,
 just before the tabs:
@@ -2446,6 +2468,31 @@ folder first on the lab's `PATH` and give the lab a throwaway `HOME`.
 `tests/prs_claude_check.py` is the ask-rule table above. `tests/orch_story_check.py` follows one pull request from the
 Coder's `gh pr create` to its merge.
 
+### Skip permissions with a safety net
+
+In **Skip permissions** (Claude Code's bypassPermissions) a session the hub starts asks nothing, with a few exceptions
+that can't be undone. `hub_handover.py` is a `PreToolUse` hook on Bash, the edit tools and connectors in every project
+session's settings (orchestrator and pull request sessions build on them; a hub-wide session has none). It acts only
+while the event says bypassPermissions, and then answers "ask" for: deleting outside the session's folder (or the
+folder itself, all that is in it, `~`, `/`; temporary folders and caches that rebuild are fine); a forced push, a push
+to the default branch, deleting a branch or tag on a remote, `git reset --hard` / `checkout --` / `restore` with
+uncommitted changes, `git clean -f` with untracked files, `git branch -D`, `gh repo delete`; publishing (`npm`,
+`pnpm`, `yarn`, `bun publish`, `twine upload`, `cargo publish`, `gem push`, `gh release create`, `gh pr merge`, an
+`altool` upload, `vercel --prod`, `fly deploy`, `wrangler deploy`); `DROP`, `TRUNCATE` or `DELETE` without `WHERE`
+through a database's shell, `dropdb`, `supabase db reset`; `sudo`, `diskutil erase…`, `security delete-…`, writing or
+deleting in `~/.ssh`, the shell's start files, LaunchAgents, `/etc`, credential folders and Claude Code's user
+settings; a connector that sends a message or spends money. It reads commands as the orchestrator's guard does
+(`hub_shell.py`: quoting, variables, `~`, `cd`, `sh -c`, `eval`, `find -exec`); a command it can't read ahead of time
+does **not** ask, or Skip permissions would ask all day. Claude Code shows its own prompt for the ask, also in
+bypassPermissions (checked on 2.1.355); its reason starts `Can't be undone:`, so the hub reads the prompt as a
+permission with `danger` (the plain line), which a notice never answers: the phone shows it in the chat in rose,
+Allow once or Don't allow. `tests/handover_check.py` holds the list.
+
+A plan doesn't take Skip permissions away: a session saved in it that a plan leaves in auto mode or accepting edits is
+switched back once the footer shows it (`hub_data.follow_mode`); "Yes, manually approve edits" is kept, as the
+person's choice. The mode the footer shows is kept in the session's record, so a resume comes back in it (a session
+started in Plan and approved into Skip permissions resumes in Skip permissions, with the iPhone's yes, D37).
+
 ## Learning
 
 A role gets better the way a person's notes do: what went wrong is written down, a change is proposed, you say yes or
@@ -2842,7 +2889,7 @@ rotation, junk keyrings, bundles with links or executables).
 `tests/dialog_check.py` is offline too: it reads the screens in `tests/screens/`, captured from real Claude Code panes,
 and checks every kind of choice above. `tests/answer_batch_check.py` is offline: a stand-in for Claude Code's question
 of several takes the keys the hub presses, and it checks every answer of a batch sent at once (`answers`), Submit, and
-each refusal that leaves the terminal untouched. `tests/detect_check.py` is offline: from the same screens it checks how a state
+each refusal that leaves the terminal untouched. `tests/held_check.py` is offline: prompts held back behind words unsent in Claude's input ("Send or clear your message to answer"), read and answered after Ctrl+U, `release`, a stray digit taken out again, a Deny and four prompts back to back. `tests/interrupt_check.py` is offline: Stop and send (`interrupt`). `tests/detect_check.py` is offline: from the same screens it checks how a state
 is decided, that a finished reply quoting "trust this folder", "Enter to confirm" or "esc to interrupt" reads as done,
 and how a finish is held. `tests/restart_check.py` (why, asks, `asks_as_needs`, `alive_at`, a restart and Resume all,
 with real sessions) and `tests/detect_browser_check.py <folder>` (the same in the page, desk and phone) need the app. `tests/chat_check.py` is offline: questions in the record and options at the end of a reply. `tests/crew_check.py <folder>` covers What Claude runs beside itself over a made-up transcript with one of everything (`tests/crew_fixture.py`): the reader and its counts, then the strip, the sheet, Crew, Map, the timeline and going back to a prompt, in one pane, two, four and on a phone, light, reduced motion, and switched off (no Claude). `tests/chat_browser_check.py <folder>` drives the chat at a desk and on a phone over made-up sessions (a tmux pane showing a captured screen), with no Claude. `tests/questions_check.py` answers them for real from the page, at a desk and
