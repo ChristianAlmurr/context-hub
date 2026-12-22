@@ -3361,7 +3361,7 @@ def sessions_state() -> list:
         if meta["kind"] == "claude":
             transcript = transcript_of(meta["id"])
             digest = agents.digest_of(meta["id"], transcript)
-            row.update(now=digest["now"], said=digest["said"], trace=digest["trace"][-agents.TRACE_LIMIT:], tally=dict(Counter(digest["trace"])), agents=agents.counts(meta["id"], transcript, row["alive"]), model=digest["model"] or meta.get("model", ""))
+            row.update(now=digest["now"], said=digest["said"], trace=digest["trace"][-agents.TRACE_LIMIT:], tally=dict(Counter(digest["trace"])), agents=agents.counts(meta["id"], transcript, row["alive"]), model=digest["model"] or meta.get("model", ""), ran=digest.get("ran", ""))
             row["mode"] = (mode_in(screen) if row["alive"] else "") or meta.get("mode", "")
             take_title(meta, row)
         if meta["kind"] == "shell":

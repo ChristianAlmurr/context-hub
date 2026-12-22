@@ -6,6 +6,7 @@ import json, re, threading, time
 from datetime import datetime
 from pathlib import Path
 
+import hub_models
 import hub_turns as turns
 
 HOME = Path.home()
@@ -56,7 +57,7 @@ def model_id(raw) -> str:
 
 
 def _fresh(path: Path) -> dict:
-    return {"path": str(path), "offset": 0, "trace": [], "tools": {}, "now": "", "said": "", "last": "", "model": "", "launched": {}, "title": "",
+    return {"path": str(path), "offset": 0, "trace": [], "tools": {}, "now": "", "said": "", "last": "", "model": "", "ran": "", "launched": {}, "title": "",
             # What the crew view draws (see "What Claude runs beside itself" in hub/README.md): your prompts, in order, and
             # everything Claude set going beside itself, by the tool call that started it.
             "prompts": [], "helpers": {}, "tasks": {}, "asks": set(), "wakes": [], "goal": None, "messages": [], "first": 0.0,
@@ -264,6 +265,7 @@ def _absorb(digest: dict, raw: bytes, is_subagent: bool, where: int = 0):
         return
     if entry["type"] == "assistant":
         digest["model"] = model_id(message.get("model")) or digest["model"]
+        digest["ran"] = hub_models.ran(message.get("model")) or digest.get("ran", "")
     for block in content:
         if not isinstance(block, dict):
             continue
@@ -449,11 +451,13 @@ def subagents(sid: str, transcript, alive: bool) -> list:
         meta = metas.get(tool, {})
         status = _status(launched, meta)
         row = {"id": tool, "type": meta.get("agentType") or launched["type"], "what": launched["what"], "prompt": launched["prompt"], "result": launched["result"],
-               "status": status if alive or status != "running" else "stopped", "now": "", "said": "", "trace": [], "tools": 0, "model": model_id(meta.get("pickedEffortModel") or meta.get("model"))}
+               "status": status if alive or status != "running" else "stopped", "now": "", "said": "", "trace": [], "tools": 0, "model": model_id(meta.get("pickedEffortModel") or meta.get("model")),
+               "ran": hub_models.ran(meta.get("pickedEffortModel") or meta.get("model"))}
         if meta.get("agent"):
             detail = digest_of(f"{sid}:{meta['agent']}", transcript.with_suffix("") / "subagents" / f"agent-{meta['agent']}.jsonl", True)
             row.update(now=detail["now"], said=detail["said"], trace=detail["trace"][-TRACE_LIMIT:], tools=len(detail["trace"]))
             row["model"] = detail["model"] or row["model"]
+            row["ran"] = detail.get("ran") or row["ran"]
         out.append(row)
     out.reverse()
     return out
@@ -481,7 +485,7 @@ def _flow_agents(sid: str, transcript: Path, flow: dict, alive: bool) -> list:
             continue
         if row.get("type") == "started" and agent not in agents:
             agents[agent] = {"id": agent, "label": str(row.get("label") or "")[:80], "phase": str(row.get("phase") or "")[:60], "status": "running",
-                             "result": "", "now": "", "trace": [], "tools": 0, "model": ""}
+                             "result": "", "now": "", "trace": [], "tools": 0, "model": "", "ran": ""}
             order.append(agent)
         elif row.get("type") in ("result", "failed", "error") and agent in agents:
             agents[agent]["status"] = "done" if row.get("type") == "result" else "failed"
@@ -494,6 +498,7 @@ def _flow_agents(sid: str, transcript: Path, flow: dict, alive: bool) -> list:
         try:
             meta = json.loads((folder / f"agent-{agent}.meta.json").read_text())
             a["model"] = model_id(meta.get("pickedEffortModel") or meta.get("model"))
+            a["ran"] = hub_models.ran(meta.get("pickedEffortModel") or meta.get("model"))
         except (OSError, ValueError):
             pass
         if a["status"] == "running":
@@ -559,14 +564,14 @@ def crew(sid: str, transcript, alive: bool) -> dict:
     if transcript is None:
         return {"lead": None, "prompts": [], "helpers": [], "loop": None, "goal": None, "messages": []}
     digest = digest_of(sid, transcript)
-    lead = {"now": digest["now"] if alive else "", "said": digest["said"], "model": digest["model"], "trace": digest["trace"][-TRACE_LIMIT:],
+    lead = {"now": digest["now"] if alive else "", "said": digest["said"], "model": digest["model"], "ran": digest.get("ran", ""), "trace": digest["trace"][-TRACE_LIMIT:],
             "tools": len(digest["trace"]), "at": digest["first"]}
     helpers = []
     for row in subagents(sid, transcript, alive):
         launched = digest["launched"].get(row["id"], {})
         helpers.append({"id": row["id"], "kind": "agent", "title": row["what"] or row["type"], "type": row["type"], "status": row["status"],
                         "at": launched.get("at", 0.0), "end": launched.get("end", 0.0), "prompt": launched.get("asked", 0), "now": row["now"], "said": row["said"],
-                        "trace": row["trace"], "tools": row["tools"], "model": row["model"], "result": (row["result"] or "")[:1500], "asked": row["prompt"][:1500],
+                        "trace": row["trace"], "tools": row["tools"], "model": row["model"], "ran": row.get("ran", ""), "result": (row["result"] or "")[:1500], "asked": row["prompt"][:1500],
                         "background": launched.get("background", False)})
     for helper in digest["helpers"].values():
         out = {k: v for k, v in helper.items() if k not in ("dir",)}

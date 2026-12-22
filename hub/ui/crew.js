@@ -299,7 +299,7 @@
     const working = s && s.state === "working";
     return h("article", { class: `crew-tile lead ${working ? "s-running" : ""}`, "aria-label": "Claude" },
       h("header", {}, stateMark(working ? "working" : s && s.state === "needs" ? "needs" : "finished", undefined, true), h("b", { textContent: "Claude" }),
-        h("span", { class: "crew-meta" }, [modelName(lead.model) || lead.model, lead.at ? span(now() - lead.at) : ""].filter(Boolean).join(" · "))),
+        h("span", { class: "crew-meta" }, [lead.ran || modelName(lead.model) || lead.model, lead.at ? span(now() - lead.at) : ""].filter(Boolean).join(" · "))),
       h("p", { class: "crew-big", dir: "auto", textContent: working ? lead.now || "Thinking" : lead.said ? short(lead.said, 160) : "Waiting for you" }),
       traceBar(lead.trace),
       h("footer", {}, h("span", { textContent: `${lead.tools || 0} tool calls` }), h("span", { textContent: countOf((data.helpers || []).length, "helper") })));
@@ -327,7 +327,7 @@
     x.trace && x.trace.length ? traceBar(x.trace) : x.kind === "command" || x.kind === "monitor" ? h("span", { class: `crew-bar ${x.status}`, "aria-hidden": "true" }) : null,
     h("footer", {}, promptChip(x.prompt, ctx.onJump, ctx.data),
       isWorking(x) ? h("span", { "data-crew-since": x.at, textContent: span(now() - x.at) }) : x.end && x.at ? h("span", { textContent: span(x.end - x.at) }) : null,
-      x.tools ? h("span", { textContent: `${x.tools} tools` }) : null, x.model ? h("span", { textContent: modelName(x.model) || x.model }) : null));
+      x.tools ? h("span", { textContent: `${x.tools} tools` }) : null, x.ran || x.model ? h("span", { textContent: x.ran || modelName(x.model) || x.model }) : null));
   const flowGroup = (x, ctx) => {
     const agents = x.agents || [];
     const phases = x.phases && x.phases.length ? x.phases : [...new Set(agents.map((a) => a.phase || "Agents"))];
