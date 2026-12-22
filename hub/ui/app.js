@@ -2091,7 +2091,7 @@ const MODES = [
   { id: "manual", name: "Ask first", say: "Checks with you before edits and commands." },
   { id: "acceptEdits", name: "Accept edits", say: "Edits files freely and asks before commands." },
   { id: "auto", name: "Auto", say: "Works on its own. Risky actions are checked first." },
-  { id: "bypassPermissions", name: "Skip permissions", say: "Never asks. Every edit and command just runs." },
+  { id: "bypassPermissions", name: "Skip permissions", say: "Doesn’t ask. Stops only before something it can’t undo." },
 ];
 // The model picker. Each id is a Claude Code --model alias and must be a key of MODELS in hub_data.py. The version in
 // each name follows what Claude Code runs (hub_models.py, as "model_names" in the state and in Settings); these are
@@ -5513,7 +5513,9 @@ function questionPanel(id, { compact = false, onSent = () => {}, tools = null, a
       ];
     }
     el.dataset.kind = d.kind;
-    fill(el, nav, count, lead, wants ? [question, detail] : [detail, question], about ? about(d) : null, body);
+    // Skip permissions' safety net (hub_handover.py): what can't be undone, said first, in the trouble colour.
+    const danger = d.kind === "permission" && d.danger ? h("p", { class: "qa-warn qa-danger", role: "note" }, h("span", { class: "qa-warn-dot", "aria-hidden": "true" }), `This can’t be undone: ${d.danger}`) : null;
+    fill(el, nav, count, danger, lead, wants ? [question, detail] : [detail, question], about ? about(d) : null, body);
     // The host's own tools (a chat's keys) sit in the row you type in, or with the quiet choices at the end: one place
     // to type, and one send, while Claude asks.
     const kit = tools ? tools().filter(Boolean) : [];

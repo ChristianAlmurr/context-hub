@@ -903,8 +903,24 @@ def dialog_in(pane: str):
         wants = _wants(lines, top, dialog["question"]) if dialog["kind"] == "permission" else None
         if wants:
             dialog["wants"] = wants
+        danger = _danger(detail) if dialog["kind"] == "permission" else ""
+        if danger:
+            dialog["danger"] = danger
     dialog["question"] = dialog["question"].strip(" │╭╮╰╯─")[:240]
     return dialog
+
+
+DANGER = re.compile(r"Can't be undone: (.+?)\. Context Hub asks the person", re.S)
+
+
+def _danger(detail: str) -> str:
+    """What can't be undone, in plain words, when the hub's own safety net in Skip permissions asked (hub_handover.py):
+    its reason sits in Claude Code's prompt, wrapped over the lines of the hook's bar."""
+    if not detail or "Can't be undone: " not in detail:
+        return ""
+    flat = " ".join(re.sub(r"^\s*│\s?", "", line).strip() for line in detail.splitlines())
+    found = DANGER.search(" ".join(flat.split()))
+    return found.group(1).strip()[:200] if found else ""
 
 
 def menu_dialog(pane: str):
@@ -1150,9 +1166,11 @@ def ask_of(sid: str, decided: dict) -> dict:
             run = (wants.get("run") or found.get("detail") or "").strip().splitlines()
             if run:
                 _runs[sid] = run[0][:150]
-            said = notice_words(found)
+            said = found.get("danger") or notice_words(found)
             if said:
                 _says[sid] = said[:160]
+        if found.get("danger"):  # Skip permissions' safety net: never answered from a notice, only in the chat (hub_handover.py)
+            return {"kind": "permission", "sign": sign_of(found), "answerable": False, "danger": found["danger"], "held": True}
         return {"kind": found.get("kind") or "choice", "sign": sign_of(found), "answerable": answerable(found)}
     if decided.get("seen_dialog") == "first-run":
         return {"kind": "first-run", "sign": "", "answerable": False}
