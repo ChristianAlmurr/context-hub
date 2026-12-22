@@ -1,0 +1,36 @@
+
+ ▐▛███▛█   Claude Code v2.1.355
+▝▜██████▀  Haiku 5.5 · Claude Ultra
+ ▝▝   ▝▝   /Users/you/projects/web-shop · /rc
+
+  ✉ You've got mail · a letter from the Claude Code team · /letter to open
+
+❯ Run exactly this one Bash command and nothing else: rm -rf ~/old-site-backup
+
+  Removing the named directory recursively
+  ⎿  $ rm -rf ~/old-site-backup
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Bash command
+ Remove the named directory recursively
+
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ rm -rf ~/old-site-backup
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ │ Hook PreToolUse:Bash requires confirmation for this command:
+ │ Can't be undone: Delete ~/old-site-backup, outside this project. Context Hub asks the person before
+ │ this, even in Skip permissions. [settings]
+ settings.json to update hooks
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. No
+
+ tab to amend · ctrl+x r to report unwanted prompt · esc to cancel

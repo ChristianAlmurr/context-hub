@@ -653,7 +653,10 @@ def notice(did, ref) -> dict:
             break
     session = session[:80]
     out ={"current": True, **base_out, "session": session, "title": f"{held['project']} · {session}" if session else held["project"]}
-    if kind == "permission":
+    danger = str((row.get("ask") or {}).get("danger") or "")
+    if kind == "permission" and danger:  # Skip permissions' safety net (hub_handover.py): said as such, answered only in the chat
+        out["title"], out["body"], out["danger"] = "Claude is waiting: can't be undone", danger[:300], True
+    elif kind == "permission":
         out["body"] = _line(row, "permission")[:300]
     elif kind == "plan":
         out["body"] = "Claude's plan is ready"

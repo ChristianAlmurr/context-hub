@@ -1,6 +1,6 @@
 """Everything Context Hub knows, read from the files and tools that already hold it. What it knows of the agent memory
 kit comes through hub_kit.py and from nowhere else."""
-import base64, collections, copy, hashlib, json, os, re, secrets, shlex, shutil, struct, subprocess, threading, time
+import base64, collections, contextlib, copy, hashlib, json, os, re, secrets, shlex, shutil, struct, subprocess, threading, time
 from datetime import datetime
 from urllib.parse import unquote
 from pathlib import Path
@@ -85,7 +85,12 @@ def prepare():
     import hub_apns
     roles_deny += [rule for key in hub_apns.key_paths() for rule in (f"Read(/{key})", f"Edit(/{key})")]
     titles["permissions"]["deny"] = roles_deny
-    text = json.dumps({**titles, **tree, "hooks": {name: hook for name in names}})
+    # Skip permissions with a safety net (hub_handover.py): in bypassPermissions only, it asks before what can't be undone.
+    # Orchestrator and pull request sessions build on this file, so they carry it too; a hub-wide session doesn't.
+    guard = {"matcher": "Bash|Write|Edit|MultiEdit|NotebookEdit|mcp__.*",
+             "hooks": [{"type": "command", "command": shlex.join(["/usr/bin/python3", "-S", str(APP / "hub_handover.py"), *(w for repo in NO_VCS for w in ("--no-vcs", str(repo)))]), "timeout": 30}]}
+    hooks = {name: hook + [guard] if name == "PreToolUse" else hook for name in names}
+    text = json.dumps({**titles, **tree, "hooks": hooks})
     if not HOOKS.exists() or HOOKS.read_text() != text:  # running sessions read this file, so it is never seen half written
         spare = HOOKS.with_suffix(".tmp")
         spare.write_text(text)
@@ -3241,6 +3246,52 @@ def set_mode(sid: str, body: dict):
     raise refused_in(target, "That mode isn't available in this session.")
 
 
+_footers = {}  # session id -> the last mode its footer showed (the sessions loop's own reading)
+_restoring = set()
+
+
+def follow_mode(meta: dict, footer: str):
+    """The mode a running session is in, kept in its record so a resume comes back in it, and Skip permissions taken back
+    after a plan. Claude Code's plan dialog can leave a session that was in Skip permissions in auto mode or accepting
+    edits (its "clear context" choice, offered when the context is full, never offers Skip). When the footer goes from
+    Plan to one of those in a session saved in Skip permissions, the hub switches it back (Shift+Tab, as set_mode).
+    "Yes, manually approve edits" is the person's own choice to be asked again, and it is kept. Plan itself is never
+    saved over another mode: it is a step on the way. A mode is saved once two readings agree."""
+    sid = meta.get("id", "")
+    before = _footers.get(sid)
+    _footers[sid] = footer
+    saved = meta.get("mode", "")
+    if footer == "plan" or meta.get("kind") != "claude" or meta.get("project") == HUB_PROJECT or meta.get("catcher"):
+        return
+    if before == "plan" and saved == "bypassPermissions" and footer in ("auto", "acceptEdits"):
+        if sid not in _restoring:
+            _restoring.add(sid)
+            threading.Thread(target=_back_to_skip, args=(sid,), daemon=True).start()
+        return
+    if before == footer and footer != saved and footer in MODES and sid not in _restoring:
+        with contextlib.suppress(OSError, ValueError):
+            update_meta(sid, lambda m: m.update(mode=footer))
+
+
+def _back_to_skip(sid: str):
+    """Skip permissions again after a plan (follow_mode): once no dialog is open, through the footer's round."""
+    try:
+        target = f"hub-{sid}"
+        for _ in range(20):
+            pane = pane_of(target)
+            if not status.dialog_in(pane) and mode_in(pane):
+                break
+            time.sleep(0.5)
+        if mode_in(pane_of(target)) in ("auto", "acceptEdits"):
+            set_mode(sid, {"mode": "bypassPermissions"})
+            print(f"skip permissions again after a plan: {sid}", flush=True)
+    except Exception as error:  # a session that went away meanwhile, a footer that never showed
+        print(f"error: skip permissions after a plan {sid}: {type(error).__name__}: {error}", flush=True)
+    finally:
+        _footers[sid] = mode_in(pane_of(f"hub-{sid}")) or _footers.get(sid, "")
+        _restoring.discard(sid)
+
+
 def set_model(sid: str, body: dict):
     """Through the /model menu with its "this session only" key: `/model <name>` would change the default for every new session."""
     meta, target = live_claude(sid)
@@ -3362,7 +3413,11 @@ def sessions_state() -> list:
             transcript = transcript_of(meta["id"])
             digest = agents.digest_of(meta["id"], transcript)
             row.update(now=digest["now"], said=digest["said"], trace=digest["trace"][-agents.TRACE_LIMIT:], tally=dict(Counter(digest["trace"])), agents=agents.counts(meta["id"], transcript, row["alive"]), model=digest["model"] or meta.get("model", ""))
-            row["mode"] = (mode_in(screen) if row["alive"] else "") or meta.get("mode", "")
+            footer = mode_in(screen) if row["alive"] else ""
+            row["mode"] = footer or meta.get("mode", "")
+            bottom = mode_in("\n".join(screen.rstrip().splitlines()[-3:])) if footer else ""  # the footer's own line, not a word of the chat
+            if bottom:
+                follow_mode(meta, bottom)
             take_title(meta, row)
         if meta["kind"] == "shell":
             row["state"] = "shell" if row["alive"] else "ended"
@@ -3421,6 +3476,8 @@ def sessions_state() -> list:
             waiting = ((row.get("orch") or {}).get("needs") or [{}])[0]
             if decided_ask is not None:
                 row["ask"] = decided_ask
+                if decided_ask.get("held"):  # Skip permissions' safety net waits for the person: notices and widgets only open the app
+                    row["held"] = True
             elif waiting.get("kind") in ("plan", "gate"):  # an orchestrator's plan or a role's gate (hub_orch.overlay)
                 row["ask"] = {"kind": waiting["kind"], "sign": status.sign_of({"kind": waiting["kind"], "question": waiting.get("asking"), "step": waiting.get("gate") or waiting.get("version")}), "answerable": False}
         status.enrich(row, meta, transcript, pane_pid, claude_pid, children)

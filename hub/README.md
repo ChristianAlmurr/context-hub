@@ -2446,6 +2446,31 @@ folder first on the lab's `PATH` and give the lab a throwaway `HOME`.
 `tests/prs_claude_check.py` is the ask-rule table above. `tests/orch_story_check.py` follows one pull request from the
 Coder's `gh pr create` to its merge.
 
+### Skip permissions with a safety net
+
+In **Skip permissions** (Claude Code's bypassPermissions) a session the hub starts asks nothing, with a few exceptions
+that can't be undone. `hub_handover.py` is a `PreToolUse` hook on Bash, the edit tools and connectors in every project
+session's settings (orchestrator and pull request sessions build on them; a hub-wide session has none). It acts only
+while the event says bypassPermissions, and then answers "ask" for: deleting outside the session's folder (or the
+folder itself, all that is in it, `~`, `/`; temporary folders and caches that rebuild are fine); a forced push, a push
+to the default branch, deleting a branch or tag on a remote, `git reset --hard` / `checkout --` / `restore` with
+uncommitted changes, `git clean -f` with untracked files, `git branch -D`, `gh repo delete`; publishing (`npm`,
+`pnpm`, `yarn`, `bun publish`, `twine upload`, `cargo publish`, `gem push`, `gh release create`, `gh pr merge`, an
+`altool` upload, `vercel --prod`, `fly deploy`, `wrangler deploy`); `DROP`, `TRUNCATE` or `DELETE` without `WHERE`
+through a database's shell, `dropdb`, `supabase db reset`; `sudo`, `diskutil erase…`, `security delete-…`, writing or
+deleting in `~/.ssh`, the shell's start files, LaunchAgents, `/etc`, credential folders and Claude Code's user
+settings; a connector that sends a message or spends money. It reads commands as the orchestrator's guard does
+(`hub_shell.py`: quoting, variables, `~`, `cd`, `sh -c`, `eval`, `find -exec`); a command it can't read ahead of time
+does **not** ask, or Skip permissions would ask all day. Claude Code shows its own prompt for the ask, also in
+bypassPermissions (checked on 2.1.355); its reason starts `Can't be undone:`, so the hub reads the prompt as a
+permission with `danger` (the plain line), which a notice never answers: the phone shows it in the chat in rose,
+Allow once or Don't allow. `tests/handover_check.py` holds the list.
+
+A plan doesn't take Skip permissions away: a session saved in it that a plan leaves in auto mode or accepting edits is
+switched back once the footer shows it (`hub_data.follow_mode`); "Yes, manually approve edits" is kept, as the
+person's choice. The mode the footer shows is kept in the session's record, so a resume comes back in it (a session
+started in Plan and approved into Skip permissions resumes in Skip permissions, with the iPhone's yes, D37).
+
 ## Learning
 
 A role gets better the way a person's notes do: what went wrong is written down, a change is proposed, you say yes or
