@@ -490,6 +490,58 @@ def _paragraph_above(lines: list, at: int, stop_at_rule=True) -> tuple:
     return j + 1, [line.strip() for line in lines[j + 1:end + 1]]
 
 
+BAR = re.compile(r"^ │(?: |$)")  # Claude Code 2.1.357 draws a bar beside a command of several lines, and a hook's words
+CUT = re.compile(r"^\s*↑ (\d+) more lines?\s*$")  # under the options: the top of the prompt didn't fit on the screen
+
+
+def _unbar(line: str) -> str:
+    return " " + line[3:] if BAR.match(line) else line
+
+
+def _cut_of(lines: list, top: int, end: int):
+    """A prompt taller than the screen: {"total", "run", "after"}, or None when all of it shows. Claude Code draws its end
+    and says how many lines are above ("↑ 42 more lines"). How many show changes with the rows under the prompt (helpers
+    at work, words typed) and the window's size; the total and the end don't. `run` is what shows of the command,
+    `after` a hook's words under it."""
+    at = next((j for j in range(end, len(lines)) if CUT.match(lines[j])), None)
+    if at is None:
+        return None
+    marks = [j for j in range(top) if DASHES.match(lines[j])]
+    split = marks[-1] if marks else top
+    start = marks[-2] + 1 if len(marks) > 1 else 0  # only the heading over the command may be what didn't fit
+    said = lambda some: "\n".join(_unbar(line)[1:].rstrip() for line in some).strip("\n")
+    return {"total": at + int(CUT.match(lines[at])[1]), "run": said(lines[start:split]) if marks else "",
+            "after": said(lines[split + 1:top] if marks else lines[:top])}
+
+
+def whole_ask(dialog, event: dict):
+    """A permission cut off at the top of the screen, with the whole of its command from Claude's own hook
+    (hub_event.prompts_after). Only a command that ends in what the screen shows, and only when a single one does: a
+    command is never guessed. `cut.sure` says how well it is known, for its sign: "whole", "end" (no command from the
+    hook: its last lines and its length tell it apart) or "shown" (more than one fits: all that shows must be the same)."""
+    cut = (dialog or {}).get("cut")
+    if not cut or dialog.get("kind") != "permission":
+        return dialog
+    squeeze = lambda text: "".join(str(text or "").split())
+    end = squeeze(cut["run"])
+    fits = {p["run"]: p for p in (event or {}).get("prompts") or []
+            if isinstance(p, dict) and isinstance(p.get("run"), str) and end and squeeze(p["run"]).endswith(end)}
+    if len(fits) != 1:
+        cut["sure"] = "shown" if fits else "end"
+        return dialog
+    run, found = next(iter(fits.items()))
+    cut.update(sure="whole", key=hashlib.sha256(run.encode()).hexdigest())
+    shown = run if len(run) <= WHOLE_MOST else run[:WHOLE_MOST] + f"\n… {len(run) - WHOLE_MOST} more characters"
+    say = found.get("say") or "Run a command"
+    dialog["detail"] = shown + ("\n\n" + cut["after"] if cut["after"] else "")
+    dialog["wants"] = {"say": say, "run": shown, "from": "", "kind": "command", "title": short(say, 120)}
+    dialog["shown"] = {"whole": False}  # not all of it was on the screen: answered in the chat only, as before
+    return dialog
+
+
+WHOLE_MOST = 12000
+
+
 def _detail_above(lines: list, top: int) -> str:
     """What a dialog shows above its question: a permission's command or diff, a plan. From its top rule down."""
     kept, j, crossed = [], top - 1, False
@@ -500,7 +552,7 @@ def _detail_above(lines: list, top: int) -> str:
                 break
             crossed = True
         elif not DASHES.match(line) and not line.strip().startswith("Tip:") and not TAB_ROW.match(line):
-            kept.insert(0, line)
+            kept.insert(0, _unbar(line))
         j -= 1
     while kept and not kept[0].strip():
         kept.pop(0)
@@ -591,7 +643,7 @@ def _command_wants(lines: list, top: int):
     if len(marks) < 2:
         return None
     say = " ".join(line.strip() for line in lines[start + 1:marks[0]] if line.strip() and not line.strip().startswith("Tip:"))
-    body = lines[marks[0] + 1:marks[1]]
+    body = [_unbar(line) for line in lines[marks[0] + 1:marks[1]]]
     width = min((_indent(line) for line in body if line.strip()), default=0)
     run = "\n".join(line[width:].rstrip() for line in body).strip("\n")
     agent = re.search(r"·\s+(from the .+?)(?:\s{2,}|$)", lines[start])
@@ -665,7 +717,7 @@ def _all_seen(lines: list, top: int, wants: dict) -> dict:
     said = [j for j in range(rule + 1, top) if lines[j].strip() and not lines[j].strip().startswith("Tip:")]
     marks = [j for j in range(rule + 1, top) if edge(lines[j], DASHES)]
     head = lines[said[0]].strip() if said else ""
-    body = lines[marks[0] + 1:marks[1]] if len(marks) == 2 else []
+    body = [_unbar(line) for line in lines[marks[0] + 1:marks[1]]] if len(marks) == 2 else []
     inside, kind, width = "\n".join(body), wants.get("kind"), len(lines[rule])
     if any(UNSEEN.search(lines[j]) for j in said) or FOLDED.search(inside):
         return no
@@ -979,6 +1031,10 @@ def dialog_in(pane: str):
         wants = _wants(lines, top, dialog["question"]) if dialog["kind"] == "permission" else None
         if wants:
             dialog["wants"], dialog["shown"] = wants, _all_seen(lines, top, wants)
+        cut = _cut_of(lines, top, end + 1)
+        if cut:
+            cut["total"] += max(0, len(pane.splitlines()) - len(lines))  # _plain keeps the last 80 rows
+            dialog["cut"] = cut
         danger = _danger(detail) if dialog["kind"] == "permission" else ""
         if danger:
             dialog["danger"] = danger
@@ -1068,13 +1124,19 @@ def screen_of(target: str) -> str:
     return hub.tmux("capture-pane", "-p", "-e", "-t", target).stdout
 
 
+SIGN_LINES = 6  # the last lines of a prompt taller than the screen that its sign goes by
+
+
 def sign_of(dialog) -> str:
     """Which question this is, in one short word: what it asks, about what, and the choices it offers. Ticks, typed words
     and the cursor are left out, since they change while it stays the same question."""
     if not dialog:
         return ""
     plain = lambda text: " ".join(str(text or "").split())
-    said = [dialog.get("kind"), dialog.get("step"), plain(dialog.get("question")), plain(dialog.get("detail")),
+    about, cut = plain(dialog.get("detail")), dialog.get("cut")
+    if cut and cut.get("sure") != "shown":  # how much of a tall prompt shows changes while it stays the same question
+        about = [cut["total"], cut.get("key") or "", [plain(line) for line in str(dialog.get("detail") or "").splitlines() if line.strip()][-SIGN_LINES:]]
+    said = [dialog.get("kind"), dialog.get("step"), plain(dialog.get("question")), about,
             [[o.get("n"), plain(o.get("label"))] for o in dialog.get("options") or [] if not o.get("text") and not o.get("value")],
             [plain(r.get("label")) for r in dialog.get("rows") or []]]
     return hashlib.sha256(json.dumps(said).encode()).hexdigest()[:16]
@@ -1094,7 +1156,7 @@ def peek(sid: str, rows: list) -> dict:
     screen = screen_of(target) if alive else ""
     pane = "\n".join(_plain(screen)[1]) if screen else ""
     if out["state"] == "needs" and screen:
-        out["dialog"] = dialog_in(screen) or menu_dialog(screen) or held_dialog(screen)
+        out["dialog"] = whole_ask(dialog_in(screen) or menu_dialog(screen) or held_dialog(screen), read_event(sid))
         if out["dialog"]:
             out["dialog"]["sign"] = sign_of(out["dialog"])
             if out["dialog"].get("kind") == "permission":  # what a phone may answer outside the app, read again at the press
@@ -1393,6 +1455,7 @@ def decide(info, event: dict, starting: bool, screen: str, last: str, asks_as_ne
     with asks, unless asks_as_needs counts it as needs."""
     import hub_data as hub
     seen = screen_says(screen)
+    whole_ask(seen.get("found"), event)  # the same sign as peek and answer
     out = {"state": "ended", "why": "", "asks": False, "asking": "", "error": "", "decisive": False,
            "thinking": seen.get("thinking", False), "retry": seen.get("retry"), "background": False,
            "found": seen.get("found"), "seen_dialog": seen["dialog"]}  # for the row's `ask` (ask_of), never sent
@@ -1551,7 +1614,7 @@ KEY_GAP, SETTLE = 0.05, 0.25
 
 def _now(target: str):
     screen = screen_of(target)
-    return dialog_in(screen) or menu_dialog(screen) or held_dialog(screen)
+    return whole_ask(dialog_in(screen) or menu_dialog(screen) or held_dialog(screen), read_event(target.removeprefix("hub-")))
 
 
 RELEASE_WAIT = 1.5  # how long a held choice may take to come back live once the input is clear
