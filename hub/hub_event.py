@@ -60,6 +60,27 @@ def title_note(home: str, sid: str, event: dict) -> dict:
     return out
 
 
+PROMPTS, PROMPT_CHARS = 12, 60000
+
+
+def prompts_after(was, name: str, agent: str, tool: str, given: dict) -> list:
+    """The commands Claude asked to run and hasn't been seen to finish with, whole: [{"agent", "run", "say"}], newest last.
+    A command taller than the screen shows only its end there, so the hub reads the rest from here (hub_status.whole_ask).
+    One that lingers does no harm: it is used only when what the screen shows is its end, and no other's."""
+    kept = [p for p in was if isinstance(p, dict)] if isinstance(was, list) else []
+    if name in ("UserPromptSubmit", "SessionStart", "SessionEnd"):
+        return []
+    if name in ("Stop", "SubagentStop", "PostToolBatch"):
+        return [p for p in kept if p.get("agent") != agent]
+    run = given.get("command") if isinstance(given, dict) else None
+    if tool != "Bash" or not isinstance(run, str) or name not in ("PermissionRequest", "PostToolUse", "PostToolUseFailure"):
+        return kept
+    kept = [p for p in kept if not (p.get("agent") == agent and p.get("run") == run)]
+    if name == "PermissionRequest" and len(run) <= PROMPT_CHARS:
+        kept.append({"agent": agent, "run": run, "say": " ".join(str(given.get("description") or "").split())[:200]})
+    return kept[-PROMPTS:]
+
+
 def main():
     sid = os.environ.get("HUB_SESSION", "")
     if not sid.isalnum():
@@ -115,6 +136,7 @@ def main():
         # waits any more (hub_status.resolve_needs).
         asks = record["asks"] = dict(was.get("asks") or {}) if isinstance(was.get("asks"), dict) else {}
         agent = str(event.get("agent_id") or "")
+        record["prompts"] = prompts_after(was.get("prompts"), name, agent, tool, given)
         if agent and name in SUBAGENT_TOOLS:
             # A subagent's own steps say what the subagent does, never what the session's own turn does: its tool goes to
             # `sub`, and the session keeps its state, turn and tool. A subagent that runs in the background after the turn
