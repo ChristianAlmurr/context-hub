@@ -19,7 +19,7 @@ No network, no cost.
   /usr/bin/python3 tests/app_check.py [--port 8880] [--serve 8882] [--socket agent-hub-ios1] [--cdp 9395] [--main <a tree of main>]
                                       [--repo <the hub's git repo, to take main from>] [--keep]
 """
-import http.client, json, os, re, shutil, signal, socket, subprocess, sys, tempfile, time
+import base64, http.client, json, os, re, shutil, signal, socket, subprocess, sys, tempfile, time, zlib
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -471,6 +471,21 @@ try:
     while time.time() < end and b"event: full" not in got:
         got += sock.recv(65536)
     check("the stream over the alias: 200, then the whole state", got.startswith(b"HTTP/1.1 200") and b"event: full" in got, got[:200])
+    # …and to an app that takes gzip: the same events, gzipped, each one whole as it comes (nothing held for the next)
+    small = socket.create_connection(("127.0.0.1", SERVE), timeout=20)
+    small.sendall(f"GET /api/app/v1/stream HTTP/1.1\r\nHost: x\r\nUser-Agent: {APP_UA}\r\nAccept: text/event-stream\r\nAccept-Encoding: gzip, deflate\r\nAuthorization: Bearer {token}\r\n\r\n".encode())
+    raw, text, end = b"", b"", time.time() + 25
+    while time.time() < end and b"event: ping" not in text:
+        raw += small.recv(65536)
+        head, _, packed = raw.partition(b"\r\n\r\n")
+        text = zlib.decompressobj(31).decompress(packed) if b"content-encoding: gzip" in head.lower() and packed else b""
+    small.close()
+    full = re.search(rb"event: full\ndata: ([^\n]*)\n\n", text)
+    whole = json.loads(full[1]) if full else {"state": {"sessions": []}}
+    plain = call("GET", "/api/state", None, browser(True, cookie))[2]
+    check("the stream to an app that takes gzip: the whole state, with /api/state's sessions and parts",
+          [r["id"] for r in whole["state"]["sessions"]] == [r["id"] for r in plain["sessions"]] and set(whole["state"]) == set(plain), raw[:300])
+    check("…and a ping comes whole, not held back", re.search(rb"event: ping\ndata: [^\n]*\n\n", text) is not None, text[-200:])
     s, _, removed = call("DELETE", f"/api/access/devices/{did}", None, browser(True, cookie))
     at, tail, closed = time.time(), b"", False
     sock.settimeout(1)

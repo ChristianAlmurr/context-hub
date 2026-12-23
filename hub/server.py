@@ -641,7 +641,8 @@ async def handle(reader, writer):
                 return await terminal(reader, writer, headers, parts[2], query, watch)
             return await respond(writer, "404 Not Found", {"error": "Not found"})
         if method == "GET" and parts == ["api", "stream"]:
-            return await hub_push.stream(reader, writer, SECURITY, query.get("bg") == ["1"], device=app["device"]["id"] if app and app["device"] else None)
+            return await hub_push.stream(reader, writer, SECURITY, query.get("bg") == ["1"], device=app["device"]["id"] if app and app["device"] else None,
+                                         pack=bool(app and app["device"]) and "gzip" in headers.get("accept-encoding", ""))
         if parts[:1] != ["api"]:
             if method != "GET":
                 return await respond(writer, "405 Method Not Allowed", {"error": "No."})

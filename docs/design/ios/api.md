@@ -377,6 +377,8 @@ Media: `GET sessions/<id>/thumb`, `/file`, `/blob`, `/info`, `POST sessions/<id>
 - **Events**: `full {seq, state}` once on connect (or when the stream falls behind), then `diff {seq, base, at,
   rows[], gone[], order|null, set{}, unset[]}`, and `ping {seq}` at least every 10 s. `retry: 2000` is sent first.
   (+) `bye {why: "removed"}` just before the hub closes the stream of a device that was removed.
+- **Gzip** (+): to an app that sends `Accept-Encoding: gzip` (URLSession does by itself) the feed is gzipped, flushed
+  after every event, so the first state is a quarter of the bytes and nothing waits for the next event.
 - **Applying**: a `diff` is applied only when `base == the seq held`; otherwise the app drops the stream and
   reconnects (it gets a `full`). `rows` replace rows by `id`; `gone` removes; `order` reorders; `set` / `unset` touch
   the top-level parts.
