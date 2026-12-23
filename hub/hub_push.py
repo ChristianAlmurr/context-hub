@@ -16,7 +16,7 @@ A stream the iPhone app opened (through /api/app/v1, hub_app.py) knows its devic
 is still paired, and a removal (hub_access.on_removed) tells it at once; either way it gets `event: bye` {why:
 "removed"} and is closed.
 """
-import asyncio, json, os, sys, threading, time
+import asyncio, json, os, sys, threading, time, zlib
 
 import hub_catcher as catcher
 import hub_data as hub
@@ -370,15 +370,22 @@ def start():
     return asyncio.ensure_future(_run())
 
 
-async def stream(reader, writer, security: str, bg: bool = False, device: str = None):
+async def stream(reader, writer, security: str, bg: bool = False, device: str = None, pack: bool = False):
     """GET /api/stream: the whole state once, then what changes, as Server-Sent Events, until the page goes.
-    `device`: the app device's id, for a stream through /api/app/v1 (None for a browser's)."""
+    `device`: the app device's id, for a stream through /api/app/v1 (None for a browser's).
+    `pack`: gzipped, each event flushed as it goes, so none waits for the next (the first state is a quarter the bytes)."""
     if len(_streams) >= STREAMS:
         writer.write(f"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n{security}\r\n".encode())
         await writer.drain()
         return
-    writer.write(f"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\nX-Accel-Buffering: no\r\n{security}\r\n".encode())
-    writer.write(b"retry: 2000\n\n")  # how long the browser waits before it reconnects on its own
+    encoding = "Content-Encoding: gzip\r\nVary: Accept-Encoding\r\n" if pack else ""
+    writer.write(f"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\nX-Accel-Buffering: no\r\n{encoding}{security}\r\n".encode())
+    squeeze = zlib.compressobj(6, zlib.DEFLATED, 31) if pack else None
+
+    def sent(message: bytes) -> bytes:
+        return squeeze.compress(message) + squeeze.flush(zlib.Z_SYNC_FLUSH) if squeeze else message
+
+    writer.write(sent(b"retry: 2000\n\n"))  # how long the browser waits before it reconnects on its own
     me = {"queue": asyncio.Queue(), "synced": False, "behind": False, "bg": bg, "device": device}
     with _lock:
         ready = _latest is not None and _latest_gen == _writes and time.monotonic() - _latest_at < (REFRESH_BG if bg and not in_view() else REFRESH)
@@ -393,7 +400,7 @@ async def stream(reader, writer, security: str, bg: bool = False, device: str = 
     try:
         await writer.drain()
         if device and not await loop.run_in_executor(None, _still_paired, device):  # removed between its admission and now: not one state
-            writer.write(_event("bye", {"why": "removed"}))
+            writer.write(sent(_event("bye", {"why": "removed"})))
             await asyncio.wait_for(writer.drain(), PING * 2)
             return
         while not gone.done():
@@ -413,10 +420,10 @@ async def stream(reader, writer, security: str, bg: bool = False, device: str = 
             if message is None:  # fell too far behind
                 break
             if message is BYE:  # its device was removed
-                writer.write(_event("bye", {"why": "removed"}))
+                writer.write(sent(_event("bye", {"why": "removed"})))
                 await asyncio.wait_for(writer.drain(), PING * 2)
                 break
-            writer.write(message)
+            writer.write(await loop.run_in_executor(None, sent, message) if pack and len(message) > 65536 else sent(message))
             await asyncio.wait_for(writer.drain(), PING * 2)  # a page that stops reading is gone too
     except (ConnectionError, asyncio.TimeoutError, RuntimeError):
         pass
